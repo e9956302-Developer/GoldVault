@@ -1,0 +1,81 @@
+# GoldVault - LOCAL DEVELOPMENT stack (PostgreSQL era)
+#   docker compose up --build     start everything
+#   docker compose down           stop (database kept in the pg-data volume)
+#   docker compose down -v        stop and DELETE the dev database
+# The legacy SQL Server is available only under the "migration" profile,
+# for Phase 0 restores of desktop backups on machines that can run it:
+#   docker compose --profile migration up db-legacy
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: goldvault-db
+    environment:
+      POSTGRES_USER: goldvault
+      POSTGRES_PASSWORD: "${PG_PASSWORD:-DevOnly@Passw0rd123}"
+      POSTGRES_DB: goldvault
+    ports:
+      - "5432:5432"
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U goldvault -d goldvault"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  redis:
+    image: redis:7-alpine
+    container_name: goldvault-redis
+    ports:
+      - "6379:6379"
+
+  api:
+    image: node:20-alpine
+    container_name: goldvault-api
+    working_dir: /app
+    environment:
+      DATABASE_URL: "postgresql://goldvault:${PG_PASSWORD:-DevOnly@Passw0rd123}@db:5432/goldvault"
+      REDIS_URL: "redis://redis:6379"
+    ports:
+      - "3001:3001"
+    volumes:
+      - ../apps/api:/app
+      - /app/node_modules
+    command: sh -c "npm install && npm run start:dev"
+    depends_on:
+      db:
+        condition: service_healthy
+      - redis
+
+  web:
+    image: node:20-alpine
+    container_name: goldvault-web
+    working_dir: /app
+    environment:
+      NEXT_PUBLIC_API_URL: "http://localhost:3001"
+    ports:
+      - "3000:3000"
+    volumes:
+      - ../apps/web:/app
+      - /app/node_modules
+    command: sh -c "npm install && npm run dev"
+    depends_on:
+      - api
+
+  db-legacy:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: goldvault-db-legacy
+    profiles: ["migration"]
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: "Express"
+      MSSQL_SA_PASSWORD: "${SA_PASSWORD:-DevOnly@Passw0rd123}"
+    ports:
+      - "1433:1433"
+    volumes:
+      - mssql-data:/var/opt/mssql
+
+volumes:
+  pg-data:
+  mssql-data:
