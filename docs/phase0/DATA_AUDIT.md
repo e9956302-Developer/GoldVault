@@ -3,7 +3,7 @@
 Purpose: prove the desktop data is sound and close the 6 open items from the deep analysis, BEFORE any product code depends on it. Everything runs against a RESTORED COPY — never the customer's live database.
 
 ## Step 1 — Restore
-Restore the backup (`Jewellers`, 21 MB, supplied 30 Nov 2026) into SQL Server 2022 (dev stack, `migration` profile) as database `JewellersAudit`. Record: SQL Server version the backup came from (restore header), database file list, restore success/failure verbatim.
+Restore the backup (`Jewellers`, 21 MB, supplied 30 Nov 2026) as database `JewellersAudit`. ROUTE (owner, 1 Dec 2026): the owner's own laptop SQL Server — follow `LOCAL_RUNBOOK.md` (one-click `run-audit.ps1` + `restore_and_audit.sql`); the owner returns `phase0-results.zip` and the analysis is done from that output. Record: SQL Server version the backup came from (restore header), database file list, restore success/failure verbatim.
 
 ## Step 2 — Inventory (audit_queries.sql, part A)
 Exact table list with row counts and sizes; column definitions for all 31 tables (closes open item 5: exact table definitions). Compare against the analysis inventory (162 dbo objects: 50 procedures, 42 triggers, 41 views recovered by text extraction).

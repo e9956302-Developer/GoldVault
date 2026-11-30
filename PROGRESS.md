@@ -7,7 +7,7 @@
 - Repository created by owner; foundation files prepared (README, spec, dev stack, Phase 0 audit pack).
 
 ## In progress
-- Phase 0: data audit pack prepared (docs/phase0). Restore + audit execution waits for a SQL Server host (Docker Desktop on the owner's machine or the launch VPS) — the orchestrator's sandbox has no Docker and insufficient RAM headroom for SQL Server.
+- Phase 0: data audit pack prepared (docs/phase0). Route decided by owner (1 Dec 2026): restore + audit run on the owner's laptop SQL Server via the one-click pack (LOCAL_RUNBOOK.md + run-audit.ps1); Railway was tried first but the workspace is on a trial plan that blocks new projects without a paid upgrade. Waiting for the owner to return phase0-results.zip.
 
 ## Next
 1. Owner connects GitHub (Muse GitHub App on this repo) -> foundation push lands.
