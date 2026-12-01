@@ -22,3 +22,12 @@ Parity findings worth knowing:
 - Desktop GoldCast's Recieve_Amount NEVER moved the balance (the trigger's amount update uses labour + Gold_Price − Recieve_Labour only; the Recieve_Amount variable is commented out in the trigger). The web keeps this exactly: receive_amount is a recorded/printed settlement field and a physical counter movement, but not a balance posting. Changing this is a behaviour change, not a port.
 - Counter movements (fixed in this batch, incl. retro-fix to Gold/Cash): movements record the PHYSICAL settlement in drawer direction (legs only). The Gold/Cash conversion is book-only and creates no movement.
 - Rounding is half-even everywhere (.NET decimal.Round), implemented in dec.ts; earlier half-up helper was corrected in this batch.
+
+## Batch 2.3 — Gold Cast Jewellery + Return
+Formula sources: GoldcastJewellery.cs (txtCastWt_TextChanged), BLL.roundedDecimalUp, and the addGoldCastJewelleryCustomerBal / addGoldCastJewelleryProductsQty triggers.
+
+Parity findings:
+- NetWt uses the desktop's CUSTOM rounding (roundedDecimalUp): truncate to 2dp, then +0.01 if the 3rd decimal digit of the unrounded value is greater than 1. This is not standard rounding (7.4433 -> 7.45, not 7.44) and is ported faithfully as gcjNetRound with dedicated tests — flagged to the owner; replacing it with clean rounding would be a deliberate behaviour change.
+- Labour: the desktop charged labour PER TOLA (CastWt / 11.664 * labour_Jeweller). Decision 7 supersedes: the web charges PER GRAM from product per_gram_lab, editable per line. Consequence to watch at go-live: products whose per_gram_lab was never maintained (because the desktop GCJ screen used the per-tola rate) will default to 0 until set.
+- Stock moves BOTH quantity (no_of_Pieces) and weight (Cast_Weight) per line, unlike Gold Cast (weight only).
+- Recieve_Amount again never posts to the balance (same trigger pattern as Gold Cast).
