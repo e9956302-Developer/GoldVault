@@ -1,0 +1,122 @@
+import { Injectable, NotFoundException } from '@nestjs/common';
+import { DbService } from '../db/db.service';
+import { AuditService } from '../audit/audit.service';
+import { AuthedUser } from '../auth/auth.types';
+import { requireRight } from '../auth/rights';
+
+const EDITABLE = ['name', 'mobile', 'cnic', 'address', 'is_customer', 'is_vendor', 'is_refiner', 'is_bullion_dealer'];
+
+/**
+ * The ONE unified Party master (spec section 9.4, decision 18): role flags in
+ * any combination, ONE gold + ONE cash balance. Balances are never edited
+ * here — they move only through documents via the posting path (build rule 1).
+ * Deletes are soft, with a mandatory reason, and restore re-activates the
+ * record (spec section 11).
+ */
+@Injectable()
+export class PartiesService {
+  constructor(
+    private readonly db: DbService,
+    private readonly audit: AuditService,
+  ) {}
+
+  private ctx(user: AuthedUser) {
+    return {
+      companyId: user.companyId, employeeId: user.employeeId, sessionId: user.sessionId, deviceId: user.deviceId,
+      entityTable: 'parties',
+    };
+  }
+
+  async list(user: AuthedUser, search = '', limit = 50, offset = 0) {
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query(
+        `SELECT p.id, p.name, p.mobile, p.cnic, p.address,
+                p.is_customer, p.is_vendor, p.is_refiner, p.is_bullion_dealer,
+                COALESCE(b.gold_balance, 0) AS gold_balance, COALESCE(b.amount_balance, 0) AS amount_balance
+           FROM parties p
+           LEFT JOIN party_balances b ON b.party_id = p.id
+          WHERE p.deleted_at IS NULL AND ($1 = '' OR p.name ILIKE '%' || $1 || '%' OR p.mobile ILIKE '%' || $1 || '%')
+          ORDER BY p.name
+          LIMIT $2 OFFSET $3`,
+        [search, limit, offset],
+      );
+      return res.rows;
+    });
+  }
+
+  async create(user: AuthedUser, dto: Record<string, any>) {
+    requireRight(user, 'parties.manage');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query(
+        `INSERT INTO parties (company_id, name, mobile, cnic, address, is_customer, is_vendor, is_refiner, is_bullion_dealer)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+        [
+          user.companyId, dto.name, dto.mobile ?? null, dto.cnic ?? null, dto.address ?? null,
+          !!dto.is_customer, !!dto.is_vendor, !!dto.is_refiner, !!dto.is_bullion_dealer,
+        ],
+      );
+      const id: string = res.rows[0].id;
+      await client.query('INSERT INTO party_balances (party_id, company_id) VALUES ($1,$2)', [id, user.companyId]);
+      await this.audit.log(client, { ...this.ctx(user), entityId: id, action: 'create', newValue: dto.name });
+      return { id };
+    });
+  }
+
+  async update(user: AuthedUser, id: string, dto: Record<string, any>) {
+    requireRight(user, 'parties.manage');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const before = await client.query('SELECT * FROM parties WHERE id = $1 AND deleted_at IS NULL', [id]);
+      if (!before.rows[0]) throw new NotFoundException('Party not found');
+      const fields = EDITABLE.filter((f) => dto[f] !== undefined);
+      if (fields.length === 0) return { ok: true, changed: [] };
+      const sets = fields.map((f, i) => `${f} = $${i + 2}`).join(', ');
+      await client.query(`UPDATE parties SET ${sets} WHERE id = $1`, [id, ...fields.map((f) => dto[f])]);
+      const after = await client.query('SELECT * FROM parties WHERE id = $1', [id]);
+      await this.audit.logDiff(client, { ...this.ctx(user), entityId: id }, before.rows[0], after.rows[0], fields);
+      return { ok: true, changed: fields };
+    });
+  }
+
+  async softDelete(user: AuthedUser, id: string, reason: string) {
+    requireRight(user, 'parties.manage');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query(
+        'UPDATE parties SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1 AND deleted_at IS NULL RETURNING id',
+        [id, user.employeeId, reason],
+      );
+      if (!res.rows[0]) throw new NotFoundException('Party not found');
+      await this.audit.log(client, { ...this.ctx(user), entityId: id, action: 'delete', reason });
+      return { ok: true };
+    });
+  }
+
+  async restore(user: AuthedUser, id: string) {
+    requireRight(user, 'parties.manage');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query(
+        'UPDATE parties SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND deleted_at IS NOT NULL RETURNING id',
+        [id],
+      );
+      if (!res.rows[0]) throw new NotFoundException('Deleted party not found');
+      await this.audit.log(client, { ...this.ctx(user), entityId: id, action: 'restore' });
+      return { ok: true };
+    });
+  }
+
+  /** Per-record History view data (spec section 11.2). */
+  async history(user: AuthedUser, id: string) {
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query(
+        `SELECT a.id, a.action, a.field_name, a.old_value, a.new_value, a.reason, a.created_at,
+                e.full_name AS employee_name, d.label AS device_label, a.ip_address
+           FROM audit_log a
+           LEFT JOIN employees e ON e.id = a.employee_id
+           LEFT JOIN devices d ON d.id = a.device_id
+          WHERE a.entity_table = 'parties' AND a.entity_id = $1
+          ORDER BY a.created_at, a.id`,
+        [id],
+      );
+      return res.rows;
+    });
+  }
+}

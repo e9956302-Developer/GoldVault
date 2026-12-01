@@ -1,0 +1,49 @@
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { IsBoolean, IsOptional, IsString, MinLength } from 'class-validator';
+import { PartiesService } from './parties.service';
+import { CurrentUser } from '../auth/decorators';
+import { AuthedUser } from '../auth/auth.types';
+
+class PartyDto {
+  @IsString() @MinLength(1) name: string;
+  @IsOptional() @IsString() mobile?: string;
+  @IsOptional() @IsString() cnic?: string;
+  @IsOptional() @IsString() address?: string;
+  @IsOptional() @IsBoolean() is_customer?: boolean;
+  @IsOptional() @IsBoolean() is_vendor?: boolean;
+  @IsOptional() @IsBoolean() is_refiner?: boolean;
+  @IsOptional() @IsBoolean() is_bullion_dealer?: boolean;
+}
+class DeleteDto {
+  @IsString() @MinLength(3) reason: string;
+}
+
+@Controller('parties')
+export class PartiesController {
+  constructor(private readonly parties: PartiesService) {}
+
+  @Get()
+  list(@CurrentUser() user: AuthedUser, @Query('search') search = '', @Query('limit') limit = '50', @Query('offset') offset = '0') {
+    return this.parties.list(user, search, Math.min(Number(limit) || 50, 200), Number(offset) || 0);
+  }
+  @Post()
+  create(@CurrentUser() user: AuthedUser, @Body() dto: PartyDto) {
+    return this.parties.create(user, dto as any);
+  }
+  @Patch(':id')
+  update(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: Partial<PartyDto>) {
+    return this.parties.update(user, id, dto as any);
+  }
+  @Delete(':id')
+  softDelete(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: DeleteDto) {
+    return this.parties.softDelete(user, id, dto.reason);
+  }
+  @Post(':id/restore')
+  restore(@CurrentUser() user: AuthedUser, @Param('id') id: string) {
+    return this.parties.restore(user, id);
+  }
+  @Get(':id/history')
+  history(@CurrentUser() user: AuthedUser, @Param('id') id: string) {
+    return this.parties.history(user, id);
+  }
+}

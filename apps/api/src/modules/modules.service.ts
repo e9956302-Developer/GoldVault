@@ -74,6 +74,7 @@ export class ModulesService {
         [companyId, 'Owner'],
       );
       await client.query('INSERT INTO employee_roles (employee_id, role_id) VALUES ($1,$2)', [emp.rows[0].id, role.rows[0].id]);
+      await client.query('INSERT INTO role_rights (role_id, right_key) VALUES ($1, $2)', [role.rows[0].id, '*']);
       await this.audit.log(client, {
         companyId, employeeId: user.employeeId, entityTable: 'companies', entityId: companyId,
         action: 'create', newValue: dto.name,
