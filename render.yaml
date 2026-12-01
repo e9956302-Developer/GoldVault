@@ -1,0 +1,52 @@
+# GoldVault on Render — Blueprint (spec stack: PostgreSQL + NestJS + Next.js + Redis)
+# Usage: Render dashboard -> New -> Blueprint -> connect this repo -> Apply.
+# Render provisions all services and wires DATABASE_URL / REDIS_URL / secrets.
+# After the first deploy: run db/migrations + db/seeds in order against the
+# database (Render shell on the API service or any psql client), then create
+# the SaaS admin with the bootstrap script (apps/api README).
+services:
+  - type: web
+    name: goldvault-api
+    runtime: node
+    rootDir: apps/api
+    buildCommand: npm install && npm run build
+    startCommand: npm run start
+    healthCheckPath: /api/auth/me
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 3001
+      - key: DATABASE_URL
+        fromDatabase:
+          name: goldvault-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          name: goldvault-redis
+          type: keyvalue
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+  - type: web
+    name: goldvault-web
+    runtime: node
+    rootDir: apps/web
+    buildCommand: npm install && npm run build
+    startCommand: npm run start
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NEXT_PUBLIC_API_URL
+        fromService:
+          name: goldvault-api
+          type: web
+          property: hostport
+  - type: keyvalue
+    name: goldvault-redis
+    plan: free
+    maxmemoryPolicy: noeviction
+databases:
+  - name: goldvault-db
+    plan: free
+    postgresMajorVersion: 16
