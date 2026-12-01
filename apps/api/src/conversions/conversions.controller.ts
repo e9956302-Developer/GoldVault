@@ -22,11 +22,15 @@ class ScLineDto {
 class CreateScDto {
   @IsString() branchId: string;
   @IsDateString() docDate: string;
-  @IsString() targetProductId: string;
+  @IsOptional() @IsString() narration?: string;
+  // Generalized shape (decision 24): stock leaving / stock entering.
+  @IsOptional() @IsArray() outLines?: ScLineDto[];
+  @IsOptional() @IsArray() inLines?: ScLineDto[];
+  // Legacy single-target shape, still accepted.
+  @IsOptional() @IsString() targetProductId?: string;
   @IsOptional() @IsNumberString() qtyUp?: string;
   @IsOptional() @IsNumberString() weightIn?: string;
-  @IsOptional() @IsString() narration?: string;
-  @IsArray() lines: ScLineDto[];
+  @IsOptional() @IsArray() lines?: ScLineDto[];
 }
 class ReturnDto {
   @IsDateString() docDate: string;

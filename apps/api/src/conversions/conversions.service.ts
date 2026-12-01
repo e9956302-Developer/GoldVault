@@ -3,7 +3,7 @@ import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
 import { NumberingService } from '../numbering/numbering.service';
 import { PostingService } from '../posting/posting.service';
-import { cvComplete, cvDeltas } from '../posting/utilities.formula';
+import { cvComplete, cvDeltas, scMovements, ScLine } from '../posting/utilities.formula';
 import { dAdd, dNeg, GOLD_SCALE, MONEY_SCALE } from '../posting/dec';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
@@ -117,39 +117,60 @@ export class ConversionsService {
     });
   }
 
-  // ---------------- Stock Conversion ----------------
+  // ---------------- Stock Conversion (one <-> many, decision 24) ----------------
   async createStockConversion(user: AuthedUser, dto: any) {
     requireRight(user, 'stock_conversion.create');
     return this.db.withTenant(user.companyId, async (client) => {
-      if (!dto.lines || dto.lines.length === 0) throw new BadRequestException('A stock conversion needs at least one source line');
+      // Generalized shape: outLines (stock leaves) + inLines (stock enters).
+      // Legacy single-target shape (targetProductId + lines) is still accepted.
+      const outLines: ScLine[] = (dto.outLines ?? dto.lines ?? []).map((l: any) => ({
+        productId: l.productId, qty: l.qty ?? '0', weight: l.weight ?? '0',
+      }));
+      const inLines: ScLine[] = (dto.inLines ?? []).map((l: any) => ({
+        productId: l.productId, qty: l.qty ?? '0', weight: l.weight ?? '0',
+      }));
+      if (dto.targetProductId) {
+        inLines.push({ productId: dto.targetProductId, qty: dto.qtyUp ?? '0', weight: dto.weightIn ?? '0' });
+      }
+      if (outLines.length === 0) throw new BadRequestException('A stock conversion needs at least one OUT line (stock leaving)');
+      if (inLines.length === 0) throw new BadRequestException('A stock conversion needs at least one IN line (stock entering)');
       const res = await client.query(
         `INSERT INTO stock_conversion_documents (company_id, branch_id, doc_date, target_product_id, qty_up, weight_in, narration, created_by)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
-        [user.companyId, dto.branchId, dto.docDate, dto.targetProductId, dto.qtyUp ?? '0', dto.weightIn ?? '0', dto.narration ?? null, user.employeeId],
+        [user.companyId, dto.branchId, dto.docDate, dto.targetProductId ?? null, dto.qtyUp ?? '0', dto.weightIn ?? '0', dto.narration ?? null, user.employeeId],
       );
       const id: string = res.rows[0].id;
-      for (const line of dto.lines) {
+      for (const line of outLines) {
         await client.query(
           'INSERT INTO stock_conversion_lines (document_id, product_id, qty, weight) VALUES ($1,$2,$3,$4)',
-          [id, line.productId, line.qty ?? '0', line.weight ?? '0'],
+          [id, line.productId, line.qty, line.weight],
+        );
+      }
+      for (const line of inLines) {
+        await client.query(
+          'INSERT INTO stock_conversion_in_lines (document_id, product_id, qty, weight) VALUES ($1,$2,$3,$4)',
+          [id, line.productId, line.qty, line.weight],
         );
       }
       await this.audit.log(client, {
         companyId: user.companyId, employeeId: user.employeeId, sessionId: user.sessionId, deviceId: user.deviceId,
         entityTable: 'stock_conversion_documents', branchId: dto.branchId, entityId: id, action: 'create',
       });
-      return { id, status: 'draft' };
+      return { id, status: 'draft', outLines: outLines.length, inLines: inLines.length };
     });
   }
 
-  private async applyStockConversion(client: any, user: AuthedUser, doc: any, sign: 1 | -1) {
-    const s = (v: string) => (sign === 1 ? v : dNeg(v, GOLD_SCALE));
-    await this.posting.applyStockDelta(client, user.companyId, doc.branch_id, doc.target_product_id, s(doc.qty_up), s(doc.weight_in));
-    const lines = await client.query('SELECT * FROM stock_conversion_lines WHERE document_id = $1 ORDER BY id', [doc.id]);
-    for (const l of lines.rows) {
-      const out = (v: string) => (sign === 1 ? dNeg(v, GOLD_SCALE) : v);
-      await this.posting.applyStockDelta(client, user.companyId, doc.branch_id, l.product_id, out(l.qty), out(l.weight));
+  /** The document's stock movements, derived purely from its stored lines —
+   *  so a Return negating them inverts the posting exactly. */
+  private async loadScMovements(client: any, doc: any) {
+    const outRes = await client.query('SELECT * FROM stock_conversion_lines WHERE document_id = $1 ORDER BY id', [doc.id]);
+    const inRes = await client.query('SELECT * FROM stock_conversion_in_lines WHERE document_id = $1 ORDER BY id', [doc.id]);
+    const outLines: ScLine[] = outRes.rows.map((r: any) => ({ productId: r.product_id, qty: r.qty, weight: r.weight }));
+    const inLines: ScLine[] = inRes.rows.map((r: any) => ({ productId: r.product_id, qty: r.qty, weight: r.weight }));
+    if (inLines.length === 0 && doc.target_product_id) {
+      inLines.push({ productId: doc.target_product_id, qty: doc.qty_up, weight: doc.weight_in });
     }
+    return { outLines, inLines, movements: scMovements(outLines, inLines) };
   }
 
   async postStockConversion(user: AuthedUser, id: string) {
@@ -160,12 +181,15 @@ export class ConversionsService {
       if (!doc) throw new NotFoundException('Document not found');
       if (doc.status !== 'draft') throw new BadRequestException('Only a draft can be posted');
       if (doc.is_return) throw new BadRequestException('Return documents are posted through the return action');
+      const { movements } = await this.loadScMovements(client, doc);
       const branch = await client.query('SELECT code FROM branches WHERE id = $1', [doc.branch_id]);
       const numbers = await this.numbering.allocate(client, {
         companyId: user.companyId, branchId: doc.branch_id, branchCode: branch.rows[0].code,
         docType: 'SC', year: new Date(doc.doc_date).getFullYear(),
       });
-      await this.applyStockConversion(client, user, doc, 1);
+      for (const m of movements) {
+        await this.posting.applyStockDelta(client, user.companyId, doc.branch_id, m.productId, m.dQty, m.dWeight);
+      }
       await client.query(
         `UPDATE stock_conversion_documents SET status = 'posted', company_doc_no = $1, branch_serial_no = $2 WHERE id = $3`,
         [numbers.companyDocNo, numbers.branchSerialNo, id]);
@@ -173,7 +197,7 @@ export class ConversionsService {
         companyId: user.companyId, employeeId: user.employeeId, sessionId: user.sessionId, deviceId: user.deviceId,
         entityTable: 'stock_conversion_documents', branchId: doc.branch_id, entityId: id, action: 'post', documentNo: numbers.companyDocNo,
       });
-      return { id, ...numbers };
+      return { id, ...numbers, movements };
     });
   }
 
@@ -187,6 +211,7 @@ export class ConversionsService {
       const existing = await client.query(
         "SELECT id FROM stock_conversion_documents WHERE original_document_id = $1 AND is_return = true AND status = 'posted'", [originalId]);
       if (existing.rows[0]) throw new BadRequestException('This document has already been returned');
+      const { outLines, inLines, movements } = await this.loadScMovements(client, orig);
       const branch = await client.query('SELECT code FROM branches WHERE id = $1', [orig.branch_id]);
       const numbers = await this.numbering.allocate(client, {
         companyId: user.companyId, branchId: orig.branch_id, branchCode: branch.rows[0].code,
@@ -200,13 +225,20 @@ export class ConversionsService {
          dto.narration ?? `Return of ${orig.company_doc_no}`, originalId, numbers.companyDocNo, numbers.branchSerialNo, user.employeeId],
       );
       const returnId: string = ret.rows[0].id;
-      const origLines = await client.query('SELECT * FROM stock_conversion_lines WHERE document_id = $1 ORDER BY id', [originalId]);
-      for (const l of origLines.rows) {
+      for (const line of outLines) {
         await client.query(
           'INSERT INTO stock_conversion_lines (document_id, product_id, qty, weight) VALUES ($1,$2,$3,$4)',
-          [returnId, l.product_id, l.qty, l.weight]);
+          [returnId, line.productId, line.qty, line.weight]);
       }
-      await this.applyStockConversion(client, user, { ...orig, id: returnId }, -1);
+      for (const line of inLines) {
+        await client.query(
+          'INSERT INTO stock_conversion_in_lines (document_id, product_id, qty, weight) VALUES ($1,$2,$3,$4)',
+          [returnId, line.productId, line.qty, line.weight]);
+      }
+      for (const m of movements) {
+        await this.posting.applyStockDelta(client, user.companyId, orig.branch_id, m.productId,
+          dNeg(m.dQty, GOLD_SCALE), dNeg(m.dWeight, GOLD_SCALE));
+      }
       await this.audit.log(client, {
         companyId: user.companyId, employeeId: user.employeeId, sessionId: user.sessionId, deviceId: user.deviceId,
         entityTable: 'stock_conversion_documents', branchId: orig.branch_id, entityId: returnId, action: 'return',

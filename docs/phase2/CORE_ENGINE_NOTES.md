@@ -54,3 +54,6 @@ Parity findings:
 - Gold Conversion keeps the desktop record shape (old/new balances stored on the document) and directions ('G' gold->amount, 'A' inverse); amount = gold x rate or gold = amount / rate, computed exactly and posted at 3dp gold / 2dp amount. Book-only: no counter movement.
 - Stock Conversion: head product gains QtyUp/Wt, each detail (source) product loses Qty/ProWt — both sides typed manually on the desktop, no formula. Return (SCR) inverts both sides.
 - With this batch the Phase 2 core engine is complete: all section 4/5 transaction families post through the one PostingService with recorded-delta Returns.
+
+## Owner request (2 Dec 2026) — Stock Conversion generalized (spec decision 24)
+At the owner's direction, Stock Conversion now covers every direction: one product into one or more products, one or more products into one, and many into many. The document carries OUT lines (stock leaving) and IN lines (stock entering), each with quantity and weight; movements aggregate per product (a product on both sides nets). The original desktop shape (single target on the head + source lines) is still accepted and stored compatibly. The Return copies both line sets and negates the aggregated movements, so inversion stays exact.
