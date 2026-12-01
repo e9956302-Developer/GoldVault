@@ -11,7 +11,7 @@ services:
     rootDir: apps/api
     buildCommand: npm install && npm run build
     startCommand: npm run start
-    healthCheckPath: /api/auth/me
+    healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV
         value: production
@@ -37,11 +37,11 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
+      # Set this to the API service's public URL (https://goldvault-api.onrender.com)
+      # once the API has deployed — it is baked into the web build, so the web
+      # service must be deployed/redeployed after the value is set.
       - key: NEXT_PUBLIC_API_URL
-        fromService:
-          name: goldvault-api
-          type: web
-          property: hostport
+        sync: false
   - type: keyvalue
     name: goldvault-redis
     plan: free
