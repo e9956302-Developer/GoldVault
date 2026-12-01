@@ -7,7 +7,7 @@
 - Repository created by owner; foundation files prepared (README, spec, dev stack, Phase 0 audit pack).
 
 ## In progress
-- Phase 0 COMPLETE (1 Dec 2026): the backup was restored on MonsterASP.NET (free SQL Server 2025) and the full audit ran there — see docs/phase0/DATA_AUDIT_RESULTS.md. Verdict: data is sound; all 6 open items closed; 532/547 customer balances reproduce exactly under the real trigger formulas; stock quantities reconcile 81/81. Recommendation: full-history migration, stored balances/stock as-is. Gate 0: waiting for the owner's approval to start Phase 1.
+- Phase 0 COMPLETE (1 Dec 2026): the backup was restored on MonsterASP.NET (free SQL Server 2025) and the full audit ran there — see docs/phase0/DATA_AUDIT_RESULTS.md. Verdict: data is sound; all 6 open items closed; 532/547 customer balances reproduce exactly under the real trigger formulas; stock quantities reconcile 81/81. Recommendation: full-history migration, stored balances/stock as-is. Gate 0: waiting for the owner's approval to start Phase 1. Addendum (docs/phase0/AUDIT_ADDENDUM.md): on the owner's instruction, Gold Cast Return triggers were created and test-proven on the audit copy (desktop-fixes/GoldCastReturn_Triggers.sql — owner runs it once on the live desktop database to activate them there); the audit also found a two-sign defect in the desktop's GoldCast UPDATE trigger, with an optional fix script delivered (desktop-fixes/GoldCast_UpdateTrigger_SignFix.sql).
 
 ## Next
 1. Owner connects GitHub (Muse GitHub App on this repo) -> foundation push lands.
