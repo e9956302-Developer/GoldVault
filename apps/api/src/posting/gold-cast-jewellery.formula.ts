@@ -17,29 +17,25 @@ export interface GcjLineComputed extends GcjLineInput {
 }
 
 /**
- * The desktop's custom NetWeight rounding (BLL.roundedDecimalUp), transcribed
- * faithfully — it is NOT standard rounding:
- *   t = the value truncated to 2 decimal places;
- *   look at the 3rd decimal digit of the unrounded value;
- *   if that digit is greater than 1, the result is t + 0.01, else t.
- * (The desktop helper works on the value's string form and silently leaves
- * values with too few decimals unchanged — value-identical to treating the
- * missing digits as 0.) Flagged to the owner as a parity quirk: e.g.
- * 7.4433 -> 7.45 here, where ordinary 2dp rounding would give 7.44.
+ * NetWeight rounding — OWNER RULING (1 Dec 2026, spec decision 23): the
+ * desktop's custom helper (BLL.roundedDecimalUp) truncated the value to
+ * 2 decimal places and then ADDED 0.01 whenever the 3rd decimal digit was
+ * greater than 1. The owner directed that the +0.01 bump NOT be carried
+ * over: the web truncates the net weight to 2 decimal places, nothing more.
+ * (Example: 7.4433 -> 7.44; the desktop produced 7.45.)
  */
 export function gcjNetRound(value: string): string {
-  const s = value.startsWith('-') ? value.slice(1) : value;
+  const negative = value.startsWith('-');
+  const s = negative ? value.slice(1) : value;
   const [intPart, fracRaw = ''] = s.split('.');
-  const frac = fracRaw.padEnd(3, '0');
-  const truncated = `${intPart}.${frac.slice(0, 2)}`;
-  const thirdDigit = Number(frac[2]);
-  const result = thirdDigit > 1 ? dAdd(truncated, '0.01', 2) : truncated;
-  return value.startsWith('-') ? `-${result}` : result;
+  const frac = fracRaw.padEnd(2, '0');
+  const result = `${intPart}.${frac.slice(0, 2)}`;
+  return negative ? `-${result}` : result;
 }
 
 /**
  * PARITY — the desktop GoldcastJewellery line chain (txtCastWt_TextChanged):
- *   NetWt  = CastWt * (96 - Mul_Factor) / Div_Factor, then roundedDecimalUp
+ *   NetWt  = CastWt * (96 - Mul_Factor) / Div_Factor, truncated to 2dp (decision 23)
  *   Labour = Round(LabourPerGram * CastWt, 0)   [desktop: per TOLA via /11.664;
  *            decision 7 supersedes — labour is per gram everywhere]
  */

@@ -1,6 +1,6 @@
 # Jewellers POS — SaaS Product Specification
 
-Version 2.3 — 1 December 2026 (v2.2 plus: Gate 0 decided — migration starts from opening balances, §15 rule 7 and §12 item 22)
+Version 2.4 — 1 December 2026 (v2.3 plus: Gold Cast Jewellery net-weight rounding — the desktop's +0.01 bump is dropped, §12 item 23)
 Basis: deep analysis of the current desktop software (Irshad Jewellers POS / J_POS) plus the owner's confirmed direction and design decisions of 30 Nov 2026. This document is the master specification for building the new web-based SaaS product. Where the current desktop software already defines a calculation, that calculation is carried over unchanged and is referenced to the analysis document (`analysis/DEEP_ANALYSIS.md`).
 
 ---
@@ -314,6 +314,7 @@ Access and integrity rules:
 14. **First-build module set** (§9): in addition to the core, HR, workshop and counters, the first build includes Old Gold Purchase, Ready-made Sales (tag-based POS), Inter-Branch Stock Transfer, Supplier/Sarafa Party Accounts, Cash/Gold Counter Transfer, Melting & Refining, Repair Jobs, Photos & Attachments, and CRM Reminders. Deferred beyond the first build: Stock Audit & Valuation, Gold Loan/Girvi, Bachat/Savings Scheme, Rate Board Display.
 21. **Gold conversion only in Gold/Cash documents** (§3 rule 7, owner's ruling 1 Dec 2026): the `Gold_Convert` / `Gold_Price` fields are removed from Gold Cast, Gold Cast Jewellery, Jewellery Receive and their Returns in the web build; conversion between a party's gold and cash balances happens only in Gold/Cash Receive / Gold/Cash Payment documents (and the standalone Gold Conversion utility); migration is unaffected (conversions are already inside the stored balances) and the desktop database and application are not changed.
 22. **Migration starts from opening balances (Gate 0 decision, 1 Dec 2026)**: party masters and product masters migrate in full; every party's stored gold/cash balance and every branch's stored stock become Opening Balance / Opening Stock documents (§9.11) at cutover; transaction history is not migrated (the desktop database is kept as the archive); unfulfilled Jewellery Orders load as reference documents without re-posting their balance effect (§15 rule 7).
+23. **Gold Cast Jewellery net-weight rounding (owner ruling, 1 Dec 2026)**: the desktop form's custom rounding helper (roundedDecimalUp) truncated the net weight to 2 decimal places and then added 0.01 whenever the third decimal digit was greater than 1. That +0.01 bump is NOT carried into the web build: the Gold Cast Jewellery net weight is truncated to 2 decimal places with no addition. This is a deliberate, owner-directed deviation from desktop parity for this one value; every other calculation remains at parity.
 
 ## 13. Open items before build sign-off
 

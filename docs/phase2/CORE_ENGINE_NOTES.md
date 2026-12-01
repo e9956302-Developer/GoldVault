@@ -41,3 +41,6 @@ Parity findings:
 - JR chain is NOT the GCJ chain: NetWt = CastWt*(96-Mul)/Div + CastWt/11.664 * Labour / GoldRate — the line's labour amount is converted into GOLD at the gold rate and added to the net weight. No roundedDecimalUp on this screen (the call is commented out in the desktop source); the web stores NetWt at 4dp.
 - JR posting: dGold = -SUM(Net) + Paid_Gold; dAmount = -Paid_Labour only (Paid_Amount and the line Labour never post directly); stock IN per line. saleReturn kept as an attribute with no posting effect (Phase 0 forensics).
 - Jewellery Receive Return is new in the web build (decision 11), following the section 5A recorded-delta inversion pattern.
+
+## Owner ruling (1 Dec 2026) — GCJ rounding changed (spec v2.4, decision 23)
+The desktop's roundedDecimalUp +0.01 bump (3rd decimal digit > 1) is NOT carried into the web build, on the owner's direct instruction. gcjNetRound now truncates the Gold Cast Jewellery net weight to 2 decimal places with no addition (7.4433 -> 7.44, where the desktop produced 7.45). Tests updated; this is a deliberate deviation from parity for this one value, recorded in the specification decisions log as item 23.
