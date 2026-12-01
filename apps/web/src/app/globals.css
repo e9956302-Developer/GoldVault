@@ -1,0 +1,59 @@
+/* GoldVault design tokens — professional, light, relative sizing only. */
+:root {
+  --gv-bg: #f6f7f9;
+  --gv-surface: #ffffff;
+  --gv-ink: #1c2430;
+  --gv-muted: #5b6675;
+  --gv-line: #dde2e9;
+  --gv-accent: #8a6d1f;
+  --gv-accent-ink: #ffffff;
+  --gv-danger: #b3261e;
+  --gv-radius: 0.5rem;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body {
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  background: var(--gv-bg);
+  color: var(--gv-ink);
+  font-size: 1rem;
+  line-height: 1.45;
+}
+a { color: var(--gv-accent); }
+.gv-card {
+  background: var(--gv-surface);
+  border: 1px solid var(--gv-line);
+  border-radius: var(--gv-radius);
+  padding: 1.25rem;
+}
+.gv-field { display: flex; flex-direction: column; gap: 0.35rem; margin-bottom: 1rem; }
+.gv-field label { font-size: 0.875rem; color: var(--gv-muted); }
+.gv-field input {
+  padding: 0.55rem 0.7rem; border: 1px solid var(--gv-line); border-radius: var(--gv-radius);
+  font-size: 1rem; width: 100%;
+}
+.gv-btn {
+  background: var(--gv-accent); color: var(--gv-accent-ink); border: 0; cursor: pointer;
+  padding: 0.6rem 1.1rem; border-radius: var(--gv-radius); font-size: 1rem; width: 100%;
+}
+.gv-btn:disabled { opacity: 0.6; cursor: default; }
+.gv-btn-secondary {
+  background: var(--gv-surface); color: var(--gv-ink); border: 1px solid var(--gv-line);
+  padding: 0.45rem 0.9rem; border-radius: var(--gv-radius); cursor: pointer; width: auto;
+}
+.gv-error { color: var(--gv-danger); font-size: 0.9rem; margin: 0.5rem 0; }
+.gv-muted { color: var(--gv-muted); }
+.gv-header {
+  display: flex; align-items: center; gap: 1rem; flex-wrap: wrap;
+  background: var(--gv-surface); border-bottom: 1px solid var(--gv-line);
+  padding: 0.7rem 1.25rem;
+}
+.gv-header .gv-brand { font-weight: 700; font-size: 1.1rem; }
+.gv-header .gv-company { color: var(--gv-muted); }
+.gv-header .spacer { flex: 1; }
+.gv-main { max-width: 72rem; margin: 0 auto; padding: 1.25rem; }
+.gv-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(14rem, 100%), 1fr)); gap: 1rem; }
+.gv-module { padding: 1rem; }
+.gv-module h3 { margin: 0 0 0.35rem; font-size: 1rem; }
+.gv-center { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 1rem; }
+.gv-auth-card { width: min(24rem, 100%); }

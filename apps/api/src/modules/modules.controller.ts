@@ -20,6 +20,11 @@ class SetModulesDto {
 export class ModulesController {
   constructor(private readonly modules: ModulesService) {}
 
+  @Get('company/profile')
+  myCompanyProfile(@CurrentUser() user: AuthedUser) {
+    return this.modules.myCompanyProfile(user);
+  }
+
   @Get('modules')
   myModules(@CurrentUser() user: AuthedUser) {
     return this.modules.myModules(user);

@@ -101,4 +101,21 @@ export class ModulesService {
       return { ok: true, modules: moduleKeys };
     });
   }
+  /** Company profile for the web app shell: company + branch names and the
+   *  caller's current device (for the first-login labelling prompt, spec 11.2). */
+  async myCompanyProfile(user: AuthedUser) {
+    return this.db.withTenant(user.companyId, async (client) => {
+      const comp = await client.query('SELECT id, name, status FROM companies WHERE id = $1', [user.companyId]);
+      const branches = await client.query(
+        'SELECT id, name, code, is_opened FROM branches WHERE company_id = $1 AND deleted_at IS NULL ORDER BY code',
+        [user.companyId],
+      );
+      let device: any = null;
+      if (user.deviceId) {
+        const dev = await client.query('SELECT id, label FROM devices WHERE id = $1', [user.deviceId]);
+        device = dev.rows[0] ?? null;
+      }
+      return { company: comp.rows[0] ?? null, branches: branches.rows, device };
+    });
+  }
 }
