@@ -31,3 +31,13 @@ Parity findings:
 - Labour: the desktop charged labour PER TOLA (CastWt / 11.664 * labour_Jeweller). Decision 7 supersedes: the web charges PER GRAM from product per_gram_lab, editable per line. Consequence to watch at go-live: products whose per_gram_lab was never maintained (because the desktop GCJ screen used the per-tola rate) will default to 0 until set.
 - Stock moves BOTH quantity (no_of_Pieces) and weight (Cast_Weight) per line, unlike Gold Cast (weight only).
 - Recieve_Amount again never posts to the balance (same trigger pattern as Gold Cast).
+
+## Batch 2.4 — Jewellery Order + Jewellery Receive (+ Returns)
+Formula sources: JewelleryOrder.cs (txtItemWt_TextChanged + save path), JewelleryReceived.cs (txtCastWt_TextChanged), DAL getSingleProduct (SELECT * column order), and the four add* triggers.
+
+Parity findings:
+- JO chain (decision 8 — distinct by design): Polish = Round(ItemWt/12 * Waste, 2); TotalWt = Round(ItemWt + Polish, 2); Labour = Round(ItemWt/12 * ImpurityValue, 0); GoldPrice = Round(TotalWt * GoldRate, 0). The desktop picker feeds the polish rate from the product's Waste column and the labour rate from the column NAMED Impurity (getSingleProduct returns SELECT * in table order: Waste=2, Impurity=3) — the web keeps the same defaults, both editable per line. The divisor is 12, not the 11.664 tola.
+- JO head: Discount = Round(pct/100 * TotalBill, 0); Payable = Round(TotalBill + Other - Discount, 0); Remaining = Payable - Received; posting = amount balance += Remaining once; stock out per line. No gold effect, no Order->Receive document link (by desktop design).
+- JR chain is NOT the GCJ chain: NetWt = CastWt*(96-Mul)/Div + CastWt/11.664 * Labour / GoldRate — the line's labour amount is converted into GOLD at the gold rate and added to the net weight. No roundedDecimalUp on this screen (the call is commented out in the desktop source); the web stores NetWt at 4dp.
+- JR posting: dGold = -SUM(Net) + Paid_Gold; dAmount = -Paid_Labour only (Paid_Amount and the line Labour never post directly); stock IN per line. saleReturn kept as an attribute with no posting effect (Phase 0 forensics).
+- Jewellery Receive Return is new in the web build (decision 11), following the section 5A recorded-delta inversion pattern.

@@ -11,10 +11,12 @@ import { PostingModule } from './posting/posting.module';
 import { GoldCashModule } from './goldcash/goldcash.module';
 import { GoldCastModule } from './goldcast/goldcast.module';
 import { GoldCastJewelleryModule } from './goldcastjewellery/goldcastjewellery.module';
+import { JewelleryOrderModule } from './jewelleryorder/jewelleryorder.module';
+import { JewelleryReceiveModule } from './jewelleryreceive/jewelleryreceive.module';
 import { AuthGuard } from './auth/auth.guard';
 
 @Module({
-  imports: [ConfigModule.forRoot({ isGlobal: true }), DbModule, AuditModule, AuthModule, ModulesModule, FoundationModule, PostingModule, GoldCashModule, GoldCastModule, GoldCastJewelleryModule],
+  imports: [ConfigModule.forRoot({ isGlobal: true }), DbModule, AuditModule, AuthModule, ModulesModule, FoundationModule, PostingModule, GoldCashModule, GoldCastModule, GoldCastJewelleryModule, JewelleryOrderModule, JewelleryReceiveModule],
   controllers: [HealthController],
   providers: [{ provide: APP_GUARD, useClass: AuthGuard }],
 })
