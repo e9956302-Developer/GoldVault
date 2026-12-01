@@ -2,7 +2,7 @@
 
 ## Done
 - Deep analysis of the desktop product (Irshad Jewellers POS / J_POS): full source + database, 790 event handlers, 107 DAL methods, 42 triggers, 133 SQL modules mapped.
-- Product specification v2.1 (25 pp): core modules, HR, workshop, counters, 9 first-build modules, returns inversion rule, dual numbering, soft delete + full audit log, opening entries, unified Party master, SaaS admin + subscription plans (1/2/6/12 months, branch limits) + payments module, marketplace roadmap (section 14).
+- Product specification v2.2 (25 pp; v2.2 adds the owner's ruling that gold conversion exists only in the Gold/Cash Receive and Gold/Cash Payment documents — section 3 rule 7, decision 21): core modules, HR, workshop, counters, 9 first-build modules, returns inversion rule, dual numbering, soft delete + full audit log, opening entries, unified Party master, SaaS admin + subscription plans (1/2/6/12 months, branch limits) + payments module, marketplace roadmap (section 14).
 - Stack locked by owner (1 Dec 2026): PostgreSQL + NestJS + Next.js (spec section 15), with binding rules: central posting service, calculation-parity tests, Row-Level Security, WAL/PITR backup regime, migration by conversion tool.
 - Repository created by owner; foundation files prepared (README, spec, dev stack, Phase 0 audit pack).
 
