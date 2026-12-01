@@ -1,0 +1,10 @@
+export interface AuthedUser {
+  employeeId: string;
+  companyId: string;
+  sessionId: string;
+  deviceId: string | null;
+  isPlatform: boolean; // holds a platform role (roles.company_id IS NULL), e.g. SaaS Admin
+  roles: string[];
+  rights: string[]; // right keys; '*' = all (platform admin)
+  totpPending: boolean; // must complete TOTP enrollment before anything else (spec section 16)
+}

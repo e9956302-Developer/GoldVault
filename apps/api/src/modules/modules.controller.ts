@@ -1,0 +1,42 @@
+import { Body, Controller, Get, Param, Post } from '@nestjs/common';
+import { IsArray, IsEmail, IsString, MinLength } from 'class-validator';
+import { ModulesService } from './modules.service';
+import { CurrentUser } from '../auth/decorators';
+import { AuthedUser } from '../auth/auth.types';
+
+class CreateCompanyDto {
+  @IsString() @MinLength(1) name: string;
+  @IsString() @MinLength(1) branchName: string;
+  @IsString() @MinLength(1) branchCode: string;
+  @IsString() @MinLength(1) adminName: string;
+  @IsEmail() adminEmail: string;
+  @IsString() @MinLength(8) adminPassword: string;
+}
+class SetModulesDto {
+  @IsArray() modules: string[];
+}
+
+@Controller()
+export class ModulesController {
+  constructor(private readonly modules: ModulesService) {}
+
+  @Get('modules')
+  myModules(@CurrentUser() user: AuthedUser) {
+    return this.modules.myModules(user);
+  }
+
+  @Get('admin/companies')
+  listCompanies(@CurrentUser() user: AuthedUser) {
+    return this.modules.listCompanies(user);
+  }
+
+  @Post('admin/companies')
+  createCompany(@CurrentUser() user: AuthedUser, @Body() dto: CreateCompanyDto) {
+    return this.modules.createCompany(user, dto);
+  }
+
+  @Post('admin/companies/:id/modules')
+  setCompanyModules(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: SetModulesDto) {
+    return this.modules.setCompanyModules(user, id, dto.modules);
+  }
+}
