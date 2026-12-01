@@ -57,8 +57,10 @@ export function joHeadTotals(
 ): JoHeadTotals {
   let totalBill = '0';
   for (const line of lines) totalBill = dAdd(totalBill, line.totalAmount, 2);
-  const discountAmount = dRound(dDiv(dMul(totalBill, args.discountPercent, 10), '100', 10), 0);
-  const payableAmount = dRound(dSub(dAdd(totalBill, args.otherAmount, 2), discountAmount, 2), 0);
+  // Desktop rounds discount and payable to whole rupees; the web keeps those
+  // values but renders all head money canonically at 2dp like every other module.
+  const discountAmount = dAdd(dRound(dDiv(dMul(totalBill, args.discountPercent, 10), '100', 10), 0), '0', 2);
+  const payableAmount = dAdd(dRound(dSub(dAdd(totalBill, args.otherAmount, 2), discountAmount, 2), 0), '0', 2);
   const remainingAmount = dSub(payableAmount, args.receiveAmount, 2);
   return { totalBill, discountAmount, payableAmount, remainingAmount };
 }

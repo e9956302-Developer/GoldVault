@@ -29,12 +29,12 @@ describe('Jewellery Order head + posting parity', () => {
     const l1 = computeJoLine({ productId: 'p1', itemWeight: '10', polishRate: '6', labourRate: '3', goldRate: '20000', noOfPieces: '1' });
     const l2 = computeJoLine({ productId: 'p2', itemWeight: '5.5', polishRate: '4', labourRate: '8', goldRate: '20000', noOfPieces: '2' });
     const head = joHeadTotals([l1, l2], { otherAmount: '1000', discountPercent: '10', receiveAmount: '400000' });
-    expect(head.totalBill).toBe('446606');
-    expect(head.discountAmount).toBe('44661');  // 10% of 446606 = 44660.6 -> 44661
-    expect(head.payableAmount).toBe('402945');  // 446606 + 1000 - 44661
-    expect(head.remainingAmount).toBe('2945');  // 402945 - 400000
+    expect(head.totalBill).toBe('446606.00');
+    expect(head.discountAmount).toBe('44661.00');  // 10% of 446606 = 44660.6 -> 44661
+    expect(head.payableAmount).toBe('402945.00');  // 446606 + 1000 - 44661
+    expect(head.remainingAmount).toBe('2945.00');  // 402945 - 400000
     const deltas = joDeltas([l1, l2], head);
-    expect(deltas.dAmount).toBe('2945');
+    expect(deltas.dAmount).toBe('2945.00');
     expect(deltas.dGold).toBe('0');
     expect(deltas.stock).toEqual([
       { productId: 'p1', dQty: '-1', dWeight: '-10' },
