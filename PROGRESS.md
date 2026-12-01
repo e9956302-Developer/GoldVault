@@ -7,7 +7,7 @@
 - Repository created by owner; foundation files prepared (README, spec, dev stack, Phase 0 audit pack).
 
 ## In progress
-- Phase 0: data audit pack prepared (docs/phase0). Route decided by owner (1 Dec 2026): restore + audit run on the owner's laptop SQL Server via the one-click pack (LOCAL_RUNBOOK.md + run-audit.ps1); Railway was tried first but the workspace is on a trial plan that blocks new projects without a paid upgrade. Waiting for the owner to return phase0-results.zip.
+- Phase 0 COMPLETE (1 Dec 2026): the backup was restored on MonsterASP.NET (free SQL Server 2025) and the full audit ran there — see docs/phase0/DATA_AUDIT_RESULTS.md. Verdict: data is sound; all 6 open items closed; 532/547 customer balances reproduce exactly under the real trigger formulas; stock quantities reconcile 81/81. Recommendation: full-history migration, stored balances/stock as-is. Gate 0: waiting for the owner's approval to start Phase 1.
 
 ## Next
 1. Owner connects GitHub (Muse GitHub App on this repo) -> foundation push lands.

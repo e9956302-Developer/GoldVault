@@ -1,0 +1,117 @@
+-- =============================================
+-- Author:		<Author,,Name>
+-- Alter date: <Alter Date,,>
+-- Description:	<Description,,>
+-- =============================================
+CREATE PROCEDURE [dbo].[insertUpdateJewelleryPaiddetail]
+	-- Add the parameters for the stored procedure here
+@GC_PK int,
+@Order_No int,
+@Pro_ID int
+,	
+
+	@Cast_Weight float,
+	@no_of_Pieces int,
+           @Mul_Factor float,
+         
+           @Net_weight float,
+          @Labour float,
+           @GoldRate float,
+           @Paid_Amount float,
+     
+           @Paid_Gold float,
+          
+           @Gold_Convert float,
+           @Gold_Price float,
+           @Paid_Labour float,
+           @Description Varchar(50),
+           @userid varchar(20),
+	@Action Char(1)
+AS
+BEGIN
+	-- SET NOCOUNT ON added to prevent extra result sets from
+	-- interfering with SELECT statements.
+	SET NOCOUNT ON;
+
+    -- Insert statements for procedure here
+    if @Action='I'
+    begin
+INSERT INTO [Jewellers].[dbo].[tbl_JewelleryReceivedetail]
+
+           ([Order_No],
+[Pro_ID],
+           
+           
+           [Cast_Weight],
+           [no_of_Pieces]
+           ,[Mul_Factor]
+          
+           ,[Net_weight]
+       ,[Labour]
+        ,[GoldRate]
+           ,[Paid_Amount]
+     
+           ,[Paid_Gold]
+          
+           ,[Gold_Convert]
+           
+           
+           ,[Gold_Price]
+           ,[Paid_Labour]
+           ,[Description]
+           ,[userid])
+     VALUES
+           (@Order_No,
+@Pro_ID,
+           
+           @Cast_Weight,
+           @no_of_Pieces
+           ,@Mul_Factor
+           
+           ,@Net_weight
+       ,@Labour
+       ,@GoldRate
+           ,@Paid_Amount
+        
+           ,@Paid_Gold
+           
+           ,@Gold_Convert
+           ,@Gold_Price
+           ,@Paid_Labour
+           ,@Description
+           ,@userid)
+           select SCOPE_IDENTITY()
+end
+if @Action='U'
+begin
+
+UPDATE [Jewellers].[dbo].[tbl_JewelleryReceivedetail]
+   SET [Order_No]=@Order_No,
+[Pro_ID]=@Pro_ID,                 
+    
+   [Cast_Weight] = @Cast_Weight,
+  [no_of_Pieces]=@no_of_Pieces
+      ,Mul_Factor = @Mul_Factor
+      ,[Net_weight] = @Net_weight
+      ,[Labour]=@Labour
+      ,[GoldRate]=@GoldRate
+            ,[Paid_Amount] = @Paid_Amount
+     
+      ,[Paid_Gold] = @Paid_Gold
+      
+      ,[Gold_Convert] = @Gold_Convert
+      ,[Gold_Price] = @Gold_Price
+      ,[Paid_Labour] = @Paid_Labour
+      ,[Description]=@Description,
+      [userid]=@userid
+      ,[transdate]=GETDATE()
+ WHERE [GC_PK]=@GC_PK
+print @@IDENTITY
+end 
+if @Action='D'
+begin
+Delete [Jewellers].[dbo].[tbl_JewelleryReceivedetail]
+Where [GC_PK]=@GC_PK
+end
+	
+END
