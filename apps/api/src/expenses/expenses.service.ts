@@ -1,0 +1,182 @@
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { DbService } from '../db/db.service';
+import { AuditService } from '../audit/audit.service';
+import { NumberingService } from '../numbering/numbering.service';
+import { PostingService } from '../posting/posting.service';
+import { dAdd, dMul, dNeg, dRound, GOLD_SCALE, MONEY_SCALE } from '../posting/dec';
+import { AuthedUser } from '../auth/auth.types';
+import { requireRight } from '../auth/rights';
+
+/**
+ * Expenses + Gold Expense (spec section 5). Expenses are shop costs: they
+ * move the COUNTER (cash and/or gold out), never a party balance. Returns
+ * (EXPR / GER) refund the expense back into the counter.
+ */
+@Injectable()
+export class ExpensesService {
+  constructor(
+    private readonly db: DbService,
+    private readonly audit: AuditService,
+    private readonly numbering: NumberingService,
+    private readonly posting: PostingService,
+  ) {}
+
+  // ---- Expense types master (desktop tbl_Expense) ----
+  async listTypes(user: AuthedUser) {
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query('SELECT id, name FROM expense_types WHERE deleted_at IS NULL ORDER BY name');
+      return res.rows;
+    });
+  }
+
+  async createType(user: AuthedUser, dto: { name: string }) {
+    requireRight(user, 'expenses.create');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query(
+        'INSERT INTO expense_types (company_id, name) VALUES ($1,$2) RETURNING id',
+        [user.companyId, dto.name],
+      );
+      const id: string = res.rows[0].id;
+      await this.audit.log(client, {
+        companyId: user.companyId, employeeId: user.employeeId, sessionId: user.sessionId, deviceId: user.deviceId,
+        entityTable: 'expense_types', entityId: id, action: 'create', newValue: dto.name,
+      });
+      return { id, name: dto.name };
+    });
+  }
+
+  // ---- Generic document engine for the two expense tables ----
+  private async createDoc(user: AuthedUser, table: 'expense_documents' | 'gold_expense_documents', right: string, dto: any) {
+    requireRight(user, right);
+    return this.db.withTenant(user.companyId, async (client) => {
+      let res: any;
+      if (table === 'expense_documents') {
+        res = await client.query(
+          `INSERT INTO expense_documents (company_id, branch_id, expense_type_id, doc_date, description, amount, gold_weight, counter_session_id, created_by)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+          [user.companyId, dto.branchId, dto.expenseTypeId ?? null, dto.docDate, dto.description ?? null,
+           dto.amount ?? '0', dto.goldWeight ?? '0', dto.counterSessionId ?? null, user.employeeId],
+        );
+      } else {
+        const amountEquivalent = dRound(dMul(dto.goldWeight ?? '0', dto.goldRate ?? '0', 10), 2);
+        res = await client.query(
+          `INSERT INTO gold_expense_documents (company_id, branch_id, expense_type_id, doc_date, description, gold_weight, gold_rate, amount_equivalent, counter_session_id, created_by)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
+          [user.companyId, dto.branchId, dto.expenseTypeId ?? null, dto.docDate, dto.description ?? null,
+           dto.goldWeight ?? '0', dto.goldRate ?? '0', amountEquivalent, dto.counterSessionId ?? null, user.employeeId],
+        );
+      }
+      const id: string = res.rows[0].id;
+      await this.audit.log(client, {
+        companyId: user.companyId, employeeId: user.employeeId, sessionId: user.sessionId, deviceId: user.deviceId,
+        entityTable: table, branchId: dto.branchId, entityId: id, action: 'create',
+      });
+      return { id, status: 'draft' };
+    });
+  }
+
+  private async postDoc(user: AuthedUser, table: 'expense_documents' | 'gold_expense_documents', prefix: string, right: string, id: string) {
+    requireRight(user, right);
+    return this.db.withTenant(user.companyId, async (client) => {
+      const docRes = await client.query(`SELECT * FROM ${table} WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`, [id]);
+      const doc = docRes.rows[0];
+      if (!doc) throw new NotFoundException('Document not found');
+      if (doc.status !== 'draft') throw new BadRequestException('Only a draft can be posted');
+      if (doc.is_return) throw new BadRequestException('Return documents are posted through the return action');
+      const branch = await client.query('SELECT code FROM branches WHERE id = $1', [doc.branch_id]);
+      const numbers = await this.numbering.allocate(client, {
+        companyId: user.companyId, branchId: doc.branch_id, branchCode: branch.rows[0].code,
+        docType: prefix, year: new Date(doc.doc_date).getFullYear(),
+      });
+      if (doc.counter_session_id) {
+        await this.posting.applyCounterMovement(client, {
+          companyId: user.companyId, sessionId: doc.counter_session_id, entityTable: table, entityId: id,
+          documentNo: numbers.companyDocNo,
+          dGold: dNeg(doc.gold_weight, GOLD_SCALE),
+          dAmount: table === 'expense_documents' ? dNeg(doc.amount, MONEY_SCALE) : '0',
+        });
+      }
+      await client.query(`UPDATE ${table} SET status = 'posted', company_doc_no = $1, branch_serial_no = $2 WHERE id = $3`,
+        [numbers.companyDocNo, numbers.branchSerialNo, id]);
+      await this.audit.log(client, {
+        companyId: user.companyId, employeeId: user.employeeId, sessionId: user.sessionId, deviceId: user.deviceId,
+        entityTable: table, branchId: doc.branch_id, entityId: id, action: 'post', documentNo: numbers.companyDocNo,
+      });
+      return { id, ...numbers };
+    });
+  }
+
+  private async returnDoc(user: AuthedUser, table: 'expense_documents' | 'gold_expense_documents', prefix: string, right: string,
+                          originalId: string, dto: { docDate: string; counterSessionId?: string; narration?: string }) {
+    requireRight(user, right);
+    return this.db.withTenant(user.companyId, async (client) => {
+      const origRes = await client.query(`SELECT * FROM ${table} WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`, [originalId]);
+      const orig = origRes.rows[0];
+      if (!orig) throw new NotFoundException('Original document not found');
+      if (orig.status !== 'posted' || orig.is_return) throw new BadRequestException('Only a posted document can be returned');
+      const existing = await client.query(
+        `SELECT id FROM ${table} WHERE original_document_id = $1 AND is_return = true AND status = 'posted'`, [originalId]);
+      if (existing.rows[0]) throw new BadRequestException('This document has already been returned');
+      const branch = await client.query('SELECT code FROM branches WHERE id = $1', [orig.branch_id]);
+      const numbers = await this.numbering.allocate(client, {
+        companyId: user.companyId, branchId: orig.branch_id, branchCode: branch.rows[0].code,
+        docType: prefix, year: new Date(dto.docDate).getFullYear(),
+      });
+      let ret: any;
+      if (table === 'expense_documents') {
+        ret = await client.query(
+          `INSERT INTO expense_documents (company_id, branch_id, expense_type_id, doc_date, status, description, amount, gold_weight,
+                                          counter_session_id, is_return, original_document_id, company_doc_no, branch_serial_no, created_by)
+           VALUES ($1,$2,$3,$4,'posted',$5,$6,$7,$8,true,$9,$10,$11,$12) RETURNING id`,
+          [user.companyId, orig.branch_id, orig.expense_type_id, dto.docDate,
+           dto.narration ?? `Return of ${orig.company_doc_no}`, orig.amount, orig.gold_weight,
+           dto.counterSessionId ?? null, originalId, numbers.companyDocNo, numbers.branchSerialNo, user.employeeId],
+        );
+      } else {
+        ret = await client.query(
+          `INSERT INTO gold_expense_documents (company_id, branch_id, expense_type_id, doc_date, status, description, gold_weight, gold_rate,
+                                               amount_equivalent, counter_session_id, is_return, original_document_id, company_doc_no, branch_serial_no, created_by)
+           VALUES ($1,$2,$3,$4,'posted',$5,$6,$7,$8,$9,true,$10,$11,$12,$13) RETURNING id`,
+          [user.companyId, orig.branch_id, orig.expense_type_id, dto.docDate,
+           dto.narration ?? `Return of ${orig.company_doc_no}`, orig.gold_weight, orig.gold_rate, orig.amount_equivalent,
+           dto.counterSessionId ?? null, originalId, numbers.companyDocNo, numbers.branchSerialNo, user.employeeId],
+        );
+      }
+      const returnId: string = ret.rows[0].id;
+      if (dto.counterSessionId) {
+        await this.posting.applyCounterMovement(client, {
+          companyId: user.companyId, sessionId: dto.counterSessionId, entityTable: table, entityId: returnId,
+          documentNo: numbers.companyDocNo,
+          dGold: orig.gold_weight,
+          dAmount: table === 'expense_documents' ? orig.amount : '0',
+        });
+      }
+      await this.audit.log(client, {
+        companyId: user.companyId, employeeId: user.employeeId, sessionId: user.sessionId, deviceId: user.deviceId,
+        entityTable: table, branchId: orig.branch_id, entityId: returnId, action: 'return',
+        documentNo: numbers.companyDocNo, newValue: `returns ${orig.company_doc_no}`,
+      });
+      return { id: returnId, ...numbers };
+    });
+  }
+
+  // ---- Expenses (EXP / EXPR) ----
+  createExpense(user: AuthedUser, dto: any) { return this.createDoc(user, 'expense_documents', 'expenses.create', dto); }
+  postExpense(user: AuthedUser, id: string) { return this.postDoc(user, 'expense_documents', 'EXP', 'expenses.post', id); }
+  returnExpense(user: AuthedUser, id: string, dto: any) { return this.returnDoc(user, 'expense_documents', 'EXPR', 'expenses.return', id, dto); }
+
+  // ---- Gold Expense (GE / GER) ----
+  createGoldExpense(user: AuthedUser, dto: any) { return this.createDoc(user, 'gold_expense_documents', 'gold_expense.create', dto); }
+  postGoldExpense(user: AuthedUser, id: string) { return this.postDoc(user, 'gold_expense_documents', 'GE', 'gold_expense.post', id); }
+  returnGoldExpense(user: AuthedUser, id: string, dto: any) { return this.returnDoc(user, 'gold_expense_documents', 'GER', 'gold_expense.return', id, dto); }
+
+  async list(user: AuthedUser, table: 'expense_documents' | 'gold_expense_documents') {
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query(
+        `SELECT d.*, t.name AS expense_type_name FROM ${table} d
+           LEFT JOIN expense_types t ON t.id = d.expense_type_id
+          WHERE d.deleted_at IS NULL ORDER BY d.created_at DESC LIMIT 100`);
+      return res.rows;
+    });
+  }
+}

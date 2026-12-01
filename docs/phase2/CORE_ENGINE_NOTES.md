@@ -44,3 +44,13 @@ Parity findings:
 
 ## Owner ruling (1 Dec 2026) — GCJ rounding changed (spec v2.4, decision 23)
 The desktop's roundedDecimalUp +0.01 bump (3rd decimal digit > 1) is NOT carried into the web build, on the owner's direct instruction. gcjNetRound now truncates the Gold Cast Jewellery net weight to 2 decimal places with no addition (7.4433 -> 7.44, where the desktop produced 7.45). Tests updated; this is a deliberate deviation from parity for this one value, recorded in the specification decisions log as item 23.
+
+## Batch 2.5 — Expenses, Gold Expense, Gold Conversion, Stock Conversion (+ Returns)
+Sources: tbl_Expense / tbl_expenseDetails + insertUpdateExpenseDetail, GoldExpense.cs + DAL saveGoldExpnses (proc insertUpdateGoldExpense), GoldConversion.cs + updateConversian, tbl_Product_Conv_Head/_Detail + their add triggers.
+
+Parity findings:
+- Expenses move the COUNTER only (cash and/or gold out — the desktop expense detail carries both an Amount and a gold column); no party balance effect. Expense Return (EXPR) refunds into the counter.
+- Gold Expense: the desktop form saves (date, gold qty, description) through a procedure and table that DO NOT EXIST in the owner's database backup (Phase 0 verified) — the desktop screen is dead code against the live database. The web module is built from the form's design per spec section 5's own caveat, adding an optional expense type and a rate-based amount equivalent for reporting; posting = counter gold out. Flagged to the owner for confirmation against a live database before sign-off, exactly as the spec requires.
+- Gold Conversion keeps the desktop record shape (old/new balances stored on the document) and directions ('G' gold->amount, 'A' inverse); amount = gold x rate or gold = amount / rate, computed exactly and posted at 3dp gold / 2dp amount. Book-only: no counter movement.
+- Stock Conversion: head product gains QtyUp/Wt, each detail (source) product loses Qty/ProWt — both sides typed manually on the desktop, no formula. Return (SCR) inverts both sides.
+- With this batch the Phase 2 core engine is complete: all section 4/5 transaction families post through the one PostingService with recorded-delta Returns.
