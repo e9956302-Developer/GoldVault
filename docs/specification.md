@@ -1,6 +1,6 @@
 # Jewellers POS — SaaS Product Specification
 
-Version 2.2 — 1 December 2026 (v2.1 plus: owner's ruling — gold conversion exists only in the Gold/Cash Receive and Gold/Cash Payment documents, §3 rule 7 and §12 item 21; the desktop database and application are unchanged by this ruling)
+Version 2.3 — 1 December 2026 (v2.2 plus: Gate 0 decided — migration starts from opening balances, §15 rule 7 and §12 item 22)
 Basis: deep analysis of the current desktop software (Irshad Jewellers POS / J_POS) plus the owner's confirmed direction and design decisions of 30 Nov 2026. This document is the master specification for building the new web-based SaaS product. Where the current desktop software already defines a calculation, that calculation is carried over unchanged and is referenced to the analysis document (`analysis/DEEP_ANALYSIS.md`).
 
 ---
@@ -313,6 +313,7 @@ Access and integrity rules:
 15. **Soft deletion with a complete audit log** (§11.1–11.2): nothing is ever hard-deleted; every create/edit/delete/restore of every record is logged field-by-field (old → new value) with who changed it, when, and from which system (IP, device, browser/OS, session).
 14. **First-build module set** (§9): in addition to the core, HR, workshop and counters, the first build includes Old Gold Purchase, Ready-made Sales (tag-based POS), Inter-Branch Stock Transfer, Supplier/Sarafa Party Accounts, Cash/Gold Counter Transfer, Melting & Refining, Repair Jobs, Photos & Attachments, and CRM Reminders. Deferred beyond the first build: Stock Audit & Valuation, Gold Loan/Girvi, Bachat/Savings Scheme, Rate Board Display.
 21. **Gold conversion only in Gold/Cash documents** (§3 rule 7, owner's ruling 1 Dec 2026): the `Gold_Convert` / `Gold_Price` fields are removed from Gold Cast, Gold Cast Jewellery, Jewellery Receive and their Returns in the web build; conversion between a party's gold and cash balances happens only in Gold/Cash Receive / Gold/Cash Payment documents (and the standalone Gold Conversion utility); migration is unaffected (conversions are already inside the stored balances) and the desktop database and application are not changed.
+22. **Migration starts from opening balances (Gate 0 decision, 1 Dec 2026)**: party masters and product masters migrate in full; every party's stored gold/cash balance and every branch's stored stock become Opening Balance / Opening Stock documents (§9.11) at cutover; transaction history is not migrated (the desktop database is kept as the archive); unfulfilled Jewellery Orders load as reference documents without re-posting their balance effect (§15 rule 7).
 
 ## 13. Open items before build sign-off
 
@@ -355,6 +356,7 @@ The SaaS product in this specification is phase one of a larger plan: **the plat
 4. **Backup regime**: nightly base backup + continuous WAL archiving to off-platform object storage (point-in-time recovery to any minute, 30 days retained), monthly verified test restore, per-company Excel export (§11). At launch this runs on the VPS; the same backups restore unchanged onto any managed PostgreSQL later.
 5. **Security baseline**: encryption in transit (TLS) everywhere and at rest (disk/storage level); hashed passwords (§2) with TOTP two-factor for owner/manager roles; secrets held in environment/secret storage, never in the repository; the append-only audit log (§11.2) is additionally backed by database-level audit logging (pgaudit or equivalent) on balance and audit tables.
 6. **SQL Server's only remaining role** is as a temporary staging database inside the migration conversion tool (§11) — it is not part of the running product.
+7. **Migration strategy (Gate 0, owner's decision, 1 Dec 2026)**: the conversion tool loads company, branch, party and product masters in full, then starts every company from **Opening Balance and Opening Stock documents (§9.11)** carrying the desktop system's stored party balances and branch stock as of the cutover date. Desktop transaction history is NOT migrated; it remains available in the archived desktop database for reference. Unfulfilled Jewellery Orders are loaded as reference documents with their balance effect suppressed (that effect is already inside the opening balances), so Jewellery Receives can be posted against them. Stored balances are adopted as-is: the Phase 0 replay residue on 15 high-activity accounts is settlement and edit history, not data error (audit addendum §3).
 
 ## 16. SaaS administration, subscription plans & payments (v2.1)
 
