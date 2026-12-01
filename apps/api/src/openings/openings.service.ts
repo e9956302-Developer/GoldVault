@@ -3,6 +3,7 @@ import { PoolClient } from 'pg';
 import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
 import { NumberingService } from '../numbering/numbering.service';
+import { PostingService } from '../posting/posting.service';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
 
@@ -25,6 +26,7 @@ export class OpeningsService {
     private readonly db: DbService,
     private readonly audit: AuditService,
     private readonly numbering: NumberingService,
+    private readonly posting: PostingService,
   ) {}
 
   private async branch(client: PoolClient, branchId: string) {
@@ -81,12 +83,7 @@ export class OpeningsService {
       });
       const lines = await client.query('SELECT party_id, gold, amount FROM opening_balance_lines WHERE document_id = $1', [id]);
       for (const line of lines.rows) {
-        await client.query(
-          `INSERT INTO party_balances (party_id, company_id, gold_balance, amount_balance) VALUES ($1,$2,$3,$4)
-           ON CONFLICT (party_id) DO UPDATE SET gold_balance = party_balances.gold_balance + EXCLUDED.gold_balance,
-                                                amount_balance = party_balances.amount_balance + EXCLUDED.amount_balance`,
-          [line.party_id, user.companyId, line.gold, line.amount],
-        );
+        await this.posting.applyPartyDelta(client, user.companyId, line.party_id, line.gold, line.amount);
       }
       await client.query(
         'UPDATE opening_balance_documents SET status = $1, company_doc_no = $2, branch_serial_no = $3 WHERE id = $4',
@@ -141,12 +138,7 @@ export class OpeningsService {
       });
       const lines = await client.query('SELECT product_id, qty, weight FROM opening_stock_lines WHERE document_id = $1', [id]);
       for (const line of lines.rows) {
-        await client.query(
-          `INSERT INTO branch_stock (branch_id, product_id, company_id, qty, weight) VALUES ($1,$2,$3,$4,$5)
-           ON CONFLICT (branch_id, product_id) DO UPDATE SET qty = branch_stock.qty + EXCLUDED.qty,
-                                                             weight = branch_stock.weight + EXCLUDED.weight`,
-          [doc.branch_id, line.product_id, user.companyId, line.qty, line.weight],
-        );
+        await this.posting.applyStockDelta(client, user.companyId, doc.branch_id, line.product_id, line.qty, line.weight);
       }
       await client.query(
         'UPDATE opening_stock_documents SET status = $1, company_doc_no = $2, branch_serial_no = $3 WHERE id = $4',

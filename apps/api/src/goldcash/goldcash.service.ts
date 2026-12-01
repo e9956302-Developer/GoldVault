@@ -1,0 +1,158 @@
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { DbService } from '../db/db.service';
+import { AuditService } from '../audit/audit.service';
+import { NumberingService } from '../numbering/numbering.service';
+import { PostingService } from '../posting/posting.service';
+import { goldCashDeltas } from '../posting/gold-cash.formula';
+import { dNeg, GOLD_SCALE, MONEY_SCALE } from '../posting/dec';
+import { AuthedUser } from '../auth/auth.types';
+import { requireRight } from '../auth/rights';
+
+const PREFIX = { receive: 'GR', payment: 'GP' } as const;
+const RETURN_PREFIX = { receive: 'GRR', payment: 'GPR' } as const;
+
+/**
+ * Gold/Cash Receive & Payment (spec sections 4/5A; conversion decision 21).
+ * Posted documents are never edited: correction = a Return document that
+ * negates the RECORDED posted deltas of the original (section 5A), so the
+ * reversal is exact whatever the balance has done since.
+ */
+@Injectable()
+export class GoldCashService {
+  constructor(
+    private readonly db: DbService,
+    private readonly audit: AuditService,
+    private readonly numbering: NumberingService,
+    private readonly posting: PostingService,
+  ) {}
+
+  private ctx(user: AuthedUser) {
+    return {
+      companyId: user.companyId, employeeId: user.employeeId, sessionId: user.sessionId,
+      deviceId: user.deviceId, entityTable: 'gold_cash_documents',
+    };
+  }
+
+  async create(user: AuthedUser, dto: any) {
+    requireRight(user, 'gold_cash.create');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query(
+        `INSERT INTO gold_cash_documents (company_id, branch_id, kind, party_id, doc_date, gold_1, amount_1, gold_2, amount_2,
+                                          conv_type, gold_convert, amount_convert, counter_session_id, narration, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id`,
+        [
+          user.companyId, dto.branchId, dto.kind, dto.partyId, dto.docDate,
+          dto.gold1 ?? '0', dto.amount1 ?? '0', dto.gold2 ?? '0', dto.amount2 ?? '0',
+          dto.convType ?? 1, dto.goldConvert ?? '0', dto.amountConvert ?? '0',
+          dto.counterSessionId ?? null, dto.narration ?? null, user.employeeId,
+        ],
+      );
+      await this.audit.log(client, { ...this.ctx(user), branchId: dto.branchId, entityId: res.rows[0].id, action: 'create', newValue: dto.kind });
+      return { id: res.rows[0].id, status: 'draft' };
+    });
+  }
+
+  async post(user: AuthedUser, id: string) {
+    requireRight(user, 'gold_cash.post');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const docRes = await client.query('SELECT * FROM gold_cash_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [id]);
+      const doc = docRes.rows[0];
+      if (!doc) throw new NotFoundException('Document not found');
+      if (doc.status !== 'draft') throw new BadRequestException('Only a draft can be posted');
+      if (doc.is_return) throw new BadRequestException('Return documents are posted through the return action');
+
+      const branch = await client.query('SELECT code FROM branches WHERE id = $1', [doc.branch_id]);
+      const balance = await this.posting.partyBalanceForUpdate(client, user.companyId, doc.party_id);
+      const deltas = goldCashDeltas(doc.kind, {
+        gold1: doc.gold_1, amount1: doc.amount_1, gold2: doc.gold_2, amount2: doc.amount_2,
+        convType: doc.conv_type, goldConvert: doc.gold_convert, amountConvert: doc.amount_convert,
+      }, balance.gold, balance.amount);
+
+      const numbers = await this.numbering.allocate(client, {
+        companyId: user.companyId, branchId: doc.branch_id, branchCode: branch.rows[0].code,
+        docType: PREFIX[doc.kind as 'receive' | 'payment'], year: new Date(doc.doc_date).getFullYear(),
+      });
+      await this.posting.applyPartyDelta(client, user.companyId, doc.party_id, deltas.dGold, deltas.dAmount);
+      if (doc.counter_session_id) {
+        await this.posting.applyCounterMovement(client, {
+          companyId: user.companyId, sessionId: doc.counter_session_id, entityTable: 'gold_cash_documents',
+          entityId: id, documentNo: numbers.companyDocNo, dGold: deltas.dGold, dAmount: deltas.dAmount,
+        });
+      }
+      await client.query(
+        `UPDATE gold_cash_documents SET status = 'posted', company_doc_no = $1, branch_serial_no = $2,
+                posted_gold_delta = $3, posted_amount_delta = $4 WHERE id = $5`,
+        [numbers.companyDocNo, numbers.branchSerialNo, deltas.dGold, deltas.dAmount, id],
+      );
+      await this.audit.log(client, {
+        ...this.ctx(user), branchId: doc.branch_id, entityId: id, action: 'post',
+        documentNo: numbers.companyDocNo, newValue: `gold ${deltas.dGold}, amount ${deltas.dAmount}`,
+      });
+      return { id, ...numbers, deltas };
+    });
+  }
+
+  /** Full return of a posted document (spec section 5A): posts the exact inverse. */
+  async returnDocument(user: AuthedUser, originalId: string, dto: { docDate: string; counterSessionId?: string; narration?: string }) {
+    requireRight(user, 'gold_cash.return');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const origRes = await client.query('SELECT * FROM gold_cash_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [originalId]);
+      const orig = origRes.rows[0];
+      if (!orig) throw new NotFoundException('Original document not found');
+      if (orig.status !== 'posted' || orig.is_return) throw new BadRequestException('Only a posted document can be returned');
+      const existing = await client.query(
+        "SELECT id FROM gold_cash_documents WHERE original_document_id = $1 AND is_return = true AND status = 'posted'",
+        [originalId],
+      );
+      if (existing.rows[0]) throw new BadRequestException('This document has already been returned');
+
+      const dGold = dNeg(orig.posted_gold_delta, GOLD_SCALE);
+      const dAmount = dNeg(orig.posted_amount_delta, MONEY_SCALE);
+      const branch = await client.query('SELECT code FROM branches WHERE id = $1', [orig.branch_id]);
+      const numbers = await this.numbering.allocate(client, {
+        companyId: user.companyId, branchId: orig.branch_id, branchCode: branch.rows[0].code,
+        docType: RETURN_PREFIX[orig.kind as 'receive' | 'payment'], year: new Date(dto.docDate).getFullYear(),
+      });
+      const ret = await client.query(
+        `INSERT INTO gold_cash_documents (company_id, branch_id, kind, party_id, doc_date, status, gold_1, amount_1, gold_2, amount_2,
+                                          conv_type, gold_convert, amount_convert, counter_session_id, narration,
+                                          posted_gold_delta, posted_amount_delta, is_return, original_document_id,
+                                          company_doc_no, branch_serial_no, created_by)
+         VALUES ($1,$2,$3,$4,$5,'posted',$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,true,$17,$18,$19,$20) RETURNING id`,
+        [
+          user.companyId, orig.branch_id, orig.kind, orig.party_id, dto.docDate,
+          orig.gold_1, orig.amount_1, orig.gold_2, orig.amount_2, orig.conv_type, orig.gold_convert, orig.amount_convert,
+          dto.counterSessionId ?? null, dto.narration ?? `Return of ${orig.company_doc_no}`,
+          dGold, dAmount, originalId, numbers.companyDocNo, numbers.branchSerialNo, user.employeeId,
+        ],
+      );
+      await this.posting.applyPartyDelta(client, user.companyId, orig.party_id, dGold, dAmount);
+      if (dto.counterSessionId) {
+        await this.posting.applyCounterMovement(client, {
+          companyId: user.companyId, sessionId: dto.counterSessionId, entityTable: 'gold_cash_documents',
+          entityId: ret.rows[0].id, documentNo: numbers.companyDocNo, dGold, dAmount,
+        });
+      }
+      await this.audit.log(client, {
+        ...this.ctx(user), branchId: orig.branch_id, entityId: ret.rows[0].id, action: 'return',
+        documentNo: numbers.companyDocNo, newValue: `returns ${orig.company_doc_no}: gold ${dGold}, amount ${dAmount}`,
+      });
+      return { id: ret.rows[0].id, ...numbers, deltas: { dGold, dAmount } };
+    });
+  }
+
+  async list(user: AuthedUser, kind?: string) {
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query(
+        `SELECT d.id, d.kind, d.party_id, p.name AS party_name, d.company_doc_no, d.branch_serial_no, d.doc_date, d.status,
+                d.gold_1, d.amount_1, d.gold_2, d.amount_2, d.conv_type, d.gold_convert, d.amount_convert,
+                d.is_return, d.original_document_id
+           FROM gold_cash_documents d JOIN parties p ON p.id = d.party_id
+          WHERE d.deleted_at IS NULL AND ($1::text IS NULL OR d.kind = $1)
+          ORDER BY d.created_at DESC LIMIT 100`,
+        [kind ?? null],
+      );
+      return res.rows;
+    });
+  }
+}

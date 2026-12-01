@@ -102,10 +102,17 @@ export class CountersService {
       );
       if (!ses.rows[0]) throw new NotFoundException('Open session not found');
       const s = ses.rows[0];
-      // Expected = opening in Phase 1 (no movements yet). Difference computed in SQL on NUMERICs.
+      // Expected = opening + the session's posted movements (spec section 8).
+      // Difference computed in SQL on NUMERICs.
+      const mv = await client.query(
+        'SELECT COALESCE(SUM(gold_delta),0) AS g, COALESCE(SUM(amount_delta),0) AS a FROM counter_movements WHERE session_id = $1',
+        [sessionId],
+      );
+      const expectedGold = `(${s.opening_gold} + ${mv.rows[0].g})`;
+      const expectedCash = `(${s.opening_cash} + ${mv.rows[0].a})`;
       const diff = await client.query(
-        'SELECT ($1::numeric - $2::numeric) AS d_gold, ($3::numeric - $4::numeric) AS d_cash',
-        [dto.countedGold, s.opening_gold, dto.countedCash, s.opening_cash],
+        `SELECT ($1::numeric - ${expectedGold}::numeric) AS d_gold, ($2::numeric - ${expectedCash}::numeric) AS d_cash`,
+        [dto.countedGold, dto.countedCash],
       );
       const dGold = diff.rows[0].d_gold as string;
       const dCash = diff.rows[0].d_cash as string;
