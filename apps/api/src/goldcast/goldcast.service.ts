@@ -1,0 +1,207 @@
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { DbService } from '../db/db.service';
+import { AuditService } from '../audit/audit.service';
+import { NumberingService } from '../numbering/numbering.service';
+import { PostingService } from '../posting/posting.service';
+import { computeGoldCastLine, goldCastDeltas, GoldCastLineComputed } from '../posting/gold-cast.formula';
+import { dAdd, dNeg, GOLD_SCALE, MONEY_SCALE } from '../posting/dec';
+import { AuthedUser } from '../auth/auth.types';
+import { requireRight } from '../auth/rights';
+
+/**
+ * Gold Cast (spec section 4) + Gold Cast Return (section 5A).
+ * Line calculations are computed server-side from the desktop chain
+ * (gold-cast.formula.ts); the client never supplies computed values.
+ * Settlement is read once from the header (decision 12).
+ */
+@Injectable()
+export class GoldCastService {
+  constructor(
+    private readonly db: DbService,
+    private readonly audit: AuditService,
+    private readonly numbering: NumberingService,
+    private readonly posting: PostingService,
+  ) {}
+
+  private ctx(user: AuthedUser) {
+    return {
+      companyId: user.companyId, employeeId: user.employeeId, sessionId: user.sessionId,
+      deviceId: user.deviceId, entityTable: 'gold_cast_documents',
+    };
+  }
+
+  async create(user: AuthedUser, dto: any) {
+    requireRight(user, 'gold_cast.create');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const doc = await client.query(
+        `INSERT INTO gold_cast_documents (company_id, branch_id, party_id, doc_date, receive_gold, receive_amount, receive_labour,
+                                          counter_session_id, narration, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
+        [
+          user.companyId, dto.branchId, dto.partyId, dto.docDate,
+          dto.receiveGold ?? '0', dto.receiveAmount ?? '0', dto.receiveLabour ?? '0',
+          dto.counterSessionId ?? null, dto.narration ?? null, user.employeeId,
+        ],
+      );
+      const docId: string = doc.rows[0].id;
+      for (const line of dto.lines ?? []) {
+        const prod = await client.query('SELECT waste, impurity, per_gram_lab FROM products WHERE id = $1', [line.productId]);
+        if (!prod.rows[0]) throw new BadRequestException(`Product not found: ${line.productId}`);
+        const computed = computeGoldCastLine({
+          productId: line.productId,
+          castWeight: line.castWeight,
+          wastePerTen: line.wastePerTen ?? String(prod.rows[0].waste ?? '0'),
+          purityFactor: line.purityFactor ?? String(prod.rows[0].impurity ?? '0'),
+          labourPerGram: line.labourPerGram ?? String(prod.rows[0].per_gram_lab ?? '0'),
+          goldRate: line.goldRate ?? '0',
+          description: line.description,
+        });
+        await client.query(
+          `INSERT INTO gold_cast_lines (document_id, product_id, cast_weight, waste_per_ten, waste, tot_weight, purity_factor,
+                                        impurity_weight, net_weight, labour_per_gram, labour_total, gold_rate, description)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+          [
+            docId, computed.productId, computed.castWeight, computed.wastePerTen, computed.waste, computed.totWeight,
+            computed.purityFactor, computed.impurityWeight, computed.netWeight, computed.labourPerGram,
+            computed.labourTotal, computed.goldRate, computed.description ?? null,
+          ],
+        );
+      }
+      await this.audit.log(client, { ...this.ctx(user), branchId: dto.branchId, entityId: docId, action: 'create' });
+      return { id: docId, status: 'draft' };
+    });
+  }
+
+  private async loadLines(client: any, docId: string): Promise<GoldCastLineComputed[]> {
+    const res = await client.query('SELECT * FROM gold_cast_lines WHERE document_id = $1 ORDER BY id', [docId]);
+    return res.rows.map((r: any) => ({
+      productId: r.product_id, castWeight: r.cast_weight, wastePerTen: r.waste_per_ten, purityFactor: r.purity_factor,
+      labourPerGram: r.labour_per_gram, goldRate: r.gold_rate, description: r.description,
+      waste: r.waste, totWeight: r.tot_weight, impurityWeight: r.impurity_weight, netWeight: r.net_weight, labourTotal: r.labour_total,
+    }));
+  }
+
+  async post(user: AuthedUser, id: string) {
+    requireRight(user, 'gold_cast.post');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const docRes = await client.query('SELECT * FROM gold_cast_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [id]);
+      const doc = docRes.rows[0];
+      if (!doc) throw new NotFoundException('Document not found');
+      if (doc.status !== 'draft') throw new BadRequestException('Only a draft can be posted');
+      if (doc.is_return) throw new BadRequestException('Return documents are posted through the return action');
+
+      const lines = await this.loadLines(client, id);
+      if (lines.length === 0) throw new BadRequestException('Document has no lines');
+      const deltas = goldCastDeltas(lines, { receiveGold: doc.receive_gold, receiveLabour: doc.receive_labour });
+      const branch = await client.query('SELECT code FROM branches WHERE id = $1', [doc.branch_id]);
+      const numbers = await this.numbering.allocate(client, {
+        companyId: user.companyId, branchId: doc.branch_id, branchCode: branch.rows[0].code,
+        docType: 'GC', year: new Date(doc.doc_date).getFullYear(),
+      });
+      await this.posting.applyPartyDelta(client, user.companyId, doc.party_id, deltas.dGold, deltas.dAmount);
+      for (const s of deltas.stock) {
+        await this.posting.applyStockDelta(client, user.companyId, doc.branch_id, s.productId, s.dQty, s.dWeight);
+        await client.query(
+          'UPDATE gold_cast_lines SET posted_stock_delta = $1 WHERE document_id = $2 AND product_id = $3',
+          [s.dWeight, id, s.productId],
+        );
+      }
+      if (doc.counter_session_id) {
+        // Physical settlement at the counter: gold and cash actually received.
+        await this.posting.applyCounterMovement(client, {
+          companyId: user.companyId, sessionId: doc.counter_session_id, entityTable: 'gold_cast_documents',
+          entityId: id, documentNo: numbers.companyDocNo,
+          dGold: doc.receive_gold, dAmount: dAdd(doc.receive_labour, doc.receive_amount, MONEY_SCALE),
+        });
+      }
+      await client.query(
+        `UPDATE gold_cast_documents SET status = 'posted', company_doc_no = $1, branch_serial_no = $2,
+                posted_gold_delta = $3, posted_amount_delta = $4 WHERE id = $5`,
+        [numbers.companyDocNo, numbers.branchSerialNo, deltas.dGold, deltas.dAmount, id],
+      );
+      await this.audit.log(client, {
+        ...this.ctx(user), branchId: doc.branch_id, entityId: id, action: 'post',
+        documentNo: numbers.companyDocNo, newValue: `gold ${deltas.dGold}, amount ${deltas.dAmount}`,
+      });
+      return { id, ...numbers, deltas: { dGold: deltas.dGold, dAmount: deltas.dAmount } };
+    });
+  }
+
+  /** Full return (section 5A): exact inverse of the recorded posting, stock back in. */
+  async returnDocument(user: AuthedUser, originalId: string, dto: { docDate: string; counterSessionId?: string; narration?: string }) {
+    requireRight(user, 'gold_cast.return');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const origRes = await client.query('SELECT * FROM gold_cast_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [originalId]);
+      const orig = origRes.rows[0];
+      if (!orig) throw new NotFoundException('Original document not found');
+      if (orig.status !== 'posted' || orig.is_return) throw new BadRequestException('Only a posted document can be returned');
+      const existing = await client.query(
+        "SELECT id FROM gold_cast_documents WHERE original_document_id = $1 AND is_return = true AND status = 'posted'",
+        [originalId],
+      );
+      if (existing.rows[0]) throw new BadRequestException('This document has already been returned');
+
+      const dGold = dNeg(orig.posted_gold_delta, GOLD_SCALE);
+      const dAmount = dNeg(orig.posted_amount_delta, MONEY_SCALE);
+      const branch = await client.query('SELECT code FROM branches WHERE id = $1', [orig.branch_id]);
+      const numbers = await this.numbering.allocate(client, {
+        companyId: user.companyId, branchId: orig.branch_id, branchCode: branch.rows[0].code,
+        docType: 'GCR', year: new Date(dto.docDate).getFullYear(),
+      });
+      const ret = await client.query(
+        `INSERT INTO gold_cast_documents (company_id, branch_id, party_id, doc_date, status, receive_gold, receive_amount, receive_labour,
+                                          counter_session_id, narration, posted_gold_delta, posted_amount_delta, is_return,
+                                          original_document_id, company_doc_no, branch_serial_no, created_by)
+         VALUES ($1,$2,$3,$4,'posted',$5,$6,$7,$8,$9,$10,$11,true,$12,$13,$14,$15) RETURNING id`,
+        [
+          user.companyId, orig.branch_id, orig.party_id, dto.docDate, orig.receive_gold, orig.receive_amount, orig.receive_labour,
+          dto.counterSessionId ?? null, dto.narration ?? `Return of ${orig.company_doc_no}`,
+          dGold, dAmount, originalId, numbers.companyDocNo, numbers.branchSerialNo, user.employeeId,
+        ],
+      );
+      const returnId: string = ret.rows[0].id;
+      const origLines = await client.query('SELECT * FROM gold_cast_lines WHERE document_id = $1 ORDER BY id', [originalId]);
+      for (const l of origLines.rows) {
+        const stockBack = dNeg(l.posted_stock_delta ?? '0', GOLD_SCALE);
+        await client.query(
+          `INSERT INTO gold_cast_lines (document_id, product_id, cast_weight, waste_per_ten, waste, tot_weight, purity_factor,
+                                        impurity_weight, net_weight, labour_per_gram, labour_total, gold_rate, description, posted_stock_delta)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+          [
+            returnId, l.product_id, l.cast_weight, l.waste_per_ten, l.waste, l.tot_weight, l.purity_factor,
+            l.impurity_weight, l.net_weight, l.labour_per_gram, l.labour_total, l.gold_rate, l.description, stockBack,
+          ],
+        );
+        await this.posting.applyStockDelta(client, user.companyId, orig.branch_id, l.product_id, '0', stockBack);
+      }
+      await this.posting.applyPartyDelta(client, user.companyId, orig.party_id, dGold, dAmount);
+      if (dto.counterSessionId) {
+        await this.posting.applyCounterMovement(client, {
+          companyId: user.companyId, sessionId: dto.counterSessionId, entityTable: 'gold_cast_documents',
+          entityId: returnId, documentNo: numbers.companyDocNo,
+          dGold: dNeg(orig.receive_gold, GOLD_SCALE),
+          dAmount: dNeg(dAdd(orig.receive_labour, orig.receive_amount, MONEY_SCALE), MONEY_SCALE),
+        });
+      }
+      await this.audit.log(client, {
+        ...this.ctx(user), branchId: orig.branch_id, entityId: returnId, action: 'return',
+        documentNo: numbers.companyDocNo, newValue: `returns ${orig.company_doc_no}: gold ${dGold}, amount ${dAmount}`,
+      });
+      return { id: returnId, ...numbers, deltas: { dGold, dAmount } };
+    });
+  }
+
+  async list(user: AuthedUser) {
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query(
+        `SELECT d.id, d.party_id, p.name AS party_name, d.company_doc_no, d.branch_serial_no, d.doc_date, d.status,
+                d.receive_gold, d.receive_amount, d.receive_labour, d.is_return, d.original_document_id,
+                (SELECT COUNT(*) FROM gold_cast_lines l WHERE l.document_id = d.id) AS line_count,
+                (SELECT COALESCE(SUM(net_weight),0) FROM gold_cast_lines l WHERE l.document_id = d.id) AS total_net_weight
+           FROM gold_cast_documents d JOIN parties p ON p.id = d.party_id
+          WHERE d.deleted_at IS NULL ORDER BY d.created_at DESC LIMIT 100`,
+      );
+      return res.rows;
+    });
+  }
+}

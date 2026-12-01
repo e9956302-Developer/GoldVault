@@ -4,7 +4,7 @@ import { AuditService } from '../audit/audit.service';
 import { NumberingService } from '../numbering/numbering.service';
 import { PostingService } from '../posting/posting.service';
 import { goldCashDeltas } from '../posting/gold-cash.formula';
-import { dNeg, GOLD_SCALE, MONEY_SCALE } from '../posting/dec';
+import { dAdd, dNeg, GOLD_SCALE, MONEY_SCALE } from '../posting/dec';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
 
@@ -74,9 +74,16 @@ export class GoldCashService {
       });
       await this.posting.applyPartyDelta(client, user.companyId, doc.party_id, deltas.dGold, deltas.dAmount);
       if (doc.counter_session_id) {
+        // Counter movement = the PHYSICAL settlement (the two legs only, in
+        // drawer direction). The conversion is a book reclassification of the
+        // party's balance — nothing crosses the counter for it.
+        const legGold = dAdd(doc.gold_1, doc.gold_2, GOLD_SCALE);
+        const legAmount = dAdd(doc.amount_1, doc.amount_2, MONEY_SCALE);
         await this.posting.applyCounterMovement(client, {
           companyId: user.companyId, sessionId: doc.counter_session_id, entityTable: 'gold_cash_documents',
-          entityId: id, documentNo: numbers.companyDocNo, dGold: deltas.dGold, dAmount: deltas.dAmount,
+          entityId: id, documentNo: numbers.companyDocNo,
+          dGold: doc.kind === 'receive' ? legGold : dNeg(legGold, GOLD_SCALE),
+          dAmount: doc.kind === 'receive' ? legAmount : dNeg(legAmount, MONEY_SCALE),
         });
       }
       await client.query(
@@ -128,9 +135,14 @@ export class GoldCashService {
       );
       await this.posting.applyPartyDelta(client, user.companyId, orig.party_id, dGold, dAmount);
       if (dto.counterSessionId) {
+        // Physical reversal of the original settlement legs.
+        const legGold = dAdd(orig.gold_1, orig.gold_2, GOLD_SCALE);
+        const legAmount = dAdd(orig.amount_1, orig.amount_2, MONEY_SCALE);
         await this.posting.applyCounterMovement(client, {
           companyId: user.companyId, sessionId: dto.counterSessionId, entityTable: 'gold_cash_documents',
-          entityId: ret.rows[0].id, documentNo: numbers.companyDocNo, dGold, dAmount,
+          entityId: ret.rows[0].id, documentNo: numbers.companyDocNo,
+          dGold: orig.kind === 'receive' ? dNeg(legGold, GOLD_SCALE) : legGold,
+          dAmount: orig.kind === 'receive' ? dNeg(legAmount, MONEY_SCALE) : legAmount,
         });
       }
       await this.audit.log(client, {

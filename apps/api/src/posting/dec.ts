@@ -1,10 +1,13 @@
 /**
- * Exact decimal string arithmetic at a fixed scale (build rule 3: no binary
- * floating point anywhere in a calculation path). Values are decimal strings;
- * internally they are BigInt counts of the smallest unit (10^-scale), so
- * add/subtract/negate are exact. Inputs with more decimals than the scale are
- * rounded half-up, matching the desktop helpers' working precision.
+ * Exact decimal arithmetic (build rule 3: no binary floating point anywhere
+ * in a calculation path). Values are decimal strings; internally BigInt
+ * counts of the smallest unit, so add/subtract/negate are exact.
+ *
+ * Rounding is HALF-EVEN (banker's), matching .NET decimal.Round — the
+ * desktop helpers' behaviour — at every point a scale is reduced.
  */
+const WORK_SCALE = 10;
+
 function toUnits(value: string, scale: number): bigint {
   const s = String(value ?? '0').trim();
   const negative = s.startsWith('-');
@@ -15,7 +18,14 @@ function toUnits(value: string, scale: number): bigint {
     const kept = frac.slice(0, scale);
     const rest = frac.slice(scale);
     frac = kept;
-    if (rest[0] >= '5') carry = 1n;
+    const first = rest[0];
+    if (first > '5' || (first === '5' && /[1-9]/.test(rest.slice(1)))) {
+      carry = 1n;
+    } else if (first === '5') {
+      // exactly half: round to even
+      const lastKept = kept.length > 0 ? kept[kept.length - 1] : (intPart[intPart.length - 1] ?? '0');
+      if (Number(lastKept) % 2 === 1) carry = 1n;
+    }
   }
   frac = frac.padEnd(scale, '0');
   const units = BigInt(intPart || '0') * 10n ** BigInt(scale) + BigInt(frac || '0') + carry;
@@ -27,8 +37,22 @@ function fromUnits(units: bigint, scale: number): string {
   const abs = negative ? -units : units;
   const base = 10n ** BigInt(scale);
   const intPart = abs / base;
+  if (scale === 0) return `${negative ? '-' : ''}${intPart.toString()}`;
   const fracPart = (abs % base).toString().padStart(scale, '0');
   return `${negative ? '-' : ''}${intPart.toString()}.${fracPart}`;
+}
+
+function divRoundHalfEven(numerator: bigint, denominator: bigint): bigint {
+  // BigInt division truncates toward zero; adjust to nearest, ties to even.
+  const q = numerator / denominator;
+  const r = numerator % denominator;
+  if (r === 0n) return q;
+  const twice = (r < 0n ? -r : r) * 2n;
+  const den = denominator < 0n ? -denominator : denominator;
+  const step = numerator < 0n !== denominator < 0n ? -1n : 1n;
+  if (twice > den) return q + step;
+  if (twice < den) return q;
+  return q % 2n === 0n ? q : q + step; // tie: to even
 }
 
 export const GOLD_SCALE = 3;
@@ -48,4 +72,24 @@ export function dIsNegative(a: string, scale: number): boolean {
 }
 export function dIsZero(a: string, scale: number): boolean {
   return toUnits(a, scale) === 0n;
+}
+/** Round a value to dp decimal places, half-even (the desktop's decimal.Round). */
+export function dRound(a: string, dp: number): string {
+  return fromUnits(toUnits(a, dp), dp);
+}
+/** Exact multiply, result rounded half-even at dp places. */
+export function dMul(a: string, b: string, dp: number): string {
+  const ua = toUnits(a, WORK_SCALE);
+  const ub = toUnits(b, WORK_SCALE);
+  const product = ua * ub; // scale 2*WORK_SCALE
+  const divisor = 10n ** BigInt(2 * WORK_SCALE - dp);
+  return fromUnits(divRoundHalfEven(product, divisor), dp);
+}
+/** Exact divide, result rounded half-even at dp places. */
+export function dDiv(a: string, b: string, dp: number): string {
+  const ua = toUnits(a, WORK_SCALE);
+  const ub = toUnits(b, WORK_SCALE);
+  if (ub === 0n) throw new Error('Division by zero');
+  const numerator = ua * 10n ** BigInt(dp);
+  return fromUnits(divRoundHalfEven(numerator, ub), dp);
 }
