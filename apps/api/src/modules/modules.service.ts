@@ -79,6 +79,22 @@ export class ModulesService {
       );
       await client.query('INSERT INTO employee_roles (employee_id, role_id) VALUES ($1,$2)', [emp.rows[0].id, role.rows[0].id]);
       await client.query('INSERT INTO role_rights (role_id, right_key) VALUES ($1, $2)', [role.rows[0].id, '*']);
+      // Tier-1 role templates (adoption A2): copy the platform Manager /
+      // Cashier / Technician defaults into the new company so it starts with
+      // working roles; the company edits its own copies from there.
+      const templates = await client.query(
+        `SELECT id, name FROM roles WHERE company_id IS NULL AND name IN ('Manager','Cashier','Technician')`,
+      );
+      for (const tpl of templates.rows) {
+        const copy = await client.query(
+          'INSERT INTO roles (company_id, name) VALUES ($1, $2) RETURNING id',
+          [companyId, tpl.name],
+        );
+        await client.query(
+          'INSERT INTO role_rights (role_id, right_key) SELECT $1, right_key FROM role_rights WHERE role_id = $2 ON CONFLICT DO NOTHING',
+          [copy.rows[0].id, tpl.id],
+        );
+      }
       await this.audit.log(client, {
         companyId, employeeId: user.employeeId, entityTable: 'companies', entityId: companyId,
         action: 'create', newValue: dto.name,
@@ -205,7 +221,10 @@ export class ModulesService {
    *  caller's current device (for the first-login labelling prompt, spec 11.2). */
   async myCompanyProfile(user: AuthedUser) {
     return this.db.withTenant(user.companyId, async (client) => {
-      const comp = await client.query('SELECT id, name, status FROM companies WHERE id = $1', [user.companyId]);
+      const comp = await client.query(
+        'SELECT id, name, status, code, software_name, tagline, receipt_footer FROM companies WHERE id = $1',
+        [user.companyId],
+      );
       const branches = await client.query(
         'SELECT id, name, code, is_opened FROM branches WHERE company_id = $1 AND deleted_at IS NULL ORDER BY code',
         [user.companyId],

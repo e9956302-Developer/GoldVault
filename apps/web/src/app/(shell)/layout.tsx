@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation';
 import { api, getToken, setToken } from '@/lib/api';
 
 interface Profile {
-  company: { id: string; name: string; status: string } | null;
+  company: { id: string; name: string; status: string; code?: string | null; software_name?: string | null; tagline?: string | null } | null;
   branches: { id: string; name: string; code: string; is_opened: boolean }[];
   device: { id: string; label: string | null } | null;
 }
@@ -68,9 +68,10 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
   return (
     <div>
       <header className="gv-header">
-        <span className="gv-brand">GoldVault</span>
+        <span className="gv-brand">{profile.company?.software_name || 'GoldVault'}</span>
         <span className="gv-company">
           {profile.company?.name}
+          {profile.company?.code ? ` [${profile.company.code}]` : ''}
           {homeBranch ? ` — ${homeBranch.name}` : ''}
         </span>
         <span className="spacer" />
@@ -78,10 +79,11 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
         <button className="gv-btn-secondary" onClick={signOut}>Sign out</button>
       </header>
       <nav className="gv-nav">
-        <a href="/">Modules</a>
+        {!me.roles.includes('SaaS Admin') && <a href="/">Modules</a>}
         <a href="/parties">Parties</a>
         <a href="/products">Products</a>
         <a href="/counters">Counters</a>
+        <a href="/company">Dashboard</a>
         <a href="/company/branches">Branches</a>
         <a href="/company/staff">Staff</a>
         <a href="/company/roles">Roles &amp; Permissions</a>
