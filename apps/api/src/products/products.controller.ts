@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
-import { IsBoolean, IsNumberString, IsOptional, IsString, MinLength } from 'class-validator';
+import { IsBoolean, IsNumberString, IsOptional, IsString, IsUUID, MinLength } from 'class-validator';
 import { ProductsService } from './products.service';
 import { CurrentUser } from '../auth/decorators';
 import { AuthedUser } from '../auth/auth.types';
@@ -14,10 +14,13 @@ class ProductDto {
   @IsOptional() @IsNumberString() per_gram_lab?: string;
   @IsOptional() @IsNumberString() labour_jeweller?: string;
   @IsOptional() @IsBoolean() is_scrap?: boolean;
-  @IsOptional() @IsString() category?: string;
+  @IsOptional() @IsUUID() category_id?: string | null;
 }
 class DeleteDto {
   @IsString() @MinLength(3) reason: string;
+}
+class CategoryDto {
+  @IsString() @MinLength(1) name: string;
 }
 
 @Controller('products')
@@ -25,8 +28,14 @@ export class ProductsController {
   constructor(private readonly products: ProductsService) {}
 
   @Get()
-  list(@CurrentUser() user: AuthedUser, @Query('search') search = '', @Query('limit') limit = '100', @Query('offset') offset = '0') {
-    return this.products.list(user, search, Math.min(Number(limit) || 100, 200), Number(offset) || 0);
+  list(
+    @CurrentUser() user: AuthedUser,
+    @Query('search') search = '',
+    @Query('limit') limit = '100',
+    @Query('offset') offset = '0',
+    @Query('categoryId') categoryId = '',
+  ) {
+    return this.products.list(user, search, Math.min(Number(limit) || 100, 200), Number(offset) || 0, categoryId);
   }
   @Post()
   create(@CurrentUser() user: AuthedUser, @Body() dto: ProductDto) {
@@ -47,5 +56,31 @@ export class ProductsController {
   @Get(':id/history')
   history(@CurrentUser() user: AuthedUser, @Param('id') id: string) {
     return this.products.history(user, id);
+  }
+}
+
+@Controller('product-categories')
+export class ProductCategoriesController {
+  constructor(private readonly products: ProductsService) {}
+
+  @Get()
+  list(@CurrentUser() user: AuthedUser) {
+    return this.products.listCategories(user);
+  }
+  @Post()
+  create(@CurrentUser() user: AuthedUser, @Body() dto: CategoryDto) {
+    return this.products.createCategory(user, dto.name);
+  }
+  @Post('seed-standard')
+  seedStandard(@CurrentUser() user: AuthedUser) {
+    return this.products.seedStandardCategories(user);
+  }
+  @Patch(':id')
+  rename(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: CategoryDto) {
+    return this.products.renameCategory(user, id, dto.name);
+  }
+  @Delete(':id')
+  softDelete(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: DeleteDto) {
+    return this.products.deleteCategory(user, id, dto.reason);
   }
 }

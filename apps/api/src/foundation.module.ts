@@ -7,11 +7,11 @@ import { PartiesController } from './parties/parties.controller';
 import { OpeningsService } from './openings/openings.service';
 import { OpeningsController } from './openings/openings.controller';
 import { ProductsService } from './products/products.service';
-import { ProductsController } from './products/products.controller';
+import { ProductsController, ProductCategoriesController } from './products/products.controller';
 
 @Global()
 @Module({
-  controllers: [CountersController, PartiesController, OpeningsController, ProductsController],
+  controllers: [CountersController, PartiesController, OpeningsController, ProductsController, ProductCategoriesController],
   providers: [NumberingService, CountersService, PartiesService, OpeningsService, ProductsService],
   exports: [NumberingService],
 })

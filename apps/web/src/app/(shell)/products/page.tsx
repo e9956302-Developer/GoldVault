@@ -13,40 +13,58 @@ interface Product {
   per_gram_lab: string | null;
   labour_jeweller: string | null;
   is_scrap: boolean;
-  category: string | null;
+  category_id: string | null;
+  category_name: string | null;
   stock_qty: string;
   stock_weight: string;
 }
+interface Category { id: string; name: string; product_count: number }
 
-const EMPTY = { name: '', sku: '', waste: '', impurity: '', div_factor: '', mul_factor: '', per_gram_lab: '', labour_jeweller: '', is_scrap: false, category: '' };
+const EMPTY = { name: '', sku: '', waste: '', impurity: '', div_factor: '', mul_factor: '', per_gram_lab: '', labour_jeweller: '', is_scrap: false, category_id: '' };
 const NUMS = ['waste', 'impurity', 'div_factor', 'mul_factor', 'per_gram_lab', 'labour_jeweller'] as const;
+const selectStyle: React.CSSProperties = { padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%' };
 
-// Products — the product master with the calculation factors the transaction
-// engines use (wastage per 10 g, purity factor, GCJ div/mul factors, per-gram
-// labour). Stock is shown read-only; it moves only through documents.
+// Products — the product master with managed categories and the calculation
+// factors the transaction engines use (wastage per 10 g, purity factor, GCJ
+// div/mul factors, per-gram labour). Stock is shown read-only; it moves only
+// through documents.
 export default function ProductsPage() {
   const [rows, setRows] = useState<Product[] | null>(null);
+  const [categories, setCategories] = useState<Category[]>([]);
   const [search, setSearch] = useState('');
+  const [catFilter, setCatFilter] = useState('');
   const [form, setForm] = useState({ ...EMPTY });
   const [editingId, setEditingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteReason, setDeleteReason] = useState('');
+  const [newCat, setNewCat] = useState('');
+  const [renamingCat, setRenamingCat] = useState<string | null>(null);
+  const [renameText, setRenameText] = useState('');
+  const [deletingCat, setDeletingCat] = useState<string | null>(null);
+  const [catReason, setCatReason] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const load = useCallback(async (q: string) => {
-    try { setRows(await api<Product[]>(`/products?search=${encodeURIComponent(q)}&limit=100`)); }
-    catch (err: any) { setError(err.message); }
+  const loadCategories = useCallback(async () => {
+    try { setCategories(await api<Category[]>('/product-categories')); } catch (err: any) { setError(err.message); }
   }, []);
 
-  useEffect(() => { load(''); }, [load]);
-  useEffect(() => { const t = setTimeout(() => load(search), 300); return () => clearTimeout(t); }, [search, load]);
+  const load = useCallback(async (q: string, cat: string) => {
+    try {
+      const qs = new URLSearchParams({ search: q, limit: '100' });
+      if (cat) qs.set('categoryId', cat);
+      setRows(await api<Product[]>(`/products?${qs.toString()}`));
+    } catch (err: any) { setError(err.message); }
+  }, []);
+
+  useEffect(() => { load('', ''); loadCategories(); }, [load, loadCategories]);
+  useEffect(() => { const t = setTimeout(() => load(search, catFilter), 300); return () => clearTimeout(t); }, [search, catFilter, load]);
 
   function set<K extends keyof typeof form>(k: K, v: any) { setForm((f) => ({ ...f, [k]: v })); }
 
   function payload() {
-    const out: Record<string, any> = { name: form.name, sku: form.sku || undefined, category: form.category || undefined, is_scrap: form.is_scrap };
+    const out: Record<string, any> = { name: form.name, sku: form.sku || undefined, is_scrap: form.is_scrap, category_id: form.category_id === '' ? null : form.category_id };
     for (const k of NUMS) out[k] = form[k] === '' ? undefined : form[k];
     return out;
   }
@@ -57,7 +75,7 @@ export default function ProductsPage() {
     try {
       if (editingId) { await api(`/products/${editingId}`, { method: 'PATCH', body: JSON.stringify(payload()) }); setNotice('Product updated.'); }
       else { await api('/products', { method: 'POST', body: JSON.stringify(payload()) }); setNotice('Product created.'); }
-      setForm({ ...EMPTY }); setEditingId(null); load(search);
+      setForm({ ...EMPTY }); setEditingId(null); load(search, catFilter);
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
@@ -66,7 +84,7 @@ export default function ProductsPage() {
     setForm({
       name: p.name, sku: p.sku ?? '', waste: p.waste ?? '', impurity: p.impurity ?? '', div_factor: p.div_factor ?? '',
       mul_factor: p.mul_factor ?? '', per_gram_lab: p.per_gram_lab ?? '', labour_jeweller: p.labour_jeweller ?? '',
-      is_scrap: p.is_scrap, category: p.category ?? '',
+      is_scrap: p.is_scrap, category_id: p.category_id ?? '',
     });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
@@ -77,7 +95,48 @@ export default function ProductsPage() {
     try {
       await api(`/products/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: deleteReason.trim() }) });
       setDeletingId(null); setDeleteReason(''); setNotice('Product deleted (it can be restored by an administrator).');
-      load(search);
+      load(search, catFilter); loadCategories();
+    } catch (err: any) { setError(err.message); } finally { setBusy(false); }
+  }
+
+  async function addCategory(name: string) {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const created = await api<Category>('/product-categories', { method: 'POST', body: JSON.stringify({ name: trimmed }) });
+      setNewCat(''); setNotice(`Category "${trimmed}" added.`);
+      await loadCategories();
+      return created;
+    } catch (err: any) { setError(err.message); } finally { setBusy(false); }
+  }
+
+  async function seedStandard() {
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const r = await api<{ added: number }>('/product-categories/seed-standard', { method: 'POST', body: '{}' });
+      setNotice(r.added > 0 ? `${r.added} standard categories added.` : 'The standard categories are already there.');
+      loadCategories();
+    } catch (err: any) { setError(err.message); } finally { setBusy(false); }
+  }
+
+  async function renameCategory(id: string) {
+    setBusy(true); setError('');
+    try {
+      await api(`/product-categories/${id}`, { method: 'PATCH', body: JSON.stringify({ name: renameText }) });
+      setRenamingCat(null); setNotice('Category renamed.');
+      loadCategories(); load(search, catFilter);
+    } catch (err: any) { setError(err.message); } finally { setBusy(false); }
+  }
+
+  async function deleteCategory(id: string) {
+    if (catReason.trim().length < 3) { setError('A delete reason of at least 3 characters is required.'); return; }
+    setBusy(true); setError('');
+    try {
+      await api(`/product-categories/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: catReason.trim() }) });
+      setDeletingCat(null); setCatReason(''); setNotice('Category deleted; its products are now uncategorised.');
+      if (catFilter === id) setCatFilter('');
+      loadCategories(); load(search, catFilter === id ? '' : catFilter);
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
@@ -90,12 +149,57 @@ export default function ProductsPage() {
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
+        <h3 style={{ marginTop: 0 }}>Categories</h3>
+        {categories.length === 0 && <p className="gv-muted">No categories yet. Add your own, or start with the standard jewellery set:</p>}
+        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginBottom: categories.length ? '0.75rem' : 0 }}>
+          <input placeholder="New category name" value={newCat} onChange={(e) => setNewCat(e.target.value)} style={{ padding: '0.5rem 0.6rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />
+          <button className="gv-btn-secondary" disabled={busy} onClick={() => addCategory(newCat)}>Add category</button>
+          <button className="gv-btn-secondary" disabled={busy} onClick={seedStandard}>Add standard categories</button>
+        </div>
+        {categories.length > 0 && (
+          <table className="gv-table">
+            <tbody>
+              {categories.map((c) => (
+                <tr key={c.id}>
+                  <td>
+                    {renamingCat === c.id
+                      ? <input autoFocus value={renameText} onChange={(e) => setRenameText(e.target.value)} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />
+                      : c.name}
+                  </td>
+                  <td className="gv-num">{c.product_count} product{c.product_count === 1 ? '' : 's'}</td>
+                  <td style={{ whiteSpace: 'nowrap' }}>
+                    {renamingCat === c.id ? (
+                      <><button className="gv-btn-secondary" disabled={busy} onClick={() => renameCategory(c.id)}>Save</button>{' '}<button className="gv-btn-secondary" onClick={() => setRenamingCat(null)}>Cancel</button></>
+                    ) : deletingCat === c.id ? (
+                      <>
+                        <input autoFocus placeholder="Reason (required)" value={catReason} onChange={(e) => setCatReason(e.target.value)} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />{' '}
+                        <button className="gv-btn-secondary" disabled={busy} onClick={() => deleteCategory(c.id)}>Confirm delete</button>{' '}
+                        <button className="gv-btn-secondary" onClick={() => setDeletingCat(null)}>Cancel</button>
+                      </>
+                    ) : (
+                      <><button className="gv-btn-secondary" onClick={() => { setRenamingCat(c.id); setRenameText(c.name); }}>Rename</button>{' '}<button className="gv-btn-secondary" onClick={() => { setDeletingCat(c.id); setCatReason(''); }}>Delete</button></>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+
+      <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
         <h3 style={{ marginTop: 0 }}>{editingId ? 'Edit product' : 'Add a product'}</h3>
         <form onSubmit={save}>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(13rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field"><label>Name</label><input required value={form.name} onChange={(e) => set('name', e.target.value)} /></div>
             <div className="gv-field"><label>SKU</label><input value={form.sku} onChange={(e) => set('sku', e.target.value)} /></div>
-            <div className="gv-field"><label>Category</label><input value={form.category} onChange={(e) => set('category', e.target.value)} /></div>
+            <div className="gv-field">
+              <label>Category</label>
+              <select value={form.category_id} onChange={(e) => set('category_id', e.target.value)} style={selectStyle}>
+                <option value="">No category</option>
+                {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </div>
             <div className="gv-field"><label>Wastage (per 10 g)</label><input inputMode="decimal" value={form.waste} onChange={(e) => set('waste', e.target.value)} /></div>
             <div className="gv-field"><label>Purity factor (of 96)</label><input inputMode="decimal" value={form.impurity} onChange={(e) => set('impurity', e.target.value)} /></div>
             <div className="gv-field"><label>Div factor (GCJ)</label><input inputMode="decimal" value={form.div_factor} onChange={(e) => set('div_factor', e.target.value)} /></div>
@@ -114,19 +218,29 @@ export default function ProductsPage() {
         </form>
       </div>
 
-      <div className="gv-field" style={{ maxWidth: '24rem' }}>
-        <label>Search by name or SKU</label>
-        <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Start typing…" />
+      <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
+        <div className="gv-field" style={{ flex: '1 1 16rem', maxWidth: '24rem' }}>
+          <label>Search by name or SKU</label>
+          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Start typing…" />
+        </div>
+        <div className="gv-field" style={{ flex: '0 1 14rem' }}>
+          <label>Filter by category</label>
+          <select value={catFilter} onChange={(e) => setCatFilter(e.target.value)} style={selectStyle}>
+            <option value="">All categories</option>
+            {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
+        </div>
       </div>
       {!rows && <p className="gv-muted">Loading…</p>}
       {rows && rows.length === 0 && <p className="gv-muted">No products found.</p>}
       {rows && rows.length > 0 && (
         <table className="gv-table">
-          <thead><tr><th>Name</th><th className="gv-num">Waste /10g</th><th className="gv-num">Purity</th><th className="gv-num">Labour /g</th><th className="gv-num">Stock qty</th><th className="gv-num">Stock wt (g)</th><th></th></tr></thead>
+          <thead><tr><th>Name</th><th>Category</th><th className="gv-num">Waste /10g</th><th className="gv-num">Purity</th><th className="gv-num">Labour /g</th><th className="gv-num">Stock qty</th><th className="gv-num">Stock wt (g)</th><th></th></tr></thead>
           <tbody>
             {rows.map((p) => (
               <tr key={p.id}>
                 <td>{p.name}{p.is_scrap ? ' (scrap)' : ''}</td>
+                <td>{p.category_name ?? '—'}</td>
                 <td className="gv-num">{num(p.waste, 4)}</td>
                 <td className="gv-num">{num(p.impurity, 4)}</td>
                 <td className="gv-num">{num(p.per_gram_lab)}</td>

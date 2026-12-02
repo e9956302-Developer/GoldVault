@@ -1,18 +1,27 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
 
-const EDITABLE = ['name', 'sku', 'waste', 'impurity', 'div_factor', 'mul_factor', 'per_gram_lab', 'labour_jeweller', 'is_scrap', 'category'];
+const EDITABLE = ['name', 'sku', 'waste', 'impurity', 'div_factor', 'mul_factor', 'per_gram_lab', 'labour_jeweller', 'is_scrap'];
+
+/** Standard starter categories for a jewellery business (seeded on demand). */
+export const STANDARD_CATEGORIES = [
+  'Ring', 'Necklace', 'Bangle', 'Bracelet', 'Earrings', 'Set', 'Chain', 'Pendant', 'Anklet', 'Nose Pin', 'Other',
+];
 
 /**
- * Product master (desktop tbl_Product). The calculation columns keep the
- * desktop meanings the Phase 0 audit verified: waste = wastage per 10 g,
- * impurity = purity factor used by Gold Cast, div_factor / mul_factor drive
- * the Gold Cast Jewellery net-weight formula, per_gram_lab is the per-gram
- * labour (spec decision 7: labour is per gram everywhere). Stock is never
- * edited here — it moves only through documents via the posting path.
+ * Product master (desktop tbl_Product) and its categories. The calculation
+ * columns keep the desktop meanings the Phase 0 audit verified: waste =
+ * wastage per 10 g, impurity = purity factor used by Gold Cast, div_factor /
+ * mul_factor drive the Gold Cast Jewellery net-weight formula, per_gram_lab
+ * is the per-gram labour (spec decision 7: labour is per gram everywhere).
+ * Stock is never edited here — it moves only through documents.
+ *
+ * Categories are a managed master (product_categories, migration 0023).
+ * products.category_id is the link; products.category (text) is kept in sync
+ * with the category name because the sharing/design library reads the text.
  */
 @Injectable()
 export class ProductsService {
@@ -21,41 +30,55 @@ export class ProductsService {
     private readonly audit: AuditService,
   ) {}
 
-  private ctx(user: AuthedUser) {
+  private ctx(user: AuthedUser, entityTable = 'products') {
     return {
       companyId: user.companyId, employeeId: user.employeeId, sessionId: user.sessionId, deviceId: user.deviceId,
-      entityTable: 'products',
+      entityTable,
     };
   }
 
-  async list(user: AuthedUser, search = '', limit = 100, offset = 0) {
+  // ---------- products ----------
+
+  async list(user: AuthedUser, search = '', limit = 100, offset = 0, categoryId = '') {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT p.id, p.name, p.sku, p.waste, p.impurity, p.div_factor, p.mul_factor,
-                p.per_gram_lab, p.labour_jeweller, p.is_scrap, p.category,
+                p.per_gram_lab, p.labour_jeweller, p.is_scrap, p.category_id,
+                c.name AS category_name,
                 COALESCE(SUM(s.qty), 0) AS stock_qty, COALESCE(SUM(s.weight), 0) AS stock_weight
            FROM products p
+           LEFT JOIN product_categories c ON c.id = p.category_id
            LEFT JOIN branch_stock s ON s.product_id = p.id
-          WHERE p.deleted_at IS NULL AND ($1 = '' OR p.name ILIKE '%' || $1 || '%' OR p.sku ILIKE '%' || $1 || '%')
-          GROUP BY p.id
+          WHERE p.deleted_at IS NULL
+            AND ($1 = '' OR p.name ILIKE '%' || $1 || '%' OR p.sku ILIKE '%' || $1 || '%')
+            AND ($4 = '' OR p.category_id = $4::uuid)
+          GROUP BY p.id, c.name
           ORDER BY p.name
           LIMIT $2 OFFSET $3`,
-        [search, limit, offset],
+        [search, limit, offset, categoryId],
       );
       return res.rows;
     });
   }
 
+  private async categoryName(client: any, categoryId: string | null | undefined): Promise<string | null> {
+    if (!categoryId) return null;
+    const res = await client.query('SELECT name FROM product_categories WHERE id = $1 AND deleted_at IS NULL', [categoryId]);
+    if (!res.rows[0]) throw new NotFoundException('Category not found');
+    return res.rows[0].name as string;
+  }
+
   async create(user: AuthedUser, dto: Record<string, any>) {
     requireRight(user, 'products.manage');
     return this.db.withTenant(user.companyId, async (client) => {
+      const categoryName = await this.categoryName(client, dto.category_id);
       const res = await client.query(
-        `INSERT INTO products (company_id, name, sku, waste, impurity, div_factor, mul_factor, per_gram_lab, labour_jeweller, is_scrap, category)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
+        `INSERT INTO products (company_id, name, sku, waste, impurity, div_factor, mul_factor, per_gram_lab, labour_jeweller, is_scrap, category_id, category)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
         [
           user.companyId, dto.name, dto.sku ?? null, dto.waste ?? null, dto.impurity ?? null,
           dto.div_factor ?? null, dto.mul_factor ?? null, dto.per_gram_lab ?? null,
-          dto.labour_jeweller ?? null, !!dto.is_scrap, dto.category ?? null,
+          dto.labour_jeweller ?? null, !!dto.is_scrap, dto.category_id ?? null, categoryName,
         ],
       );
       const id: string = res.rows[0].id;
@@ -70,12 +93,20 @@ export class ProductsService {
       const before = await client.query('SELECT * FROM products WHERE id = $1 AND deleted_at IS NULL', [id]);
       if (!before.rows[0]) throw new NotFoundException('Product not found');
       const fields = EDITABLE.filter((f) => dto[f] !== undefined);
-      if (fields.length === 0) return { ok: true, changed: [] };
-      const sets = fields.map((f, i) => `${f} = $${i + 2}`).join(', ');
-      await client.query(`UPDATE products SET ${sets} WHERE id = $1`, [id, ...fields.map((f) => dto[f])]);
+      const sets: string[] = [];
+      const values: any[] = [id];
+      for (const f of fields) { values.push(dto[f]); sets.push(`${f} = $${values.length}`); }
+      if (dto.category_id !== undefined) {
+        const name = await this.categoryName(client, dto.category_id);
+        values.push(dto.category_id ?? null); sets.push(`category_id = $${values.length}`);
+        values.push(name); sets.push(`category = $${values.length}`);
+      }
+      if (sets.length === 0) return { ok: true, changed: [] };
+      await client.query(`UPDATE products SET ${sets.join(', ')} WHERE id = $1`, values);
       const after = await client.query('SELECT * FROM products WHERE id = $1', [id]);
-      await this.audit.logDiff(client, { ...this.ctx(user), entityId: id }, before.rows[0], after.rows[0], fields);
-      return { ok: true, changed: fields };
+      const changed = [...fields, ...(dto.category_id !== undefined ? ['category_id'] : [])];
+      await this.audit.logDiff(client, { ...this.ctx(user), entityId: id }, before.rows[0], after.rows[0], changed);
+      return { ok: true, changed };
     });
   }
 
@@ -118,6 +149,90 @@ export class ProductsService {
         [id],
       );
       return res.rows;
+    });
+  }
+
+  // ---------- categories ----------
+
+  async listCategories(user: AuthedUser) {
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query(
+        `SELECT c.id, c.name, COUNT(p.id)::int AS product_count
+           FROM product_categories c
+           LEFT JOIN products p ON p.category_id = c.id AND p.deleted_at IS NULL
+          WHERE c.deleted_at IS NULL
+          GROUP BY c.id
+          ORDER BY c.name`,
+      );
+      return res.rows;
+    });
+  }
+
+  async createCategory(user: AuthedUser, name: string) {
+    requireRight(user, 'products.manage');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const trimmed = name.trim();
+      const dup = await client.query('SELECT id FROM product_categories WHERE name = $1 AND deleted_at IS NULL', [trimmed]);
+      if (dup.rows[0]) throw new ConflictException(`Category "${trimmed}" already exists`);
+      const res = await client.query(
+        'INSERT INTO product_categories (company_id, name) VALUES ($1,$2) RETURNING id',
+        [user.companyId, trimmed],
+      );
+      await this.audit.log(client, { ...this.ctx(user, 'product_categories'), entityId: res.rows[0].id, action: 'create', newValue: trimmed });
+      return { id: res.rows[0].id, name: trimmed };
+    });
+  }
+
+  async renameCategory(user: AuthedUser, id: string, name: string) {
+    requireRight(user, 'products.manage');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const trimmed = name.trim();
+      const before = await client.query('SELECT * FROM product_categories WHERE id = $1 AND deleted_at IS NULL', [id]);
+      if (!before.rows[0]) throw new NotFoundException('Category not found');
+      const dup = await client.query('SELECT id FROM product_categories WHERE name = $1 AND deleted_at IS NULL AND id <> $2', [trimmed, id]);
+      if (dup.rows[0]) throw new ConflictException(`Category "${trimmed}" already exists`);
+      await client.query('UPDATE product_categories SET name = $2 WHERE id = $1', [id, trimmed]);
+      // Keep the display text the sharing library reads in sync.
+      await client.query('UPDATE products SET category = $2 WHERE category_id = $1', [id, trimmed]);
+      const after = await client.query('SELECT * FROM product_categories WHERE id = $1', [id]);
+      await this.audit.logDiff(client, { ...this.ctx(user, 'product_categories'), entityId: id }, before.rows[0], after.rows[0], ['name']);
+      return { ok: true };
+    });
+  }
+
+  async deleteCategory(user: AuthedUser, id: string, reason: string) {
+    requireRight(user, 'products.manage');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query(
+        'UPDATE product_categories SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1 AND deleted_at IS NULL RETURNING id',
+        [id, user.employeeId, reason],
+      );
+      if (!res.rows[0]) throw new NotFoundException('Category not found');
+      // Products in a deleted category become uncategorised (predictable, and
+      // the products themselves are untouched).
+      await client.query('UPDATE products SET category_id = NULL, category = NULL WHERE category_id = $1', [id]);
+      await this.audit.log(client, { ...this.ctx(user, 'product_categories'), entityId: id, action: 'delete', reason });
+      return { ok: true };
+    });
+  }
+
+  /** Idempotently add the standard jewellery category set for this company. */
+  async seedStandardCategories(user: AuthedUser) {
+    requireRight(user, 'products.manage');
+    return this.db.withTenant(user.companyId, async (client) => {
+      let added = 0;
+      for (const name of STANDARD_CATEGORIES) {
+        const res = await client.query(
+          `INSERT INTO product_categories (company_id, name) VALUES ($1,$2)
+           ON CONFLICT (company_id, name) WHERE deleted_at IS NULL DO NOTHING RETURNING id`,
+          [user.companyId, name],
+        );
+        if (res.rows[0]) {
+          added++;
+          await this.audit.log(client, { ...this.ctx(user, 'product_categories'), entityId: res.rows[0].id, action: 'create', newValue: name });
+        }
+      }
+      return { ok: true, added };
     });
   }
 }
