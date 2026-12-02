@@ -16,3 +16,7 @@
 
 ## Decisions (owner, Nov 30 - Dec 1 2026)
 Tola = 11.664 g; labour per gram; Jewellery Order calculations stay distinct; every transaction has a paired Return that inverts it (return SQL names mirror originals); settlement fields in headers; dual numbering (company-unique + gapless branch serial); karigar excess loss charged only by authorised decision; partial workshop returns allowed; attendance manual + biometric import; advances deducted manually at payroll; employees may work multiple counters; soft delete + complete audit log; opening stock/balances mandatory; customer/vendor = one unified Party; product picture sharing between companies only under SaaS admin grant; ultimate goal = marketplace.
+
+
+## Phase 6 — deployment (started)
+Railway deployment chosen by the owner. A deployment migration runner was added (apps/api `npm run migrate`: applies db/migrations + db/seeds in order, tracked in schema_migrations, safe to re-run). The API service start chain on the host is: migrate -> bootstrap-admin (idempotent) -> start.
