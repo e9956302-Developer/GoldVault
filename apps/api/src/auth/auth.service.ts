@@ -19,6 +19,7 @@ interface EmployeeRow {
   password_hash: string;
   totp_secret: string | null;
   is_active: boolean;
+  deleted_at: string | null;
 }
 
 const TOTP_GATE_ROLES = ['SaaS Admin', 'Owner', 'Manager'];
@@ -52,7 +53,24 @@ export class AuthService {
 
   async login(email: string, password: string, totpCode: string | undefined, ctx: LoginContext) {
     const emp = await this.findEmployee(email);
-    if (!emp || !emp.is_active || !(await bcrypt.compare(password, emp.password_hash))) {
+    if (!emp) {
+      throw new UnauthorizedException('Invalid email or password');
+    }
+    // Account-state errors are stated plainly (owner ruling, 2 Dec 2026):
+    // "Invalid email or password" for a deleted or deactivated account
+    // sends the user chasing a password that was never the problem. The
+    // generic message remains for unknown emails and wrong passwords.
+    if (emp.deleted_at) {
+      throw new UnauthorizedException(
+        'This account has been deleted. If this is a mistake, ask your company admin or the GoldVault operator to restore it.',
+      );
+    }
+    if (!emp.is_active) {
+      throw new UnauthorizedException(
+        'This account has been deactivated. Please contact your company admin.',
+      );
+    }
+    if (!(await bcrypt.compare(password, emp.password_hash))) {
       throw new UnauthorizedException('Invalid email or password');
     }
     const roles = await this.rolesOf(emp.id);

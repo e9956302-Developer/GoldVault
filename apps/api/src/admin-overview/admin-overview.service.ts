@@ -40,6 +40,13 @@ export const DELETED_ENTITIES: Record<string, DeletedEntityDef> = {
   // The entity key is 'counters'; the table (and audit entity_table used by
   // the counters module) is cash_counters.
   counters: { table: 'cash_counters', labelSql: 't.name', companyScoped: true },
+  // Login accounts are master records too: a deleted owner/staff account
+  // must be restorable from the SaaS side (its owner may be locked out).
+  employees: {
+    table: 'employees',
+    labelSql: "CASE WHEN t.login_email IS NOT NULL THEN t.full_name || ' <' || t.login_email || '>' ELSE t.full_name END",
+    companyScoped: true,
+  },
 };
 
 @Injectable()

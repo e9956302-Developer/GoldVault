@@ -24,6 +24,7 @@ const ENTITIES: { value: string; label: string }[] = [
   { value: 'products', label: 'Products' },
   { value: 'categories', label: 'Product categories' },
   { value: 'counters', label: 'Counters' },
+  { value: 'employees', label: 'Login accounts (staff & owners)' },
 ];
 
 const controlStyle: React.CSSProperties = {
