@@ -1,0 +1,290 @@
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { DbService } from '../db/db.service';
+import { AuditService } from '../audit/audit.service';
+import { AuthedUser } from '../auth/auth.types';
+
+/**
+ * Company lifecycle (admin batch SB1; closes CRUD-audit gap 3 — companies
+ * previously had create/list/module-grants only, no view-one, edit or
+ * suspend). Platform-only, mirroring ModulesService: platform reads run via
+ * platformQuery, every mutation runs in ONE transaction together with its
+ * audit entries (spec section 11.2).
+ *
+ * Company status vocabulary (foundation schema): the stored DELIBERATE
+ * states are active | blocked | closed. 'grace' exists in the vocabulary
+ * but is never written by this service — grace/expired are derived from
+ * branch subscription dates at read time (migration 0024 notes).
+ */
+@Injectable()
+export class AdminLifecycleService {
+  constructor(
+    private readonly db: DbService,
+    private readonly audit: AuditService,
+  ) {}
+
+  private requirePlatform(user: AuthedUser) {
+    if (!user.isPlatform) throw new ForbiddenException('SaaS admin only');
+  }
+
+  /** Snapshot limit lookup — same key conventions as CompanyAdminService. */
+  private snapshotLimits(subscription: any): { branchLimit: number | null; employeeLimit: number | null } {
+    if (!subscription) return { branchLimit: null, employeeLimit: null };
+    const s = (subscription.snapshot ?? {}) as Record<string, any>;
+    const pick = (...keys: string[]): number | null => {
+      for (const k of keys) {
+        if (s[k] !== undefined && s[k] !== null) return Number(s[k]);
+      }
+      return null;
+    };
+    return {
+      branchLimit:
+        subscription.branch_limit_override ??
+        pick('branch_limit', 'branchLimit', 'max_branches', 'maxBranches'),
+      employeeLimit: pick('employee_limit', 'employeeLimit', 'max_employees', 'maxEmployees'),
+    };
+  }
+
+  /** Full company detail for the SaaS admin Manage panel. */
+  async companyDetail(user: AuthedUser, companyId: string) {
+    this.requirePlatform(user);
+    const companies = await this.db.platformQuery(
+      `SELECT id, name, status, code, software_name, tagline, receipt_footer,
+              logo_attachment_id, created_at
+         FROM companies WHERE id = $1 AND deleted_at IS NULL`,
+      [companyId],
+    );
+    if (!companies[0]) throw new NotFoundException('Company not found');
+    const company = companies[0];
+
+    // The live company subscription is the latest one (same convention as
+    // CompanyAdminService's limit lookup).
+    const subs = await this.db.platformQuery(
+      `SELECT id, plan_id, snapshot, starts_on, expires_on, branch_limit_override,
+              status, trial_days, grace_days, created_at
+         FROM company_subscriptions WHERE company_id = $1
+        ORDER BY created_at DESC LIMIT 1`,
+      [companyId],
+    );
+    const subscription = subs[0] ?? null;
+
+    const branchRows = await this.db.platformQuery(
+      `SELECT b.id, b.name, b.code, b.is_opened, b.is_active, b.created_at,
+              bs.id AS sub_id, bs.status AS sub_status, bs.plan_id AS sub_plan_id,
+              bs.starts_on AS sub_starts_on, bs.trial_ends_on AS sub_trial_ends_on,
+              bs.current_period_start AS sub_period_start,
+              bs.current_period_end AS sub_period_end,
+              bs.grace_ends_on AS sub_grace_ends_on
+         FROM branches b
+         LEFT JOIN branch_subscriptions bs
+           ON bs.branch_id = b.id AND bs.deleted_at IS NULL
+        WHERE b.company_id = $1 AND b.deleted_at IS NULL
+        ORDER BY b.code`,
+      [companyId],
+    );
+    const branches = branchRows.map((b: any) => ({
+      id: b.id,
+      name: b.name,
+      code: b.code,
+      is_opened: b.is_opened,
+      is_active: b.is_active,
+      created_at: b.created_at,
+      subscription: b.sub_id
+        ? {
+            id: b.sub_id,
+            status: b.sub_status,
+            plan_id: b.sub_plan_id,
+            starts_on: b.sub_starts_on,
+            trial_ends_on: b.sub_trial_ends_on,
+            current_period_start: b.sub_period_start,
+            current_period_end: b.sub_period_end,
+            grace_ends_on: b.sub_grace_ends_on,
+          }
+        : null,
+    }));
+
+    const owners = await this.db.platformQuery(
+      `SELECT e.id, e.full_name, e.login_email, e.is_active, e.created_at
+         FROM employees e
+         JOIN employee_roles er ON er.employee_id = e.id
+         JOIN roles r ON r.id = er.role_id AND r.company_id = $1 AND r.name = 'Owner'
+        WHERE e.company_id = $1 AND e.deleted_at IS NULL
+        ORDER BY e.created_at`,
+      [companyId],
+    );
+
+    const moduleRows = await this.db.platformQuery<{ module_key: string }>(
+      'SELECT module_key FROM company_modules WHERE company_id = $1 ORDER BY module_key',
+      [companyId],
+    );
+
+    const empCount = await this.db.platformQuery<{ n: number }>(
+      'SELECT COUNT(*)::int AS n FROM employees WHERE company_id = $1 AND deleted_at IS NULL',
+      [companyId],
+    );
+
+    const limits = this.snapshotLimits(subscription);
+    return {
+      company,
+      subscription,
+      branches,
+      owners,
+      modules: moduleRows.map((m) => m.module_key),
+      usage: {
+        branchCount: branches.length,
+        branchLimit: limits.branchLimit,
+        employeeCount: empCount[0]?.n ?? 0,
+        employeeLimit: limits.employeeLimit,
+      },
+    };
+  }
+
+  /** Rename + branding only. Field-by-field audit via logDiff. */
+  async updateCompany(
+    user: AuthedUser,
+    companyId: string,
+    dto: { name?: string; code?: string | null; softwareName?: string | null; tagline?: string | null; receiptFooter?: string | null },
+  ) {
+    this.requirePlatform(user);
+    return this.db.withTransaction(async (client) => {
+      const cur = await client.query(
+        `SELECT id, name, code, software_name, tagline, receipt_footer
+           FROM companies WHERE id = $1 AND deleted_at IS NULL`,
+        [companyId],
+      );
+      if (!cur.rows[0]) throw new NotFoundException('Company not found');
+      const before = cur.rows[0];
+      const after = {
+        name: dto.name !== undefined ? dto.name.trim() : before.name,
+        code: dto.code !== undefined ? dto.code : before.code,
+        software_name: dto.softwareName !== undefined ? dto.softwareName : before.software_name,
+        tagline: dto.tagline !== undefined ? dto.tagline : before.tagline,
+        receipt_footer: dto.receiptFooter !== undefined ? dto.receiptFooter : before.receipt_footer,
+      };
+      await client.query(
+        `UPDATE companies SET name = $2, code = $3, software_name = $4, tagline = $5, receipt_footer = $6
+          WHERE id = $1`,
+        [companyId, after.name, after.code, after.software_name, after.tagline, after.receipt_footer],
+      );
+      await this.audit.logDiff(
+        client,
+        { companyId, employeeId: user.employeeId, entityTable: 'companies', entityId: companyId },
+        before,
+        after,
+        ['name', 'code', 'software_name', 'tagline', 'receipt_footer'],
+      );
+      return { ok: true, company: { id: companyId, ...after } };
+    });
+  }
+
+  /**
+   * Suspend: companies.status -> 'blocked' and the live company
+   * subscription -> 'suspended'. The reason has no column anywhere — it
+   * lives in the audit entries, per spec section 11.2.
+   */
+  async suspendCompany(user: AuthedUser, companyId: string, dto: { reason: string }) {
+    this.requirePlatform(user);
+    const reason = dto.reason?.trim();
+    if (!reason) throw new BadRequestException('A reason is required to suspend a company');
+    return this.db.withTransaction(async (client) => {
+      const cur = await client.query(
+        'SELECT id, status FROM companies WHERE id = $1 AND deleted_at IS NULL',
+        [companyId],
+      );
+      if (!cur.rows[0]) throw new NotFoundException('Company not found');
+      const oldStatus: string = cur.rows[0].status;
+      await client.query(`UPDATE companies SET status = 'blocked' WHERE id = $1`, [companyId]);
+      await this.audit.log(client, {
+        companyId, employeeId: user.employeeId, entityTable: 'companies', entityId: companyId,
+        action: 'suspend', fieldName: 'status', oldValue: oldStatus, newValue: 'blocked', reason,
+      });
+      const sub = await client.query(
+        `UPDATE company_subscriptions SET status = 'suspended'
+          WHERE id = (SELECT id FROM company_subscriptions WHERE company_id = $1 ORDER BY created_at DESC LIMIT 1)
+          RETURNING id, status`,
+        [companyId],
+      );
+      if (sub.rows[0]) {
+        await this.audit.log(client, {
+          companyId, employeeId: user.employeeId, entityTable: 'company_subscriptions', entityId: sub.rows[0].id,
+          action: 'suspend', fieldName: 'status', newValue: 'suspended', reason,
+        });
+      }
+      return { ok: true, status: 'blocked' };
+    });
+  }
+
+  /** Reactivate: status back to 'active' on company and live subscription. */
+  async reactivateCompany(user: AuthedUser, companyId: string) {
+    this.requirePlatform(user);
+    return this.db.withTransaction(async (client) => {
+      const cur = await client.query(
+        'SELECT id, status FROM companies WHERE id = $1 AND deleted_at IS NULL',
+        [companyId],
+      );
+      if (!cur.rows[0]) throw new NotFoundException('Company not found');
+      const oldStatus: string = cur.rows[0].status;
+      await client.query(`UPDATE companies SET status = 'active' WHERE id = $1`, [companyId]);
+      await this.audit.log(client, {
+        companyId, employeeId: user.employeeId, entityTable: 'companies', entityId: companyId,
+        action: 'reactivate', fieldName: 'status', oldValue: oldStatus, newValue: 'active',
+      });
+      const sub = await client.query(
+        `UPDATE company_subscriptions SET status = 'active'
+          WHERE id = (SELECT id FROM company_subscriptions WHERE company_id = $1 ORDER BY created_at DESC LIMIT 1)
+            AND status = 'suspended'
+          RETURNING id`,
+        [companyId],
+      );
+      if (sub.rows[0]) {
+        await this.audit.log(client, {
+          companyId, employeeId: user.employeeId, entityTable: 'company_subscriptions', entityId: sub.rows[0].id,
+          action: 'reactivate', fieldName: 'status', oldValue: 'suspended', newValue: 'active',
+        });
+      }
+      return { ok: true, status: 'active' };
+    });
+  }
+
+  /**
+   * Per-company branch-limit override (spec section 16.2: overrides are
+   * recorded with a reason). Writes company_subscriptions.branch_limit_override
+   * on the live subscription; null clears the override back to the plan terms.
+   */
+  async setOverrides(
+    user: AuthedUser,
+    companyId: string,
+    dto: { branchLimitOverride?: number | null; reason: string },
+  ) {
+    this.requirePlatform(user);
+    const reason = dto.reason?.trim();
+    if (!reason) throw new BadRequestException('A reason is required to change a company override');
+    const value = dto.branchLimitOverride ?? null;
+    if (value !== null && (!Number.isInteger(value) || value < 0)) {
+      throw new BadRequestException('branchLimitOverride must be a non-negative integer or null');
+    }
+    return this.db.withTransaction(async (client) => {
+      const exists = await client.query('SELECT id FROM companies WHERE id = $1 AND deleted_at IS NULL', [companyId]);
+      if (!exists.rows[0]) throw new NotFoundException('Company not found');
+      const sub = await client.query(
+        `SELECT id, branch_limit_override FROM company_subscriptions
+          WHERE company_id = $1 ORDER BY created_at DESC LIMIT 1`,
+        [companyId],
+      );
+      if (!sub.rows[0]) {
+        throw new BadRequestException('This company has no subscription yet — assign a plan before setting overrides');
+      }
+      await client.query('UPDATE company_subscriptions SET branch_limit_override = $2 WHERE id = $1', [
+        sub.rows[0].id,
+        value,
+      ]);
+      await this.audit.log(client, {
+        companyId, employeeId: user.employeeId, entityTable: 'company_subscriptions', entityId: sub.rows[0].id,
+        action: 'edit', fieldName: 'branch_limit_override',
+        oldValue: sub.rows[0].branch_limit_override === null ? null : String(sub.rows[0].branch_limit_override),
+        newValue: value === null ? null : String(value),
+        reason,
+      });
+      return { ok: true, branchLimitOverride: value };
+    });
+  }
+}

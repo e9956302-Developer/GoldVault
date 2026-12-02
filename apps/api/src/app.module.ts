@@ -30,10 +30,12 @@ import { CrmModule } from './crm/crm.module';
 import { SharingModule } from './sharing/sharing.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { CompanyAdminModule } from './company-admin/company-admin.module';
+import { AdminLifecycleModule } from './admin-lifecycle/admin-lifecycle.module';
+import { SubscriptionsModule } from './subscriptions/subscriptions.module';
 import { AuthGuard } from './auth/auth.guard';
 
 @Module({
-  imports: [ConfigModule.forRoot({ isGlobal: true }), DbModule, AuditModule, AuthModule, ModulesModule, FoundationModule, PostingModule, GoldCashModule, GoldCastModule, GoldCastJewelleryModule, JewelleryOrderModule, JewelleryReceiveModule, ExpensesModule, ConversionsModule, OldGoldPurchaseModule, ReadyMadeSalesModule, TransfersModule, MeltingModule, RepairsModule, HrModule, PayrollModule, WorkshopModule, ReportsModule, PrintingModule, AttachmentsModule, CrmModule, SharingModule, DashboardModule, CompanyAdminModule],
+  imports: [ConfigModule.forRoot({ isGlobal: true }), DbModule, AuditModule, AuthModule, ModulesModule, FoundationModule, PostingModule, GoldCashModule, GoldCastModule, GoldCastJewelleryModule, JewelleryOrderModule, JewelleryReceiveModule, ExpensesModule, ConversionsModule, OldGoldPurchaseModule, ReadyMadeSalesModule, TransfersModule, MeltingModule, RepairsModule, HrModule, PayrollModule, WorkshopModule, ReportsModule, PrintingModule, AttachmentsModule, CrmModule, SharingModule, DashboardModule, CompanyAdminModule, AdminLifecycleModule, SubscriptionsModule],
   controllers: [HealthController],
   providers: [{ provide: APP_GUARD, useClass: AuthGuard }],
 })

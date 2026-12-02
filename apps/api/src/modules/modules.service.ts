@@ -1,4 +1,4 @@
-import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthService } from '../auth/auth.service';
@@ -53,7 +53,10 @@ export class ModulesService {
 
   async createCompany(
     user: AuthedUser,
-    dto: { name: string; branchName: string; branchCode: string; adminName: string; adminEmail: string; adminPassword: string },
+    dto: {
+      name: string; branchName: string; branchCode: string; adminName: string; adminEmail: string; adminPassword: string;
+      planId?: string; startDate?: string;
+    },
   ) {
     this.requirePlatform(user);
     const passwordHash = await this.auth.hashPassword(dto.adminPassword);
@@ -64,10 +67,11 @@ export class ModulesService {
         'INSERT INTO branches (company_id, name, code) VALUES ($1,$2,$3) RETURNING id',
         [companyId, dto.branchName, dto.branchCode],
       );
+      const branchId: string = br.rows[0].id;
       const emp = await client.query(
         `INSERT INTO employees (company_id, branch_id, full_name, login_email, password_hash)
          VALUES ($1,$2,$3,$4,$5) RETURNING id`,
-        [companyId, br.rows[0].id, dto.adminName, dto.adminEmail.toLowerCase(), passwordHash],
+        [companyId, branchId, dto.adminName, dto.adminEmail.toLowerCase(), passwordHash],
       );
       const role = await client.query(
         'INSERT INTO roles (company_id, name) VALUES ($1, $2) RETURNING id',
@@ -79,7 +83,84 @@ export class ModulesService {
         companyId, employeeId: user.employeeId, entityTable: 'companies', entityId: companyId,
         action: 'create', newValue: dto.name,
       });
-      return { companyId, branchId: br.rows[0].id, adminEmployeeId: emp.rows[0].id };
+      const result: Record<string, unknown> = { companyId, branchId, adminEmployeeId: emp.rows[0].id };
+
+      // SB1 atomic onboarding (spec 16.3, adoption A3): when a plan is chosen,
+      // the SAME transaction also grants the plan's modules, snapshots the
+      // commercial terms into company_subscriptions, opens the first branch's
+      // access record (trialing when the plan has trial days), and raises the
+      // first invoice — no half-onboarded companies.
+      if (dto.planId) {
+        const planRes = await client.query(
+          `SELECT id, name, duration_months, price, branch_limit, employee_limit, trial_days, grace_days, feature_flags, is_active
+             FROM subscription_plans WHERE id = $1 AND deleted_at IS NULL`,
+          [dto.planId],
+        );
+        const plan = planRes.rows[0];
+        if (!plan) throw new NotFoundException('Plan not found');
+        if (!plan.is_active) throw new BadRequestException('Plan is not active');
+        const pm = await client.query('SELECT module_key FROM plan_modules WHERE plan_id = $1 ORDER BY module_key', [plan.id]);
+        const moduleKeys: string[] = pm.rows.map((r: any) => r.module_key);
+        for (const key of moduleKeys) {
+          await client.query(
+            'INSERT INTO company_modules (company_id, module_key) VALUES ($1,$2) ON CONFLICT DO NOTHING',
+            [companyId, key],
+          );
+        }
+        // Canonical snapshot keys (snake_case) — the one shape every reader
+        // (Company Admin limits, lifecycle detail, SB2 gate) relies on.
+        const snapshot = {
+          plan_id: plan.id, plan_name: plan.name, duration_months: plan.duration_months,
+          price: String(plan.price), branch_limit: plan.branch_limit, employee_limit: plan.employee_limit,
+          trial_days: plan.trial_days, grace_days: plan.grace_days,
+          modules: moduleKeys, feature_flags: plan.feature_flags ?? {},
+        };
+        const dates = await client.query(
+          `SELECT COALESCE($1::date, CURRENT_DATE) AS starts_on,
+                  (COALESCE($1::date, CURRENT_DATE) + ($2 || ' months')::interval)::date AS expires_on,
+                  CASE WHEN $3 > 0 THEN (COALESCE($1::date, CURRENT_DATE) + ($3 || ' days')::interval)::date END AS trial_ends_on,
+                  EXTRACT(YEAR FROM COALESCE($1::date, CURRENT_DATE))::int AS start_year`,
+          [dto.startDate ?? null, String(plan.duration_months), plan.trial_days],
+        );
+        const { starts_on, expires_on, trial_ends_on, start_year } = dates.rows[0];
+        const cs = await client.query(
+          `INSERT INTO company_subscriptions (company_id, plan_id, snapshot, starts_on, expires_on, status, trial_days, grace_days)
+           VALUES ($1,$2,$3,$4,$5,'active',$6,$7) RETURNING id`,
+          [companyId, plan.id, JSON.stringify(snapshot), starts_on, expires_on, plan.trial_days, plan.grace_days],
+        );
+        const companySubscriptionId: string = cs.rows[0].id;
+        const bsStatus = plan.trial_days > 0 ? 'trialing' : 'active';
+        const bs = await client.query(
+          `INSERT INTO branch_subscriptions (company_id, branch_id, company_subscription_id, plan_id, snapshot, status, starts_on, trial_ends_on, current_period_start, current_period_end)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
+          [companyId, branchId, companySubscriptionId, plan.id, JSON.stringify(snapshot), bsStatus, starts_on, trial_ends_on, starts_on, expires_on],
+        );
+        const branchSubscriptionId: string = bs.rows[0].id;
+        let invoiceNo: string | null = null;
+        if (Number(plan.price) > 0) {
+          const counter = await client.query(
+            `INSERT INTO platform_counters (counter_key, next_value) VALUES ($1, 1)
+             ON CONFLICT (counter_key) DO UPDATE SET next_value = platform_counters.next_value + 1
+             RETURNING next_value`,
+            [`invoice:${start_year}`],
+          );
+          invoiceNo = `INV-${start_year}-${String(counter.rows[0].next_value).padStart(6, '0')}`;
+          await client.query(
+            `INSERT INTO subscription_invoices (company_id, company_subscription_id, branch_subscription_id, invoice_no, plan_name, duration_months, amount, period_from, period_to, due_date, status)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'unpaid')`,
+            [companyId, companySubscriptionId, branchSubscriptionId, invoiceNo, plan.name, plan.duration_months, plan.price, starts_on, expires_on, trial_ends_on ?? starts_on],
+          );
+        }
+        await this.audit.log(client, {
+          companyId, employeeId: user.employeeId, entityTable: 'company_subscriptions', entityId: companySubscriptionId,
+          action: 'create', newValue: `${plan.name} (${bsStatus}, period ends ${expires_on})${invoiceNo ? `, invoice ${invoiceNo}` : ''}`,
+        });
+        result.subscription = {
+          companySubscriptionId, branchSubscriptionId, status: bsStatus,
+          startsOn: starts_on, periodEnds: expires_on, trialEndsOn: trial_ends_on, invoiceNo,
+        };
+      }
+      return result;
     });
   }
 

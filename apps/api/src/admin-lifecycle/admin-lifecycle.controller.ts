@@ -1,0 +1,57 @@
+import { Body, Controller, Get, Param, Patch, Post } from '@nestjs/common';
+import { IsInt, IsOptional, IsString, Min, MinLength } from 'class-validator';
+import { AdminLifecycleService } from './admin-lifecycle.service';
+import { CurrentUser } from '../auth/decorators';
+import { AuthedUser } from '../auth/auth.types';
+
+class UpdateCompanyDto {
+  @IsOptional() @IsString() @MinLength(1) name?: string;
+  @IsOptional() @IsString() code?: string | null;
+  @IsOptional() @IsString() softwareName?: string | null;
+  @IsOptional() @IsString() tagline?: string | null;
+  @IsOptional() @IsString() receiptFooter?: string | null;
+}
+class SuspendDto {
+  @IsString() @MinLength(3) reason: string;
+}
+class OverridesDto {
+  // null clears the override back to the plan's snapshotted limit.
+  @IsOptional() @IsInt() @Min(0) branchLimitOverride?: number | null;
+  @IsString() @MinLength(1) reason: string;
+}
+
+/**
+ * Company lifecycle routes (SB1). ModulesController owns
+ * GET/POST /admin/companies and GET/POST /admin/companies/:id/modules;
+ * these routes add the detail view, edit, suspend/reactivate and overrides
+ * without colliding with them.
+ */
+@Controller('admin/companies')
+export class AdminLifecycleController {
+  constructor(private readonly lifecycle: AdminLifecycleService) {}
+
+  @Get(':id')
+  companyDetail(@CurrentUser() user: AuthedUser, @Param('id') id: string) {
+    return this.lifecycle.companyDetail(user, id);
+  }
+
+  @Patch(':id')
+  updateCompany(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: UpdateCompanyDto) {
+    return this.lifecycle.updateCompany(user, id, dto);
+  }
+
+  @Post(':id/suspend')
+  suspendCompany(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: SuspendDto) {
+    return this.lifecycle.suspendCompany(user, id, dto);
+  }
+
+  @Post(':id/reactivate')
+  reactivateCompany(@CurrentUser() user: AuthedUser, @Param('id') id: string) {
+    return this.lifecycle.reactivateCompany(user, id);
+  }
+
+  @Patch(':id/overrides')
+  setOverrides(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: OverridesDto) {
+    return this.lifecycle.setOverrides(user, id, dto);
+  }
+}

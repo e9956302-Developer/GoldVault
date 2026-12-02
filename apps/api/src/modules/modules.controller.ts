@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Param, Post } from '@nestjs/common';
-import { IsArray, IsEmail, IsString, MinLength } from 'class-validator';
+import { IsArray, IsDateString, IsEmail, IsOptional, IsString, IsUUID, MinLength } from 'class-validator';
 import { ModulesService } from './modules.service';
 import { CurrentUser } from '../auth/decorators';
 import { AuthedUser } from '../auth/auth.types';
@@ -11,6 +11,9 @@ class CreateCompanyDto {
   @IsString() @MinLength(1) adminName: string;
   @IsEmail() adminEmail: string;
   @IsString() @MinLength(8) adminPassword: string;
+  /** Optional: assign a subscription plan atomically at onboarding (SB1). */
+  @IsOptional() @IsUUID() planId?: string;
+  @IsOptional() @IsDateString() startDate?: string;
 }
 class SetModulesDto {
   @IsArray() modules: string[];

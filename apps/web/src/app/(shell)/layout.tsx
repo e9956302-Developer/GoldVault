@@ -86,6 +86,7 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
         <a href="/company/staff">Staff</a>
         <a href="/company/roles">Roles &amp; Permissions</a>
         {me.roles.includes('SaaS Admin') && <a href="/admin/companies">Companies (Admin)</a>}
+        {me.roles.includes('SaaS Admin') && <a href="/admin/plans">Plans (Admin)</a>}
       </nav>
       {profile.device && !profile.device.label && !labelSaved && (
         <div className="gv-main" style={{ paddingBottom: 0 }}>
