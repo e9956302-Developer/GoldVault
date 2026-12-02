@@ -15,10 +15,24 @@ import { JewelleryOrderModule } from './jewelleryorder/jewelleryorder.module';
 import { JewelleryReceiveModule } from './jewelleryreceive/jewelleryreceive.module';
 import { ExpensesModule } from './expenses/expenses.module';
 import { ConversionsModule } from './conversions/conversions.module';
+import { OldGoldPurchaseModule } from './oldgoldpurchase/oldgoldpurchase.module';
+import { ReadyMadeSalesModule } from './readymadesales/readymadesales.module';
+import { TransfersModule } from './transfers/transfers.module';
+import { MeltingModule } from './melting/melting.module';
+import { RepairsModule } from './repairs/repairs.module';
+import { HrModule } from './hr/hr.module';
+import { PayrollModule } from './payroll/payroll.module';
+import { WorkshopModule } from './workshop/workshop.module';
+import { ReportsModule } from './reports/reports.module';
+import { PrintingModule } from './printing/printing.module';
+import { AttachmentsModule } from './attachments/attachments.module';
+import { CrmModule } from './crm/crm.module';
+import { SharingModule } from './sharing/sharing.module';
+import { DashboardModule } from './dashboard/dashboard.module';
 import { AuthGuard } from './auth/auth.guard';
 
 @Module({
-  imports: [ConfigModule.forRoot({ isGlobal: true }), DbModule, AuditModule, AuthModule, ModulesModule, FoundationModule, PostingModule, GoldCashModule, GoldCastModule, GoldCastJewelleryModule, JewelleryOrderModule, JewelleryReceiveModule, ExpensesModule, ConversionsModule],
+  imports: [ConfigModule.forRoot({ isGlobal: true }), DbModule, AuditModule, AuthModule, ModulesModule, FoundationModule, PostingModule, GoldCashModule, GoldCastModule, GoldCastJewelleryModule, JewelleryOrderModule, JewelleryReceiveModule, ExpensesModule, ConversionsModule, OldGoldPurchaseModule, ReadyMadeSalesModule, TransfersModule, MeltingModule, RepairsModule, HrModule, PayrollModule, WorkshopModule, ReportsModule, PrintingModule, AttachmentsModule, CrmModule, SharingModule, DashboardModule],
   controllers: [HealthController],
   providers: [{ provide: APP_GUARD, useClass: AuthGuard }],
 })

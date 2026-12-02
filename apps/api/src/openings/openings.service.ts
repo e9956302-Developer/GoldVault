@@ -83,7 +83,7 @@ export class OpeningsService {
       });
       const lines = await client.query('SELECT party_id, gold, amount FROM opening_balance_lines WHERE document_id = $1', [id]);
       for (const line of lines.rows) {
-        await this.posting.applyPartyDelta(client, user.companyId, line.party_id, line.gold, line.amount);
+        await this.posting.applyPartyDelta(client, user.companyId, line.party_id, line.gold, line.amount, { entityTable: 'opening_balance_documents', entityId: id, documentNo: numbers.companyDocNo, docDate: doc.as_of_date });
       }
       await client.query(
         'UPDATE opening_balance_documents SET status = $1, company_doc_no = $2, branch_serial_no = $3 WHERE id = $4',

@@ -1,0 +1,246 @@
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { DbService } from '../db/db.service';
+import { AuditService } from '../audit/audit.service';
+import { NumberingService } from '../numbering/numbering.service';
+import { PostingService } from '../posting/posting.service';
+import { summarizeAttendance, AttendanceStatus } from '../posting/hr.formula';
+import { computePayLine } from '../posting/payroll.formula';
+import { dNeg, MONEY_SCALE } from '../posting/dec';
+import { AuthedUser } from '../auth/auth.types';
+import { requireRight } from '../auth/rights';
+
+/**
+ * Monthly Payroll (spec section 6.5). Prepare pulls the month's attendance
+ * summary, the salary effective for the month, with-salary bonuses and each
+ * employee's outstanding advances. The operator types advance deductions
+ * manually (confirmed decision, section 6.3) and may add noted deduction
+ * lines. Finalising allocates the PAY numbers, pays the total net out of the
+ * chosen counter, consumes the bonuses, reduces advance balances (through
+ * the finalised lines) and locks the month's attendance. Unfinalising needs
+ * the HR override right and the original counter session still open.
+ */
+@Injectable()
+export class PayrollService {
+  constructor(
+    private readonly db: DbService,
+    private readonly audit: AuditService,
+    private readonly numbering: NumberingService,
+    private readonly posting: PostingService,
+  ) {}
+
+  private ctx(user: AuthedUser) {
+    return {
+      companyId: user.companyId, employeeId: user.employeeId, sessionId: user.sessionId,
+      deviceId: user.deviceId, entityTable: 'payroll_documents',
+    };
+  }
+
+  private async outstandingAdvance(client: any, employeeId: string): Promise<string> {
+    const res = await client.query(
+      `SELECT
+         (SELECT COALESCE(SUM(amount),0) FROM advance_documents
+           WHERE employee_id = $1 AND status = 'posted' AND deleted_at IS NULL)
+         -
+         (SELECT COALESCE(SUM(l.advance_deduction),0) FROM payroll_lines l
+           JOIN payroll_documents d ON d.id = l.payroll_id
+           WHERE l.employee_id = $1 AND d.status = 'finalised' AND d.deleted_at IS NULL) AS outstanding`,
+      [employeeId]);
+    return res.rows[0].outstanding;
+  }
+
+  async prepare(user: AuthedUser, dto: { branchId: string; month: string }) {
+    requireRight(user, 'hr_payroll.prepare');
+    const monthStart = `${dto.month}-01`;
+    return this.db.withTenant(user.companyId, async (client) => {
+      const existing = await client.query(
+        'SELECT id, status FROM payroll_documents WHERE branch_id = $1 AND month = $2 AND deleted_at IS NULL',
+        [dto.branchId, monthStart]);
+      if (existing.rows[0]) {
+        if (existing.rows[0].status === 'finalised') throw new BadRequestException('Payroll for this month is already finalised');
+        return { id: existing.rows[0].id, status: 'draft', reused: true };
+      }
+      const daysInMonth = new Date(Number(dto.month.slice(0, 4)), Number(dto.month.slice(5, 7)), 0).getDate();
+      const doc = await client.query(
+        `INSERT INTO payroll_documents (company_id, branch_id, month, created_by) VALUES ($1,$2,$3,$4) RETURNING id`,
+        [user.companyId, dto.branchId, monthStart, user.employeeId]);
+      const payrollId: string = doc.rows[0].id;
+      const employees = await client.query(
+        `SELECT e.id, e.full_name, e.pay_method,
+                (SELECT monthly_salary FROM salary_history
+                  WHERE employee_id = e.id AND effective_from < ($2::date + INTERVAL '1 month')
+                  ORDER BY effective_from DESC LIMIT 1) AS salary
+           FROM employees e
+          WHERE e.branch_id = $1 AND e.is_active = true AND e.deleted_at IS NULL
+          ORDER BY e.full_name`, [dto.branchId, monthStart]);
+      for (const emp of employees.rows) {
+        const att = await client.query(
+          `SELECT status FROM attendance_records
+            WHERE employee_id = $1 AND branch_id = $2
+              AND att_date >= $3::date AND att_date < ($3::date + INTERVAL '1 month')`,
+          [emp.id, dto.branchId, monthStart]);
+        const summary = summarizeAttendance(att.rows.map((r: any) => r.status as AttendanceStatus));
+        const unpaidUnits = String(
+          summary.absent + summary.leaveUnpaid + summary.halfDays * 0.5);
+        const bonuses = await client.query(
+          `SELECT COALESCE(SUM(amount),0) AS total FROM bonus_entries
+            WHERE employee_id = $1 AND pay_mode = 'with_salary' AND consumed_by_payroll_id IS NULL
+              AND deleted_at IS NULL
+              AND bonus_date >= $2::date AND bonus_date < ($2::date + INTERVAL '1 month')`,
+          [emp.id, monthStart]);
+        const outstanding = await this.outstandingAdvance(client, emp.id);
+        const computed = computePayLine({
+          payMethod: emp.pay_method === 'daily' ? 'daily' : 'monthly',
+          monthlySalary: emp.salary ?? '0',
+          daysInMonth,
+          payableDays: summary.payableDays,
+          unpaidUnits,
+          bonusTotal: bonuses.rows[0].total,
+          advanceDeduction: '0',
+          otherDeductionsTotal: '0',
+        });
+        await client.query(
+          `INSERT INTO payroll_lines (payroll_id, employee_id, pay_method, monthly_salary, days_in_month,
+                                      payable_days, unpaid_units, gross_pay, bonus_total,
+                                      advance_outstanding_before, net_pay)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+          [payrollId, emp.id, computed.payMethod, computed.monthlySalary, daysInMonth,
+           summary.payableDays, unpaidUnits, computed.grossPay, computed.bonusTotal,
+           outstanding, computed.netPay]);
+      }
+      await this.recomputeTotals(client, payrollId);
+      await this.audit.log(client, { ...this.ctx(user), branchId: dto.branchId, entityId: payrollId, action: 'create', newValue: `payroll prepared for ${dto.month}` });
+      return { id: payrollId, status: 'draft' };
+    });
+  }
+
+  private async recomputeTotals(client: any, payrollId: string) {
+    await client.query(
+      `UPDATE payroll_documents SET
+         total_gross = (SELECT COALESCE(SUM(gross_pay),0) FROM payroll_lines WHERE payroll_id = $1),
+         total_bonuses = (SELECT COALESCE(SUM(bonus_total),0) FROM payroll_lines WHERE payroll_id = $1),
+         total_deductions = (SELECT COALESCE(SUM(advance_deduction + other_deductions_total),0) FROM payroll_lines WHERE payroll_id = $1),
+         total_net = (SELECT COALESCE(SUM(net_pay),0) FROM payroll_lines WHERE payroll_id = $1)
+       WHERE id = $1`, [payrollId]);
+  }
+
+  async updateLines(user: AuthedUser, id: string, dto: { lines: any[] }) {
+    requireRight(user, 'hr_payroll.prepare');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const docRes = await client.query('SELECT * FROM payroll_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [id]);
+      const doc = docRes.rows[0];
+      if (!doc) throw new NotFoundException('Payroll not found');
+      if (doc.status !== 'draft') throw new BadRequestException('A finalised payroll cannot be edited');
+      for (const input of dto.lines ?? []) {
+        const lineRes = await client.query('SELECT * FROM payroll_lines WHERE id = $1 AND payroll_id = $2', [input.lineId, id]);
+        const line = lineRes.rows[0];
+        if (!line) throw new BadRequestException(`Payroll line not found: ${input.lineId}`);
+        const advanceDeduction = input.advanceDeduction ?? line.advance_deduction;
+        if (Number(advanceDeduction) > Number(line.advance_outstanding_before)) {
+          throw new BadRequestException('Advance deduction cannot exceed the outstanding advance balance');
+        }
+        const others: { note: string; amount: string }[] = input.otherDeductions ?? JSON.parse(JSON.stringify(line.other_deductions ?? []));
+        const otherTotal = others.reduce((sum, d) => sum + Number(d.amount), 0).toFixed(2);
+        const computed = computePayLine({
+          payMethod: line.pay_method, monthlySalary: line.monthly_salary, daysInMonth: line.days_in_month,
+          payableDays: line.payable_days, unpaidUnits: line.unpaid_units, bonusTotal: line.bonus_total,
+          advanceDeduction, otherDeductionsTotal: otherTotal,
+        });
+        await client.query(
+          `UPDATE payroll_lines SET advance_deduction = $1, other_deductions = $2,
+                  other_deductions_total = $3, gross_pay = $4, net_pay = $5 WHERE id = $6`,
+          [advanceDeduction, JSON.stringify(others), otherTotal, computed.grossPay, computed.netPay, line.id]);
+      }
+      await this.recomputeTotals(client, id);
+      const totals = await client.query('SELECT total_net FROM payroll_documents WHERE id = $1', [id]);
+      return { id, totalNet: totals.rows[0].total_net };
+    });
+  }
+
+  async finalise(user: AuthedUser, id: string, dto: { counterSessionId: string }) {
+    requireRight(user, 'hr_payroll.finalise');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const docRes = await client.query('SELECT * FROM payroll_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [id]);
+      const doc = docRes.rows[0];
+      if (!doc) throw new NotFoundException('Payroll not found');
+      if (doc.status !== 'draft') throw new BadRequestException('Only a draft payroll can be finalised');
+      const negative = await client.query('SELECT COUNT(*) AS n FROM payroll_lines WHERE payroll_id = $1 AND net_pay < 0', [id]);
+      if (Number(negative.rows[0].n) > 0) throw new BadRequestException('Some employees have a negative net pay — adjust their deductions first');
+      const branch = await client.query('SELECT code FROM branches WHERE id = $1', [doc.branch_id]);
+      const numbers = await this.numbering.allocate(client, {
+        companyId: user.companyId, branchId: doc.branch_id, branchCode: branch.rows[0].code,
+        docType: 'PAY', year: new Date(doc.month).getFullYear(),
+      });
+      await this.posting.applyCounterMovement(client, {
+        companyId: user.companyId, sessionId: dto.counterSessionId, entityTable: 'payroll_documents',
+        entityId: id, documentNo: numbers.companyDocNo, dGold: '0', dAmount: dNeg(doc.total_net, MONEY_SCALE),
+      });
+      await client.query(
+        `UPDATE bonus_entries SET consumed_by_payroll_id = $1
+          WHERE pay_mode = 'with_salary' AND consumed_by_payroll_id IS NULL AND deleted_at IS NULL
+            AND branch_id = $2
+            AND bonus_date >= $3::date AND bonus_date < ($3::date + INTERVAL '1 month')
+            AND employee_id IN (SELECT employee_id FROM payroll_lines WHERE payroll_id = $1)`,
+        [id, doc.branch_id, doc.month]);
+      await client.query(
+        `INSERT INTO hr_month_locks (company_id, branch_id, month, locked_by) VALUES ($1,$2,$3,$4)
+         ON CONFLICT (branch_id, month) DO NOTHING`,
+        [user.companyId, doc.branch_id, doc.month, user.employeeId]);
+      await client.query(
+        `UPDATE payroll_documents SET status = 'finalised', company_doc_no = $1, branch_serial_no = $2,
+                counter_session_id = $3, finalised_by = $4, finalised_at = now() WHERE id = $5`,
+        [numbers.companyDocNo, numbers.branchSerialNo, dto.counterSessionId, user.employeeId, id]);
+      await this.audit.log(client, {
+        ...this.ctx(user), branchId: doc.branch_id, entityId: id, action: 'post',
+        documentNo: numbers.companyDocNo, newValue: `payroll finalised; total net ${doc.total_net} paid from counter`,
+      });
+      return { id, ...numbers, totalNet: doc.total_net };
+    });
+  }
+
+  async unfinalise(user: AuthedUser, id: string) {
+    requireRight(user, 'hr_payroll.override');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const docRes = await client.query('SELECT * FROM payroll_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [id]);
+      const doc = docRes.rows[0];
+      if (!doc) throw new NotFoundException('Payroll not found');
+      if (doc.status !== 'finalised') throw new BadRequestException('Only a finalised payroll can be unfinalised');
+      const session = await client.query('SELECT closed_at FROM counter_sessions WHERE id = $1', [doc.counter_session_id]);
+      if (!session.rows[0] || session.rows[0].closed_at) {
+        throw new BadRequestException('The counter session used for this payroll is closed — correct it with a reversal entry instead');
+      }
+      await this.posting.applyCounterMovement(client, {
+        companyId: user.companyId, sessionId: doc.counter_session_id, entityTable: 'payroll_documents',
+        entityId: id, documentNo: doc.company_doc_no, dGold: '0', dAmount: doc.total_net,
+      });
+      await client.query('UPDATE bonus_entries SET consumed_by_payroll_id = NULL WHERE consumed_by_payroll_id = $1', [id]);
+      await client.query('DELETE FROM hr_month_locks WHERE branch_id = $1 AND month = $2', [doc.branch_id, doc.month]);
+      await client.query(
+        `UPDATE payroll_documents SET status = 'draft', counter_session_id = NULL, finalised_by = NULL, finalised_at = NULL WHERE id = $1`, [id]);
+      await this.audit.log(client, {
+        ...this.ctx(user), branchId: doc.branch_id, entityId: id, action: 'edit',
+        documentNo: doc.company_doc_no, newValue: 'payroll UNFINALISED (override)',
+      });
+      return { id, status: 'draft' };
+    });
+  }
+
+  async get(user: AuthedUser, id: string) {
+    return this.db.withTenant(user.companyId, async (client) => {
+      const doc = await client.query('SELECT * FROM payroll_documents WHERE id = $1 AND deleted_at IS NULL', [id]);
+      if (!doc.rows[0]) throw new NotFoundException('Payroll not found');
+      const lines = await client.query(
+        `SELECT l.*, e.full_name FROM payroll_lines l JOIN employees e ON e.id = l.employee_id
+          WHERE l.payroll_id = $1 ORDER BY e.full_name`, [id]);
+      return { ...doc.rows[0], lines: lines.rows };
+    });
+  }
+
+  async list(user: AuthedUser) {
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query(
+        `SELECT d.*, b.name AS branch_name FROM payroll_documents d JOIN branches b ON b.id = d.branch_id
+          WHERE d.deleted_at IS NULL ORDER BY d.month DESC LIMIT 100`);
+      return res.rows;
+    });
+  }
+}

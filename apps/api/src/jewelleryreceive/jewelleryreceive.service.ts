@@ -97,7 +97,7 @@ export class JewelleryReceiveService {
         companyId: user.companyId, branchId: doc.branch_id, branchCode: branch.rows[0].code,
         docType: 'JR', year: new Date(doc.doc_date).getFullYear(),
       });
-      await this.posting.applyPartyDelta(client, user.companyId, doc.party_id, deltas.dGold, deltas.dAmount);
+      await this.posting.applyPartyDelta(client, user.companyId, doc.party_id, deltas.dGold, deltas.dAmount, { entityTable: 'jewellery_receive_documents', entityId: id, documentNo: numbers.companyDocNo, docDate: doc.doc_date });
       for (const s of deltas.stock) {
         await this.posting.applyStockDelta(client, user.companyId, doc.branch_id, s.productId, s.dQty, s.dWeight);
         await client.query(
@@ -175,7 +175,7 @@ export class JewelleryReceiveService {
         );
         await this.posting.applyStockDelta(client, user.companyId, orig.branch_id, l.product_id, qtyBack, weightBack);
       }
-      await this.posting.applyPartyDelta(client, user.companyId, orig.party_id, dGold, dAmount);
+      await this.posting.applyPartyDelta(client, user.companyId, orig.party_id, dGold, dAmount, { entityTable: 'jewellery_receive_documents', entityId: returnId, documentNo: numbers.companyDocNo, docDate: dto.docDate });
       if (dto.counterSessionId) {
         await this.posting.applyCounterMovement(client, {
           companyId: user.companyId, sessionId: dto.counterSessionId, entityTable: 'jewellery_receive_documents',

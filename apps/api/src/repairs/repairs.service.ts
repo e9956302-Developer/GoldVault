@@ -1,0 +1,181 @@
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { DbService } from '../db/db.service';
+import { AuditService } from '../audit/audit.service';
+import { NumberingService } from '../numbering/numbering.service';
+import { PostingService } from '../posting/posting.service';
+import { repairDeltas } from '../posting/repair.formula';
+import { dNeg, MONEY_SCALE } from '../posting/dec';
+import { AuthedUser } from '../auth/auth.types';
+import { requireRight } from '../auth/rights';
+
+/**
+ * Repair Jobs (spec section 9.7) + Return (section 5A). A customer's own item
+ * taken in for repair: the job number is allocated at intake because it is
+ * the claim reference on the printed slip. Lifecycle: received -> in_workshop
+ * -> ready -> delivered. Delivery posts the unpaid part of the final charges
+ * to the customer's cash balance and the paid part to the counter. A Return
+ * cancels the job, inverts anything posted, and records the item going back
+ * to the customer (a cancelled delivery) so it never shows as still in shop.
+ */
+@Injectable()
+export class RepairsService {
+  constructor(
+    private readonly db: DbService,
+    private readonly audit: AuditService,
+    private readonly numbering: NumberingService,
+    private readonly posting: PostingService,
+  ) {}
+
+  private ctx(user: AuthedUser) {
+    return {
+      companyId: user.companyId, employeeId: user.employeeId, sessionId: user.sessionId,
+      deviceId: user.deviceId, entityTable: 'repair_documents',
+    };
+  }
+
+  async create(user: AuthedUser, dto: any) {
+    requireRight(user, 'repair_jobs.create');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const branch = await client.query('SELECT code FROM branches WHERE id = $1', [dto.branchId]);
+      if (!branch.rows[0]) throw new BadRequestException('Branch not found');
+      const numbers = await this.numbering.allocate(client, {
+        companyId: user.companyId, branchId: dto.branchId, branchCode: branch.rows[0].code,
+        docType: 'RP', year: new Date(dto.docDate).getFullYear(),
+      });
+      const doc = await client.query(
+        `INSERT INTO repair_documents (company_id, branch_id, party_id, company_doc_no, branch_serial_no, doc_date,
+                                       item_description, intake_photo_ref, gross_weight_intake, problem,
+                                       estimated_charges, promised_date, narration, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
+        [user.companyId, dto.branchId, dto.partyId, numbers.companyDocNo, numbers.branchSerialNo, dto.docDate,
+         dto.itemDescription, dto.intakePhotoRef ?? null, dto.grossWeightIntake ?? '0', dto.problem ?? null,
+         dto.estimatedCharges ?? '0', dto.promisedDate ?? null, dto.narration ?? null, user.employeeId],
+      );
+      const docId: string = doc.rows[0].id;
+      await this.audit.log(client, {
+        ...this.ctx(user), branchId: dto.branchId, entityId: docId, action: 'create',
+        documentNo: numbers.companyDocNo, newValue: `repair intake: ${dto.itemDescription}`,
+      });
+      return { id: docId, ...numbers, status: 'received' };
+    });
+  }
+
+  async setStatus(user: AuthedUser, id: string, dto: { status: string; workshopJobId?: string }) {
+    requireRight(user, 'repair_jobs.status');
+    const flow: Record<string, string[]> = {
+      received: ['in_workshop'],
+      in_workshop: ['ready', 'in_workshop'],
+      ready: ['in_workshop'],
+    };
+    return this.db.withTenant(user.companyId, async (client) => {
+      const docRes = await client.query('SELECT * FROM repair_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [id]);
+      const doc = docRes.rows[0];
+      if (!doc) throw new NotFoundException('Job not found');
+      if (doc.is_return) throw new BadRequestException('Return documents have no lifecycle');
+      if (!(flow[doc.status] ?? []).includes(dto.status)) {
+        throw new BadRequestException(`A ${doc.status} job cannot move to ${dto.status}`);
+      }
+      await client.query(
+        'UPDATE repair_documents SET status = $1, workshop_job_id = COALESCE($2, workshop_job_id) WHERE id = $3',
+        [dto.status, dto.workshopJobId ?? null, id]);
+      await this.audit.log(client, {
+        ...this.ctx(user), branchId: doc.branch_id, entityId: id, action: 'edit',
+        documentNo: doc.company_doc_no, oldValue: doc.status, newValue: dto.status,
+      });
+      return { id, status: dto.status };
+    });
+  }
+
+  async deliver(user: AuthedUser, id: string, dto: any) {
+    requireRight(user, 'repair_jobs.deliver');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const docRes = await client.query('SELECT * FROM repair_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [id]);
+      const doc = docRes.rows[0];
+      if (!doc) throw new NotFoundException('Job not found');
+      if (doc.status !== 'ready') throw new BadRequestException('Only a ready job can be delivered');
+      const deltas = repairDeltas(dto.finalCharges, dto.paidAmount ?? '0', doc.gross_weight_intake, dto.deliveryWeight);
+      await this.posting.applyPartyDelta(client, user.companyId, doc.party_id, '0', deltas.dAmount, { entityTable: 'repair_documents', entityId: id, documentNo: doc.company_doc_no, docDate: doc.doc_date });
+      if (dto.counterSessionId && Number(dto.paidAmount ?? '0') !== 0) {
+        await this.posting.applyCounterMovement(client, {
+          companyId: user.companyId, sessionId: dto.counterSessionId, entityTable: 'repair_documents',
+          entityId: id, documentNo: doc.company_doc_no, dGold: '0', dAmount: dto.paidAmount,
+        });
+      }
+      await client.query(
+        `UPDATE repair_documents SET status = 'delivered', final_charges = $1, paid_amount = $2, delivery_weight = $3,
+                weight_difference = $4, counter_session_id = $5, delivered_by = $6, delivered_at = now(),
+                posted_amount_delta = $7 WHERE id = $8`,
+        [dto.finalCharges, dto.paidAmount ?? '0', dto.deliveryWeight, deltas.weightDifference,
+         dto.counterSessionId ?? null, user.employeeId, deltas.dAmount, id]);
+      await this.audit.log(client, {
+        ...this.ctx(user), branchId: doc.branch_id, entityId: id, action: 'post',
+        documentNo: doc.company_doc_no,
+        newValue: `delivered; charges ${dto.finalCharges}, receivable ${deltas.dAmount}, weight diff ${deltas.weightDifference} g`,
+      });
+      return { id, status: 'delivered', deltas };
+    });
+  }
+
+  async returnDocument(user: AuthedUser, originalId: string, dto: { docDate: string; counterSessionId?: string; narration?: string }) {
+    requireRight(user, 'repair_jobs.return');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const origRes = await client.query('SELECT * FROM repair_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [originalId]);
+      const orig = origRes.rows[0];
+      if (!orig) throw new NotFoundException('Original document not found');
+      if (orig.is_return || orig.status === 'cancelled') throw new BadRequestException('This job cannot be returned');
+      const existing = await client.query(
+        "SELECT id FROM repair_documents WHERE original_document_id = $1 AND is_return = true", [originalId]);
+      if (existing.rows[0]) throw new BadRequestException('This job has already been returned');
+      const branch = await client.query('SELECT code FROM branches WHERE id = $1', [orig.branch_id]);
+      const numbers = await this.numbering.allocate(client, {
+        companyId: user.companyId, branchId: orig.branch_id, branchCode: branch.rows[0].code,
+        docType: 'RPR', year: new Date(dto.docDate).getFullYear(),
+      });
+      const wasDelivered = orig.status === 'delivered';
+      const dAmount = wasDelivered ? dNeg(orig.posted_amount_delta, MONEY_SCALE) : '0.00';
+      const ret = await client.query(
+        `INSERT INTO repair_documents (company_id, branch_id, party_id, company_doc_no, branch_serial_no, doc_date,
+                                       item_description, intake_photo_ref, gross_weight_intake, problem,
+                                       estimated_charges, promised_date, status, final_charges, paid_amount,
+                                       delivery_weight, weight_difference, posted_amount_delta, narration,
+                                       is_return, original_document_id, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'cancelled',$13,$14,$15,$16,$17,$18,true,$19,$20) RETURNING id`,
+        [user.companyId, orig.branch_id, orig.party_id, numbers.companyDocNo, numbers.branchSerialNo, dto.docDate,
+         orig.item_description, orig.intake_photo_ref, orig.gross_weight_intake, orig.problem,
+         orig.estimated_charges, orig.promised_date, orig.final_charges, orig.paid_amount,
+         orig.delivery_weight, orig.weight_difference, dAmount,
+         dto.narration ?? `Return/cancellation of ${orig.company_doc_no} — item handed back to the customer`,
+         originalId, user.employeeId],
+      );
+      const returnId: string = ret.rows[0].id;
+      if (wasDelivered) {
+        await this.posting.applyPartyDelta(client, user.companyId, orig.party_id, '0', dAmount, { entityTable: 'repair_documents', entityId: returnId, documentNo: numbers.companyDocNo, docDate: dto.docDate });
+        if (dto.counterSessionId && Number(orig.paid_amount) !== 0) {
+          await this.posting.applyCounterMovement(client, {
+            companyId: user.companyId, sessionId: dto.counterSessionId, entityTable: 'repair_documents',
+            entityId: returnId, documentNo: numbers.companyDocNo, dGold: '0', dAmount: dNeg(orig.paid_amount, MONEY_SCALE),
+          });
+        }
+      }
+      await client.query("UPDATE repair_documents SET status = 'cancelled' WHERE id = $1", [originalId]);
+      await this.audit.log(client, {
+        ...this.ctx(user), branchId: orig.branch_id, entityId: returnId, action: 'return',
+        documentNo: numbers.companyDocNo, newValue: `cancels ${orig.company_doc_no}; item returned to customer`,
+      });
+      return { id: returnId, ...numbers, deltas: { dAmount } };
+    });
+  }
+
+  async list(user: AuthedUser, status?: string) {
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query(
+        `SELECT d.*, p.name AS customer_name,
+                (d.promised_date IS NOT NULL AND d.promised_date < CURRENT_DATE
+                 AND d.status IN ('received','in_workshop')) AS is_overdue
+           FROM repair_documents d JOIN parties p ON p.id = d.party_id
+          WHERE d.deleted_at IS NULL AND ($1::text IS NULL OR d.status = $1)
+          ORDER BY d.created_at DESC LIMIT 100`, [status ?? null]);
+      return res.rows;
+    });
+  }
+}

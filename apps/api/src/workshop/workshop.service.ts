@@ -1,0 +1,347 @@
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { DbService } from '../db/db.service';
+import { AuditService } from '../audit/audit.service';
+import { NumberingService } from '../numbering/numbering.service';
+import { PostingService } from '../posting/posting.service';
+import { expectedLoss, excessLoss } from '../posting/workshop.formula';
+import { dAdd, dNeg, GOLD_SCALE } from '../posting/dec';
+import { AuthedUser } from '../auth/auth.types';
+import { requireRight } from '../auth/rights';
+
+interface SettleInput {
+  amount: string;
+  waive: string;
+  chargeGold: string;
+  chargeCashWeight: string;
+  goldRate?: string;
+  reason?: string;
+}
+
+/**
+ * Jewellery Workshop (spec section 7). Job cards (WJ) issue material to a
+ * karigar — an employee, or an outside worker kept as a party — whose
+ * material balance is kept exactly like a customer's gold balance. Returns
+ * (WR) are partial, in pieces, over any number of returns; returned material
+ * may be a different finished product, plus extra material lines. Loss
+ * settles only by an authorised decision (waive / charge in gold / charge in
+ * cash, part-splits allowed) — never automatically — and every settled gram
+ * is written to the Workshop Loss account per branch and karat.
+ */
+@Injectable()
+export class WorkshopService {
+  constructor(
+    private readonly db: DbService,
+    private readonly audit: AuditService,
+    private readonly numbering: NumberingService,
+    private readonly posting: PostingService,
+  ) {}
+
+  private ctx(user: AuthedUser, table: string) {
+    return {
+      companyId: user.companyId, employeeId: user.employeeId, sessionId: user.sessionId,
+      deviceId: user.deviceId, entityTable: table,
+    };
+  }
+
+  private async jobFigures(client: any, job: any) {
+    const res = await client.query(
+      `SELECT COALESCE(SUM(total_returned),0) AS returned, COALESCE(SUM(settled_loss),0) AS settled,
+              COALESCE(SUM(charged_gold),0) AS charged_gold, COALESCE(SUM(excess_loss),0) AS excess
+         FROM workshop_returns WHERE job_id = $1 AND deleted_at IS NULL`, [job.id]);
+    const r = res.rows[0];
+    const unsettled = (Number(job.total_issued) - Number(r.returned) - Number(r.settled)).toFixed(3);
+    return {
+      returned: r.returned, settledLoss: r.settled, chargedGold: r.charged_gold,
+      excessRecorded: r.excess, unsettled,
+    };
+  }
+
+  /** Settles `input.amount` grams of loss on a job: writes the loss-account
+   *  entries (per issue karat, proportionally), moves the karigar balance,
+   *  and records cash charges. Caller validates rights and totals. */
+  private async settleLoss(client: any, user: AuthedUser, job: any, returnId: string | null,
+                           input: SettleInput, figures: { excess: string; expected: string }) {
+    const amount = input.amount;
+    // Karigar balance: the settled loss leaves his material balance; the
+    // part charged in gold goes straight back on as gold he owes (spec 7.4).
+    await this.posting.applyKarigarDelta(client, {
+      companyId: user.companyId, employeeId: job.karigar_employee_id, partyId: job.karigar_party_id,
+      dGold: (Number(input.chargeGold) - Number(amount)).toFixed(3),
+    });
+    const issueLines = await client.query('SELECT purity, weight FROM workshop_issue_lines WHERE document_id = $1', [job.id]);
+    for (const line of issueLines.rows) {
+      const share = Number(job.total_issued) > 0
+        ? (Number(amount) * Number(line.weight) / Number(job.total_issued)).toFixed(3)
+        : '0.000';
+      if (Number(share) <= 0) continue;
+      await client.query(
+        `INSERT INTO workshop_loss_entries (company_id, branch_id, job_id, return_id, purity, loss_weight, excess_loss, decision)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+        [user.companyId, job.branch_id, job.id, returnId, line.purity, share,
+         (Number(figures.excess) * Number(share) / Number(amount)).toFixed(3),
+         Number(input.waive) > 0 && (Number(input.chargeGold) > 0 || Number(input.chargeCashWeight) > 0)
+           ? 'split'
+           : Number(input.chargeGold) > 0 ? 'charge_gold'
+           : Number(input.chargeCashWeight) > 0 ? 'charge_cash' : 'waive'],
+      );
+    }
+    if (Number(input.chargeCashWeight) > 0) {
+      if (!input.goldRate) throw new BadRequestException('A gold rate is needed to charge loss in cash');
+      const cashAmount = (Number(input.chargeCashWeight) * Number(input.goldRate)).toFixed(2);
+      if (job.karigar_employee_id) {
+        // Employee karigar: a pending charge the payroll operator can add as
+        // a deduction line (spec 7.4 -> 6.5 step 3), or he pays it directly.
+        await client.query(
+          `INSERT INTO workshop_charges (company_id, job_id, return_id, employee_id, amount, gold_rate)
+           VALUES ($1,$2,$3,$4,$5,$6)`,
+          [user.companyId, job.id, returnId, job.karigar_employee_id, cashAmount, input.goldRate]);
+      } else {
+        // Outside worker (party): the cash charge posts to his party balance,
+        // settled through a payment voucher (spec 7.4).
+        await this.posting.applyPartyDelta(client, user.companyId, job.karigar_party_id, '0', cashAmount, { entityTable: 'workshop_returns', entityId: returnId ?? job.id, documentNo: job.company_doc_no, docDate: new Date().toISOString().slice(0, 10) });
+      }
+    }
+  }
+
+  private validateSettle(input: SettleInput | undefined, unsettled: string): SettleInput | null {
+    if (!input || Number(input.amount) <= 0) return null;
+    const parts = Number(input.waive) + Number(input.chargeGold) + Number(input.chargeCashWeight);
+    if (Math.abs(parts - Number(input.amount)) > 0.0005) {
+      throw new BadRequestException('The waive / charge-in-gold / charge-in-cash parts must add up to the settled loss');
+    }
+    if (Number(input.amount) > Number(unsettled) + 0.0005) {
+      throw new BadRequestException(`Cannot settle ${input.amount} g — only ${unsettled} g is unaccounted on this job`);
+    }
+    return input;
+  }
+
+  // ---------------- Job cards ----------------
+  async create(user: AuthedUser, dto: any) {
+    requireRight(user, 'workshop.create');
+    if (!!dto.karigarEmployeeId === !!dto.karigarPartyId) {
+      throw new BadRequestException('A job goes to exactly one karigar: an employee or an outside worker (party)');
+    }
+    if (!dto.lines || dto.lines.length === 0) throw new BadRequestException('A job card needs at least one issued line');
+    return this.db.withTenant(user.companyId, async (client) => {
+      let total = '0';
+      for (const l of dto.lines) total = dAdd(total, l.weight, GOLD_SCALE);
+      const doc = await client.query(
+        `INSERT INTO workshop_documents (company_id, branch_id, karigar_employee_id, karigar_party_id, doc_date,
+                                         work_description, expected_return_date, linked_order_ref, total_issued,
+                                         narration, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
+        [user.companyId, dto.branchId, dto.karigarEmployeeId ?? null, dto.karigarPartyId ?? null, dto.docDate,
+         dto.workDescription ?? null, dto.expectedReturnDate ?? null, dto.linkedOrderRef ?? null, total,
+         dto.narration ?? null, user.employeeId]);
+      const docId: string = doc.rows[0].id;
+      for (const l of dto.lines) {
+        await client.query(
+          'INSERT INTO workshop_issue_lines (document_id, product_id, purity, qty, weight, source) VALUES ($1,$2,$3,$4,$5,$6)',
+          [docId, l.productId, l.purity ?? '96', l.qty ?? '0', l.weight, l.source ?? 'stock']);
+      }
+      await this.audit.log(client, { ...this.ctx(user, 'workshop_documents'), branchId: dto.branchId, entityId: docId, action: 'create' });
+      return { id: docId, status: 'draft', totalIssued: total };
+    });
+  }
+
+  async post(user: AuthedUser, id: string) {
+    requireRight(user, 'workshop.post');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const docRes = await client.query('SELECT * FROM workshop_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [id]);
+      const doc = docRes.rows[0];
+      if (!doc) throw new NotFoundException('Document not found');
+      if (doc.status !== 'draft') throw new BadRequestException('Only a draft job card can be issued');
+      const lines = await client.query('SELECT * FROM workshop_issue_lines WHERE document_id = $1 ORDER BY id', [id]);
+      const branch = await client.query('SELECT code FROM branches WHERE id = $1', [doc.branch_id]);
+      const numbers = await this.numbering.allocate(client, {
+        companyId: user.companyId, branchId: doc.branch_id, branchCode: branch.rows[0].code,
+        docType: 'WJ', year: new Date(doc.doc_date).getFullYear(),
+      });
+      for (const l of lines.rows) {
+        if (l.source === 'stock') {
+          await this.posting.applyStockDelta(client, user.companyId, doc.branch_id, l.product_id,
+            dNeg(l.qty, 2), dNeg(l.weight, GOLD_SCALE));
+        }
+      }
+      await this.posting.applyKarigarDelta(client, {
+        companyId: user.companyId, employeeId: doc.karigar_employee_id, partyId: doc.karigar_party_id,
+        dGold: doc.total_issued,
+      });
+      await client.query(
+        "UPDATE workshop_documents SET status = 'open', company_doc_no = $1, branch_serial_no = $2, posted_gold_delta = $3 WHERE id = $4",
+        [numbers.companyDocNo, numbers.branchSerialNo, doc.total_issued, id]);
+      await this.audit.log(client, {
+        ...this.ctx(user, 'workshop_documents'), branchId: doc.branch_id, entityId: id, action: 'post',
+        documentNo: numbers.companyDocNo, newValue: `issued ${doc.total_issued} g to karigar`,
+      });
+      return { id, ...numbers, status: 'open' };
+    });
+  }
+
+  // ---------------- Returns (WR) ----------------
+  async addReturn(user: AuthedUser, jobId: string, dto: any) {
+    requireRight(user, 'workshop.return');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const docRes = await client.query('SELECT * FROM workshop_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [jobId]);
+      const doc = docRes.rows[0];
+      if (!doc) throw new NotFoundException('Job not found');
+      if (doc.status !== 'open' && doc.status !== 'partially_returned') {
+        throw new BadRequestException('Returns can only be added to an open job');
+      }
+      const before = await this.jobFigures(client, doc);
+      let returnedTotal = '0';
+      for (const l of dto.lines ?? []) returnedTotal = dAdd(returnedTotal, l.weight, GOLD_SCALE);
+      const settle = this.validateSettle(dto.settle, (
+        Number(before.unsettled) - Number(returnedTotal)).toFixed(3));
+      if (settle) requireRight(user, 'workshop.charge_loss');
+      const branch = await client.query('SELECT code FROM branches WHERE id = $1', [doc.branch_id]);
+      const numbers = await this.numbering.allocate(client, {
+        companyId: user.companyId, branchId: doc.branch_id, branchCode: branch.rows[0].code,
+        docType: 'WR', year: new Date(dto.returnDate).getFullYear(),
+      });
+      const company = await client.query('SELECT workshop_wastage_method, workshop_wastage_rate FROM companies WHERE id = $1', [user.companyId]);
+      const expectedTotal = expectedLoss(doc.total_issued, company.rows[0].workshop_wastage_method, company.rows[0].workshop_wastage_rate);
+      let newExcess = '0.000';
+      if (settle) {
+        const cumulativeSettled = (Number(before.settledLoss) + Number(settle.amount)).toFixed(3);
+        newExcess = (Number(excessLoss(cumulativeSettled, expectedTotal)) - Number(before.excessRecorded)).toFixed(3);
+        if (Number(newExcess) < 0) newExcess = '0.000';
+      }
+      const ret = await client.query(
+        `INSERT INTO workshop_returns (company_id, job_id, company_doc_no, branch_serial_no, return_date,
+                                       total_returned, settled_loss, expected_loss, excess_loss, waived_loss,
+                                       charged_gold, charged_cash_weight, charged_cash_amount, charge_gold_rate,
+                                       decision_by, decision_reason, narration, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING id`,
+        [user.companyId, jobId, numbers.companyDocNo, numbers.branchSerialNo, dto.returnDate,
+         returnedTotal, settle?.amount ?? '0', settle ? expectedTotal : null, settle ? newExcess : null,
+         settle?.waive ?? '0', settle?.chargeGold ?? '0', settle?.chargeCashWeight ?? '0',
+         settle && Number(settle.chargeCashWeight) > 0 ? (Number(settle.chargeCashWeight) * Number(settle.goldRate ?? '0')).toFixed(2) : '0',
+         settle?.goldRate ?? null, settle ? user.employeeId : null, settle?.reason ?? null,
+         dto.narration ?? null, user.employeeId]);
+      const returnId: string = ret.rows[0].id;
+      for (const l of dto.lines ?? []) {
+        await client.query(
+          'INSERT INTO workshop_return_lines (return_id, product_id, kind, qty, weight) VALUES ($1,$2,$3,$4,$5)',
+          [returnId, l.productId, l.kind ?? 'finished', l.qty ?? '0', l.weight]);
+        await this.posting.applyStockDelta(client, user.companyId, doc.branch_id, l.product_id, l.qty ?? '0', l.weight);
+      }
+      if (Number(returnedTotal) !== 0) {
+        await this.posting.applyKarigarDelta(client, {
+          companyId: user.companyId, employeeId: doc.karigar_employee_id, partyId: doc.karigar_party_id,
+          dGold: dNeg(returnedTotal, GOLD_SCALE),
+        });
+      }
+      if (settle) {
+        await this.settleLoss(client, user, doc, returnId, settle, { excess: newExcess, expected: expectedTotal });
+      }
+      const after = await this.jobFigures(client, doc);
+      const newStatus = Number(after.unsettled) <= 0 && Number(after.chargedGold) <= 0 ? 'completed' : 'partially_returned';
+      await client.query('UPDATE workshop_documents SET status = $1 WHERE id = $2', [newStatus, jobId]);
+      await this.audit.log(client, {
+        ...this.ctx(user, 'workshop_returns'), branchId: doc.branch_id, entityId: returnId, action: 'create',
+        documentNo: numbers.companyDocNo,
+        newValue: `returned ${returnedTotal} g${settle ? `; settled loss ${settle.amount} g (waive ${settle.waive} / gold ${settle.chargeGold} / cash ${settle.chargeCashWeight})` : ''}`,
+      });
+      return { id: returnId, ...numbers, jobStatus: newStatus, figures: after };
+    });
+  }
+
+  async close(user: AuthedUser, id: string, dto: { settle?: SettleInput }) {
+    requireRight(user, 'workshop.close');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const docRes = await client.query('SELECT * FROM workshop_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [id]);
+      const doc = docRes.rows[0];
+      if (!doc) throw new NotFoundException('Job not found');
+      if (doc.status === 'closed' || doc.status === 'draft') throw new BadRequestException('This job cannot be closed now');
+      const figures = await this.jobFigures(client, doc);
+      if (Number(figures.unsettled) > 0) {
+        // A job cannot close while material is unaccounted (spec 7.1): the
+        // remainder must be settled as loss in this closing action.
+        const settle = this.validateSettle(dto.settle, figures.unsettled);
+        if (!settle || Number(settle.amount) < Number(figures.unsettled) - 0.0005) {
+          throw new BadRequestException(`${figures.unsettled} g is still unaccounted — settle it as loss (waive / charge gold / charge cash) to close the job`);
+        }
+        requireRight(user, 'workshop.charge_loss');
+        const company = await client.query('SELECT workshop_wastage_method, workshop_wastage_rate FROM companies WHERE id = $1', [user.companyId]);
+        const expectedTotal = expectedLoss(doc.total_issued, company.rows[0].workshop_wastage_method, company.rows[0].workshop_wastage_rate);
+        const cumulativeSettled = (Number(figures.settledLoss) + Number(settle.amount)).toFixed(3);
+        const newExcess = Math.max(0, Number(excessLoss(cumulativeSettled, expectedTotal)) - Number(figures.excessRecorded)).toFixed(3);
+        const branch = await client.query('SELECT code FROM branches WHERE id = $1', [doc.branch_id]);
+        const numbers = await this.numbering.allocate(client, {
+          companyId: user.companyId, branchId: doc.branch_id, branchCode: branch.rows[0].code,
+          docType: 'WR', year: new Date().getFullYear(),
+        });
+        const ret = await client.query(
+          `INSERT INTO workshop_returns (company_id, job_id, company_doc_no, branch_serial_no, return_date,
+                                         total_returned, settled_loss, expected_loss, excess_loss, waived_loss,
+                                         charged_gold, charged_cash_weight, charged_cash_amount, charge_gold_rate,
+                                         decision_by, decision_reason, narration, created_by)
+           VALUES ($1,$2,$3,$4,CURRENT_DATE,'0',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'Closing settlement',$15) RETURNING id`,
+          [user.companyId, id, numbers.companyDocNo, numbers.branchSerialNo, settle.amount, expectedTotal, newExcess,
+           settle.waive, settle.chargeGold, settle.chargeCashWeight,
+           Number(settle.chargeCashWeight) > 0 ? (Number(settle.chargeCashWeight) * Number(settle.goldRate ?? '0')).toFixed(2) : '0',
+           settle.goldRate ?? null, user.employeeId, settle.reason ?? null, user.employeeId]);
+        await this.settleLoss(client, user, doc, ret.rows[0].id, settle, { excess: newExcess, expected: expectedTotal });
+      }
+      await client.query("UPDATE workshop_documents SET status = 'closed' WHERE id = $1", [id]);
+      await this.audit.log(client, {
+        ...this.ctx(user, 'workshop_documents'), branchId: doc.branch_id, entityId: id, action: 'post',
+        documentNo: doc.company_doc_no, newValue: 'job closed',
+      });
+      return { id, status: 'closed' };
+    });
+  }
+
+  // ---------------- Views ----------------
+  async list(user: AuthedUser, status?: string) {
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query(
+        `SELECT d.*, e.full_name AS karigar_employee_name, p.name AS karigar_party_name,
+                (SELECT COALESCE(SUM(total_returned),0) FROM workshop_returns r WHERE r.job_id = d.id AND r.deleted_at IS NULL) AS returned_total,
+                (SELECT COALESCE(SUM(settled_loss),0) FROM workshop_returns r WHERE r.job_id = d.id AND r.deleted_at IS NULL) AS settled_total,
+                (d.expected_return_date IS NOT NULL AND d.expected_return_date < CURRENT_DATE
+                 AND d.status IN ('open','partially_returned')) AS is_overdue
+           FROM workshop_documents d
+           LEFT JOIN employees e ON e.id = d.karigar_employee_id
+           LEFT JOIN parties p ON p.id = d.karigar_party_id
+          WHERE d.deleted_at IS NULL AND ($1::text IS NULL OR d.status = $1)
+          ORDER BY d.created_at DESC LIMIT 100`, [status ?? null]);
+      return res.rows;
+    });
+  }
+
+  async karigarBalances(user: AuthedUser) {
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query(
+        `SELECT b.*, e.full_name AS employee_name, p.name AS party_name
+           FROM karigar_balances b
+           LEFT JOIN employees e ON e.id = b.employee_id
+           LEFT JOIN parties p ON p.id = b.party_id
+          ORDER BY b.gold_balance DESC`);
+      return res.rows;
+    });
+  }
+
+  async lossEntries(user: AuthedUser, branchId?: string) {
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query(
+        `SELECT l.*, d.company_doc_no AS job_no FROM workshop_loss_entries l
+           JOIN workshop_documents d ON d.id = l.job_id
+          WHERE ($1::uuid IS NULL OR l.branch_id = $1)
+          ORDER BY l.created_at DESC LIMIT 200`, [branchId ?? null]);
+      return res.rows;
+    });
+  }
+
+  async pendingCharges(user: AuthedUser) {
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query(
+        `SELECT c.*, e.full_name, d.company_doc_no AS job_no FROM workshop_charges c
+           JOIN employees e ON e.id = c.employee_id
+           JOIN workshop_documents d ON d.id = c.job_id
+          WHERE c.status = 'pending' ORDER BY c.created_at DESC LIMIT 100`);
+      return res.rows;
+    });
+  }
+}

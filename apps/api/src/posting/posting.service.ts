@@ -24,13 +24,25 @@ export class PostingService {
     return res.rows[0] as { gold: string; amount: string };
   }
 
-  async applyPartyDelta(client: PoolClient, companyId: string, partyId: string, dGold: string, dAmount: string) {
+  async applyPartyDelta(
+    client: PoolClient, companyId: string, partyId: string, dGold: string, dAmount: string,
+    ref?: { entityTable: string; entityId: string; documentNo: string | null; docDate: string },
+  ) {
     await client.query(
       `INSERT INTO party_balances (party_id, company_id, gold_balance, amount_balance) VALUES ($1,$2,$3,$4)
        ON CONFLICT (party_id) DO UPDATE SET gold_balance = party_balances.gold_balance + EXCLUDED.gold_balance,
                                             amount_balance = party_balances.amount_balance + EXCLUDED.amount_balance`,
       [partyId, companyId, dGold, dAmount],
     );
+    // Party Ledger journal (spec section 10): every movement with a document
+    // reference is recorded so the ledger can show opening/closing per period.
+    if (ref && (Number(dGold) !== 0 || Number(dAmount) !== 0)) {
+      await client.query(
+        `INSERT INTO party_ledger_entries (company_id, party_id, entity_table, entity_id, document_no, doc_date, d_gold, d_amount)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+        [companyId, partyId, ref.entityTable, ref.entityId, ref.documentNo, ref.docDate, dGold, dAmount],
+      );
+    }
   }
 
   async applyStockDelta(client: PoolClient, companyId: string, branchId: string, productId: string, dQty: string, dWeight: string) {
@@ -53,4 +65,26 @@ export class PostingService {
       [args.companyId, args.sessionId, args.entityTable, args.entityId, args.documentNo, args.dGold, args.dAmount],
     );
   }
+
+  async applyKarigarDelta(
+    client: PoolClient,
+    args: { companyId: string; employeeId?: string | null; partyId?: string | null; dGold: string },
+  ) {
+    await applyKarigarDeltaImpl(client, args);
+  }
+}
+
+/** Karigar material balances (spec 7.1) live outside party balances; all
+ *  writes still go through this one posting service (build rule 1). */
+export async function applyKarigarDeltaImpl(
+  client: PoolClient,
+  args: { companyId: string; employeeId?: string | null; partyId?: string | null; dGold: string },
+): Promise<void> {
+  await client.query(
+    `INSERT INTO karigar_balances (company_id, employee_id, party_id, gold_balance)
+     VALUES ($1,$2,$3,$4)
+     ON CONFLICT (company_id, COALESCE(employee_id, party_id))
+     DO UPDATE SET gold_balance = karigar_balances.gold_balance + EXCLUDED.gold_balance`,
+    [args.companyId, args.employeeId ?? null, args.partyId ?? null, args.dGold],
+  );
 }

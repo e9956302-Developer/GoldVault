@@ -72,7 +72,7 @@ export class GoldCashService {
         companyId: user.companyId, branchId: doc.branch_id, branchCode: branch.rows[0].code,
         docType: PREFIX[doc.kind as 'receive' | 'payment'], year: new Date(doc.doc_date).getFullYear(),
       });
-      await this.posting.applyPartyDelta(client, user.companyId, doc.party_id, deltas.dGold, deltas.dAmount);
+      await this.posting.applyPartyDelta(client, user.companyId, doc.party_id, deltas.dGold, deltas.dAmount, { entityTable: 'gold_cash_documents', entityId: id, documentNo: numbers.companyDocNo, docDate: doc.doc_date });
       if (doc.counter_session_id) {
         // Counter movement = the PHYSICAL settlement (the two legs only, in
         // drawer direction). The conversion is a book reclassification of the
@@ -133,7 +133,7 @@ export class GoldCashService {
           dGold, dAmount, originalId, numbers.companyDocNo, numbers.branchSerialNo, user.employeeId,
         ],
       );
-      await this.posting.applyPartyDelta(client, user.companyId, orig.party_id, dGold, dAmount);
+      await this.posting.applyPartyDelta(client, user.companyId, orig.party_id, dGold, dAmount, { entityTable: 'gold_cash_documents', entityId: ret.rows[0].id, documentNo: numbers.companyDocNo, docDate: dto.docDate });
       if (dto.counterSessionId) {
         // Physical reversal of the original settlement legs.
         const legGold = dAdd(orig.gold_1, orig.gold_2, GOLD_SCALE);

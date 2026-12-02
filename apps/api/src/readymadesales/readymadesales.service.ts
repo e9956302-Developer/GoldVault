@@ -1,0 +1,265 @@
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { DbService } from '../db/db.service';
+import { AuditService } from '../audit/audit.service';
+import { NumberingService } from '../numbering/numbering.service';
+import { PostingService } from '../posting/posting.service';
+import { computeSaleLine, saleTotals, SaleLineComputed } from '../posting/ready-made-sale.formula';
+import { dDiv, dMul, dNeg, MONEY_SCALE } from '../posting/dec';
+import { AuthedUser } from '../auth/auth.types';
+import { hasRight, requireRight } from '../auth/rights';
+
+/**
+ * Ready-made Sales (spec section 9.2) + Return (section 5A), over tagged
+ * stock items. Tagging an item brings it into branch stock (qty 1 at its
+ * gross weight); selling marks the tag sold — a tag can never sell twice —
+ * and any shortfall becomes a receivable on the customer's balance.
+ */
+@Injectable()
+export class ReadyMadeSalesService {
+  constructor(
+    private readonly db: DbService,
+    private readonly audit: AuditService,
+    private readonly numbering: NumberingService,
+    private readonly posting: PostingService,
+  ) {}
+
+  private ctx(user: AuthedUser, table: string) {
+    return {
+      companyId: user.companyId, employeeId: user.employeeId, sessionId: user.sessionId,
+      deviceId: user.deviceId, entityTable: table,
+    };
+  }
+
+  // ---------------- Tagged stock items ----------------
+  async createTag(user: AuthedUser, dto: any) {
+    requireRight(user, 'ready_made_sales.tag');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const branch = await client.query('SELECT code FROM branches WHERE id = $1', [dto.branchId]);
+      if (!branch.rows[0]) throw new BadRequestException('Branch not found');
+      let tagNo: string = dto.tagNo;
+      if (!tagNo) {
+        const numbers = await this.numbering.allocate(client, {
+          companyId: user.companyId, branchId: dto.branchId, branchCode: branch.rows[0].code,
+          docType: 'TAG', year: new Date().getFullYear(),
+        });
+        tagNo = numbers.companyDocNo;
+      }
+      const res = await client.query(
+        `INSERT INTO stock_items (company_id, branch_id, product_id, tag_no, gross_weight, net_weight, purity,
+                                  labour, stone_charges, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
+        [user.companyId, dto.branchId, dto.productId, tagNo, dto.grossWeight, dto.netWeight, dto.purity,
+         dto.labour ?? '0', dto.stoneCharges ?? '0', user.employeeId],
+      );
+      const id: string = res.rows[0].id;
+      await this.posting.applyStockDelta(client, user.companyId, dto.branchId, dto.productId, '1', dto.grossWeight);
+      await this.audit.log(client, { ...this.ctx(user, 'stock_items'), branchId: dto.branchId, entityId: id, action: 'create', newValue: `tag ${tagNo}` });
+      return { id, tagNo, status: 'in_stock' };
+    });
+  }
+
+  async listItems(user: AuthedUser, branchId?: string, status?: string) {
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query(
+        `SELECT i.*, p.name AS product_name FROM stock_items i JOIN products p ON p.id = i.product_id
+          WHERE i.deleted_at IS NULL
+            AND ($1::uuid IS NULL OR i.branch_id = $1)
+            AND ($2::text IS NULL OR i.status = $2)
+          ORDER BY i.created_at DESC LIMIT 200`,
+        [branchId ?? null, status ?? null],
+      );
+      return res.rows;
+    });
+  }
+
+  async getByTag(user: AuthedUser, tagNo: string) {
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query(
+        `SELECT i.*, p.name AS product_name FROM stock_items i JOIN products p ON p.id = i.product_id
+          WHERE i.tag_no = $1 AND i.deleted_at IS NULL`, [tagNo]);
+      if (!res.rows[0]) throw new NotFoundException('Tag not found');
+      return res.rows[0];
+    });
+  }
+
+  // ---------------- Sales ----------------
+  async create(user: AuthedUser, dto: any) {
+    requireRight(user, 'ready_made_sales.create');
+    return this.db.withTenant(user.companyId, async (client) => {
+      if (!dto.lines || dto.lines.length === 0) throw new BadRequestException('A sale needs at least one tag');
+      const computed: SaleLineComputed[] = [];
+      for (const line of dto.lines) {
+        const item = await client.query('SELECT * FROM stock_items WHERE id = $1 AND deleted_at IS NULL', [line.stockItemId]);
+        if (!item.rows[0]) throw new BadRequestException(`Tag not found: ${line.stockItemId}`);
+        if (item.rows[0].branch_id !== dto.branchId) throw new BadRequestException(`Tag ${item.rows[0].tag_no} belongs to another branch`);
+        computed.push(computeSaleLine({
+          stockItemId: item.rows[0].id, tagNo: item.rows[0].tag_no,
+          netWeight: item.rows[0].net_weight, purity: item.rows[0].purity,
+          goldRate: line.goldRate, labour: item.rows[0].labour, stoneCharges: item.rows[0].stone_charges,
+          discount: line.discount ?? '0',
+        }));
+      }
+      const totals = saleTotals(computed, dto.receivedAmount ?? '0');
+      const doc = await client.query(
+        `INSERT INTO sales_documents (company_id, branch_id, party_id, customer_name, doc_date, total_amount,
+                                      discount_total, received_amount, counter_session_id, narration, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
+        [user.companyId, dto.branchId, dto.partyId ?? null, dto.customerName ?? null, dto.docDate,
+         totals.totalAmount, totals.discountTotal, dto.receivedAmount ?? '0',
+         dto.counterSessionId ?? null, dto.narration ?? null, user.employeeId],
+      );
+      const docId: string = doc.rows[0].id;
+      for (const l of computed) {
+        await client.query(
+          `INSERT INTO sales_lines (document_id, stock_item_id, tag_no, net_weight, purity, pure_weight,
+                                    gold_rate, gold_value, labour, stone_charges, discount, line_total)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+          [docId, l.stockItemId, l.tagNo, l.netWeight, l.purity, l.pureWeight,
+           l.goldRate, l.goldValue, l.labour, l.stoneCharges, l.discount, l.lineTotal],
+        );
+      }
+      await this.audit.log(client, { ...this.ctx(user, 'sales_documents'), branchId: dto.branchId, entityId: docId, action: 'create' });
+      return { id: docId, status: 'draft', totals };
+    });
+  }
+
+  async post(user: AuthedUser, id: string) {
+    requireRight(user, 'ready_made_sales.post');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const docRes = await client.query('SELECT * FROM sales_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [id]);
+      const doc = docRes.rows[0];
+      if (!doc) throw new NotFoundException('Document not found');
+      if (doc.status !== 'draft') throw new BadRequestException('Only a draft can be posted');
+      if (doc.is_return) throw new BadRequestException('Return documents are posted through the return action');
+      const lineRes = await client.query('SELECT * FROM sales_lines WHERE document_id = $1 ORDER BY id', [id]);
+      if (lineRes.rows.length === 0) throw new BadRequestException('Document has no lines');
+
+      // Discount approval (spec 9.2 + section 1): a line discount above the
+      // company's limit percent needs the approve-discount right.
+      const company = await client.query('SELECT sales_discount_limit_percent FROM companies WHERE id = $1', [user.companyId]);
+      const limit = company.rows[0].sales_discount_limit_percent;
+      for (const l of lineRes.rows) {
+        const base = (Number(l.gold_value) + Number(l.labour) + Number(l.stone_charges)).toFixed(2);
+        if (Number(base) > 0 && Number(l.discount) > 0) {
+          const pct = dDiv(dMul(l.discount, '100', 10), base, 4);
+          if (Number(pct) > Number(limit) && !hasRight(user, 'ready_made_sales.approve_discount')) {
+            throw new BadRequestException(
+              `Discount on tag ${l.tag_no} is ${pct}% — above the ${limit}% limit; it needs the discount-approval right`);
+          }
+        }
+      }
+      const dAmount = saleTotals(
+        lineRes.rows.map((r: any) => ({
+          stockItemId: r.stock_item_id, tagNo: r.tag_no, netWeight: r.net_weight, purity: r.purity,
+          goldRate: r.gold_rate, labour: r.labour, stoneCharges: r.stone_charges, discount: r.discount,
+          pureWeight: r.pure_weight, goldValue: r.gold_value, lineTotal: r.line_total,
+        })),
+        doc.received_amount,
+      ).dAmount;
+      if (!doc.party_id && dAmount !== '0.00') {
+        throw new BadRequestException('A walk-in sale must be paid in full — pick a customer to record a shortfall');
+      }
+      const branch = await client.query('SELECT code FROM branches WHERE id = $1', [doc.branch_id]);
+      const numbers = await this.numbering.allocate(client, {
+        companyId: user.companyId, branchId: doc.branch_id, branchCode: branch.rows[0].code,
+        docType: 'SL', year: new Date(doc.doc_date).getFullYear(),
+      });
+      for (const l of lineRes.rows) {
+        const item = await client.query('SELECT * FROM stock_items WHERE id = $1 FOR UPDATE', [l.stock_item_id]);
+        if (!item.rows[0] || item.rows[0].status !== 'in_stock') {
+          throw new BadRequestException(`Tag ${l.tag_no} is no longer in stock`);
+        }
+        await client.query("UPDATE stock_items SET status = 'sold' WHERE id = $1", [l.stock_item_id]);
+        await this.posting.applyStockDelta(client, user.companyId, doc.branch_id, item.rows[0].product_id, '-1', dNeg(item.rows[0].gross_weight, 3));
+      }
+      if (doc.party_id) {
+        await this.posting.applyPartyDelta(client, user.companyId, doc.party_id, '0', dAmount, { entityTable: 'sales_documents', entityId: id, documentNo: numbers.companyDocNo, docDate: doc.doc_date });
+      }
+      if (doc.counter_session_id) {
+        await this.posting.applyCounterMovement(client, {
+          companyId: user.companyId, sessionId: doc.counter_session_id, entityTable: 'sales_documents',
+          entityId: id, documentNo: numbers.companyDocNo, dGold: '0', dAmount: doc.received_amount,
+        });
+      }
+      await client.query(
+        `UPDATE sales_documents SET status = 'posted', company_doc_no = $1, branch_serial_no = $2,
+                posted_amount_delta = $3 WHERE id = $4`,
+        [numbers.companyDocNo, numbers.branchSerialNo, dAmount, id],
+      );
+      await this.audit.log(client, {
+        ...this.ctx(user, 'sales_documents'), branchId: doc.branch_id, entityId: id, action: 'post',
+        documentNo: numbers.companyDocNo, newValue: `total ${doc.total_amount}, receivable ${dAmount}`,
+      });
+      return { id, ...numbers, deltas: { dAmount } };
+    });
+  }
+
+  async returnDocument(user: AuthedUser, originalId: string, dto: { docDate: string; counterSessionId?: string; narration?: string }) {
+    requireRight(user, 'ready_made_sales.return');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const origRes = await client.query('SELECT * FROM sales_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [originalId]);
+      const orig = origRes.rows[0];
+      if (!orig) throw new NotFoundException('Original document not found');
+      if (orig.status !== 'posted' || orig.is_return) throw new BadRequestException('Only a posted document can be returned');
+      const existing = await client.query(
+        "SELECT id FROM sales_documents WHERE original_document_id = $1 AND is_return = true AND status = 'posted'", [originalId]);
+      if (existing.rows[0]) throw new BadRequestException('This document has already been returned');
+      const dAmount = dNeg(orig.posted_amount_delta, MONEY_SCALE);
+      const branch = await client.query('SELECT code FROM branches WHERE id = $1', [orig.branch_id]);
+      const numbers = await this.numbering.allocate(client, {
+        companyId: user.companyId, branchId: orig.branch_id, branchCode: branch.rows[0].code,
+        docType: 'SLR', year: new Date(dto.docDate).getFullYear(),
+      });
+      const ret = await client.query(
+        `INSERT INTO sales_documents (company_id, branch_id, party_id, customer_name, doc_date, status, total_amount,
+                                      discount_total, received_amount, counter_session_id, narration, posted_amount_delta,
+                                      is_return, original_document_id, company_doc_no, branch_serial_no, created_by)
+         VALUES ($1,$2,$3,$4,$5,'posted',$6,$7,$8,$9,$10,$11,true,$12,$13,$14,$15) RETURNING id`,
+        [user.companyId, orig.branch_id, orig.party_id, orig.customer_name, dto.docDate, orig.total_amount,
+         orig.discount_total, orig.received_amount, dto.counterSessionId ?? null,
+         dto.narration ?? `Return of ${orig.company_doc_no}`, dAmount, originalId,
+         numbers.companyDocNo, numbers.branchSerialNo, user.employeeId],
+      );
+      const returnId: string = ret.rows[0].id;
+      const lineRes = await client.query('SELECT * FROM sales_lines WHERE document_id = $1 ORDER BY id', [originalId]);
+      for (const l of lineRes.rows) {
+        await client.query(
+          `INSERT INTO sales_lines (document_id, stock_item_id, tag_no, net_weight, purity, pure_weight,
+                                    gold_rate, gold_value, labour, stone_charges, discount, line_total)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+          [returnId, l.stock_item_id, l.tag_no, l.net_weight, l.purity, l.pure_weight,
+           l.gold_rate, l.gold_value, l.labour, l.stone_charges, l.discount, l.line_total],
+        );
+        // The item returns to stock under its SAME tag (spec 9.2).
+        const item = await client.query('SELECT * FROM stock_items WHERE id = $1 FOR UPDATE', [l.stock_item_id]);
+        await client.query("UPDATE stock_items SET status = 'in_stock' WHERE id = $1", [l.stock_item_id]);
+        await this.posting.applyStockDelta(client, user.companyId, orig.branch_id, item.rows[0].product_id, '1', item.rows[0].gross_weight);
+      }
+      if (orig.party_id) {
+        await this.posting.applyPartyDelta(client, user.companyId, orig.party_id, '0', dAmount, { entityTable: 'sales_documents', entityId: returnId, documentNo: numbers.companyDocNo, docDate: dto.docDate });
+      }
+      if (dto.counterSessionId) {
+        await this.posting.applyCounterMovement(client, {
+          companyId: user.companyId, sessionId: dto.counterSessionId, entityTable: 'sales_documents',
+          entityId: returnId, documentNo: numbers.companyDocNo, dGold: '0', dAmount: dNeg(orig.received_amount, MONEY_SCALE),
+        });
+      }
+      await this.audit.log(client, {
+        ...this.ctx(user, 'sales_documents'), branchId: orig.branch_id, entityId: returnId, action: 'return',
+        documentNo: numbers.companyDocNo, newValue: `returns ${orig.company_doc_no}: amount ${dAmount}`,
+      });
+      return { id: returnId, ...numbers, deltas: { dAmount } };
+    });
+  }
+
+  async list(user: AuthedUser) {
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query(
+        `SELECT d.*, p.name AS party_name,
+                (SELECT COUNT(*) FROM sales_lines l WHERE l.document_id = d.id) AS line_count
+           FROM sales_documents d LEFT JOIN parties p ON p.id = d.party_id
+          WHERE d.deleted_at IS NULL ORDER BY d.created_at DESC LIMIT 100`);
+      return res.rows;
+    });
+  }
+}

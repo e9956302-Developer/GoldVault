@@ -62,7 +62,7 @@ export class ConversionsService {
         companyId: user.companyId, branchId: doc.branch_id, branchCode: branch.rows[0].code,
         docType: 'CV', year: new Date(doc.doc_date).getFullYear(),
       });
-      await this.posting.applyPartyDelta(client, user.companyId, doc.party_id, deltas.dGold, deltas.dAmount);
+      await this.posting.applyPartyDelta(client, user.companyId, doc.party_id, deltas.dGold, deltas.dAmount, { entityTable: 'conversion_documents', entityId: id, documentNo: numbers.companyDocNo, docDate: doc.doc_date });
       await client.query(
         `UPDATE conversion_documents SET status = 'posted', company_doc_no = $1, branch_serial_no = $2,
                 old_gold_balance = $3, old_amount_balance = $4, new_gold_balance = $5, new_amount_balance = $6,
@@ -107,7 +107,7 @@ export class ConversionsService {
          numbers.companyDocNo, numbers.branchSerialNo, user.employeeId],
       );
       const returnId: string = ret.rows[0].id;
-      await this.posting.applyPartyDelta(client, user.companyId, orig.party_id, dGold, dAmount);
+      await this.posting.applyPartyDelta(client, user.companyId, orig.party_id, dGold, dAmount, { entityTable: 'conversion_documents', entityId: returnId, documentNo: numbers.companyDocNo, docDate: dto.docDate });
       await this.audit.log(client, {
         companyId: user.companyId, employeeId: user.employeeId, sessionId: user.sessionId, deviceId: user.deviceId,
         entityTable: 'conversion_documents', branchId: orig.branch_id, entityId: returnId, action: 'return',
