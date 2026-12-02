@@ -40,6 +40,11 @@ export class ModulesController {
     return this.modules.createCompany(user, dto);
   }
 
+  @Get('admin/companies/:id/modules')
+  companyModules(@CurrentUser() user: AuthedUser, @Param('id') id: string) {
+    return this.modules.companyModules(user, id);
+  }
+
   @Post('admin/companies/:id/modules')
   setCompanyModules(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: SetModulesDto) {
     return this.modules.setCompanyModules(user, id, dto.modules);

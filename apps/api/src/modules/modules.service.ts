@@ -83,6 +83,24 @@ export class ModulesService {
     });
   }
 
+  /** Registry with one company's grant state — the admin portal's editor data. */
+  async companyModules(user: AuthedUser, companyId: string) {
+    this.requirePlatform(user);
+    const exists = await this.db.platformQuery<{ id: string }>(
+      'SELECT id FROM companies WHERE id = $1 AND deleted_at IS NULL',
+      [companyId],
+    );
+    if (!exists[0]) throw new NotFoundException('Company not found');
+    return this.db.platformQuery(
+      `SELECT r.module_key, r.display_name, r.sort_order,
+              (cm.module_key IS NOT NULL) AS granted
+         FROM module_registry r
+         LEFT JOIN company_modules cm ON cm.module_key = r.module_key AND cm.company_id = $1
+        ORDER BY r.sort_order, r.display_name`,
+      [companyId],
+    );
+  }
+
   async setCompanyModules(user: AuthedUser, companyId: string, moduleKeys: string[]) {
     this.requirePlatform(user);
     return this.db.withTransaction(async (client) => {

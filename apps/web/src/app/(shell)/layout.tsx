@@ -74,6 +74,12 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
           {homeBranch ? ` — ${homeBranch.name}` : ''}
         </span>
         <span className="spacer" />
+        {me.roles.includes('SaaS Admin') && (
+          <>
+            <a href="/" style={{ textDecoration: 'none' }}>Modules</a>
+            <a href="/admin/companies" style={{ textDecoration: 'none' }}>Companies</a>
+          </>
+        )}
         <span className="gv-muted">{me.roles.join(', ')}</span>
         <button className="gv-btn-secondary" onClick={signOut}>Sign out</button>
       </header>
