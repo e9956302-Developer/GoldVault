@@ -88,7 +88,9 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
         <a href="/company/staff">Staff</a>
         <a href="/company/roles">Roles &amp; Permissions</a>
         <a href="/company/subscription">Subscription</a>
+        {me.roles.includes('SaaS Admin') && <a href="/admin">Dashboard (Admin)</a>}
         {me.roles.includes('SaaS Admin') && <a href="/admin/companies">Companies (Admin)</a>}
+        {me.roles.includes('SaaS Admin') && <a href="/admin/deleted">Deleted Records (Admin)</a>}
         {me.roles.includes('SaaS Admin') && <a href="/admin/plans">Plans (Admin)</a>}
         {me.roles.includes('SaaS Admin') && <a href="/admin/payments">Payments (Admin)</a>}
       </nav>

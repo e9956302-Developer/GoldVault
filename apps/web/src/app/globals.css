@@ -8,6 +8,7 @@
   --gv-accent: #8a6d1f;
   --gv-accent-ink: #ffffff;
   --gv-danger: #b3261e;
+  --gv-warn: #b45309;
   --gv-radius: 0.5rem;
 }
 * { box-sizing: border-box; }
