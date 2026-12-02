@@ -51,6 +51,25 @@ export class AuthGuard implements CanActivate {
       [payload.sub],
     );
 
+    // Three-tier RBAC (adoption A2): role rights, then per-user overrides —
+    // 'grant' adds a right, 'revoke' removes a role-granted right. Overrides
+    // adjust the explicit right set; the Owner role's '*' is not reducible
+    // per-user (change the role instead). employee_rights arrives with
+    // migration 0025; until it exists the override load is skipped.
+    let effectiveRights = rightRows.map((r) => r.right_key);
+    try {
+      const overrides = await this.db.platformQuery<{ right_key: string; effect: string }>(
+        'SELECT right_key, effect FROM employee_rights WHERE employee_id = $1',
+        [payload.sub],
+      );
+      for (const o of overrides) {
+        if (o.effect === 'grant' && !effectiveRights.includes(o.right_key)) effectiveRights.push(o.right_key);
+        if (o.effect === 'revoke') effectiveRights = effectiveRights.filter((k) => k !== o.right_key);
+      }
+    } catch {
+      // employee_rights table not present yet (pre-0025 database): role rights only.
+    }
+
     const user: AuthedUser = {
       employeeId: payload.sub,
       companyId: payload.companyId,
@@ -58,7 +77,7 @@ export class AuthGuard implements CanActivate {
       deviceId: payload.deviceId ?? null,
       isPlatform: roleRows.some((r) => r.company_id === null),
       roles: roleRows.map((r) => r.name),
-      rights: rightRows.map((r) => r.right_key),
+      rights: effectiveRights,
       totpPending: !!payload.totpPending,
     };
     req.user = user;

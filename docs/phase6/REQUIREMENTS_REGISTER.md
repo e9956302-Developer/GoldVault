@@ -1,0 +1,171 @@
+# GoldVault — Requirements Register
+
+The single register of every requirement the owner has given or updated. If a requirement is not in this register, it is not being tracked — add it here first.
+
+## How to update this register
+
+- Every new owner requirement, ruling or change gets a row in this register **in the same batch** that implements or schedules it — never later, never only in chat.
+- When a requirement's state changes (built, pushed, deployed, deferred, decided), update its Status in the same commit as the work.
+- Statuses: **Live** (built and running on the Railway deployment) · **Built-not-deployed** (code complete/pushed, not yet live) · **In progress** (being built now) · **Planned** (scoped and scheduled in a named batch) · **Open decision** (needs an owner ruling — the default in the row applies until then) · **Deferred** (owner postponed it) · **Not adopted** (considered and deliberately rejected).
+- Sources: spec = `docs/specification.md` (§12 decision log, §16); adoption = `docs/reference/digitalmarkaz360-adoption-for-goldvault.md`; audit = `docs/phase6/CRUD_AUDIT_2026-12-02.md`; standards = build-standards skill rules 1–9.
+
+## 1. Spec decisions (§12 decision log, items 1–24)
+
+| ID | Requirement | Source | Status | Where it lives or will live |
+|---|---|---|---|---|
+| REQ-001 | Workshop karigar is charged for excess loss only by an authorised person's decision per return — never automatically (waive / charge gold / charge cash options) | Decision 1 | Live | Workshop module (WR settlements) |
+| REQ-002 | Workshop jobs can be returned partially, in pieces, over multiple returns | Decision 2 | Live | Workshop module (WR) |
+| REQ-003 | Attendance is manual entry as the base, with machine/biometric import into the same records | Decision 3 | Live | HR module (attendance + import) |
+| REQ-004 | Salary advance deduction is chosen manually by the payroll operator each month — no automatic instalment schedule | Decision 4 | Live | Payroll (PAY) |
+| REQ-005 | An employee may work at multiple cash counters; counter rights are per employee | Decision 5 | Live | Counters (employee_counters) |
+| REQ-006 | Reports use data/design separation with per-customer HTML/CSS print templates | Decision 6 | Live | Printing module (templates + voucher rendering) |
+| REQ-007 | 1 tola = 11.664 g everywhere; labour is charged per gram everywhere | Decision 7 | Live | All calculation formulas (posting/dec.ts) |
+| REQ-008 | Jewellery Order calculations stay different by design (its own /12 polish/labour chain) and are never unified with other forms | Decision 8 | Live | Jewellery Order module |
+| REQ-009 | Every Return inverts its original transaction exactly (recorded deltas, never recomputed) and return tables/fields are named after the originals | Decision 9 | Live | Posting service + all Return documents (§5A) |
+| REQ-010 | Every transaction type has a paired Return transaction | Decision 10 | Live | All transaction families (§5A) |
+| REQ-011 | Jewellery Receive Return and Gold Cast Jewellery Return exist as modules (new vs desktop) | Decision 11 | Live | JR Return (JRR), GCJ Return (GCJR) |
+| REQ-012 | Settlement fields (gold/amount received or paid) live in document headers, never in detail lines | Decision 12 | Live | All transaction document schemas |
+| REQ-013 | Dual numbering: company-unique Company Document No. plus gapless Branch Serial No., both assigned atomically at successful save and both printed/searchable | Decision 13 | Live | NumberingService + all documents |
+| REQ-014 | First-build module set: Old Gold Purchase, tag Sales, Inter-Branch Transfer, Party Accounts, Counter Transfer, Melting & Refining, Repair Jobs, Attachments, CRM (plus core, HR, Workshop, counters) | Decision 14 | Live | Phases 2–5 modules (API) |
+| REQ-015 | Stock Audit & Valuation module | Decision 14 (deferred part) | Deferred | Future module |
+| REQ-016 | Gold Loan / Girvi module | Decision 14 (deferred part) | Deferred | Future module |
+| REQ-017 | Bachat / savings scheme module | Decision 14 (deferred part) | Deferred | Future module |
+| REQ-018 | Rate Board Display module | Decision 14 (deferred part) | Deferred | Future module |
+| REQ-019 | Soft deletion everywhere (nothing hard-deleted) with a complete append-only, field-by-field audit log (who, when, which system: IP/device/browser/session) | Decision 15 | Live | AuditService + all masters/documents |
+| REQ-020 | Product/design picture sharing: within company by setting + per-item flag; between companies only under SaaS-admin grant (separate share-out / receive-in, suspendable, audit-logged, imports are attributed copies) | Decision 16 | Live | Sharing module (§9.10) |
+| REQ-021 | Opening Stock and Opening Balances are mandatory dual-numbered documents; after a branch is opened, corrections only via dated Opening Adjustments with reasons | Decision 17 | Live | Openings module (OB/OS) — screens: REQ-088 |
+| REQ-022 | ONE unified Party master: customer/vendor/refiner/bullion-dealer role flags in any combination, one gold + one cash balance, pickers can enable a missing role — never a duplicate record | Decision 18 | Live | Parties module + Parties screen |
+| REQ-023 | Stack locked: PostgreSQL + NestJS + Next.js (Redis/BullMQ, S3-compatible storage, headless-Chromium printing, Docker) with the §15 binding rules | Decision 19 (1 Dec 2026) | Live | Whole platform |
+| REQ-024 | SaaS operation is part of the product: SaaS admin manages companies, modules, plans (1/2/6/12 months), branch limits, company-admin accounts, grant/revoke; payments module with invoices; access = company modules ∩ role rights | Decision 20 / §16 | In progress | Admin batch SB1–SB4 (REQ-027 onwards) |
+| REQ-025 | Gold conversion exists ONLY in Gold/Cash Receive & Payment documents and the standalone Gold Conversion utility (web build only; desktop unchanged) | Decision 21 (1 Dec 2026) | Live | Gold-Cash + Conversions modules |
+| REQ-026 | Migration starts from opening balances (Gate 0): masters migrate in full, stored balances/stock become OB/OS documents, desktop history is NOT migrated, open Jewellery Orders load as reference documents | Decision 22 (1 Dec 2026) | Live | Migration tooling (tools/migration) — live dry-run on Railway: REQ-105 |
+| REQ-027 | GCJ net weight is truncated to 2 decimal places with NO +0.01 bump (deliberate deviation from desktop parity for this one value) | Decision 23 (1 Dec 2026) | Live | GCJ formula (gcjNetRound) |
+| REQ-028 | Stock Conversion is generalized: OUT and IN line sets in one document (one→one, one→many, many→one, many→many); Return negates the aggregated movements | Decision 24 (2 Dec 2026) | Live | Stock Conversion module (SC/SCR) |
+
+## 2. SaaS / admin — DigitalMarkaz360 adoption list
+
+### Section A — adopt (build into the admin side)
+
+| ID | Requirement | Source | Status | Where it lives or will live |
+|---|---|---|---|---|
+| REQ-029 | Three-portal structure and role set: SaaS Admin / Company Admin–Owner / Branch Manager / Cashier / Technician-level staff, branch-scoped | Adoption A1 | In progress | Shell + portals (admin batch SB3) |
+| REQ-030 | Three-tier RBAC pipeline (role defaults → company role overrides → per-user overrides) intersected with the package's modules, per page and per operation; permissions screens only offer in-package modules; one shared registry | Adoption A2 | Planned | Admin batch SB3 (migration 0025: employee_rights, employee_branches) |
+| REQ-031 | Atomic onboarding: one operation creates company + first branch + Owner account + initial trial branch subscription | Adoption A3 | Planned | Admin batch SB1 (extends POST /admin/companies) |
+| REQ-032 | Subscription lifecycle automation: state evaluated on login/session use, past-due auto-expires and blocks operations, renewal stays reachable; hourly scheduler raises expiring-soon (7–14 days), grace and expired notifications | Adoption A4 | Planned | Admin batch SB2 (SubscriptionGuard + reminder job) |
+| REQ-033 | Subscription health model and lifecycle controls: active / trialing / grace / suspended / expired; SaaS admin can toggle company or branch, suspend, cancel, manually extend | Adoption A5 | Planned | Admin batch SB1–SB2 |
+| REQ-034 | Subscription payment approval: payment sits pending until SaaS admin approves/rejects; approval marks verified, extends the period preserving remaining paid days, clears grace, audit-logs, notifies Company Admins | Adoption A6 | Planned | Admin batch SB2 (invoices + payments) |
+| REQ-035 | SaaS Admin dashboard: platform counts, subscription health buckets, subscription financials (verified revenue, pending, rejected, upcoming renewals, package distribution, 6-month revenue) | Adoption A7 | Planned | Admin batch SB4 (/admin dashboard) |
+| REQ-036 | Company Admin dashboard: all-branch aggregates with branch filter; profit/cost visible only to Company Admin and SaaS Admin | Adoption A8 | Planned | Admin batch SB3–SB4 (/company dashboard) |
+| REQ-037 | Company Admin portal page set: Dashboard, Reports, Branches & Outlets, Staff Accounts, Roles & Permissions, Company Profile & Branding | Adoption A9 | Planned | Admin batch SB3 (/company/*) |
+| REQ-038 | Login forensics: login-log view (timestamp, IP, device, OS/browser, user agent, outcome incl. failed/locked/rate-limited/MFA-failed) alongside the audit log | Adoption A10 | Planned | Admin batch SB5 (migration 0026: login_logs) |
+| REQ-039 | Brute-force protection: 5 attempts / 15 min per IP+account, captcha flag from the 3rd attempt, 30-minute account lock after 10 failures, high-severity security alert logged | Adoption A11 | Planned | Admin batch SB5 (auth pipeline) |
+| REQ-040 | TOTP recovery codes: 10 single-use codes issued at enrolment, stored hashed; TOTP mandatory for SaaS Admin | Adoption A12 | Planned | Admin batch SB5 (migration 0026) |
+| REQ-041 | Session management: 30-minute access tokens + rotating 30-day refresh tokens (httpOnly), replay detection revokes all sessions, screen to list/revoke active sessions | Adoption A13 | Planned | Admin batch SB5 |
+| REQ-042 | Counter session lifecycle gains pending-verification: close → pending verification with expected-cash check and discrepancy logged → manager verifies (multiple counters per branch kept) | Adoption A14 | Planned | Counters — own slot after admin batch |
+| REQ-043 | Real-time in-app notifications over SSE, scoped per company/branch and persisted, plus hourly reminder schedulers (receivables, payables, subscriptions) | Adoption A15 | Planned | Notifications table in SB2; SSE transport in its own slot after the admin batch |
+| REQ-044 | WhatsApp click-to-send reminder links for receivables and repair-ready notices inside the CRM module's provider-independent interface | Adoption A16 | Planned | CRM module |
+| REQ-045 | Company branding fields (name, code, logo, software name, tagline, receipt footer) rendered in the app header and on printed vouchers | Adoption A17 | Planned | Admin batch SB3 (companies branding columns, migration 0024) |
+| REQ-046 | SaaS Admin deleted-records console: soft-deleted records across companies listed with restore (restore is its own right and re-posts effects) | Adoption A18 | Planned | Admin batch SB4 |
+| REQ-047 | Counter keyboard scheme shared with Mobile POS: F2 / Ctrl+Enter completes, F8 scan field, F9 Discount, F10 payment modes, Enter chains payment fields, Escape dismisses | Adoption A19 | Planned | Transaction screens batch (Sales/Purchase counters) |
+| REQ-048 | Plans carry feature flags as well as modules (e.g. theme selection, dual language), snapshotted with the plan | Adoption A20 | Planned | Admin batch SB1 (subscription_plans.feature_flags) |
+| REQ-049 | Test-suite categories added to the parity suite: tenant isolation, RBAC pipeline, subscription expiry/grace, TOTP robustness, login-log, audit-log | Adoption A21 | Planned | Admin batch SB5 (jest suites) |
+| REQ-050 | CNIC validation/formatting pattern (#####-#######-# or 13 digits) on Party records | Adoption A22 | Planned | Parties (API validation + screen) |
+| REQ-051 | Subscription invoices are first-class (GoldVault §16.4 — gapless platform numbers, part-payments, paid-vs-outstanding, correction by reversal only); DM360 approve/reject mechanics settle an invoice | §16.4 + admin plan conflict note 1 | Planned | Admin batch SB1–SB2 (subscription_invoices) |
+| REQ-052 | Online payment gateway is a plug-in behind a provider interface; manual recording is the complete flow until a gateway is connected | §16.4 | Planned | Payments module (interface in SB2) |
+| REQ-053 | Plan upgrades apply immediately with pro-rata difference invoiced; downgrades apply from the next period; renewal extends from current expiry | §16.3 | Planned | Admin batch SB2 |
+| REQ-054 | Platform audit log: every SaaS-admin action logged (who, what company, what changed, when, which system); break-glass recovery account for the platform | §16.1 | Live | Audit log (platform actions) — break-glass account: admin batch SB5 |
+
+### Section B — adopt later
+
+| ID | Requirement | Source | Status | Where it lives or will live |
+|---|---|---|---|---|
+| REQ-055 | Multiple layouts and themes, gated by a plan feature flag, stored per user/branch/company | Adoption B23 | Deferred | Later phase (after core admin build) |
+| REQ-056 | Bilingual English/Urdu with RTL layout, gated per package | Adoption B24 | Deferred | Later phase (with the UI text system) |
+| REQ-057 | Demo and lead hooks: one-click demo logins per role and a public demo entry point | Adoption B25 | Deferred | Phase 6 pilot/marketing |
+
+### Section C — explicitly NOT adopted (GoldVault's spec is stronger)
+
+| ID | Requirement | Source | Status | Where it lives or will live |
+|---|---|---|---|---|
+| REQ-058 | Backups stay §15: nightly + WAL archiving with point-in-time recovery — the reference's manual CLI dump is NOT adopted | Adoption C26 | Not adopted | Ops (REQ-107) |
+| REQ-059 | Subscription payment evidence is a real upload via the Attachments module — a text-only reference string is NOT adopted as the evidence | Adoption C27 | Not adopted | Payments (SB2, attachments entity subscription_payments) |
+| REQ-060 | Audit stays append-only and field-by-field (header + detail lines, who/when/device/IP/session; no role incl. platform can edit/delete entries) — the reference's shallower audit is NOT adopted | Adoption C28 | Not adopted | AuditService (already Live to this standard) |
+| REQ-061 | No Partners & Equity module (no counterpart in the GoldVault spec; Party master + ledgers cover the ground) unless the owner asks for it | Adoption C29 | Not adopted | — |
+| REQ-062 | Tenant isolation stays PostgreSQL Row-Level Security + central posting service — app-code-only scoping is NOT adopted (the discipline and isolation tests are) | Adoption C30 | Not adopted | Platform (already Live to this standard) |
+| REQ-063 | No IMEI-specific validation or stock logic (GoldVault stock is tag-based jewellery) | Adoption C31 | Not adopted | — |
+| REQ-064 | Counter day-close stays manual with manager verification — the reference's missing auto-close is NOT silently inherited; no silent auto-close unless the owner decides otherwise | Adoption C32 | Not adopted | Counters (REQ-042) |
+
+### Open decisions from the admin plan
+
+| ID | Requirement | Source | Status | Where it lives or will live |
+|---|---|---|---|---|
+| REQ-065 | Part-payment extension timing: default — approving a part-payment settles the invoice partially but the branch period extends ONLY when the invoice reaches fully paid | Admin plan flag 5 (2 Dec 2026) | Open decision | Payments (SB2) — default applies until the owner rules |
+| REQ-066 | Evidence-less approval: default — a payment may be approved without an uploaded evidence attachment, but the approval queue shows a visible warning | Admin plan flag 8 (2 Dec 2026) | Open decision | Payments queue (SB2) — default applies until the owner rules |
+| REQ-067 | Company Admin password is set by the admin on first login (§16.3) instead of being set in the create form — add must_change_password flag | Admin plan flag 7 (2 Dec 2026) | Planned | Follow-up after SB1 |
+
+## 3. Record-management rule (view / explore / edit / delete for every record)
+
+| ID | Requirement | Source | Status | Where it lives or will live |
+|---|---|---|---|---|
+| REQ-068 | RULE: whatever is added — company, admin, product, any record — ships in the same batch with an easy way to list/explore (search/filter), view, edit and delete it; no create-only screens; deletes are soft with a reason and restorable | Owner message 2 Dec 2026 (20:03 PKT) → build-standards rule 9 | In progress | Every module/screen (acceptance check per batch) |
+| REQ-069 | Parties: full record management incl. deleted-records view with reason and on-screen Restore | Rule 9 (audit: compliant except view-one) | Live | Parties screen + API |
+| REQ-070 | Products: full record management incl. deleted-records view with reason and on-screen Restore | Rule 9 | Live | Products screen + API (commit 494b3d9, deployed-verified 2 Dec 2026) |
+| REQ-071 | Counters: rename and delete-with-reason (delete refused while a session is open) | Rule 9 (was missing entirely) | Live | Counters screen + API (commit 494b3d9, deployed-verified 2 Dec 2026) |
+| REQ-072 | Employees / roles / rights management API (list, view, create, edit, delete, restore for staff accounts and permissions) | CRUD audit gap 1 (blocking) | Planned | Admin batch SB3 (Company Admin portal) |
+| REQ-073 | Branches management API (create beyond the first branch, view, edit, delete, restore; branch limit enforced with the reason shown) | CRUD audit gap 2 (blocking) | Planned | Admin batch SB3 |
+| REQ-074 | Companies lifecycle in the SaaS portal: view-one, edit name/status, suspend/reactivate, delete/restore | CRUD audit gap 3 (blocking) | Planned | Admin batch SB1–SB2 |
+| REQ-075 | Draft edit and draft delete for every transaction family (a mistaken draft must be fixable/removable; Returns remain the delete path for posted documents) | CRUD audit gap 4 (blocking) | Planned | Document-completeness batch (after admin batch) |
+| REQ-076 | View-one with lines for every document family (Payroll already has it) | CRUD audit gap 5 (blocking) | Planned | Document-completeness batch |
+| REQ-077 | Opening Balance/Stock lines retrievable (detail endpoint) — required for migration cutover review | CRUD audit gap 5 + Openings spec | Planned | Openings API + screens batch (REQ-088) |
+| REQ-078 | Product categories: restore + deleted-records list (parties/products already have them) | CRUD audit (nice-to-have) | Planned | Products/Categories API + screen |
+| REQ-079 | Counters: restore for deleted counters + view-one | CRUD audit (nice-to-have) | Planned | Counters API + screen |
+| REQ-080 | Expense types: rename, delete, restore | CRUD audit (nice-to-have) | Planned | Expenses API + screen |
+| REQ-081 | Stock items (tags): edit and retire/delete — a mistyped tag must not be permanent | CRUD audit (nice-to-have) | Planned | Ready-made Sales API + screens |
+| REQ-082 | HR bonuses: list/view/edit/delete after creation; HR advances: full list + draft edit/delete | CRUD audit (nice-to-have) | Planned | HR API + screens |
+| REQ-083 | Print templates: delete + restore; Attachments: caption edit + restore; CRM templates: deactivate; Payroll: delete a never-finalised draft | CRUD audit (nice-to-have) | Planned | Respective modules with their screens |
+
+## 4. Frontend screens
+
+| ID | Requirement | Source | Status | Where it lives or will live |
+|---|---|---|---|---|
+| REQ-084 | Login + TOTP enrolment gate (gated roles reach nothing until enrolled) | Spec §16.1 / Phase 1 | Live | /login, /totp |
+| REQ-085 | TOTP setup shows a scannable QR code for Google Authenticator, generated in the browser (secret never leaves the page; manual key as fallback) | Owner message 2 Dec 2026 (19:29 PKT) | Live | /totp (commit 9c7f64a) |
+| REQ-086 | App shell with navigation (Modules / Parties / Products / Counters / Companies for SaaS Admin) | Frontend batch 1 | Live | (shell) layout |
+| REQ-087 | SaaS Admin Companies portal: company list, create company + first branch + Owner admin, per-company module grant editor | Phase 6 addition (owner could not create a company) | Live | /admin/companies (commit a8a2bb5) |
+| REQ-088 | Opening Balances / Opening Stock screens: branch selector + opened status, local line editors with totals, draft → post flow with confirmation, adjustment mode with difference entry | Spec §9.11 + Openings build spec (2 Dec 2026) | Planned | /openings (after REQ-077 API additions) |
+| REQ-089 | Transaction screens for all families (Gold/Cash first, then Gold Cast, GCJ, Orders & Receives, Expenses, Conversions, Old Gold Purchase, Sales, Transfers, Melting, Repairs, HR/Payroll, Workshop) — engines already live in the API | Frontend batches plan | Planned | (shell) module screens |
+| REQ-090 | Reports screens (party balances/ledger, stock, cash-in-hand, daily, registers) — data endpoints already live | Phase 4 (API) | Planned | /reports screens |
+| REQ-091 | Print screens: template management + voucher/payslip rendering (HTML; PDF when Chromium is configured) | Phase 4 (API) | Planned | /print screens |
+| REQ-092 | Branch dashboard screen (today's sales/purchases, cash/gold in hand, overdue repairs/workshop/melting, occasions) — endpoint already live | Phase 5 (API) | Planned | Dashboard screen |
+| REQ-093 | CRM screens (templates, balance follow-up worklist, occasions, ready notifications, owner summary) — API live, sends queued until a provider is chosen (REQ-097) | Phase 5 (API) / §9.9 | Planned | /crm screens |
+| REQ-094 | Attachments/photos screens (stock items, order designs, repair items, CNIC, job cards) — API live | Phase 5 (API) / §9.8 | Planned | Entity screens |
+| REQ-095 | Sharing / design-library screens (share flags, library, import with attribution) — API live | Phase 5 (API) / §9.10 | Planned | /sharing screens |
+| REQ-096 | Product categories as a managed master: categories card (add/rename/delete with product counts), one-click standard set (Ring, Necklace, Bangle, Bracelet, Earrings, Set, Chain, Pendant, Anklet, Nose Pin, Other), category dropdown on the product form, category filter + column | Owner message 2 Dec 2026 (19:48 PKT) | Live | Products screen + /product-categories API (migration 0023, commit 52bca8d) |
+
+## 5. Open product decisions (spec §13 and owner confirmations)
+
+| ID | Requirement | Source | Status | Where it lives or will live |
+|---|---|---|---|---|
+| REQ-097 | WhatsApp/SMS provider for CRM sending — module is provider-independent and messages sit 'queued' until one is connected | Spec §13 item 5 | Open decision | CRM module |
+| REQ-098 | Branch-level gold rates — default is company-level rates until the owner rules | Spec §13 item 4 | Open decision | Rates/settings |
+| REQ-099 | Gold Expense module behaviour to be confirmed against a live desktop database before build sign-off (its desktop table/procedure do not exist; built from the form's design) | Phase 2 batch 2.5 caveat | Open decision | Gold Expense module |
+| REQ-100 | Workshop wastage method is a per-company setting (per-10 g default, or percent) | Spec §13 item 2 | Live | Company setting (Workshop batch 3.8) |
+| REQ-101 | Biometric import launches with the documented CSV/Excel format; device-specific exports added per customer device | Spec §13 item 3 | Live | HR attendance import |
+
+## 6. Deployment / operations
+
+| ID | Requirement | Source | Status | Where it lives or will live |
+|---|---|---|---|---|
+| REQ-102 | GoldVault deployed and live: API + Web on Railway with Postgres + Redis, migrations + seeds applied at startup, SaaS admin bootstrapped | Owner instruction 2 Dec 2026 ("deploy it on railway") | Live | Railway project GoldVault (efficacioussolutions1 workspace) |
+| REQ-103 | Every push is deployed manually with a forced fresh build (plain Redeploy reuses the old image) until Railway auto-deploy works | Deploy process finding 2 Dec 2026 | Live | Deploy routine (browser task) |
+| REQ-104 | Railway auto-deploy restored: owner grants the Railway GitHub App access to the GoldVault repo (needs the owner's GitHub email verification — owner-only step) | Auto-deploy gap 2 Dec 2026 | Planned | GitHub App settings (owner action) |
+| REQ-105 | Live migration dry-run on the deployment: extract from the desktop staging DB, load into the live company, owner posts the OB/OS drafts, reconcile (gold −918.50 g / Rs 1,250,369 / 93 real balances / 550 open orders) | Phase 6 remainder (Gate 0, REQ-026) | Planned | tools/migration + /openings |
+| REQ-106 | Attachments on S3-compatible storage (Railway local disk is ephemeral — uploads are lost on redeploy until this lands); image compression at the storage layer | Phase 5 storage note / §15 | Planned | Phase 6 hardening |
+| REQ-107 | Production backup regime: nightly backups + WAL archiving with PITR on the permanent home (Railway trial is pilot-only) | Spec §15 rule 4 / Adoption C26 | Planned | Phase 6 hardening / hosting move |
+| REQ-108 | PDF vouchers on the host (CHROMIUM_PATH configured); until then vouchers are HTML-only with a clear error | Phase 4 note | Planned | Phase 6 hardening |
+| REQ-109 | Permanent hosting decision before real customer data: the Railway workspace is on a trial (30 days / ~$5 credit); upgrade or move before the trial ends | Deploy day finding 2 Dec 2026 | Open decision | Hosting |
+| REQ-110 | GoldVault SaaS admin password changed from inside the app (the original passed through chat on its way to Railway) | Go-live note 2 Dec 2026 | Planned | Owner action in the app |
+| REQ-111 | Desktop side: owner runs GoldCastReturn_Triggers.sql once on the live desktop database (after a backup) to activate Gold Cast Return triggers there | Phase 0 addendum | Planned | Owner action (desktop DB) |
+| REQ-112 | Desktop side: decide whether to apply the GoldCast_UpdateTrigger_SignFix.sql sign fix on the live desktop database | Phase 0 addendum (defect found in audit) | Open decision | Owner action (desktop DB) |
+| REQ-113 | One pilot jeweller onboarded after the migration dry-run | Phase 6 remainder | Planned | Pilot |
+| REQ-114 | This requirements register exists and is kept current (see "How to update" above) | Owner instruction 2 Dec 2026 (20:30 PKT) | Live | docs/phase6/REQUIREMENTS_REGISTER.md |
