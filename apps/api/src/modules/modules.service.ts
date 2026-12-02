@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthService } from '../auth/auth.service';
@@ -59,6 +59,19 @@ export class ModulesService {
     },
   ) {
     this.requirePlatform(user);
+    // Login is global by email (auth_find_employee): one live account per
+    // email across the whole platform. Without this check, two companies
+    // could register the same admin email and sign-in would land on an
+    // arbitrary one of them. (Staff creation already guards this.)
+    const taken = await this.db.platformQuery(
+      'SELECT id FROM employees WHERE lower(login_email) = lower($1) AND deleted_at IS NULL',
+      [dto.adminEmail],
+    );
+    if (taken[0]) {
+      throw new ConflictException(
+        'A login account with this email already exists. Use a different admin email for the new company.',
+      );
+    }
     const passwordHash = await this.auth.hashPassword(dto.adminPassword);
     return this.db.withTransaction(async (client) => {
       const comp = await client.query('INSERT INTO companies (name) VALUES ($1) RETURNING id', [dto.name]);

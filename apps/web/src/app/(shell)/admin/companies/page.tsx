@@ -82,6 +82,43 @@ function fmtDate(v: string | null | undefined): string {
 // a tenant company (with its first branch and Owner admin account) and grants
 // the modules in its subscription. Access is enforced server-side
 // (platform-only endpoints); this page is simply the working surface.
+/** Inline Owner password reset (lockout recovery from the SaaS side).
+ *  Two-step inline confirm, no modal — per the admin UI rules. */
+function OwnerReset({ companyId, owner }: { companyId: string; owner: DetailOwner }) {
+  const [open, setOpen] = useState(false);
+  const [pw, setPw] = useState('');
+  const [totp, setTotp] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState('');
+  const [error, setError] = useState('');
+
+  async function submit() {
+    setBusy(true); setError('');
+    try {
+      const res = await api<{ sessionsRevoked: number }>(
+        `/admin/companies/${companyId}/owners/${owner.id}/reset-password`,
+        { method: 'POST', body: JSON.stringify({ newPassword: pw, resetTotp: totp }) },
+      );
+      setDone(`Password reset. The owner signs in with the new password${totp ? ' and re-enrols their authenticator' : ''}. ${res.sessionsRevoked} live session(s) were signed out.`);
+      setOpen(false); setPw('');
+    } catch (err: any) { setError(err.message); } finally { setBusy(false); }
+  }
+
+  if (done) return <span className="gv-muted"> · {done}</span>;
+  if (!open) return <> · <button type="button" className="gv-btn-secondary" onClick={() => setOpen(true)}>Reset password</button></>;
+  return (
+    <span style={{ display: 'inline-flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginLeft: '0.5rem' }}>
+      <input type="password" minLength={8} placeholder="New password (min 8)" value={pw} onChange={(e) => setPw(e.target.value)} style={{ width: '13rem' }} />
+      <label className="gv-muted" style={{ display: 'inline-flex', gap: '0.25rem', alignItems: 'center' }}>
+        <input type="checkbox" checked={totp} onChange={(e) => setTotp(e.target.checked)} /> also reset authenticator (TOTP)
+      </label>
+      <button type="button" disabled={busy || pw.length < 8} onClick={submit}>{busy ? 'Resetting…' : 'Confirm reset'}</button>
+      <button type="button" className="gv-btn-secondary" onClick={() => setOpen(false)}>Cancel</button>
+      {error && <span className="gv-error">{error}</span>}
+    </span>
+  );
+}
+
 export default function AdminCompaniesPage() {
   const [companies, setCompanies] = useState<Company[] | null>(null);
   const [error, setError] = useState('');
@@ -469,6 +506,7 @@ export default function AdminCompaniesPage() {
                       {detail.owners.map((o) => (
                         <li key={o.id}>
                           {o.full_name} <span className="gv-muted">{o.login_email ?? ''}{o.is_active ? '' : ' · inactive'}</span>
+                          <OwnerReset companyId={detail.company.id} owner={o} />
                         </li>
                       ))}
                     </ul>

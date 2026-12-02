@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Param, Patch, Post } from '@nestjs/common';
-import { IsInt, IsOptional, IsString, Min, MinLength } from 'class-validator';
+import { IsBoolean, IsInt, IsOptional, IsString, Min, MinLength } from 'class-validator';
 import { AdminLifecycleService } from './admin-lifecycle.service';
 import { CurrentUser } from '../auth/decorators';
 import { AuthedUser } from '../auth/auth.types';
@@ -13,6 +13,10 @@ class UpdateCompanyDto {
 }
 class SuspendDto {
   @IsString() @MinLength(3) reason: string;
+}
+class ResetOwnerPasswordDto {
+  @IsString() @MinLength(8) newPassword: string;
+  @IsOptional() @IsBoolean() resetTotp?: boolean;
 }
 class OverridesDto {
   // null clears the override back to the plan's snapshotted limit.
@@ -33,6 +37,16 @@ export class AdminLifecycleController {
   @Get(':id')
   companyDetail(@CurrentUser() user: AuthedUser, @Param('id') id: string) {
     return this.lifecycle.companyDetail(user, id);
+  }
+
+  @Post(':id/owners/:employeeId/reset-password')
+  resetOwnerPassword(
+    @CurrentUser() user: AuthedUser,
+    @Param('id') id: string,
+    @Param('employeeId') employeeId: string,
+    @Body() dto: ResetOwnerPasswordDto,
+  ) {
+    return this.lifecycle.resetOwnerPassword(user, id, employeeId, dto);
   }
 
   @Patch(':id')

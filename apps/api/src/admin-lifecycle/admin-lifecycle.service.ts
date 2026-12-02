@@ -1,4 +1,5 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import * as bcrypt from 'bcryptjs';
 import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthedUser } from '../auth/auth.types';
@@ -136,6 +137,48 @@ export class AdminLifecycleService {
         employeeLimit: limits.employeeLimit,
       },
     };
+  }
+
+  /**
+   * SaaS-side Owner password reset (lockout recovery). Without this, an
+   * owner who cannot sign in has NO recovery path: the staff reset screen
+   * lives inside the company they are locked out of. Sets a new password,
+   * optionally clears the TOTP secret (lost authenticator — the owner
+   * re-enrols at next sign-in), revokes every live session of that
+   * employee, and audit-logs the fact (never the password).
+   */
+  async resetOwnerPassword(
+    user: AuthedUser,
+    companyId: string,
+    employeeId: string,
+    dto: { newPassword: string; resetTotp?: boolean },
+  ) {
+    this.requirePlatform(user);
+    const passwordHash = await bcrypt.hash(dto.newPassword, 12);
+    return this.db.withTransaction(async (client) => {
+      const owner = await client.query(
+        `SELECT e.id FROM employees e
+           JOIN employee_roles er ON er.employee_id = e.id
+           JOIN roles r ON r.id = er.role_id AND r.company_id = $1 AND r.name = 'Owner'
+          WHERE e.id = $2 AND e.company_id = $1 AND e.deleted_at IS NULL`,
+        [companyId, employeeId],
+      );
+      if (!owner.rows[0]) throw new NotFoundException('Owner account not found for this company');
+      await client.query(
+        `UPDATE employees SET password_hash = $2, totp_secret = CASE WHEN $3 THEN NULL ELSE totp_secret END WHERE id = $1`,
+        [employeeId, passwordHash, dto.resetTotp === true],
+      );
+      const revoked = await client.query(
+        'UPDATE sessions SET revoked_at = now() WHERE employee_id = $1 AND revoked_at IS NULL RETURNING id',
+        [employeeId],
+      );
+      await this.audit.log(client, {
+        companyId, employeeId: user.employeeId, entityTable: 'employees', entityId: employeeId,
+        action: 'reset_password',
+        newValue: `password reset by SaaS Admin${dto.resetTotp ? '; TOTP cleared for re-enrollment' : ''}; ${revoked.rowCount} session(s) revoked`,
+      });
+      return { employeeId, sessionsRevoked: revoked.rowCount ?? 0, totpReset: dto.resetTotp === true };
+    });
   }
 
   /** Rename + branding only. Field-by-field audit via logDiff. */
