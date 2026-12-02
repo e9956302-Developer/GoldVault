@@ -22,6 +22,10 @@ export default function CountersPage() {
   const [branches, setBranches] = useState<{ id: string; name: string }[]>([]);
   const [newName, setNewName] = useState('');
   const [newBranch, setNewBranch] = useState('');
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameText, setRenameText] = useState('');
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [delReason, setDelReason] = useState('');
   const [openForm, setOpenForm] = useState<Record<string, { gold: string; cash: string }>>({});
   const [closeForm, setCloseForm] = useState<Record<string, { gold: string; cash: string; note: string }>>({});
   const [error, setError] = useState('');
@@ -69,6 +73,23 @@ export default function CountersPage() {
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
+  async function rename(c: Counter) {
+    setBusy(true); setError(''); setNotice('');
+    try {
+      await api(`/counters/${c.id}`, { method: 'PATCH', body: JSON.stringify({ name: renameText }) });
+      setRenamingId(null); setNotice('Counter renamed.'); load();
+    } catch (err: any) { setError(err.message); } finally { setBusy(false); }
+  }
+
+  async function doDelete(c: Counter) {
+    if (delReason.trim().length < 3) { setError('A delete reason of at least 3 characters is required.'); return; }
+    setBusy(true); setError(''); setNotice('');
+    try {
+      await api(`/counters/${c.id}`, { method: 'DELETE', body: JSON.stringify({ reason: delReason.trim() }) });
+      setDeletingId(null); setDelReason(''); setNotice('Counter deleted.'); load();
+    } catch (err: any) { setError(err.message); } finally { setBusy(false); }
+  }
+
   const branchName = (id: string) => branches.find((b) => b.id === id)?.name ?? '';
 
   return (
@@ -103,7 +124,27 @@ export default function CountersPage() {
           return (
             <div key={c.id} className="gv-card" style={{ padding: '1rem' }}>
               <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'baseline', flexWrap: 'wrap' }}>
-                <strong>{c.name}</strong>
+                {renamingId === c.id ? (
+                  <>
+                    <input autoFocus value={renameText} onChange={(e) => setRenameText(e.target.value)} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />
+                    <button className="gv-btn-secondary" disabled={busy} onClick={() => rename(c)}>Save name</button>
+                    <button className="gv-btn-secondary" onClick={() => setRenamingId(null)}>Cancel</button>
+                  </>
+                ) : (
+                  <>
+                    <strong>{c.name}</strong>
+                    <button className="gv-btn-secondary" onClick={() => { setRenamingId(c.id); setRenameText(c.name); }}>Rename</button>
+                    {!c.open_session_id && (deletingId === c.id ? (
+                      <>
+                        <input autoFocus placeholder="Reason (required)" value={delReason} onChange={(e) => setDelReason(e.target.value)} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />
+                        <button className="gv-btn-secondary" disabled={busy} onClick={() => doDelete(c)}>Confirm delete</button>
+                        <button className="gv-btn-secondary" onClick={() => setDeletingId(null)}>Cancel</button>
+                      </>
+                    ) : (
+                      <button className="gv-btn-secondary" onClick={() => { setDeletingId(c.id); setDelReason(''); }}>Delete</button>
+                    ))}
+                  </>
+                )}
                 <span className="gv-muted">{branchName(c.branch_id)}</span>
                 {c.open_session_id
                   ? <span>Open since {new Date(c.opened_at!).toLocaleString()} — opening: {Number(c.opening_gold).toFixed(3)} g / Rs {Number(c.opening_cash).toLocaleString('en-PK')}</span>

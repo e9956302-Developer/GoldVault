@@ -15,6 +15,8 @@ interface Product {
   is_scrap: boolean;
   category_id: string | null;
   category_name: string | null;
+  deleted_at?: string | null;
+  delete_reason?: string | null;
   stock_qty: string;
   stock_weight: string;
 }
@@ -33,6 +35,7 @@ export default function ProductsPage() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [search, setSearch] = useState('');
   const [catFilter, setCatFilter] = useState('');
+  const [showDeleted, setShowDeleted] = useState(false);
   const [form, setForm] = useState({ ...EMPTY });
   const [editingId, setEditingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -50,16 +53,26 @@ export default function ProductsPage() {
     try { setCategories(await api<Category[]>('/product-categories')); } catch (err: any) { setError(err.message); }
   }, []);
 
-  const load = useCallback(async (q: string, cat: string) => {
+  const load = useCallback(async (q: string, cat: string, del = false) => {
     try {
       const qs = new URLSearchParams({ search: q, limit: '100' });
       if (cat) qs.set('categoryId', cat);
+      if (del) qs.set('deleted', '1');
       setRows(await api<Product[]>(`/products?${qs.toString()}`));
     } catch (err: any) { setError(err.message); }
   }, []);
 
-  useEffect(() => { load('', ''); loadCategories(); }, [load, loadCategories]);
-  useEffect(() => { const t = setTimeout(() => load(search, catFilter), 300); return () => clearTimeout(t); }, [search, catFilter, load]);
+  useEffect(() => { load('', '', showDeleted); loadCategories(); }, [load, loadCategories, showDeleted]);
+  useEffect(() => { const t = setTimeout(() => load(search, catFilter, showDeleted), 300); return () => clearTimeout(t); }, [search, catFilter, showDeleted, load]);
+
+  async function restore(id: string) {
+    setBusy(true); setError(''); setNotice('');
+    try {
+      await api(`/products/${id}/restore`, { method: 'POST', body: '{}' });
+      setNotice('Product restored.');
+      load(search, catFilter, showDeleted); loadCategories();
+    } catch (err: any) { setError(err.message); } finally { setBusy(false); }
+  }
 
   function set<K extends keyof typeof form>(k: K, v: any) { setForm((f) => ({ ...f, [k]: v })); }
 
@@ -75,7 +88,7 @@ export default function ProductsPage() {
     try {
       if (editingId) { await api(`/products/${editingId}`, { method: 'PATCH', body: JSON.stringify(payload()) }); setNotice('Product updated.'); }
       else { await api('/products', { method: 'POST', body: JSON.stringify(payload()) }); setNotice('Product created.'); }
-      setForm({ ...EMPTY }); setEditingId(null); load(search, catFilter);
+      setForm({ ...EMPTY }); setEditingId(null); load(search, catFilter, showDeleted);
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
@@ -95,7 +108,7 @@ export default function ProductsPage() {
     try {
       await api(`/products/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: deleteReason.trim() }) });
       setDeletingId(null); setDeleteReason(''); setNotice('Product deleted (it can be restored by an administrator).');
-      load(search, catFilter); loadCategories();
+      load(search, catFilter, showDeleted); loadCategories();
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
@@ -125,7 +138,7 @@ export default function ProductsPage() {
     try {
       await api(`/product-categories/${id}`, { method: 'PATCH', body: JSON.stringify({ name: renameText }) });
       setRenamingCat(null); setNotice('Category renamed.');
-      loadCategories(); load(search, catFilter);
+      loadCategories(); load(search, catFilter, showDeleted);
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
@@ -136,7 +149,7 @@ export default function ProductsPage() {
       await api(`/product-categories/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: catReason.trim() }) });
       setDeletingCat(null); setCatReason(''); setNotice('Category deleted; its products are now uncategorised.');
       if (catFilter === id) setCatFilter('');
-      loadCategories(); load(search, catFilter === id ? '' : catFilter);
+      loadCategories(); load(search, catFilter === id ? '' : catFilter, showDeleted);
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
@@ -230,6 +243,9 @@ export default function ProductsPage() {
             {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
         </div>
+        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer', paddingBottom: '0.6rem' }}>
+          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted (restore from here)
+        </label>
       </div>
       {!rows && <p className="gv-muted">Loading…</p>}
       {rows && rows.length === 0 && <p className="gv-muted">No products found.</p>}
@@ -247,6 +263,12 @@ export default function ProductsPage() {
                 <td className="gv-num">{num(p.stock_qty, 3)}</td>
                 <td className="gv-num">{num(p.stock_weight, 3)}</td>
                 <td style={{ whiteSpace: 'nowrap' }}>
+                  {showDeleted ? (
+                    <>
+                      <span className="gv-muted">{p.delete_reason ?? ''}</span>{' '}
+                      <button className="gv-btn-secondary" disabled={busy} onClick={() => restore(p.id)}>Restore</button>
+                    </>
+                  ) : (<>
                   <button className="gv-btn-secondary" onClick={() => edit(p)}>Edit</button>{' '}
                   {deletingId === p.id ? (
                     <>
@@ -257,6 +279,7 @@ export default function ProductsPage() {
                   ) : (
                     <button className="gv-btn-secondary" onClick={() => { setDeletingId(p.id); setDeleteReason(''); }}>Delete</button>
                   )}
+                  </>)}
                 </td>
               </tr>
             ))}

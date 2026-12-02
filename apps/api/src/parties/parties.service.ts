@@ -27,18 +27,20 @@ export class PartiesService {
     };
   }
 
-  async list(user: AuthedUser, search = '', limit = 50, offset = 0) {
+  async list(user: AuthedUser, search = '', limit = 50, offset = 0, deleted = false) {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT p.id, p.name, p.mobile, p.cnic, p.address,
                 p.is_customer, p.is_vendor, p.is_refiner, p.is_bullion_dealer,
+                p.deleted_at, p.delete_reason,
                 COALESCE(b.gold_balance, 0) AS gold_balance, COALESCE(b.amount_balance, 0) AS amount_balance
            FROM parties p
            LEFT JOIN party_balances b ON b.party_id = p.id
-          WHERE p.deleted_at IS NULL AND ($1 = '' OR p.name ILIKE '%' || $1 || '%' OR p.mobile ILIKE '%' || $1 || '%')
+          WHERE (CASE WHEN $4 THEN p.deleted_at IS NOT NULL ELSE p.deleted_at IS NULL END)
+            AND ($1 = '' OR p.name ILIKE '%' || $1 || '%' OR p.mobile ILIKE '%' || $1 || '%')
           ORDER BY p.name
           LIMIT $2 OFFSET $3`,
-        [search, limit, offset],
+        [search, limit, offset, deleted],
       );
       return res.rows;
     });

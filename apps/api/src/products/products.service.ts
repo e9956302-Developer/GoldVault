@@ -39,23 +39,24 @@ export class ProductsService {
 
   // ---------- products ----------
 
-  async list(user: AuthedUser, search = '', limit = 100, offset = 0, categoryId = '') {
+  async list(user: AuthedUser, search = '', limit = 100, offset = 0, categoryId = '', deleted = false) {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT p.id, p.name, p.sku, p.waste, p.impurity, p.div_factor, p.mul_factor,
                 p.per_gram_lab, p.labour_jeweller, p.is_scrap, p.category_id,
+                p.deleted_at, p.delete_reason,
                 c.name AS category_name,
                 COALESCE(SUM(s.qty), 0) AS stock_qty, COALESCE(SUM(s.weight), 0) AS stock_weight
            FROM products p
            LEFT JOIN product_categories c ON c.id = p.category_id
            LEFT JOIN branch_stock s ON s.product_id = p.id
-          WHERE p.deleted_at IS NULL
+          WHERE (CASE WHEN $5 THEN p.deleted_at IS NOT NULL ELSE p.deleted_at IS NULL END)
             AND ($1 = '' OR p.name ILIKE '%' || $1 || '%' OR p.sku ILIKE '%' || $1 || '%')
             AND ($4 = '' OR p.category_id = $4::uuid)
           GROUP BY p.id, c.name
           ORDER BY p.name
           LIMIT $2 OFFSET $3`,
-        [search, limit, offset, categoryId],
+        [search, limit, offset, categoryId, deleted],
       );
       return res.rows;
     });

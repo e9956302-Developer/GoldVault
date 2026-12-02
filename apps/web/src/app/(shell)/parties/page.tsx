@@ -14,6 +14,8 @@ interface Party {
   is_bullion_dealer: boolean;
   gold_balance: string;
   amount_balance: string;
+  deleted_at?: string | null;
+  delete_reason?: string | null;
 }
 
 const EMPTY = { name: '', mobile: '', cnic: '', address: '', is_customer: true, is_vendor: false, is_refiner: false, is_bullion_dealer: false };
@@ -24,6 +26,7 @@ const EMPTY = { name: '', mobile: '', cnic: '', address: '', is_customer: true, 
 export default function PartiesPage() {
   const [rows, setRows] = useState<Party[] | null>(null);
   const [search, setSearch] = useState('');
+  const [showDeleted, setShowDeleted] = useState(false);
   const [form, setForm] = useState({ ...EMPTY });
   const [editingId, setEditingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -32,14 +35,23 @@ export default function PartiesPage() {
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const load = useCallback(async (q: string) => {
+  const load = useCallback(async (q: string, del = false) => {
     try {
-      setRows(await api<Party[]>(`/parties?search=${encodeURIComponent(q)}&limit=100`));
+      setRows(await api<Party[]>(`/parties?search=${encodeURIComponent(q)}&limit=100${del ? '&deleted=1' : ''}`));
     } catch (err: any) { setError(err.message); }
   }, []);
 
-  useEffect(() => { load(''); }, [load]);
-  useEffect(() => { const t = setTimeout(() => load(search), 300); return () => clearTimeout(t); }, [search, load]);
+  useEffect(() => { load('', showDeleted); }, [load, showDeleted]);
+  useEffect(() => { const t = setTimeout(() => load(search, showDeleted), 300); return () => clearTimeout(t); }, [search, showDeleted, load]);
+
+  async function restore(id: string) {
+    setBusy(true); setError(''); setNotice('');
+    try {
+      await api(`/parties/${id}/restore`, { method: 'POST', body: '{}' });
+      setNotice('Party restored.');
+      load(search, showDeleted);
+    } catch (err: any) { setError(err.message); } finally { setBusy(false); }
+  }
 
   function set<K extends keyof typeof form>(k: K, v: any) { setForm((f) => ({ ...f, [k]: v })); }
 
@@ -55,7 +67,7 @@ export default function PartiesPage() {
         setNotice('Party created.');
       }
       setForm({ ...EMPTY }); setEditingId(null);
-      load(search);
+      load(search, showDeleted);
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
@@ -74,7 +86,7 @@ export default function PartiesPage() {
     try {
       await api(`/parties/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: deleteReason.trim() }) });
       setDeletingId(null); setDeleteReason(''); setNotice('Party deleted (it can be restored by an administrator).');
-      load(search);
+      load(search, showDeleted);
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
@@ -109,9 +121,14 @@ export default function PartiesPage() {
         </form>
       </div>
 
-      <div className="gv-field" style={{ maxWidth: '24rem' }}>
-        <label>Search by name or mobile</label>
-        <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Start typing…" />
+      <div style={{ display: 'flex', gap: '1rem', alignItems: 'end', flexWrap: 'wrap' }}>
+        <div className="gv-field" style={{ flex: '1 1 16rem', maxWidth: '24rem' }}>
+          <label>Search by name or mobile</label>
+          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Start typing…" />
+        </div>
+        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer', paddingBottom: '0.6rem' }}>
+          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted (restore from here)
+        </label>
       </div>
       {!rows && <p className="gv-muted">Loading…</p>}
       {rows && rows.length === 0 && <p className="gv-muted">No parties found.</p>}
@@ -125,6 +142,12 @@ export default function PartiesPage() {
                 <td className="gv-num">{Number(p.gold_balance).toFixed(3)}</td>
                 <td className="gv-num">{Number(p.amount_balance).toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
                 <td style={{ whiteSpace: 'nowrap' }}>
+                  {showDeleted ? (
+                    <>
+                      <span className="gv-muted">{p.delete_reason ?? ''}</span>{' '}
+                      <button className="gv-btn-secondary" disabled={busy} onClick={() => restore(p.id)}>Restore</button>
+                    </>
+                  ) : (<>
                   <button className="gv-btn-secondary" onClick={() => edit(p)}>Edit</button>{' '}
                   {deletingId === p.id ? (
                     <>
@@ -135,6 +158,7 @@ export default function PartiesPage() {
                   ) : (
                     <button className="gv-btn-secondary" onClick={() => { setDeletingId(p.id); setDeleteReason(''); }}>Delete</button>
                   )}
+                  </>)}
                 </td>
               </tr>
             ))}

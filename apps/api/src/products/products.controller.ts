@@ -34,8 +34,9 @@ export class ProductsController {
     @Query('limit') limit = '100',
     @Query('offset') offset = '0',
     @Query('categoryId') categoryId = '',
+    @Query('deleted') deleted = '',
   ) {
-    return this.products.list(user, search, Math.min(Number(limit) || 100, 200), Number(offset) || 0, categoryId);
+    return this.products.list(user, search, Math.min(Number(limit) || 100, 200), Number(offset) || 0, categoryId, deleted === '1');
   }
   @Post()
   create(@CurrentUser() user: AuthedUser, @Body() dto: ProductDto) {

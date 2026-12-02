@@ -65,6 +65,39 @@ export class CountersService {
     });
   }
 
+  async rename(user: AuthedUser, counterId: string, name: string) {
+    requireRight(user, 'counters.manage');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const before = await client.query('SELECT * FROM cash_counters WHERE id = $1 AND deleted_at IS NULL', [counterId]);
+      if (!before.rows[0]) throw new NotFoundException('Counter not found');
+      await client.query('UPDATE cash_counters SET name = $2 WHERE id = $1', [counterId, name.trim()]);
+      const after = await client.query('SELECT * FROM cash_counters WHERE id = $1', [counterId]);
+      await this.audit.logDiff(client, {
+        companyId: user.companyId, branchId: before.rows[0].branch_id, employeeId: user.employeeId,
+        sessionId: user.sessionId, deviceId: user.deviceId, entityTable: 'cash_counters', entityId: counterId,
+      }, before.rows[0], after.rows[0], ['name']);
+      return { ok: true };
+    });
+  }
+
+  async softDelete(user: AuthedUser, counterId: string, reason: string) {
+    requireRight(user, 'counters.manage');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const open = await client.query('SELECT id FROM counter_sessions WHERE counter_id = $1 AND closed_at IS NULL', [counterId]);
+      if (open.rows[0]) throw new ConflictException('This counter has an open session — close the session before deleting the counter.');
+      const res = await client.query(
+        'UPDATE cash_counters SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1 AND deleted_at IS NULL RETURNING id, branch_id',
+        [counterId, user.employeeId, reason],
+      );
+      if (!res.rows[0]) throw new NotFoundException('Counter not found');
+      await this.audit.log(client, {
+        companyId: user.companyId, branchId: res.rows[0].branch_id, employeeId: user.employeeId, sessionId: user.sessionId,
+        deviceId: user.deviceId, entityTable: 'cash_counters', entityId: counterId, action: 'delete', reason,
+      });
+      return { ok: true };
+    });
+  }
+
   async open(user: AuthedUser, counterId: string, dto: { openingGold: string; openingCash: string }) {
     return this.db.withTenant(user.companyId, async (client) => {
       const access = await client.query(

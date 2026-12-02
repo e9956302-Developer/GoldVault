@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post } from '@nestjs/common';
 import { IsNumberString, IsOptional, IsString, MinLength } from 'class-validator';
 import { CountersService } from './counters.service';
 import { CurrentUser } from '../auth/decorators';
@@ -20,6 +20,12 @@ class CloseDto {
   @IsNumberString() countedCash: string;
   @IsOptional() @IsString() differenceNote?: string;
 }
+class RenameDto {
+  @IsString() @MinLength(1) name: string;
+}
+class DeleteDto {
+  @IsString() @MinLength(3) reason: string;
+}
 
 @Controller('counters')
 export class CountersController {
@@ -36,6 +42,14 @@ export class CountersController {
   @Post(':id/assign')
   assign(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: AssignDto) {
     return this.counters.assign(user, id, dto.employeeId);
+  }
+  @Patch(':id')
+  rename(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: RenameDto) {
+    return this.counters.rename(user, id, dto.name);
+  }
+  @Delete(':id')
+  softDelete(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: DeleteDto) {
+    return this.counters.softDelete(user, id, dto.reason);
   }
   @Post(':id/open')
   open(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: OpenDto) {
