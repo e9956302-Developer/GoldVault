@@ -1,0 +1,59 @@
+import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
+import { IsDateString, IsInt, IsOptional, IsString, Min, MinLength } from 'class-validator';
+import { SubscriptionsOpsService } from './subscriptions-ops.service';
+import { CurrentUser } from '../auth/decorators';
+import { AuthedUser } from '../auth/auth.types';
+
+class ExtendDto {
+  @IsOptional() @IsInt() @Min(1) months?: number;
+  @IsOptional() @IsDateString() newPeriodEnd?: string;
+  @IsString() @MinLength(1) reason: string;
+}
+class ReasonDto {
+  @IsString() @MinLength(1) reason: string;
+}
+
+@Controller()
+export class SubscriptionsOpsController {
+  constructor(private readonly ops: SubscriptionsOpsService) {}
+
+  @Get('admin/companies/:id/subscriptions')
+  companySubscriptions(@CurrentUser() user: AuthedUser, @Param('id') id: string) {
+    return this.ops.companySubscriptions(user, id);
+  }
+
+  @Post('admin/branch-subscriptions/:id/extend')
+  extend(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: ExtendDto) {
+    return this.ops.extend(user, id, dto);
+  }
+
+  @Post('admin/branch-subscriptions/:id/suspend')
+  suspend(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: ReasonDto) {
+    return this.ops.suspend(user, id, dto);
+  }
+
+  @Post('admin/branch-subscriptions/:id/reactivate')
+  reactivate(@CurrentUser() user: AuthedUser, @Param('id') id: string) {
+    return this.ops.reactivate(user, id);
+  }
+
+  @Post('admin/branch-subscriptions/:id/cancel')
+  cancel(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: ReasonDto) {
+    return this.ops.cancel(user, id, dto);
+  }
+
+  @Get('company/subscription')
+  mySubscription(@CurrentUser() user: AuthedUser) {
+    return this.ops.mySubscription(user);
+  }
+
+  @Get('notifications')
+  myNotifications(@CurrentUser() user: AuthedUser, @Query('unread') unread?: string) {
+    return this.ops.myNotifications(user, unread === '1');
+  }
+
+  @Post('notifications/:id/read')
+  markRead(@CurrentUser() user: AuthedUser, @Param('id') id: string) {
+    return this.ops.markNotificationRead(user, id);
+  }
+}

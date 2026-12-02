@@ -32,11 +32,17 @@ import { DashboardModule } from './dashboard/dashboard.module';
 import { CompanyAdminModule } from './company-admin/company-admin.module';
 import { AdminLifecycleModule } from './admin-lifecycle/admin-lifecycle.module';
 import { SubscriptionsModule } from './subscriptions/subscriptions.module';
+import { SubscriptionsOpsModule } from './subscriptions/subscriptions-ops.module';
+import { PaymentsModule } from './payments/payments.module';
 import { AuthGuard } from './auth/auth.guard';
+import { SubscriptionGuard } from './subscriptions/subscription.guard';
 
 @Module({
-  imports: [ConfigModule.forRoot({ isGlobal: true }), DbModule, AuditModule, AuthModule, ModulesModule, FoundationModule, PostingModule, GoldCashModule, GoldCastModule, GoldCastJewelleryModule, JewelleryOrderModule, JewelleryReceiveModule, ExpensesModule, ConversionsModule, OldGoldPurchaseModule, ReadyMadeSalesModule, TransfersModule, MeltingModule, RepairsModule, HrModule, PayrollModule, WorkshopModule, ReportsModule, PrintingModule, AttachmentsModule, CrmModule, SharingModule, DashboardModule, CompanyAdminModule, AdminLifecycleModule, SubscriptionsModule],
+  imports: [ConfigModule.forRoot({ isGlobal: true }), DbModule, AuditModule, AuthModule, ModulesModule, FoundationModule, PostingModule, GoldCashModule, GoldCastModule, GoldCastJewelleryModule, JewelleryOrderModule, JewelleryReceiveModule, ExpensesModule, ConversionsModule, OldGoldPurchaseModule, ReadyMadeSalesModule, TransfersModule, MeltingModule, RepairsModule, HrModule, PayrollModule, WorkshopModule, ReportsModule, PrintingModule, AttachmentsModule, CrmModule, SharingModule, DashboardModule, CompanyAdminModule, AdminLifecycleModule, SubscriptionsModule, SubscriptionsOpsModule, PaymentsModule],
   controllers: [HealthController],
-  providers: [{ provide: APP_GUARD, useClass: AuthGuard }],
+  providers: [
+    { provide: APP_GUARD, useClass: AuthGuard },
+    { provide: APP_GUARD, useClass: SubscriptionGuard },
+  ],
 })
 export class AppModule {}

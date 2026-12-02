@@ -1,0 +1,394 @@
+'use client';
+import { useCallback, useEffect, useState } from 'react';
+import { api, getToken } from '@/lib/api';
+
+const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
+
+interface BranchSub {
+  id: string;
+  branch_id: string;
+  branch_name: string;
+  branch_code: string;
+  status: string;
+  derived_status?: string;
+  days_remaining?: number | null;
+  starts_on: string;
+  trial_ends_on: string | null;
+  current_period_start: string;
+  current_period_end: string;
+  grace_ends_on: string | null;
+}
+
+interface CompanySubscription {
+  id: string;
+  plan_id: string | null;
+  snapshot: Record<string, any>;
+  starts_on: string;
+  expires_on: string;
+  status: string;
+  trial_days: number | null;
+  grace_days: number | null;
+  branch_limit_override: number | null;
+}
+
+interface SubscriptionView {
+  subscription: CompanySubscription | null;
+  branches: BranchSub[];
+}
+
+interface InvoicePayment {
+  id: string;
+  amount: string;
+  method: string;
+  reference: string | null;
+  paid_on: string;
+  status: 'pending' | 'verified' | 'rejected';
+  is_reversal: boolean;
+  review_note: string | null;
+  created_at: string;
+}
+
+interface CompanyInvoice {
+  id: string;
+  invoice_no: string;
+  plan_name: string;
+  duration_months: number;
+  amount: string;
+  adjustment: string;
+  period_from: string;
+  period_to: string;
+  due_date: string;
+  status: string;
+  paid_amount: string;
+  outstanding: string;
+  payments: InvoicePayment[];
+}
+
+const METHODS: { value: string; label: string }[] = [
+  { value: 'cash', label: 'Cash' },
+  { value: 'bank_transfer', label: 'Bank transfer' },
+  { value: 'jazzcash', label: 'JazzCash' },
+  { value: 'easypaisa', label: 'EasyPaisa' },
+  { value: 'card', label: 'Card' },
+  { value: 'other', label: 'Other' },
+];
+const methodLabel = (m: string) => METHODS.find((x) => x.value === m)?.label ?? m;
+
+const controlStyle: React.CSSProperties = {
+  padding: '0.55rem 0.7rem',
+  border: '1px solid var(--gv-line)',
+  borderRadius: 'var(--gv-radius)',
+  fontSize: '1rem',
+  width: '100%',
+  background: 'var(--gv-surface)',
+  color: 'var(--gv-ink)',
+};
+
+function Badge({ children, tone }: { children: React.ReactNode; tone: 'ok' | 'muted' | 'danger' }) {
+  const color = tone === 'ok' ? 'var(--gv-accent)' : tone === 'danger' ? 'var(--gv-danger)' : 'var(--gv-muted)';
+  return (
+    <span
+      style={{
+        color,
+        border: `1px solid ${color}`,
+        borderRadius: '999rem',
+        padding: '0.12rem 0.55rem',
+        fontSize: '0.8rem',
+        lineHeight: 1.3,
+        whiteSpace: 'nowrap',
+      }}
+    >
+      {children}
+    </span>
+  );
+}
+
+function fmtMoney(v: string | number) {
+  const n = Number(v);
+  return Number.isFinite(n) ? `Rs ${n.toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : String(v);
+}
+function fmtDate(v: string | null | undefined) {
+  if (!v) return '—';
+  const d = new Date(`${String(v).slice(0, 10)}T00:00:00`);
+  return Number.isNaN(d.getTime()) ? String(v) : d.toLocaleDateString('en-PK', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+function today(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+function statusTone(status: string): 'ok' | 'muted' | 'danger' {
+  if (status === 'paid' || status === 'active' || status === 'verified') return 'ok';
+  if (status === 'overdue' || status === 'expired' || status === 'rejected' || status === 'suspended' || status === 'cancelled') return 'danger';
+  return 'muted';
+}
+function statusLabel(status: string): string {
+  return status.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+async function uploadEvidence(paymentId: string, file: File) {
+  const fd = new FormData();
+  fd.append('file', file);
+  fd.append('entityTable', 'subscription_payments');
+  fd.append('entityId', paymentId);
+  fd.append('kind', 'document');
+  const res = await fetch(`${API_URL}/api/attachments`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${getToken()}` },
+    body: fd,
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const message = (body as any)?.message ?? `Upload failed (${res.status})`;
+    throw new Error(Array.isArray(message) ? message.join(', ') : message);
+  }
+  return body;
+}
+
+// Company Admin — my subscription (spec section 16.3/16.4). This page is
+// the renewal path: it stays reachable while the company is blocked, so it
+// renders the plan state, every invoice, and a payment form per open
+// invoice even when the rest of the app is locked.
+export default function CompanySubscriptionPage() {
+  const [view, setView] = useState<SubscriptionView | null>(null);
+  const [viewError, setViewError] = useState('');
+  const [invoices, setInvoices] = useState<CompanyInvoice[] | null>(null);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  const [payingId, setPayingId] = useState<string | null>(null);
+  const [payAmount, setPayAmount] = useState('');
+  const [payMethod, setPayMethod] = useState('bank_transfer');
+  const [payReference, setPayReference] = useState('');
+  const [payPaidOn, setPayPaidOn] = useState(today());
+  const [payFile, setPayFile] = useState<File | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  const loadInvoices = useCallback(async () => {
+    try {
+      setInvoices(await api<CompanyInvoice[]>('/company/invoices'));
+    } catch (err: any) {
+      setError(err.message);
+    }
+  }, []);
+
+  useEffect(() => {
+    api<SubscriptionView>('/company/subscription')
+      .then(setView)
+      .catch((err: any) => setViewError(err.message));
+    loadInvoices();
+  }, [loadInvoices]);
+
+  function openPayForm(inv: CompanyInvoice) {
+    setPayingId(payingId === inv.id ? null : inv.id);
+    setPayAmount(String(Math.max(Number(inv.outstanding), 0)));
+    setPayMethod('bank_transfer');
+    setPayReference('');
+    setPayPaidOn(today());
+    setPayFile(null);
+    setError('');
+    setNotice('');
+  }
+
+  async function submitPayment(inv: CompanyInvoice) {
+    setSubmitting(true);
+    setError('');
+    setNotice('');
+    try {
+      const payment = await api<{ id: string; status: string }>('/company/payments', {
+        method: 'POST',
+        body: JSON.stringify({
+          invoiceId: inv.id,
+          amount: Number(payAmount),
+          method: payMethod,
+          reference: payReference.trim() || undefined,
+          paidOn: payPaidOn || undefined,
+        }),
+      });
+      let evidenceNote = '';
+      if (payFile) {
+        try {
+          await uploadEvidence(payment.id, payFile);
+          evidenceNote = ' Evidence attached.';
+        } catch (err: any) {
+          evidenceNote = ` The payment was saved, but the evidence upload failed (${err.message}) — you can ask the operator to note it, or re-submit the receipt with your next payment.`;
+        }
+      }
+      setNotice(
+        `Payment of ${fmtMoney(payAmount)} submitted against invoice ${inv.invoice_no} — status: Pending verification.` +
+          ' Your subscription is extended once the operator verifies it.' +
+          evidenceNote,
+      );
+      setPayingId(null);
+      setPayFile(null);
+      await loadInvoices();
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  const sub = view?.subscription ?? null;
+  const snapshot = (sub?.snapshot ?? {}) as Record<string, any>;
+  const planName: string = snapshot.plan_name ?? snapshot.name ?? '—';
+  const payable = (inv: CompanyInvoice) => ['unpaid', 'part_paid', 'overdue'].includes(inv.status);
+
+  return (
+    <div>
+      <h1 style={{ marginTop: 0 }}>My Subscription</h1>
+      <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
+        Your plan, each branch's access window, and your invoices. If your subscription has expired, this page stays
+        open so you can pay and get back to work — your data is never deleted.
+      </p>
+
+      {error && <p className="gv-error">{error}</p>}
+      {notice && <p style={{ color: 'var(--gv-accent)', margin: '0.5rem 0' }}>{notice}</p>}
+
+      {viewError && <p className="gv-error">Could not load the subscription summary: {viewError}</p>}
+      {view && !sub && <p className="gv-muted">No subscription plan has been assigned to your company yet.</p>}
+      {sub && (
+        <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.75rem', flexWrap: 'wrap' }}>
+            <strong style={{ fontSize: '1.1rem' }}>{planName}</strong>
+            <Badge tone={statusTone(sub.status)}>{statusLabel(sub.status)}</Badge>
+            <span className="gv-muted">
+              {snapshot.duration_months ? `${snapshot.duration_months} month(s)` : ''}
+              {snapshot.price ? ` — ${fmtMoney(snapshot.price)}` : ''}
+            </span>
+          </div>
+          <div className="gv-muted" style={{ display: 'flex', gap: '0.75rem 1.25rem', flexWrap: 'wrap', marginTop: '0.5rem' }}>
+            <span>Started {fmtDate(sub.starts_on)}</span>
+            <span>Current term ends {fmtDate(sub.expires_on)}</span>
+            {snapshot.branch_limit !== undefined && <span>Branches: up to {sub.branch_limit_override ?? snapshot.branch_limit}</span>}
+            {snapshot.employee_limit !== undefined && snapshot.employee_limit !== null && <span>Employees: up to {snapshot.employee_limit}</span>}
+            {(sub.trial_days ?? snapshot.trial_days) ? <span>Trial: {sub.trial_days ?? snapshot.trial_days} day(s)</span> : null}
+            {(sub.grace_days ?? snapshot.grace_days) ? <span>Grace after expiry: {sub.grace_days ?? snapshot.grace_days} day(s)</span> : null}
+          </div>
+
+          {view.branches.length > 0 && (
+            <div style={{ overflowX: 'auto', marginTop: '0.75rem' }}>
+              <table className="gv-table" style={{ width: '100%' }}>
+                <thead>
+                  <tr>
+                    <th>Branch</th>
+                    <th>Status</th>
+                    <th>Period ends</th>
+                    <th>Days remaining</th>
+                    <th>Trial ends</th>
+                    <th>Grace ends</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {view.branches.map((b) => {
+                    const st = b.derived_status ?? b.status;
+                    return (
+                      <tr key={b.id}>
+                        <td>{b.branch_name} <span className="gv-muted">({b.branch_code})</span></td>
+                        <td><Badge tone={statusTone(st)}>{statusLabel(st)}</Badge></td>
+                        <td>{fmtDate(b.current_period_end)}</td>
+                        <td className="gv-num">{b.days_remaining === null || b.days_remaining === undefined ? '—' : b.days_remaining}</td>
+                        <td>{fmtDate(b.trial_ends_on)}</td>
+                        <td>{fmtDate(b.grace_ends_on)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      <h3>Invoices</h3>
+      {!invoices && <p className="gv-muted">Loading…</p>}
+      {invoices && invoices.length === 0 && <p className="gv-muted">No invoices yet. An invoice is issued when a paid plan period starts.</p>}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+        {invoices?.map((inv) => {
+          const due = Number(inv.amount) + Number(inv.adjustment);
+          return (
+            <div key={inv.id} className="gv-card" style={{ padding: '1rem' }}>
+              <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.75rem', flexWrap: 'wrap' }}>
+                <strong>{inv.invoice_no}</strong>
+                <span>{inv.plan_name}</span>
+                <Badge tone={statusTone(inv.status)}>{statusLabel(inv.status)}</Badge>
+                <span className="gv-muted">{fmtDate(inv.period_from)} → {fmtDate(inv.period_to)}</span>
+                <span style={{ flex: 1 }} />
+                {payable(inv) && (
+                  <button type="button" className="gv-btn" style={{ width: 'auto' }} onClick={() => openPayForm(inv)}>
+                    {payingId === inv.id ? 'Close' : 'Pay this invoice'}
+                  </button>
+                )}
+              </div>
+              <div className="gv-muted" style={{ display: 'flex', gap: '0.75rem 1.25rem', flexWrap: 'wrap', marginTop: '0.5rem' }}>
+                <span>Due {fmtDate(inv.due_date)}</span>
+                <span>Invoice total: {fmtMoney(due)}</span>
+                <span>Paid: {fmtMoney(inv.paid_amount)}</span>
+                <span>Outstanding: <strong style={{ color: 'var(--gv-ink)' }}>{fmtMoney(inv.outstanding)}</strong></span>
+              </div>
+
+              {inv.payments.length > 0 && (
+                <div style={{ marginTop: '0.6rem', borderTop: '1px solid var(--gv-line)', paddingTop: '0.6rem' }}>
+                  {inv.payments.map((p) => (
+                    <div key={p.id} style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'baseline', padding: '0.2rem 0' }}>
+                      <span>{fmtMoney(p.amount)}{p.is_reversal ? ' (reversal)' : ''}</span>
+                      <span className="gv-muted">{methodLabel(p.method)}{p.reference ? ` — ${p.reference}` : ''}</span>
+                      <span className="gv-muted">{fmtDate(p.paid_on)}</span>
+                      <Badge tone={statusTone(p.status)}>{statusLabel(p.status)}</Badge>
+                      {p.status === 'rejected' && p.review_note && <span className="gv-muted">Operator note: {p.review_note}</span>}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {payingId === inv.id && (
+                <div style={{ marginTop: '0.75rem', borderTop: '1px solid var(--gv-line)', paddingTop: '0.75rem' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(14rem, 100%), 1fr))', gap: '0 1rem' }}>
+                    <div className="gv-field">
+                      <label>Amount (Rs)</label>
+                      <input type="number" min="0.01" step="0.01" value={payAmount} onChange={(e) => setPayAmount(e.target.value)} />
+                    </div>
+                    <div className="gv-field">
+                      <label>Method</label>
+                      <select value={payMethod} onChange={(e) => setPayMethod(e.target.value)} style={controlStyle}>
+                        {METHODS.map((m) => (
+                          <option key={m.value} value={m.value}>{m.label}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="gv-field">
+                      <label>Reference (optional)</label>
+                      <input value={payReference} onChange={(e) => setPayReference(e.target.value)} placeholder="Bank / wallet transaction id" />
+                    </div>
+                    <div className="gv-field">
+                      <label>Paid on</label>
+                      <input type="date" value={payPaidOn} onChange={(e) => setPayPaidOn(e.target.value)} />
+                    </div>
+                    <div className="gv-field">
+                      <label>Receipt / screenshot (optional)</label>
+                      <input type="file" accept="image/*,.pdf" onChange={(e) => setPayFile(e.target.files?.[0] ?? null)} />
+                    </div>
+                  </div>
+                  <p className="gv-muted" style={{ margin: '0 0 0.75rem' }}>
+                    The payment is recorded as <strong>Pending</strong> until the GoldVault operator verifies it. Paying
+                    part of the invoice is fine — the remaining balance stays outstanding.
+                  </p>
+                  <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="gv-btn"
+                      style={{ width: 'auto' }}
+                      onClick={() => submitPayment(inv)}
+                      disabled={submitting || !(Number(payAmount) > 0)}
+                    >
+                      {submitting ? 'Submitting…' : 'Submit payment'}
+                    </button>
+                    <button type="button" className="gv-btn-secondary" onClick={() => setPayingId(null)}>Cancel</button>
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
