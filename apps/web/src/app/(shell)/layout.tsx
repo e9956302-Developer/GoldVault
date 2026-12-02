@@ -74,15 +74,16 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
           {homeBranch ? ` — ${homeBranch.name}` : ''}
         </span>
         <span className="spacer" />
-        {me.roles.includes('SaaS Admin') && (
-          <>
-            <a href="/" style={{ textDecoration: 'none' }}>Modules</a>
-            <a href="/admin/companies" style={{ textDecoration: 'none' }}>Companies</a>
-          </>
-        )}
         <span className="gv-muted">{me.roles.join(', ')}</span>
         <button className="gv-btn-secondary" onClick={signOut}>Sign out</button>
       </header>
+      <nav className="gv-nav">
+        <a href="/">Modules</a>
+        <a href="/parties">Parties</a>
+        <a href="/products">Products</a>
+        <a href="/counters">Counters</a>
+        {me.roles.includes('SaaS Admin') && <a href="/admin/companies">Companies (Admin)</a>}
+      </nav>
       {profile.device && !profile.device.label && !labelSaved && (
         <div className="gv-main" style={{ paddingBottom: 0 }}>
           <div className="gv-card">

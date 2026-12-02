@@ -55,5 +55,15 @@ a { color: var(--gv-accent); }
 .gv-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(14rem, 100%), 1fr)); gap: 1rem; }
 .gv-module { padding: 1rem; }
 .gv-module h3 { margin: 0 0 0.35rem; font-size: 1rem; }
+.gv-nav {
+  display: flex; gap: 1rem; flex-wrap: wrap; align-items: center;
+  background: var(--gv-surface); border-bottom: 1px solid var(--gv-line);
+  padding: 0.5rem 1.25rem;
+}
+.gv-nav a { text-decoration: none; font-size: 0.95rem; }
+.gv-table { width: 100%; border-collapse: collapse; font-size: 0.95rem; }
+.gv-table th, .gv-table td { text-align: left; padding: 0.5rem 0.6rem; border-bottom: 1px solid var(--gv-line); vertical-align: top; }
+.gv-table th { color: var(--gv-muted); font-weight: 600; }
+.gv-num { text-align: right !important; font-variant-numeric: tabular-nums; }
 .gv-center { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 1rem; }
 .gv-auth-card { width: min(24rem, 100%); }
