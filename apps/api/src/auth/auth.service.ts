@@ -73,7 +73,7 @@ export class AuthService {
         const dev = await client.query(
           `INSERT INTO devices (company_id, branch_id, device_token)
            VALUES ($1, $2, $3)
-           ON CONFLICT (device_token) DO UPDATE SET last_seen = now()
+           ON CONFLICT (device_token) WHERE device_token IS NOT NULL DO UPDATE SET last_seen = now()
            RETURNING id`,
           [emp.company_id, emp.branch_id, ctx.deviceToken],
         );
