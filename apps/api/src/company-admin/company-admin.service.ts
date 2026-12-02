@@ -70,8 +70,8 @@ export class CompanyAdminService {
   private async assertPackageCut(client: any, companyId: string, rightKeys: string[]) {
     const res = await client.query('SELECT module_key FROM company_modules WHERE company_id = $1', [companyId]);
     const granted = new Set<string>(res.rows.map((r: any) => r.module_key));
-    const reg = await client.query('SELECT key FROM modules');
-    const registry = new Set<string>(reg.rows.map((r: any) => r.key));
+    const reg = await client.query('SELECT module_key FROM module_registry');
+    const registry = new Set<string>(reg.rows.map((r: any) => r.module_key));
     const bad = [
       ...new Set(
         rightKeys.filter((k) => {
