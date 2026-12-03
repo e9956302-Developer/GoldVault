@@ -1,0 +1,1056 @@
+'use client';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { api } from '@/lib/api';
+
+// Openings (spec 9.11, Gate 0): load a branch's starting position — party
+// gold/cash balances (Opening Balance, OB) and product stock (Opening Stock,
+// OS). A branch is OPENED once at least one OB and one OS document are posted
+// for it. Drafts carry no numbers; posting allocates the dual numbers and
+// applies the values immediately and cannot be unposted. After opening, the
+// only corrections are dated ADJUSTMENT documents that apply a DIFFERENCE on
+// top of the current balances — never a re-typed final balance.
+
+interface Branch { id: string; name: string; code: string; is_opened: boolean }
+interface PartyOpt { id: string; name: string; mobile: string | null }
+interface ProductOpt { id: string; name: string; sku: string | null }
+
+interface DocRow {
+  id: string;
+  branch_id: string;
+  company_doc_no: string | null;
+  branch_serial_no: string | null;
+  as_of_date: string;
+  status: string;
+  is_adjustment: boolean;
+  line_count: string | number;
+  deleted_at?: string | null;
+  delete_reason?: string | null;
+}
+interface BalanceLine { id?: string; party_id: string; party_name?: string; gold: string; amount: string }
+interface StockLine { id?: string; product_id: string; product_name?: string; product_sku?: string | null; qty: string; weight: string }
+interface BalanceDetail extends DocRow { adjustment_reason?: string | null; lines: BalanceLine[]; totals: { gold: string; amount: string } }
+interface StockDetail extends DocRow { adjustment_reason?: string | null; lines: StockLine[]; totals: { qty: string; weight: string } }
+
+const selectStyle: React.CSSProperties = { padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%', background: 'var(--gv-surface)' };
+const cellInputStyle: React.CSSProperties = { padding: '0.45rem 0.6rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%', fontSize: '0.95rem' };
+const badgeStyle: React.CSSProperties = { display: 'inline-block', fontSize: '0.8rem', padding: '0.1rem 0.55rem', border: '1px solid var(--gv-line)', borderRadius: '999px' };
+
+function fmtDate(s: string | null | undefined): string {
+  if (!s) return '—';
+  const d = new Date(`${String(s).slice(0, 10)}T00:00:00`);
+  return Number.isNaN(d.getTime()) ? String(s).slice(0, 10) : d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+function fmtGold(v: string | number): string {
+  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+}
+function fmtRs(v: string | number): string {
+  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+function fmtQty(v: string | number): string {
+  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+}
+function today(): string {
+  return new Date().toLocaleDateString('en-CA');
+}
+/** Parse a numeric text field: '' -> null (blank), invalid -> NaN, else the number. */
+function parseNum(v: string): number | null {
+  const t = v.trim();
+  if (t === '') return null;
+  return Number(t);
+}
+
+interface SectionShared {
+  branch: Branch;
+  busy: boolean;
+  setBusy: (b: boolean) => void;
+  notify: (msg: string) => void;
+  fail: (msg: string) => void;
+  reload: () => Promise<Branch | undefined>;
+}
+
+export default function OpeningsPage() {
+  const [branches, setBranches] = useState<Branch[] | null>(null);
+  const [branchId, setBranchId] = useState('');
+  const [allBal, setAllBal] = useState<DocRow[]>([]);
+  const [allStock, setAllStock] = useState<DocRow[]>([]);
+  const [balDeleted, setBalDeleted] = useState<DocRow[] | null>(null);
+  const [stockDeleted, setStockDeleted] = useState<DocRow[] | null>(null);
+  const [showBalDeleted, setShowBalDeleted] = useState(false);
+  const [showStockDeleted, setShowStockDeleted] = useState(false);
+  const [parties, setParties] = useState<PartyOpt[]>([]);
+  const [products, setProducts] = useState<ProductOpt[]>([]);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const branch = useMemo(() => branches?.find((b) => b.id === branchId) ?? null, [branches, branchId]);
+  const balDocs = useMemo(() => allBal.filter((d) => d.branch_id === branchId), [allBal, branchId]);
+  const stockDocs = useMemo(() => allStock.filter((d) => d.branch_id === branchId), [allStock, branchId]);
+
+  const loadAll = useCallback(async (keepBranch?: string): Promise<Branch | undefined> => {
+    try {
+      const [profile, bal, stock] = await Promise.all([
+        api<{ branches: Branch[] }>('/company/profile'),
+        api<DocRow[]>('/openings/balance'),
+        api<DocRow[]>('/openings/stock'),
+      ]);
+      setBranches(profile.branches);
+      setAllBal(bal);
+      setAllStock(stock);
+      const wanted = keepBranch ?? branchId;
+      let selected = profile.branches.find((b) => b.id === wanted);
+      if (!selected) {
+        selected = profile.branches.find((b) => !b.is_opened) ?? profile.branches[0];
+        if (selected) setBranchId(selected.id);
+      }
+      return selected;
+    } catch (err: any) { setError(err.message); return undefined; }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const loadDeleted = useCallback(async (kind: 'balance' | 'stock', forBranch: string) => {
+    if (!forBranch) return;
+    try {
+      const rows = await api<DocRow[]>(`/openings/${kind}?branchId=${forBranch}&deleted=1`);
+      if (kind === 'balance') setBalDeleted(rows); else setStockDeleted(rows);
+    } catch (err: any) { setError(err.message); }
+  }, []);
+
+  useEffect(() => {
+    loadAll();
+    (async () => {
+      try { setParties(await api<PartyOpt[]>('/parties?limit=200')); } catch (err: any) { setError(err.message); }
+      try { setProducts(await api<ProductOpt[]>('/products?limit=200')); } catch (err: any) { setError(err.message); }
+    })();
+  }, [loadAll]);
+
+  useEffect(() => { if (showBalDeleted && branchId) loadDeleted('balance', branchId); }, [showBalDeleted, branchId, loadDeleted]);
+  useEffect(() => { if (showStockDeleted && branchId) loadDeleted('stock', branchId); }, [showStockDeleted, branchId, loadDeleted]);
+
+  const reload = useCallback(async (): Promise<Branch | undefined> => {
+    const fresh = await loadAll(branchId);
+    if (showBalDeleted) loadDeleted('balance', branchId);
+    if (showStockDeleted) loadDeleted('stock', branchId);
+    return fresh;
+  }, [loadAll, loadDeleted, branchId, showBalDeleted, showStockDeleted]);
+
+  const notify = useCallback((msg: string) => { setError(''); setNotice(msg); }, []);
+  const fail = useCallback((msg: string) => { setNotice(''); setError(msg); }, []);
+
+  const hasPostedBal = balDocs.some((d) => d.status === 'posted');
+  const hasPostedStock = stockDocs.some((d) => d.status === 'posted');
+  const opened = hasPostedBal && hasPostedStock;
+
+  const shared: SectionShared | null = branch ? { branch, busy, setBusy, notify, fail, reload } : null;
+
+  return (
+    <div>
+      <h1 style={{ marginTop: 0 }}>Openings</h1>
+      <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
+        Load each branch&apos;s starting party balances and stock. A branch opens when one Opening Balance and one
+        Opening Stock document are posted for it — posted openings are never edited; later corrections are adjustment documents.
+      </p>
+      {error && <p className="gv-error">{error}</p>}
+      {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
+
+      {!branches && <p className="gv-muted">Loading…</p>}
+      {branches && branches.length === 0 && <p className="gv-muted">No branches yet — add the first branch from Branches &amp; Outlets.</p>}
+
+      {branch && shared && (
+        <>
+          <div className="gv-field" style={{ maxWidth: '28rem' }}>
+            <label>Branch</label>
+            <select value={branchId} onChange={(e) => { setBranchId(e.target.value); setNotice(''); setError(''); }} style={selectStyle}>
+              {branches!.map((b) => (
+                <option key={b.id} value={b.id}>{b.name} ({b.code}) — {b.is_opened ? 'Opened' : 'Not opened'}</option>
+              ))}
+            </select>
+          </div>
+
+          <div className="gv-card" style={{ padding: '1rem 1.25rem', marginBottom: '1.25rem', borderLeft: '0.25rem solid var(--gv-accent)' }}>
+            {!opened && !hasPostedBal && !hasPostedStock && (
+              <p style={{ margin: 0 }}><strong>Not opened.</strong> This branch has not been opened yet. Post one Opening Balance and one Opening Stock document to open it.</p>
+            )}
+            {!opened && (hasPostedBal || hasPostedStock) && (
+              <p style={{ margin: 0 }}>
+                <strong>Partially opened</strong> — {hasPostedBal ? 'Opening Balances posted' : 'Opening Stock posted'},{' '}
+                {hasPostedBal ? 'Opening Stock still needed' : 'Opening Balances still needed'}.
+              </p>
+            )}
+            {opened && (
+              <p style={{ margin: 0 }}>
+                <span style={{ ...badgeStyle, borderColor: 'var(--gv-accent)', color: 'var(--gv-accent)' }}>Opened</span>{' '}
+                Corrections are made with dated adjustment documents below — posted openings are never edited.
+              </p>
+            )}
+          </div>
+
+          {branches!.length > 1 && (
+            <div style={{ overflowX: 'auto', marginBottom: '1.25rem' }}>
+              <table className="gv-table">
+                <thead><tr><th>Branch</th><th>Opening Balances posted?</th><th>Opening Stock posted?</th><th>State</th></tr></thead>
+                <tbody>
+                  {branches!.map((b) => {
+                    const ob = allBal.some((d) => d.branch_id === b.id && d.status === 'posted');
+                    const os = allStock.some((d) => d.branch_id === b.id && d.status === 'posted');
+                    return (
+                      <tr key={b.id}>
+                        <td>{b.name} ({b.code})</td>
+                        <td>{ob ? 'Yes' : 'No'}</td>
+                        <td>{os ? 'Yes' : 'No'}</td>
+                        <td>{ob && os ? 'Opened' : ob || os ? 'Partially opened' : 'Not opened'}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          <BalanceSection
+            {...shared}
+            docs={balDocs}
+            deletedDocs={balDeleted}
+            showDeleted={showBalDeleted}
+            onToggleDeleted={setShowBalDeleted}
+            parties={parties}
+          />
+          <StockSection
+            {...shared}
+            docs={stockDocs}
+            deletedDocs={stockDeleted}
+            showDeleted={showStockDeleted}
+            onToggleDeleted={setShowStockDeleted}
+            products={products}
+          />
+        </>
+      )}
+    </div>
+  );
+}
+
+/* ------------------------------ shared bits ------------------------------ */
+
+function StatusBadge({ doc }: { doc: DocRow }) {
+  return (
+    <>
+      <span style={badgeStyle}>{doc.status === 'posted' ? 'Posted' : 'Draft'}</span>
+      {doc.is_adjustment && <> <span style={{ ...badgeStyle, color: 'var(--gv-muted)' }}>Adjustment</span></>}
+    </>
+  );
+}
+
+function DocNumbers({ doc }: { doc: DocRow }) {
+  if (doc.status === 'posted') return <>{doc.company_doc_no ?? '—'}<br /><span className="gv-muted">{doc.branch_serial_no ?? ''}</span></>;
+  return <span className="gv-muted">Assigned on posting</span>;
+}
+
+/* --------------------------- Opening Balances ---------------------------- */
+
+interface EditBalLine { key: number; partyId: string; gold: string; amount: string }
+
+function BalanceSection(props: SectionShared & {
+  docs: DocRow[];
+  deletedDocs: DocRow[] | null;
+  showDeleted: boolean;
+  onToggleDeleted: (v: boolean) => void;
+  parties: PartyOpt[];
+}) {
+  const { branch, docs, busy, setBusy } = props;
+  const keyRef = useRef(0);
+  const nextKey = () => ++keyRef.current;
+  const blankLine = (): EditBalLine => ({ key: nextKey(), partyId: '', gold: '', amount: '' });
+
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [asOfDate, setAsOfDate] = useState(today());
+  const [isAdjustment, setIsAdjustment] = useState(false);
+  const [adjustmentReason, setAdjustmentReason] = useState('');
+  const [lines, setLines] = useState<EditBalLine[]>([blankLine()]);
+  const [zeroConfirmed, setZeroConfirmed] = useState(false);
+  const [view, setView] = useState<BalanceDetail | null>(null);
+  const [confirm, setConfirm] = useState<{ doc: DocRow; detail: BalanceDetail } | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deleteReason, setDeleteReason] = useState('');
+
+  const branchOpened = branch.is_opened;
+  const effectiveAdjustment = branchOpened ? true : isAdjustment;
+  const existingDrafts = docs.filter((d) => d.status === 'draft');
+  const hasPosted = docs.some((d) => d.status === 'posted');
+
+  const parsed = lines.map((l) => ({ ...l, goldN: parseNum(l.gold), amountN: parseNum(l.amount) }));
+  const complete = parsed.filter((l) => l.partyId);
+  const totals = complete.reduce(
+    (acc, l) => ({ gold: acc.gold + (l.goldN ?? 0), amount: acc.amount + (l.amountN ?? 0) }),
+    { gold: 0, amount: 0 },
+  );
+  const dupParties = useMemo(() => {
+    const seen = new Set<string>(); const dups = new Set<string>();
+    for (const l of complete) { if (seen.has(l.partyId)) dups.add(l.partyId); seen.add(l.partyId); }
+    return dups;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lines]);
+  const zeroLines = complete.filter((l) => (l.goldN ?? 0) === 0 && (l.amountN ?? 0) === 0);
+  const partyName = (id: string) => props.parties.find((p) => p.id === id)?.name ?? id;
+
+  function openCreate() {
+    setEditingId(null);
+    setAsOfDate(today());
+    setIsAdjustment(false);
+    setAdjustmentReason('');
+    setLines([blankLine()]);
+    setZeroConfirmed(false);
+    setPanelOpen(true);
+  }
+
+  async function openEdit(doc: DocRow) {
+    props.fail(''); props.notify('');
+    try {
+      const detail = await api<BalanceDetail>(`/openings/balance/${doc.id}`);
+      setEditingId(doc.id);
+      setAsOfDate(String(detail.as_of_date).slice(0, 10));
+      setIsAdjustment(detail.is_adjustment);
+      setAdjustmentReason(detail.adjustment_reason ?? '');
+      setLines(detail.lines.length > 0
+        ? detail.lines.map((l) => ({ key: nextKey(), partyId: l.party_id, gold: String(l.gold), amount: String(l.amount) }))
+        : [blankLine()]);
+      setZeroConfirmed(false);
+      setPanelOpen(true);
+      setView(null);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (err: any) { props.fail(err.message); }
+  }
+
+  async function openView(doc: DocRow) {
+    props.fail('');
+    try { setView(await api<BalanceDetail>(`/openings/balance/${doc.id}`)); setConfirm(null); }
+    catch (err: any) { props.fail(err.message); }
+  }
+
+  async function openPostConfirm(doc: DocRow) {
+    props.fail('');
+    try {
+      const detail = await api<BalanceDetail>(`/openings/balance/${doc.id}`);
+      setConfirm({ doc, detail });
+      setView(null);
+    } catch (err: any) { props.fail(err.message); }
+  }
+
+  function validate(): { partyId: string; gold: string; amount: string }[] | null {
+    if (!asOfDate) { props.fail('Choose the as-of date.'); return null; }
+    if (effectiveAdjustment && adjustmentReason.trim().length < 3) {
+      props.fail('An adjustment document needs a correction reason (at least 3 characters) — it is the only link to what you are fixing.');
+      return null;
+    }
+    const out: { partyId: string; gold: string; amount: string }[] = [];
+    for (const l of parsed) {
+      const touched = l.partyId || l.gold.trim() !== '' || l.amount.trim() !== '';
+      if (!touched) continue;
+      if (!l.partyId) { props.fail('Every line needs a party — choose one, or clear the line.'); return null; }
+      if (Number.isNaN(l.goldN) || Number.isNaN(l.amountN)) { props.fail(`The line for ${partyName(l.partyId)} has a value that is not a number.`); return null; }
+      out.push({ partyId: l.partyId, gold: String(l.goldN ?? 0), amount: String(l.amountN ?? 0) });
+    }
+    if (out.length === 0) { props.fail('Add at least one complete line before saving the draft.'); return null; }
+    if (zeroLines.length > 0 && !zeroConfirmed) {
+      props.fail('Some lines have both gold and amount at zero. Remove them, or tick "These zero lines are genuine" below the line editor.');
+      return null;
+    }
+    return out;
+  }
+
+  async function saveDraft(e: React.FormEvent) {
+    e.preventDefault();
+    const validLines = validate();
+    if (!validLines) return;
+    setBusy(true); props.fail(''); props.notify('');
+    const payload = {
+      asOfDate,
+      isAdjustment: effectiveAdjustment,
+      adjustmentReason: effectiveAdjustment ? adjustmentReason.trim() : undefined,
+      lines: validLines,
+    };
+    try {
+      if (editingId) {
+        await api(`/openings/balance/${editingId}`, { method: 'PATCH', body: JSON.stringify(payload) });
+        props.notify('Opening Balance draft updated.');
+      } else {
+        await api('/openings/balance', { method: 'POST', body: JSON.stringify({ branchId: branch.id, ...payload }) });
+        props.notify('Draft created. It has no document number yet — numbers are assigned when it is posted.');
+      }
+      setPanelOpen(false); setEditingId(null);
+      await props.reload();
+    } catch (err: any) { props.fail(err.message); } finally { setBusy(false); }
+  }
+
+  async function doPost() {
+    if (!confirm) return;
+    setBusy(true); props.fail(''); props.notify('');
+    try {
+      const r = await api<any>(`/openings/balance/${confirm.doc.id}/post`, { method: 'POST', body: '{}' });
+      const companyNo = r.companyDocNo ?? r.company_doc_no ?? '';
+      const serialNo = r.branchSerialNo ?? r.branch_serial_no ?? '';
+      setConfirm(null);
+      const fresh = await props.reload();
+      let msg = `Posted — Company document no. ${companyNo} · Branch serial ${serialNo}.`;
+      if (fresh?.is_opened && !branchOpened) msg += ` ${branch.name} is now opened.`;
+      props.notify(msg);
+    } catch (err: any) {
+      props.fail(err.message);
+      setConfirm(null);
+      await props.reload();
+    } finally { setBusy(false); }
+  }
+
+  async function doDelete(id: string) {
+    if (deleteReason.trim().length < 3) { props.fail('A delete reason of at least 3 characters is required.'); return; }
+    setBusy(true); props.fail('');
+    try {
+      await api(`/openings/balance/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: deleteReason.trim() }) });
+      setDeletingId(null); setDeleteReason('');
+      props.notify('Draft deleted (it can be restored from the deleted view).');
+      if (editingId === id) { setPanelOpen(false); setEditingId(null); }
+      await props.reload();
+    } catch (err: any) { props.fail(err.message); } finally { setBusy(false); }
+  }
+
+  async function restore(id: string) {
+    setBusy(true); props.fail(''); props.notify('');
+    try {
+      await api(`/openings/balance/${id}/restore`, { method: 'POST', body: '{}' });
+      props.notify('Draft restored.');
+      await props.reload();
+    } catch (err: any) { props.fail(err.message); } finally { setBusy(false); }
+  }
+
+  return (
+    <div className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+        <h3 style={{ margin: 0 }}>Opening Balances (OB)</h3>
+        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
+          <input type="checkbox" checked={props.showDeleted} onChange={(e) => props.onToggleDeleted(e.target.checked)} /> Show deleted (restore from here)
+        </label>
+      </div>
+      <p className="gv-muted" style={{ marginTop: '0.35rem' }}>Each party&apos;s opening gold and cash position at this branch. Positive = the party owes the shop.</p>
+
+      {!props.showDeleted && (
+        <>
+          {!panelOpen && (
+            <button className="gv-btn" style={{ width: 'auto', marginBottom: '1rem' }} onClick={openCreate}>
+              {branchOpened ? 'New adjustment document' : 'New Opening Balance document'}
+            </button>
+          )}
+
+          {panelOpen && (
+            <form onSubmit={saveDraft} style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginBottom: '1rem' }}>
+              <h4 style={{ marginTop: 0 }}>{editingId ? 'Edit draft' : branchOpened ? 'New adjustment document' : 'New Opening Balance document'}</h4>
+
+              {editingId === null && existingDrafts.length > 0 && (
+                <p style={{ borderLeft: '0.25rem solid var(--gv-warn)', padding: '0.5rem 0.75rem', background: 'var(--gv-bg)', margin: '0 0 1rem' }}>
+                  A draft Opening Balance document already exists for this branch (as of {fmtDate(existingDrafts[0].as_of_date)}).
+                  Duplicate drafts are allowed, but check you are not entering the same figures twice.
+                </p>
+              )}
+              {editingId === null && !branchOpened && hasPosted && (
+                <p style={{ borderLeft: '0.25rem solid var(--gv-warn)', padding: '0.5rem 0.75rem', background: 'var(--gv-bg)', margin: '0 0 1rem' }}>
+                  A posted Opening Balance document already exists for this branch. Multiple opening documents add together — continue only if this is intentional.
+                </p>
+              )}
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
+                <div className="gv-field">
+                  <label>As-of date</label>
+                  <input type="date" required value={asOfDate} onChange={(e) => setAsOfDate(e.target.value)} />
+                  <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Document numbers take their year from this date.</span>
+                </div>
+                <div className="gv-field">
+                  <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: branchOpened ? 'default' : 'pointer', color: 'var(--gv-ink)', fontSize: '1rem' }}>
+                    <input type="checkbox" checked={effectiveAdjustment} disabled={branchOpened} onChange={(e) => setIsAdjustment(e.target.checked)} />
+                    This is an adjustment (correction) document
+                  </label>
+                  {branchOpened && <span className="gv-muted" style={{ fontSize: '0.85rem' }}>This branch is opened, so every new document is an adjustment.</span>}
+                </div>
+              </div>
+              {effectiveAdjustment && (
+                <>
+                  <p style={{ borderLeft: '0.25rem solid var(--gv-accent)', padding: '0.5rem 0.75rem', background: 'var(--gv-bg)' }}>
+                    <strong>Enter the correction DIFFERENCE (+/−), not the final balance</strong> — posting applies the change on top of the current balance.
+                  </p>
+                  <div className="gv-field">
+                    <label>Correction reason (required)</label>
+                    <input value={adjustmentReason} onChange={(e) => setAdjustmentReason(e.target.value)} placeholder="Be specific — it is the only link to what you are fixing" />
+                  </div>
+                </>
+              )}
+
+              <div style={{ overflowX: 'auto' }}>
+                <table className="gv-table">
+                  <thead><tr><th>Party</th><th className="gv-num">Gold (g)</th><th className="gv-num">Amount (Rs)</th><th></th></tr></thead>
+                  <tbody>
+                    {lines.map((l, i) => {
+                      const p = parsed[i];
+                      const isZero = !!l.partyId && (p.goldN ?? 0) === 0 && (p.amountN ?? 0) === 0;
+                      const isDup = !!l.partyId && dupParties.has(l.partyId);
+                      return (
+                        <tr key={l.key}>
+                          <td style={{ minWidth: '14rem' }}>
+                            <select value={l.partyId} onChange={(e) => setLines((ls) => ls.map((x) => x.key === l.key ? { ...x, partyId: e.target.value } : x))} style={selectStyle}>
+                              <option value="">Select party…</option>
+                              {props.parties.map((pt) => <option key={pt.id} value={pt.id}>{pt.name}{pt.mobile ? ` — ${pt.mobile}` : ''}</option>)}
+                            </select>
+                            {isDup && <div className="gv-error" style={{ margin: '0.25rem 0 0' }}>Same party twice — the lines will be added together.</div>}
+                            {isZero && <div className="gv-error" style={{ margin: '0.25rem 0 0' }}>Both values are zero — remove this line or confirm it below.</div>}
+                          </td>
+                          <td><input inputMode="decimal" value={l.gold} onChange={(e) => setLines((ls) => ls.map((x) => x.key === l.key ? { ...x, gold: e.target.value } : x))} style={{ ...cellInputStyle, textAlign: 'right' }} placeholder="0.000" /></td>
+                          <td><input inputMode="decimal" value={l.amount} onChange={(e) => setLines((ls) => ls.map((x) => x.key === l.key ? { ...x, amount: e.target.value } : x))} style={{ ...cellInputStyle, textAlign: 'right' }} placeholder="0.00" /></td>
+                          <td><button type="button" className="gv-btn-secondary" onClick={() => setLines((ls) => ls.length > 1 ? ls.filter((x) => x.key !== l.key) : ls)}>Remove</button></td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                  <tfoot>
+                    <tr>
+                      <td><strong>Totals ({complete.length} line{complete.length === 1 ? '' : 's'})</strong></td>
+                      <td className="gv-num"><strong>{fmtGold(totals.gold)}</strong></td>
+                      <td className="gv-num"><strong>{fmtRs(totals.amount)}</strong></td>
+                      <td></td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+              <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap', marginTop: '0.75rem' }}>
+                <button type="button" className="gv-btn-secondary" onClick={() => setLines((ls) => [...ls, blankLine()])}>Add row</button>
+                {zeroLines.length > 0 && (
+                  <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
+                    <input type="checkbox" checked={zeroConfirmed} onChange={(e) => setZeroConfirmed(e.target.checked)} /> These zero lines are genuine — keep them
+                  </label>
+                )}
+              </div>
+              <div style={{ display: 'flex', gap: '0.5rem', marginTop: '1rem' }}>
+                <button className="gv-btn" type="submit" disabled={busy || complete.length === 0} style={{ width: 'auto' }}>
+                  {busy ? 'Saving…' : editingId ? 'Save changes' : 'Create draft'}
+                </button>
+                <button type="button" className="gv-btn-secondary" onClick={() => { setPanelOpen(false); setEditingId(null); }}>Cancel</button>
+              </div>
+              {complete.length === 0 && <p className="gv-muted" style={{ marginBottom: 0 }}>Add at least one line with a party chosen to create the draft.</p>}
+            </form>
+          )}
+
+          {docs.length === 0 && <p className="gv-muted">No opening balance documents for this branch yet — create the first one above.</p>}
+          {docs.length > 0 && (
+            <div style={{ overflowX: 'auto' }}>
+              <table className="gv-table">
+                <thead><tr><th>As-of date</th><th>Status</th><th className="gv-num">Lines</th><th>Document numbers</th><th></th></tr></thead>
+                <tbody>
+                  {docs.map((d) => (
+                    <tr key={d.id}>
+                      <td>{fmtDate(d.as_of_date)}</td>
+                      <td><StatusBadge doc={d} />{Number(d.line_count) === 0 && <div className="gv-muted" style={{ fontSize: '0.85rem' }}>Empty draft — posting it assigns numbers but loads nothing.</div>}</td>
+                      <td className="gv-num">{Number(d.line_count)}</td>
+                      <td><DocNumbers doc={d} /></td>
+                      <td style={{ whiteSpace: 'nowrap' }}>
+                        <button className="gv-btn-secondary" onClick={() => openView(d)}>View</button>{' '}
+                        {d.status === 'draft' && (
+                          <>
+                            <button className="gv-btn-secondary" onClick={() => openEdit(d)}>Edit</button>{' '}
+                            <button className="gv-btn-secondary" disabled={busy} onClick={() => openPostConfirm(d)}>Post</button>{' '}
+                            {deletingId === d.id ? (
+                              <>
+                                <input autoFocus placeholder="Reason (required)" value={deleteReason} onChange={(e) => setDeleteReason(e.target.value)} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />{' '}
+                                <button className="gv-btn-secondary" disabled={busy} onClick={() => doDelete(d.id)}>Confirm delete</button>{' '}
+                                <button className="gv-btn-secondary" onClick={() => setDeletingId(null)}>Cancel</button>
+                              </>
+                            ) : (
+                              <button className="gv-btn-secondary" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>Delete</button>
+                            )}
+                          </>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {confirm && (
+            <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
+              <h4 style={{ marginTop: 0 }}>Post this Opening Balance document?</h4>
+              <p style={{ margin: '0.25rem 0' }}>Branch: <strong>{branch.name} ({branch.code})</strong> · Lines: <strong>{confirm.detail.lines.length}</strong>
+                {confirm.doc.is_adjustment ? <> · <strong>Adjustment</strong>{confirm.detail.adjustment_reason ? ` — ${confirm.detail.adjustment_reason}` : ''}</> : ''}</p>
+              <p style={{ margin: '0.25rem 0', fontSize: '1.15rem' }}>As-of date: <strong>{fmtDate(confirm.doc.as_of_date)}</strong></p>
+              <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
+                Totals — Gold: {fmtGold(confirm.detail.totals.gold)} g · Amount: Rs {fmtRs(confirm.detail.totals.amount)}.
+                Posting assigns the permanent numbers (OB-year-… and OB-{branch.code}-year-…), applies these balances immediately, and cannot be unposted.
+              </p>
+              {!confirm.doc.is_adjustment && branchOpened && (
+                <p className="gv-error">This draft was created as a normal opening document, but the branch has since been opened. It can still be posted — check it does not double-count; corrections after opening should normally be adjustment documents.</p>
+              )}
+              {confirm.detail.lines.length === 0 && (
+                <p className="gv-error">This draft has no lines — the server will refuse to post it. Edit it and add lines first.</p>
+              )}
+              <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+                <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
+                <button className="gv-btn-secondary" disabled={busy} onClick={() => setConfirm(null)}>Cancel</button>
+              </div>
+            </div>
+          )}
+
+          {view && (
+            <div style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'start', flexWrap: 'wrap', gap: '0.5rem' }}>
+                <h4 style={{ margin: 0 }}>Opening Balance — {fmtDate(view.as_of_date)} · {view.status === 'posted' ? 'Posted' : 'Draft'}</h4>
+                <button className="gv-btn-secondary" onClick={() => setView(null)}>Close</button>
+              </div>
+              <p className="gv-muted" style={{ margin: '0.35rem 0' }}>
+                {view.status === 'posted' ? <>Company document no. {view.company_doc_no ?? '—'} · Branch serial {view.branch_serial_no ?? '—'}</> : 'Draft — numbers are assigned on posting.'}
+                {view.is_adjustment ? <> · Adjustment{view.adjustment_reason ? ` — ${view.adjustment_reason}` : ''}</> : ''}
+              </p>
+              <div style={{ overflowX: 'auto' }}>
+                <table className="gv-table">
+                  <thead><tr><th>Party</th><th className="gv-num">Gold (g)</th><th className="gv-num">Amount (Rs)</th></tr></thead>
+                  <tbody>
+                    {view.lines.map((l) => (
+                      <tr key={l.id ?? l.party_id}><td>{l.party_name ?? partyName(l.party_id)}</td><td className="gv-num">{fmtGold(l.gold)}</td><td className="gv-num">{fmtRs(l.amount)}</td></tr>
+                    ))}
+                    {view.lines.length === 0 && <tr><td colSpan={3} className="gv-muted">No lines.</td></tr>}
+                  </tbody>
+                  <tfoot><tr><td><strong>Totals</strong></td><td className="gv-num"><strong>{fmtGold(view.totals.gold)}</strong></td><td className="gv-num"><strong>{fmtRs(view.totals.amount)}</strong></td></tr></tfoot>
+                </table>
+              </div>
+            </div>
+          )}
+        </>
+      )}
+
+      {props.showDeleted && (
+        <>
+          {!props.deletedDocs && <p className="gv-muted">Loading…</p>}
+          {props.deletedDocs && props.deletedDocs.length === 0 && <p className="gv-muted">No deleted opening balance documents for this branch.</p>}
+          {props.deletedDocs && props.deletedDocs.length > 0 && (
+            <div style={{ overflowX: 'auto' }}>
+              <table className="gv-table">
+                <thead><tr><th>As-of date</th><th>Status</th><th className="gv-num">Lines</th><th>Delete reason</th><th></th></tr></thead>
+                <tbody>
+                  {props.deletedDocs.map((d) => (
+                    <tr key={d.id}>
+                      <td>{fmtDate(d.as_of_date)}</td>
+                      <td><StatusBadge doc={d} /></td>
+                      <td className="gv-num">{Number(d.line_count)}</td>
+                      <td className="gv-muted">{d.delete_reason ?? ''}</td>
+                      <td><button className="gv-btn-secondary" disabled={busy} onClick={() => restore(d.id)}>Restore</button></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+/* ---------------------------- Opening Stock ------------------------------ */
+
+interface EditStockLine { key: number; productId: string; qty: string; weight: string }
+
+function StockSection(props: SectionShared & {
+  docs: DocRow[];
+  deletedDocs: DocRow[] | null;
+  showDeleted: boolean;
+  onToggleDeleted: (v: boolean) => void;
+  products: ProductOpt[];
+}) {
+  const { branch, docs, busy, setBusy } = props;
+  const keyRef = useRef(0);
+  const nextKey = () => ++keyRef.current;
+  const blankLine = (): EditStockLine => ({ key: nextKey(), productId: '', qty: '', weight: '' });
+
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [asOfDate, setAsOfDate] = useState(today());
+  const [isAdjustment, setIsAdjustment] = useState(false);
+  const [adjustmentReason, setAdjustmentReason] = useState('');
+  const [lines, setLines] = useState<EditStockLine[]>([blankLine()]);
+  const [zeroConfirmed, setZeroConfirmed] = useState(false);
+  const [view, setView] = useState<StockDetail | null>(null);
+  const [confirm, setConfirm] = useState<{ doc: DocRow; detail: StockDetail } | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deleteReason, setDeleteReason] = useState('');
+
+  const branchOpened = branch.is_opened;
+  const effectiveAdjustment = branchOpened ? true : isAdjustment;
+  const existingDrafts = docs.filter((d) => d.status === 'draft');
+  const hasPosted = docs.some((d) => d.status === 'posted');
+
+  const parsed = lines.map((l) => ({ ...l, qtyN: parseNum(l.qty), weightN: parseNum(l.weight) }));
+  const complete = parsed.filter((l) => l.productId);
+  const totals = complete.reduce(
+    (acc, l) => ({ qty: acc.qty + (l.qtyN ?? 0), weight: acc.weight + (l.weightN ?? 0) }),
+    { qty: 0, weight: 0 },
+  );
+  const dupProducts = useMemo(() => {
+    const seen = new Set<string>(); const dups = new Set<string>();
+    for (const l of complete) { if (seen.has(l.productId)) dups.add(l.productId); seen.add(l.productId); }
+    return dups;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lines]);
+  const zeroLines = complete.filter((l) => (l.qtyN ?? 0) === 0 && (l.weightN ?? 0) === 0);
+  const productName = (id: string) => props.products.find((p) => p.id === id)?.name ?? id;
+
+  function openCreate() {
+    setEditingId(null);
+    setAsOfDate(today());
+    setIsAdjustment(false);
+    setAdjustmentReason('');
+    setLines([blankLine()]);
+    setZeroConfirmed(false);
+    setPanelOpen(true);
+  }
+
+  async function openEdit(doc: DocRow) {
+    props.fail(''); props.notify('');
+    try {
+      const detail = await api<StockDetail>(`/openings/stock/${doc.id}`);
+      setEditingId(doc.id);
+      setAsOfDate(String(detail.as_of_date).slice(0, 10));
+      setIsAdjustment(detail.is_adjustment);
+      setAdjustmentReason(detail.adjustment_reason ?? '');
+      setLines(detail.lines.length > 0
+        ? detail.lines.map((l) => ({ key: nextKey(), productId: l.product_id, qty: String(l.qty), weight: String(l.weight) }))
+        : [blankLine()]);
+      setZeroConfirmed(false);
+      setPanelOpen(true);
+      setView(null);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (err: any) { props.fail(err.message); }
+  }
+
+  async function openView(doc: DocRow) {
+    props.fail('');
+    try { setView(await api<StockDetail>(`/openings/stock/${doc.id}`)); setConfirm(null); }
+    catch (err: any) { props.fail(err.message); }
+  }
+
+  async function openPostConfirm(doc: DocRow) {
+    props.fail('');
+    try {
+      const detail = await api<StockDetail>(`/openings/stock/${doc.id}`);
+      setConfirm({ doc, detail });
+      setView(null);
+    } catch (err: any) { props.fail(err.message); }
+  }
+
+  function validate(): { productId: string; qty: string; weight: string }[] | null {
+    if (!asOfDate) { props.fail('Choose the as-of date.'); return null; }
+    if (effectiveAdjustment && adjustmentReason.trim().length < 3) {
+      props.fail('An adjustment document needs a correction reason (at least 3 characters) — it is the only link to what you are fixing.');
+      return null;
+    }
+    const out: { productId: string; qty: string; weight: string }[] = [];
+    for (const l of parsed) {
+      const touched = l.productId || l.qty.trim() !== '' || l.weight.trim() !== '';
+      if (!touched) continue;
+      if (!l.productId) { props.fail('Every line needs a product — choose one, or clear the line.'); return null; }
+      if (Number.isNaN(l.qtyN) || Number.isNaN(l.weightN)) { props.fail(`The line for ${productName(l.productId)} has a value that is not a number.`); return null; }
+      out.push({ productId: l.productId, qty: String(l.qtyN ?? 0), weight: String(l.weightN ?? 0) });
+    }
+    if (out.length === 0) { props.fail('Add at least one complete line before saving the draft.'); return null; }
+    if (zeroLines.length > 0 && !zeroConfirmed) {
+      props.fail('Some lines have both quantity and weight at zero. Remove them, or tick "These zero lines are genuine" below the line editor.');
+      return null;
+    }
+    return out;
+  }
+
+  async function saveDraft(e: React.FormEvent) {
+    e.preventDefault();
+    const validLines = validate();
+    if (!validLines) return;
+    setBusy(true); props.fail(''); props.notify('');
+    const payload = {
+      asOfDate,
+      isAdjustment: effectiveAdjustment,
+      adjustmentReason: effectiveAdjustment ? adjustmentReason.trim() : undefined,
+      lines: validLines,
+    };
+    try {
+      if (editingId) {
+        await api(`/openings/stock/${editingId}`, { method: 'PATCH', body: JSON.stringify(payload) });
+        props.notify('Opening Stock draft updated.');
+      } else {
+        await api('/openings/stock', { method: 'POST', body: JSON.stringify({ branchId: branch.id, ...payload }) });
+        props.notify('Draft created. It has no document number yet — numbers are assigned when it is posted.');
+      }
+      setPanelOpen(false); setEditingId(null);
+      await props.reload();
+    } catch (err: any) { props.fail(err.message); } finally { setBusy(false); }
+  }
+
+  async function doPost() {
+    if (!confirm) return;
+    setBusy(true); props.fail(''); props.notify('');
+    try {
+      const r = await api<any>(`/openings/stock/${confirm.doc.id}/post`, { method: 'POST', body: '{}' });
+      const companyNo = r.companyDocNo ?? r.company_doc_no ?? '';
+      const serialNo = r.branchSerialNo ?? r.branch_serial_no ?? '';
+      setConfirm(null);
+      const fresh = await props.reload();
+      let msg = `Posted — Company document no. ${companyNo} · Branch serial ${serialNo}.`;
+      if (fresh?.is_opened && !branchOpened) msg += ` ${branch.name} is now opened.`;
+      props.notify(msg);
+    } catch (err: any) {
+      props.fail(err.message);
+      setConfirm(null);
+      await props.reload();
+    } finally { setBusy(false); }
+  }
+
+  async function doDelete(id: string) {
+    if (deleteReason.trim().length < 3) { props.fail('A delete reason of at least 3 characters is required.'); return; }
+    setBusy(true); props.fail('');
+    try {
+      await api(`/openings/stock/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: deleteReason.trim() }) });
+      setDeletingId(null); setDeleteReason('');
+      props.notify('Draft deleted (it can be restored from the deleted view).');
+      if (editingId === id) { setPanelOpen(false); setEditingId(null); }
+      await props.reload();
+    } catch (err: any) { props.fail(err.message); } finally { setBusy(false); }
+  }
+
+  async function restore(id: string) {
+    setBusy(true); props.fail(''); props.notify('');
+    try {
+      await api(`/openings/stock/${id}/restore`, { method: 'POST', body: '{}' });
+      props.notify('Draft restored.');
+      await props.reload();
+    } catch (err: any) { props.fail(err.message); } finally { setBusy(false); }
+  }
+
+  return (
+    <div className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+        <h3 style={{ margin: 0 }}>Opening Stock (OS)</h3>
+        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
+          <input type="checkbox" checked={props.showDeleted} onChange={(e) => props.onToggleDeleted(e.target.checked)} /> Show deleted (restore from here)
+        </label>
+      </div>
+      <p className="gv-muted" style={{ marginTop: '0.35rem' }}>Each product&apos;s opening quantity and weight held at this branch.</p>
+
+      {!props.showDeleted && (
+        <>
+          {!panelOpen && (
+            <button className="gv-btn" style={{ width: 'auto', marginBottom: '1rem' }} onClick={openCreate}>
+              {branchOpened ? 'New adjustment document' : 'New Opening Stock document'}
+            </button>
+          )}
+
+          {panelOpen && (
+            <form onSubmit={saveDraft} style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginBottom: '1rem' }}>
+              <h4 style={{ marginTop: 0 }}>{editingId ? 'Edit draft' : branchOpened ? 'New adjustment document' : 'New Opening Stock document'}</h4>
+
+              {editingId === null && existingDrafts.length > 0 && (
+                <p style={{ borderLeft: '0.25rem solid var(--gv-warn)', padding: '0.5rem 0.75rem', background: 'var(--gv-bg)', margin: '0 0 1rem' }}>
+                  A draft Opening Stock document already exists for this branch (as of {fmtDate(existingDrafts[0].as_of_date)}).
+                  Duplicate drafts are allowed, but check you are not entering the same figures twice.
+                </p>
+              )}
+              {editingId === null && !branchOpened && hasPosted && (
+                <p style={{ borderLeft: '0.25rem solid var(--gv-warn)', padding: '0.5rem 0.75rem', background: 'var(--gv-bg)', margin: '0 0 1rem' }}>
+                  A posted Opening Stock document already exists for this branch. Multiple opening documents add together — continue only if this is intentional.
+                </p>
+              )}
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
+                <div className="gv-field">
+                  <label>As-of date</label>
+                  <input type="date" required value={asOfDate} onChange={(e) => setAsOfDate(e.target.value)} />
+                  <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Document numbers take their year from this date.</span>
+                </div>
+                <div className="gv-field">
+                  <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: branchOpened ? 'default' : 'pointer', color: 'var(--gv-ink)', fontSize: '1rem' }}>
+                    <input type="checkbox" checked={effectiveAdjustment} disabled={branchOpened} onChange={(e) => setIsAdjustment(e.target.checked)} />
+                    This is an adjustment (correction) document
+                  </label>
+                  {branchOpened && <span className="gv-muted" style={{ fontSize: '0.85rem' }}>This branch is opened, so every new document is an adjustment.</span>}
+                </div>
+              </div>
+              {effectiveAdjustment && (
+                <>
+                  <p style={{ borderLeft: '0.25rem solid var(--gv-accent)', padding: '0.5rem 0.75rem', background: 'var(--gv-bg)' }}>
+                    <strong>Enter the correction DIFFERENCE (+/−), not the final stock</strong> — posting applies the change on top of the current stock.
+                  </p>
+                  <div className="gv-field">
+                    <label>Correction reason (required)</label>
+                    <input value={adjustmentReason} onChange={(e) => setAdjustmentReason(e.target.value)} placeholder="Be specific — it is the only link to what you are fixing" />
+                  </div>
+                </>
+              )}
+
+              <div style={{ overflowX: 'auto' }}>
+                <table className="gv-table">
+                  <thead><tr><th>Product</th><th className="gv-num">Qty</th><th className="gv-num">Weight (g)</th><th></th></tr></thead>
+                  <tbody>
+                    {lines.map((l, i) => {
+                      const p = parsed[i];
+                      const isZero = !!l.productId && (p.qtyN ?? 0) === 0 && (p.weightN ?? 0) === 0;
+                      const isDup = !!l.productId && dupProducts.has(l.productId);
+                      return (
+                        <tr key={l.key}>
+                          <td style={{ minWidth: '14rem' }}>
+                            <select value={l.productId} onChange={(e) => setLines((ls) => ls.map((x) => x.key === l.key ? { ...x, productId: e.target.value } : x))} style={selectStyle}>
+                              <option value="">Select product…</option>
+                              {props.products.map((pr) => <option key={pr.id} value={pr.id}>{pr.name}{pr.sku ? ` — ${pr.sku}` : ''}</option>)}
+                            </select>
+                            {isDup && <div className="gv-error" style={{ margin: '0.25rem 0 0' }}>Same product twice — the lines will be added together.</div>}
+                            {isZero && <div className="gv-error" style={{ margin: '0.25rem 0 0' }}>Both values are zero — remove this line or confirm it below.</div>}
+                          </td>
+                          <td><input inputMode="decimal" value={l.qty} onChange={(e) => setLines((ls) => ls.map((x) => x.key === l.key ? { ...x, qty: e.target.value } : x))} style={{ ...cellInputStyle, textAlign: 'right' }} placeholder="0.000" /></td>
+                          <td><input inputMode="decimal" value={l.weight} onChange={(e) => setLines((ls) => ls.map((x) => x.key === l.key ? { ...x, weight: e.target.value } : x))} style={{ ...cellInputStyle, textAlign: 'right' }} placeholder="0.000" /></td>
+                          <td><button type="button" className="gv-btn-secondary" onClick={() => setLines((ls) => ls.length > 1 ? ls.filter((x) => x.key !== l.key) : ls)}>Remove</button></td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                  <tfoot>
+                    <tr>
+                      <td><strong>Totals ({complete.length} line{complete.length === 1 ? '' : 's'})</strong></td>
+                      <td className="gv-num"><strong>{fmtQty(totals.qty)}</strong></td>
+                      <td className="gv-num"><strong>{fmtGold(totals.weight)}</strong></td>
+                      <td></td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+              <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap', marginTop: '0.75rem' }}>
+                <button type="button" className="gv-btn-secondary" onClick={() => setLines((ls) => [...ls, blankLine()])}>Add row</button>
+                {zeroLines.length > 0 && (
+                  <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
+                    <input type="checkbox" checked={zeroConfirmed} onChange={(e) => setZeroConfirmed(e.target.checked)} /> These zero lines are genuine — keep them
+                  </label>
+                )}
+              </div>
+              <div style={{ display: 'flex', gap: '0.5rem', marginTop: '1rem' }}>
+                <button className="gv-btn" type="submit" disabled={busy || complete.length === 0} style={{ width: 'auto' }}>
+                  {busy ? 'Saving…' : editingId ? 'Save changes' : 'Create draft'}
+                </button>
+                <button type="button" className="gv-btn-secondary" onClick={() => { setPanelOpen(false); setEditingId(null); }}>Cancel</button>
+              </div>
+              {complete.length === 0 && <p className="gv-muted" style={{ marginBottom: 0 }}>Add at least one line with a product chosen to create the draft.</p>}
+            </form>
+          )}
+
+          {docs.length === 0 && <p className="gv-muted">No opening stock documents for this branch yet — create the first one above.</p>}
+          {docs.length > 0 && (
+            <div style={{ overflowX: 'auto' }}>
+              <table className="gv-table">
+                <thead><tr><th>As-of date</th><th>Status</th><th className="gv-num">Lines</th><th>Document numbers</th><th></th></tr></thead>
+                <tbody>
+                  {docs.map((d) => (
+                    <tr key={d.id}>
+                      <td>{fmtDate(d.as_of_date)}</td>
+                      <td><StatusBadge doc={d} />{Number(d.line_count) === 0 && <div className="gv-muted" style={{ fontSize: '0.85rem' }}>Empty draft — posting it assigns numbers but loads nothing.</div>}</td>
+                      <td className="gv-num">{Number(d.line_count)}</td>
+                      <td><DocNumbers doc={d} /></td>
+                      <td style={{ whiteSpace: 'nowrap' }}>
+                        <button className="gv-btn-secondary" onClick={() => openView(d)}>View</button>{' '}
+                        {d.status === 'draft' && (
+                          <>
+                            <button className="gv-btn-secondary" onClick={() => openEdit(d)}>Edit</button>{' '}
+                            <button className="gv-btn-secondary" disabled={busy} onClick={() => openPostConfirm(d)}>Post</button>{' '}
+                            {deletingId === d.id ? (
+                              <>
+                                <input autoFocus placeholder="Reason (required)" value={deleteReason} onChange={(e) => setDeleteReason(e.target.value)} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />{' '}
+                                <button className="gv-btn-secondary" disabled={busy} onClick={() => doDelete(d.id)}>Confirm delete</button>{' '}
+                                <button className="gv-btn-secondary" onClick={() => setDeletingId(null)}>Cancel</button>
+                              </>
+                            ) : (
+                              <button className="gv-btn-secondary" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>Delete</button>
+                            )}
+                          </>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {confirm && (
+            <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
+              <h4 style={{ marginTop: 0 }}>Post this Opening Stock document?</h4>
+              <p style={{ margin: '0.25rem 0' }}>Branch: <strong>{branch.name} ({branch.code})</strong> · Lines: <strong>{confirm.detail.lines.length}</strong>
+                {confirm.doc.is_adjustment ? <> · <strong>Adjustment</strong>{confirm.detail.adjustment_reason ? ` — ${confirm.detail.adjustment_reason}` : ''}</> : ''}</p>
+              <p style={{ margin: '0.25rem 0', fontSize: '1.15rem' }}>As-of date: <strong>{fmtDate(confirm.doc.as_of_date)}</strong></p>
+              <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
+                Totals — Qty: {fmtQty(confirm.detail.totals.qty)} · Weight: {fmtGold(confirm.detail.totals.weight)} g.
+                Posting assigns the permanent numbers (OS-year-… and OS-{branch.code}-year-…), applies this stock immediately, and cannot be unposted.
+              </p>
+              {!confirm.doc.is_adjustment && branchOpened && (
+                <p className="gv-error">This draft was created as a normal opening document, but the branch has since been opened. It can still be posted — check it does not double-count; corrections after opening should normally be adjustment documents.</p>
+              )}
+              {confirm.detail.lines.length === 0 && (
+                <p className="gv-error">This draft has no lines — the server will refuse to post it. Edit it and add lines first.</p>
+              )}
+              <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+                <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
+                <button className="gv-btn-secondary" disabled={busy} onClick={() => setConfirm(null)}>Cancel</button>
+              </div>
+            </div>
+          )}
+
+          {view && (
+            <div style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'start', flexWrap: 'wrap', gap: '0.5rem' }}>
+                <h4 style={{ margin: 0 }}>Opening Stock — {fmtDate(view.as_of_date)} · {view.status === 'posted' ? 'Posted' : 'Draft'}</h4>
+                <button className="gv-btn-secondary" onClick={() => setView(null)}>Close</button>
+              </div>
+              <p className="gv-muted" style={{ margin: '0.35rem 0' }}>
+                {view.status === 'posted' ? <>Company document no. {view.company_doc_no ?? '—'} · Branch serial {view.branch_serial_no ?? '—'}</> : 'Draft — numbers are assigned on posting.'}
+                {view.is_adjustment ? <> · Adjustment{view.adjustment_reason ? ` — ${view.adjustment_reason}` : ''}</> : ''}
+              </p>
+              <div style={{ overflowX: 'auto' }}>
+                <table className="gv-table">
+                  <thead><tr><th>Product</th><th className="gv-num">Qty</th><th className="gv-num">Weight (g)</th></tr></thead>
+                  <tbody>
+                    {view.lines.map((l) => (
+                      <tr key={l.id ?? l.product_id}><td>{l.product_name ?? productName(l.product_id)}{l.product_sku ? <span className="gv-muted"> — {l.product_sku}</span> : ''}</td><td className="gv-num">{fmtQty(l.qty)}</td><td className="gv-num">{fmtGold(l.weight)}</td></tr>
+                    ))}
+                    {view.lines.length === 0 && <tr><td colSpan={3} className="gv-muted">No lines.</td></tr>}
+                  </tbody>
+                  <tfoot><tr><td><strong>Totals</strong></td><td className="gv-num"><strong>{fmtQty(view.totals.qty)}</strong></td><td className="gv-num"><strong>{fmtGold(view.totals.weight)}</strong></td></tr></tfoot>
+                </table>
+              </div>
+            </div>
+          )}
+        </>
+      )}
+
+      {props.showDeleted && (
+        <>
+          {!props.deletedDocs && <p className="gv-muted">Loading…</p>}
+          {props.deletedDocs && props.deletedDocs.length === 0 && <p className="gv-muted">No deleted opening stock documents for this branch.</p>}
+          {props.deletedDocs && props.deletedDocs.length > 0 && (
+            <div style={{ overflowX: 'auto' }}>
+              <table className="gv-table">
+                <thead><tr><th>As-of date</th><th>Status</th><th className="gv-num">Lines</th><th>Delete reason</th><th></th></tr></thead>
+                <tbody>
+                  {props.deletedDocs.map((d) => (
+                    <tr key={d.id}>
+                      <td>{fmtDate(d.as_of_date)}</td>
+                      <td><StatusBadge doc={d} /></td>
+                      <td className="gv-num">{Number(d.line_count)}</td>
+                      <td className="gv-muted">{d.delete_reason ?? ''}</td>
+                      <td><button className="gv-btn-secondary" disabled={busy} onClick={() => restore(d.id)}>Restore</button></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
