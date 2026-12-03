@@ -266,15 +266,38 @@ export default function LandingPage() {
         {/* Promo video */}
         <div style={wrap}>
           <Section id="watch" title="See GoldVault in action">
-            <div role="group" aria-label="Video language" style={{ display: 'flex', gap: '0.4rem', marginBottom: '0.6rem' }}>
+            <div
+              role="group"
+              aria-label="Video language"
+              style={{
+                display: 'inline-flex',
+                padding: '0.2rem',
+                gap: '0.15rem',
+                marginBottom: '0.7rem',
+                background: 'var(--gv-surface-muted, #efe9da)',
+                border: '1px solid var(--gv-border)',
+                borderRadius: '999px',
+              }}
+            >
               {([['en', 'English'], ['ur', 'اردو']] as const).map(([code, label]) => (
                 <button
                   key={code}
                   type="button"
                   onClick={() => setVideoLang(code)}
                   aria-pressed={videoLang === code}
-                  className="gv-btn"
-                  style={videoLang === code ? { background: 'var(--gv-accent)', color: 'var(--gv-on-accent)', borderColor: 'var(--gv-accent)' } : undefined}
+                  style={{
+                    border: 'none',
+                    cursor: 'pointer',
+                    padding: '0.28rem 0.85rem',
+                    borderRadius: '999px',
+                    fontSize: '0.82rem',
+                    fontWeight: 600,
+                    lineHeight: 1.25,
+                    transition: 'background 150ms ease, color 150ms ease, box-shadow 150ms ease',
+                    background: videoLang === code ? 'var(--gv-accent)' : 'transparent',
+                    color: videoLang === code ? 'var(--gv-on-accent)' : 'var(--gv-muted)',
+                    boxShadow: videoLang === code ? '0 1px 4px rgba(31, 36, 48, 0.25)' : 'none',
+                  }}
                 >
                   {label}
                 </button>
