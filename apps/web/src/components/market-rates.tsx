@@ -1,11 +1,13 @@
 'use client';
-import { useEffect, useId, useState, type CSSProperties } from 'react';
+import { useEffect, useId, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import { api } from '@/lib/api';
 
-// Live international gold & silver rates band for the public landing page.
+// Live international gold & silver rates for the public landing page.
 // Prices come from the public /market endpoints (USD per troy ounce) and are
 // converted client-side into the visitor's chosen currency and unit.
 // Polls rates every 60 seconds; history is refetched when the range changes.
+// Renders as a compact rates card by default; "Details" expands the full
+// band (controls + interactive chart) below it.
 
 interface Rates {
   goldUsdOz: number;
@@ -48,6 +50,10 @@ const mutedSmall: CSSProperties = { color: 'var(--gv-muted)', fontSize: '0.82rem
 const srOnly: CSSProperties = {
   position: 'absolute', width: '1px', height: '1px', padding: 0, margin: '-1px',
   overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap', border: 0,
+};
+const plainButton: CSSProperties = {
+  padding: '0.4rem 0.9rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)',
+  background: 'var(--gv-surface)', color: 'inherit', cursor: 'pointer', fontSize: '0.88rem',
 };
 
 function fmtPrice(v: number): string {
@@ -143,6 +149,31 @@ function PriceCard({
   );
 }
 
+function CompactRow({
+  name,
+  price,
+  changePct,
+  caption,
+}: {
+  name: string;
+  price: string;
+  changePct: number | null;
+  caption: string;
+}) {
+  return (
+    <div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+        <span style={{ fontWeight: 600 }}>{name}</span>
+        <ChangeChip pct={changePct} />
+      </div>
+      <div style={{ ...mono, fontSize: '1.6rem', marginTop: '0.25rem' }}>
+        {price}
+      </div>
+      <div style={mutedSmall}>{caption}</div>
+    </div>
+  );
+}
+
 const CHART_W = 600;
 const CHART_H = 180;
 const CHART_PAD = 8;
@@ -171,6 +202,58 @@ function timeLabel(t: number, range: Range): string {
   return d.toLocaleDateString([], { day: 'numeric', month: 'short' });
 }
 
+function tooltipTime(t: number, range: Range): string {
+  const d = new Date(t);
+  if (range === 'hourly') {
+    const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const date = d.toLocaleDateString([], { day: 'numeric', month: 'short' });
+    return `${time}, ${date}`;
+  }
+  if (range === 'monthly') return d.toLocaleDateString([], { month: 'short', year: 'numeric' });
+  return d.toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+// Line + area for one series. Mounting (keyed by metal + range in the parent)
+// plays the draw-in animation once; later `d` changes (currency/unit toggles)
+// just update the geometry with the animation already complete.
+function AnimatedSeries({
+  linePath,
+  areaPath,
+  gradientId,
+}: {
+  linePath: string;
+  areaPath: string;
+  gradientId: string;
+}) {
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => setShown(true));
+    return () => cancelAnimationFrame(raf);
+  }, []);
+  return (
+    <>
+      <path
+        d={areaPath}
+        fill={`url(#${gradientId})`}
+        style={{ opacity: shown ? 1 : 0, transition: 'opacity 900ms ease' }}
+      />
+      <path
+        d={linePath}
+        pathLength={1}
+        fill="none"
+        strokeWidth="2"
+        vectorEffect="non-scaling-stroke"
+        style={{
+          stroke: 'var(--gv-accent-strong)',
+          strokeDasharray: 1,
+          strokeDashoffset: shown ? 0 : 1,
+          transition: 'stroke-dashoffset 900ms ease',
+        }}
+      />
+    </>
+  );
+}
+
 export default function MarketRates() {
   const [rates, setRates] = useState<Rates | null>(null);
   const [ratesFailed, setRatesFailed] = useState(false);
@@ -180,7 +263,11 @@ export default function MarketRates() {
   const [unit, setUnit] = useState<Unit>('gram');
   const [range, setRange] = useState<Range>('daily');
   const [metal, setMetal] = useState<Metal>('gold');
+  const [expanded, setExpanded] = useState(false);
+  const [hover, setHover] = useState<number | null>(null);
   const gradientId = `gv-market-fill-${useId().replace(/[^a-zA-Z0-9]/g, '')}`;
+  const expandedRef = useRef<HTMLDivElement>(null);
+  const chartWrapRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let alive = true;
@@ -223,6 +310,16 @@ export default function MarketRates() {
     };
   }, [range]);
 
+  useEffect(() => {
+    if (expanded) {
+      expandedRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }, [expanded]);
+
+  useEffect(() => {
+    setHover(null);
+  }, [metal, range]);
+
   // Without a USD/PKR rate the PKR view cannot be computed — fall back to USD.
   const pkrUnavailable = rates != null && rates.usdPkr == null;
   const effCurrency: Currency = pkrUnavailable ? 'USD' : currency;
@@ -254,144 +351,266 @@ export default function MarketRates() {
       ? `${metalName} price chart, ${range} range. Latest price ${symbol} ${fmtPrice(convert(latestUsdOz))} ${caption}.`
       : `${metalName} price chart, ${range} range.`;
 
+  const hoverPoint = hover != null ? points[hover] : undefined;
+  const hoverDatum = hover != null ? series[hover] : undefined;
+  const hoverFlip = hoverPoint != null && hoverPoint.x / CHART_W > 0.62;
+
+  const onChartPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const el = chartWrapRef.current;
+    if (!el || points.length === 0) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width === 0) return;
+    const svgX = ((e.clientX - rect.left) / rect.width) * CHART_W;
+    let best = 0;
+    let bestDist = Infinity;
+    points.forEach((pt, i) => {
+      const dist = Math.abs(pt.x - svgX);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = i;
+      }
+    });
+    setHover(best);
+  };
+
   return (
     <section aria-label="Live international gold and silver rates">
-      <div className="gv-card">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
-          <h2 style={{ margin: 0, fontSize: '1.05rem' }}>Live international rates</h2>
-          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-            <Seg<Currency>
-              label="Currency"
-              options={[
-                { value: 'PKR', label: 'PKR' },
-                { value: 'USD', label: 'USD' },
-              ]}
-              value={effCurrency}
-              onChange={setCurrency}
-              disabledValues={pkrUnavailable ? ['PKR'] : undefined}
-              disabledTitle="USD/PKR rate unavailable — showing USD"
-            />
-            <Seg<Unit>
-              label="Unit"
-              options={[
-                { value: 'gram', label: 'Gram' },
-                { value: 'tola', label: 'Tola' },
-                { value: 'ounce', label: 'Ounce' },
-              ]}
-              value={unit}
-              onChange={setUnit}
-            />
-          </div>
-        </div>
-
+      {/* Compact card — the default view: rates only, plus Details. */}
+      <div className="gv-card" style={{ width: 'min(17.5rem, 100%)' }}>
         {!rates && !ratesFailed && (
-          <p style={{ ...mutedSmall, margin: '1rem 0 0' }} role="status">
+          <p style={{ ...mutedSmall, margin: 0 }} role="status">
             Loading live rates…
           </p>
         )}
         {!rates && ratesFailed && (
-          <p style={{ ...mutedSmall, margin: '1rem 0 0' }} role="status">
+          <p style={{ ...mutedSmall, margin: 0 }} role="status">
             Live rates are temporarily unavailable.
           </p>
         )}
-
         {rates && (
           <>
-            <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', marginTop: '1rem', alignItems: 'stretch' }}>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', flex: '0 1 15rem', minWidth: 'min(15rem, 100%)' }}>
-                <PriceCard
-                  name="Gold"
-                  price={`${symbol} ${fmtPrice(convert(rates.goldUsdOz))}`}
-                  changePct={rates.goldChangePct}
-                  caption={caption}
-                />
-                <PriceCard
-                  name="Silver"
-                  price={`${symbol} ${fmtPrice(convert(rates.silverUsdOz))}`}
-                  changePct={rates.silverChangePct}
-                  caption={caption}
-                />
-              </div>
+            <CompactRow
+              name="Gold"
+              price={`${symbol} ${fmtPrice(convert(rates.goldUsdOz))}`}
+              changePct={rates.goldChangePct}
+              caption={caption}
+            />
+            <div style={{ borderTop: '1px solid var(--gv-line)', margin: '0.8rem 0' }} />
+            <CompactRow
+              name="Silver"
+              price={`${symbol} ${fmtPrice(convert(rates.silverUsdOz))}`}
+              changePct={rates.silverChangePct}
+              caption={caption}
+            />
+          </>
+        )}
+        {(rates || ratesFailed) && !expanded && (
+          <button
+            type="button"
+            style={{ ...plainButton, marginTop: '0.9rem', background: 'var(--gv-accent-soft)', color: 'var(--gv-accent-strong)', fontWeight: 600 }}
+            onClick={() => setExpanded(true)}
+          >
+            Details
+          </button>
+        )}
+      </div>
 
-              <div style={{ flex: '1 1 22rem', minWidth: 'min(22rem, 100%)' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                  <Seg<Metal>
-                    label="Chart metal"
-                    options={[
-                      { value: 'gold', label: 'Gold' },
-                      { value: 'silver', label: 'Silver' },
-                    ]}
-                    value={metal}
-                    onChange={setMetal}
-                  />
-                  <Seg<Range>
-                    label="Chart range"
-                    options={[
-                      { value: 'hourly', label: 'Hourly' },
-                      { value: 'daily', label: 'Daily' },
-                      { value: 'weekly', label: 'Weekly' },
-                      { value: 'monthly', label: 'Monthly' },
-                    ]}
-                    value={range}
-                    onChange={setRange}
-                  />
-                </div>
-
-                {series.length >= 2 ? (
-                  <>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '0.6rem' }}>
-                      <span style={mutedSmall}>
-                        High <span style={mono}>{symbol} {fmtPrice(max)}</span>
-                      </span>
-                      <span style={mutedSmall}>
-                        Low <span style={mono}>{symbol} {fmtPrice(min)}</span>
-                      </span>
-                    </div>
-                    <svg
-                      viewBox={`0 0 ${CHART_W} ${CHART_H}`}
-                      style={{ width: '100%', height: 'auto', display: 'block', marginTop: '0.25rem' }}
-                      role="img"
-                      aria-label={chartLabel}
-                      preserveAspectRatio="none"
-                    >
-                      <defs>
-                        <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="0%" style={{ stopColor: 'var(--gv-accent)', stopOpacity: 0.35 }} />
-                          <stop offset="100%" style={{ stopColor: 'var(--gv-accent)', stopOpacity: 0.02 }} />
-                        </linearGradient>
-                      </defs>
-                      <path d={areaPath} fill={`url(#${gradientId})`} />
-                      <path
-                        d={linePath}
-                        fill="none"
-                        style={{ stroke: 'var(--gv-accent-strong)' }}
-                        strokeWidth="2"
-                        vectorEffect="non-scaling-stroke"
-                      />
-                    </svg>
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <span style={mutedSmall}>{timeLabel(series[0].t, range)}</span>
-                      <span style={mutedSmall}>{timeLabel(series[series.length - 1].t, range)}</span>
-                    </div>
-                  </>
-                ) : (
-                  <p style={{ ...mutedSmall, margin: '1rem 0 0' }} role="status">
-                    {historyFailed ? 'Chart data is temporarily unavailable.' : 'Collecting data…'}
-                  </p>
-                )}
+      {/* Expanded band — controls, price cards and the interactive chart. */}
+      {expanded && (
+        <div ref={expandedRef} style={{ marginTop: '1rem' }}>
+          <div className="gv-card">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
+              <h2 style={{ margin: 0, fontSize: '1.05rem' }}>Live international rates</h2>
+              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                <Seg<Currency>
+                  label="Currency"
+                  options={[
+                    { value: 'PKR', label: 'PKR' },
+                    { value: 'USD', label: 'USD' },
+                  ]}
+                  value={effCurrency}
+                  onChange={setCurrency}
+                  disabledValues={pkrUnavailable ? ['PKR'] : undefined}
+                  disabledTitle="USD/PKR rate unavailable — showing USD"
+                />
+                <Seg<Unit>
+                  label="Unit"
+                  options={[
+                    { value: 'gram', label: 'Gram' },
+                    { value: 'tola', label: 'Tola' },
+                    { value: 'ounce', label: 'Ounce' },
+                  ]}
+                  value={unit}
+                  onChange={setUnit}
+                />
+                <button type="button" style={plainButton} onClick={() => setExpanded(false)}>
+                  Hide details
+                </button>
               </div>
             </div>
 
-            <p style={{ ...mutedSmall, margin: '0.9rem 0 0' }}>
-              Updated{' '}
-              {new Date(rates.updatedAt).toLocaleString([], {
-                day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
-              })}{' '}
-              · {rates.source}
-            </p>
-          </>
-        )}
-      </div>
+            {!rates && !ratesFailed && (
+              <p style={{ ...mutedSmall, margin: '1rem 0 0' }} role="status">
+                Loading live rates…
+              </p>
+            )}
+            {!rates && ratesFailed && (
+              <p style={{ ...mutedSmall, margin: '1rem 0 0' }} role="status">
+                Live rates are temporarily unavailable.
+              </p>
+            )}
+
+            {rates && (
+              <>
+                <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', marginTop: '1rem', alignItems: 'stretch' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', flex: '0 1 15rem', minWidth: 'min(15rem, 100%)' }}>
+                    <PriceCard
+                      name="Gold"
+                      price={`${symbol} ${fmtPrice(convert(rates.goldUsdOz))}`}
+                      changePct={rates.goldChangePct}
+                      caption={caption}
+                    />
+                    <PriceCard
+                      name="Silver"
+                      price={`${symbol} ${fmtPrice(convert(rates.silverUsdOz))}`}
+                      changePct={rates.silverChangePct}
+                      caption={caption}
+                    />
+                  </div>
+
+                  <div style={{ flex: '1 1 22rem', minWidth: 'min(22rem, 100%)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                      <Seg<Metal>
+                        label="Chart metal"
+                        options={[
+                          { value: 'gold', label: 'Gold' },
+                          { value: 'silver', label: 'Silver' },
+                        ]}
+                        value={metal}
+                        onChange={setMetal}
+                      />
+                      <Seg<Range>
+                        label="Chart range"
+                        options={[
+                          { value: 'hourly', label: 'Hourly' },
+                          { value: 'daily', label: 'Daily' },
+                          { value: 'weekly', label: 'Weekly' },
+                          { value: 'monthly', label: 'Monthly' },
+                        ]}
+                        value={range}
+                        onChange={setRange}
+                      />
+                    </div>
+
+                    {series.length >= 2 ? (
+                      <>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '0.6rem' }}>
+                          <span style={mutedSmall}>
+                            High <span style={mono}>{symbol} {fmtPrice(max)}</span>
+                          </span>
+                          <span style={mutedSmall}>
+                            Low <span style={mono}>{symbol} {fmtPrice(min)}</span>
+                          </span>
+                        </div>
+                        <div
+                          ref={chartWrapRef}
+                          style={{ position: 'relative', marginTop: '0.25rem', touchAction: 'pan-y' }}
+                          onPointerMove={onChartPointerMove}
+                          onPointerLeave={() => setHover(null)}
+                        >
+                          <svg
+                            viewBox={`0 0 ${CHART_W} ${CHART_H}`}
+                            style={{ width: '100%', height: 'auto', display: 'block' }}
+                            role="img"
+                            aria-label={chartLabel}
+                            preserveAspectRatio="none"
+                          >
+                            <defs>
+                              <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+                                <stop offset="0%" style={{ stopColor: 'var(--gv-accent)', stopOpacity: 0.35 }} />
+                                <stop offset="100%" style={{ stopColor: 'var(--gv-accent)', stopOpacity: 0.02 }} />
+                              </linearGradient>
+                            </defs>
+                            <AnimatedSeries
+                              key={`${metal}-${range}`}
+                              linePath={linePath}
+                              areaPath={areaPath}
+                              gradientId={gradientId}
+                            />
+                            {hoverPoint && (
+                              <>
+                                <line
+                                  x1={hoverPoint.x}
+                                  x2={hoverPoint.x}
+                                  y1={0}
+                                  y2={CHART_H}
+                                  strokeWidth="1"
+                                  strokeDasharray="3 3"
+                                  vectorEffect="non-scaling-stroke"
+                                  style={{ stroke: 'var(--gv-muted)' }}
+                                />
+                                <circle
+                                  cx={hoverPoint.x}
+                                  cy={hoverPoint.y}
+                                  r="4"
+                                  strokeWidth="1.5"
+                                  style={{ fill: 'var(--gv-accent-strong)', stroke: 'var(--gv-surface)' }}
+                                />
+                              </>
+                            )}
+                          </svg>
+                          {hoverPoint && hoverDatum && (
+                            <div
+                              aria-hidden="true"
+                              style={{
+                                position: 'absolute',
+                                left: `${(hoverPoint.x / CHART_W) * 100}%`,
+                                top: `${(hoverPoint.y / CHART_H) * 100}%`,
+                                transform: hoverFlip
+                                  ? 'translate(calc(-100% - 0.6rem), -50%)'
+                                  : 'translate(0.6rem, -50%)',
+                                pointerEvents: 'none',
+                                background: 'var(--gv-surface)',
+                                border: '1px solid var(--gv-line)',
+                                borderRadius: 'var(--gv-radius)',
+                                padding: '0.4rem 0.6rem',
+                                whiteSpace: 'nowrap',
+                                zIndex: 2,
+                              }}
+                            >
+                              <div style={mutedSmall}>{tooltipTime(hoverDatum.t, range)}</div>
+                              <div style={{ ...mono, fontWeight: 600 }}>
+                                {symbol} {fmtPrice(hoverDatum.v)}
+                              </div>
+                              <div style={mutedSmall}>{caption}</div>
+                            </div>
+                          )}
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                          <span style={mutedSmall}>{timeLabel(series[0].t, range)}</span>
+                          <span style={mutedSmall}>{timeLabel(series[series.length - 1].t, range)}</span>
+                        </div>
+                      </>
+                    ) : (
+                      <p style={{ ...mutedSmall, margin: '1rem 0 0' }} role="status">
+                        {historyFailed ? 'Chart data is temporarily unavailable.' : 'Collecting data…'}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <p style={{ ...mutedSmall, margin: '0.9rem 0 0' }}>
+                  Updated{' '}
+                  {new Date(rates.updatedAt).toLocaleString([], {
+                    day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
+                  })}{' '}
+                  · {rates.source}
+                </p>
+              </>
+            )}
+          </div>
+        </div>
+      )}
     </section>
   );
 }
