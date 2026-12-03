@@ -369,10 +369,17 @@ export default function JewelleryReceivePage() {
     if (!editingId && !fBranchId) { fail('Choose the branch.'); return null; }
     if (!fPartyId) { fail('Choose the party.'); return null; }
     if (!fDate) { fail('Choose the document date.'); return null; }
+    if (fDate > today()) { fail('The document date cannot be in the future.'); return null; }
     for (const [label, raw] of [['gold rate', fGoldRate], ['paid gold', fPaidGold], ['paid labour', fPaidLabour], ['paid amount', fPaidAmount]] as const) {
       const v = parseNum(raw);
       if (v !== null && Number.isNaN(v)) { fail(`The ${label} value is not a number.`); return null; }
     }
+    for (const [label, raw] of [['paid gold', fPaidGold], ['paid labour', fPaidLabour], ['paid amount', fPaidAmount]] as const) {
+      const v = parseNum(raw);
+      if (v !== null && v < 0) { fail(`The ${label} value cannot be negative.`); return null; }
+    }
+    const headerRateV = parseNum(fGoldRate);
+    if (headerRateV !== null && headerRateV < 0) { fail('The gold rate cannot be negative.'); return null; }
     if (lines.length === 0) { fail('Add at least one receive line.'); return null; }
     const outLines: Record<string, unknown>[] = [];
     for (let i = 0; i < lines.length; i++) {
@@ -380,13 +387,20 @@ export default function JewelleryReceivePage() {
       if (!l.productId) { fail(`Line ${i + 1}: choose the product.`); return null; }
       const cast = parseNum(l.castWeight);
       if (cast === null || Number.isNaN(cast)) { fail(`Line ${i + 1}: enter the cast weight.`); return null; }
+      if (cast <= 0) { fail(`Line ${i + 1}: cast weight must be greater than 0.`); return null; }
       for (const [label, raw] of [['pieces', l.noOfPieces], ['mul factor', l.mulFactor], ['div factor', l.divFactor], ['labour amount', l.labourAmount]] as const) {
         const v = parseNum(raw);
         if (v !== null && Number.isNaN(v)) { fail(`Line ${i + 1}: the ${label} value is not a number.`); return null; }
       }
+      const pieces = parseNum(l.noOfPieces);
+      if (pieces !== null && (!Number.isInteger(pieces) || pieces < 1)) { fail(`Line ${i + 1}: the pieces must be a whole number, at least 1.`); return null; }
+      const mul = parseNum(l.mulFactor);
+      if (mul !== null && mul < 0) { fail(`Line ${i + 1}: the mul factor cannot be negative.`); return null; }
       const prod = productById.get(l.productId);
       const divEff = eff(l.divFactor, prod?.div_factor);
-      if (divEff === null || Number.isNaN(divEff) || divEff === 0) { fail(`Line ${i + 1}: the div factor cannot be zero — the net weight divides by it.`); return null; }
+      if (divEff === null || Number.isNaN(divEff) || divEff <= 0) { fail(`Line ${i + 1}: the div factor must be greater than zero — the net weight divides by it.`); return null; }
+      const labourRaw = parseNum(l.labourAmount);
+      if (labourRaw !== null && labourRaw < 0) { fail(`Line ${i + 1}: the labour amount cannot be negative.`); return null; }
       const labour = parseNum(l.labourAmount) ?? 0;
       const rate = parseNum(fGoldRate) ?? 0;
       if (labour !== 0 && rate === 0) { fail(`Line ${i + 1} carries labour — enter the gold rate (Rs per gram) for the document: line labour is converted into gold at that one rate.`); return null; }

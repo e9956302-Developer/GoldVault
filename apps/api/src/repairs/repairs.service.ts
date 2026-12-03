@@ -7,6 +7,7 @@ import { repairDeltas } from '../posting/repair.formula';
 import { dNeg, MONEY_SCALE } from '../posting/dec';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
+import { vDocDate, vNonNeg } from '../common/validate';
 
 /**
  * Repair Jobs (spec section 9.7) + Return (section 5A). A customer's own item
@@ -35,6 +36,11 @@ export class RepairsService {
 
   async create(user: AuthedUser, dto: any) {
     requireRight(user, 'repair_jobs.create');
+    // REQ-125 intake rules: weights/charges >= 0. promisedDate is NOT run
+    // through vDocDate — it is a promise, in the future by nature.
+    vDocDate(dto.docDate, 'Date');
+    dto.grossWeightIntake = vNonNeg(dto.grossWeightIntake, 'Intake weight');
+    dto.estimatedCharges = vNonNeg(dto.estimatedCharges, 'Estimated charges');
     return this.db.withTenant(user.companyId, async (client) => {
       const branch = await client.query('SELECT code FROM branches WHERE id = $1', [dto.branchId]);
       if (!branch.rows[0]) throw new BadRequestException('Branch not found');
@@ -88,6 +94,11 @@ export class RepairsService {
 
   async deliver(user: AuthedUser, id: string, dto: any) {
     requireRight(user, 'repair_jobs.deliver');
+    // REQ-125 delivery rules: final charges, paid amount, delivery weight
+    // all >= 0.
+    dto.finalCharges = vNonNeg(dto.finalCharges, 'Final charges');
+    dto.paidAmount = vNonNeg(dto.paidAmount, 'Paid amount');
+    dto.deliveryWeight = vNonNeg(dto.deliveryWeight, 'Delivery weight');
     return this.db.withTenant(user.companyId, async (client) => {
       const docRes = await client.query('SELECT * FROM repair_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [id]);
       const doc = docRes.rows[0];
@@ -118,6 +129,7 @@ export class RepairsService {
 
   async returnDocument(user: AuthedUser, originalId: string, dto: { docDate: string; counterSessionId?: string; narration?: string }) {
     requireRight(user, 'repair_jobs.return');
+    vDocDate(dto.docDate, 'Date');
     return this.db.withTenant(user.companyId, async (client) => {
       const origRes = await client.query('SELECT * FROM repair_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [originalId]);
       const orig = origRes.rows[0];

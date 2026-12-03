@@ -4,7 +4,8 @@ import { AuditService } from '../audit/audit.service';
 import { NumberingService } from '../numbering/numbering.service';
 import { PostingService } from '../posting/posting.service';
 import { goldCashDeltas } from '../posting/gold-cash.formula';
-import { dAdd, dNeg, GOLD_SCALE, MONEY_SCALE } from '../posting/dec';
+import { dAdd, dIsZero, dNeg, GOLD_SCALE, MONEY_SCALE } from '../posting/dec';
+import { vDocDate, vNonNeg } from '../common/validate';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
 
@@ -33,8 +34,26 @@ export class GoldCashService {
     };
   }
 
+  /** REQ-125 range validation for the write paths (create + draft edit):
+   *  every leg >= 0, conversion inputs >= 0 on their side, and the document
+   *  must move something — at least one of the four legs > 0. */
+  private validateWrite(dto: any) {
+    vDocDate(dto.docDate);
+    vNonNeg(dto.gold1, 'Gold 1');
+    vNonNeg(dto.amount1, 'Amount 1');
+    vNonNeg(dto.gold2, 'Gold 2');
+    vNonNeg(dto.amount2, 'Amount 2');
+    vNonNeg(dto.goldConvert, 'Gold convert');
+    vNonNeg(dto.amountConvert, 'Amount convert');
+    const legs = [dto.gold1 ?? '0', dto.amount1 ?? '0', dto.gold2 ?? '0', dto.amount2 ?? '0'];
+    if (legs.every((v) => dIsZero(String(v), 10))) {
+      throw new BadRequestException('At least one of Gold 1, Amount 1, Gold 2 or Amount 2 must be greater than 0');
+    }
+  }
+
   async create(user: AuthedUser, dto: any) {
     requireRight(user, 'gold_cash.create');
+    this.validateWrite(dto);
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `INSERT INTO gold_cash_documents (company_id, branch_id, kind, party_id, doc_date, gold_1, amount_1, gold_2, amount_2,
@@ -102,6 +121,7 @@ export class GoldCashService {
   /** Full return of a posted document (spec section 5A): posts the exact inverse. */
   async returnDocument(user: AuthedUser, originalId: string, dto: { docDate: string; counterSessionId?: string; narration?: string }) {
     requireRight(user, 'gold_cash.return');
+    vDocDate(dto.docDate);
     return this.db.withTenant(user.companyId, async (client) => {
       const origRes = await client.query('SELECT * FROM gold_cash_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [originalId]);
       const orig = origRes.rows[0];
@@ -197,6 +217,7 @@ export class GoldCashService {
 
   async update(user: AuthedUser, id: string, dto: any) {
     requireRight(user, 'gold_cash.create');
+    this.validateWrite(dto);
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await this.loadDraft(client, id);
       await client.query(

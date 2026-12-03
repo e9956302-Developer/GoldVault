@@ -250,6 +250,7 @@ export default function GoldCashPage() {
     if (!editingId && !fBranchId) { fail('Choose the branch.'); return null; }
     if (!fPartyId) { fail('Choose the party.'); return null; }
     if (!fDate) { fail('Choose the document date.'); return null; }
+    if (fDate > today()) { fail('The document date cannot be in the future.'); return null; }
     const nums: Record<string, number | null> = {
       gold1: parseNum(fGold1), amount1: parseNum(fAmount1), gold2: parseNum(fGold2), amount2: parseNum(fAmount2),
       goldConvert: parseNum(fGoldConvert), amountConvert: parseNum(fAmountConvert),
@@ -257,13 +258,16 @@ export default function GoldCashPage() {
     for (const [k, v] of Object.entries(nums)) {
       if (v !== null && Number.isNaN(v)) { fail(`The ${k} value is not a number.`); return null; }
     }
+    for (const [label, v] of [['Gold — leg 1', nums.gold1], ['Cash — leg 1', nums.amount1], ['Gold — leg 2', nums.gold2], ['Cash — leg 2', nums.amount2]] as const) {
+      if (v !== null && v < 0) { fail(`The ${label} value cannot be negative.`); return null; }
+    }
     const legGold = (nums.gold1 ?? 0) + (nums.gold2 ?? 0);
     const legAmount = (nums.amount1 ?? 0) + (nums.amount2 ?? 0);
     if (legGold === 0 && legAmount === 0 && fConvType === 1) {
       fail('Enter at least one gold or cash leg — an empty document settles nothing.');
       return null;
     }
-    if (fConvType !== 1 && ((nums.goldConvert ?? 0) === 0 || (nums.amountConvert ?? 0) === 0)) {
+    if (fConvType !== 1 && ((nums.goldConvert ?? 0) <= 0 || (nums.amountConvert ?? 0) <= 0)) {
       fail('A conversion needs both the gold converted and the amount converted — together they set the rate.');
       return null;
     }

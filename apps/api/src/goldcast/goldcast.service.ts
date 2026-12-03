@@ -5,6 +5,7 @@ import { NumberingService } from '../numbering/numbering.service';
 import { PostingService } from '../posting/posting.service';
 import { computeGoldCastLine, goldCastDeltas, GoldCastLineComputed } from '../posting/gold-cast.formula';
 import { dAdd, dNeg, GOLD_SCALE, MONEY_SCALE } from '../posting/dec';
+import { vDocDate, vNonNeg, vPositive } from '../common/validate';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
 
@@ -30,8 +31,20 @@ export class GoldCastService {
     };
   }
 
+  /** REQ-125 header range validation (create path): date sane, header gold
+   *  rate and the received/paid settlement legs all >= 0. Line values are
+   *  validated on their effective (default-resolved) values in insertLines. */
+  private validateHeader(dto: any) {
+    vDocDate(dto.docDate);
+    vNonNeg(dto.goldRate, 'Gold rate');
+    vNonNeg(dto.receiveGold, 'Received gold');
+    vNonNeg(dto.receiveAmount, 'Received amount');
+    vNonNeg(dto.receiveLabour, 'Received labour');
+  }
+
   async create(user: AuthedUser, dto: any) {
     requireRight(user, 'gold_cast.create');
+    this.validateHeader(dto);
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await client.query(
         `INSERT INTO gold_cast_documents (company_id, branch_id, party_id, doc_date, gold_rate, receive_gold, receive_amount, receive_labour,
@@ -56,12 +69,18 @@ export class GoldCastService {
     for (const line of lines) {
       const prod = await client.query('SELECT waste, impurity, per_gram_lab FROM products WHERE id = $1', [line.productId]);
       if (!prod.rows[0]) throw new BadRequestException(`Product not found: ${line.productId}`);
+      // REQ-125: validate the EFFECTIVE line values (client value or the
+      // product default it falls back to) before they feed the formula.
+      const castWeight = vPositive(line.castWeight, 'Cast weight');
+      const wastePerTen = vNonNeg(line.wastePerTen ?? String(prod.rows[0].waste ?? '0'), 'Waste per 10 g');
+      const purityFactor = vNonNeg(line.purityFactor ?? String(prod.rows[0].impurity ?? '0'), 'Purity factor');
+      const labourPerGram = vNonNeg(line.labourPerGram ?? String(prod.rows[0].per_gram_lab ?? '0'), 'Labour per gram');
       const computed = computeGoldCastLine({
         productId: line.productId,
-        castWeight: line.castWeight,
-        wastePerTen: line.wastePerTen ?? String(prod.rows[0].waste ?? '0'),
-        purityFactor: line.purityFactor ?? String(prod.rows[0].impurity ?? '0'),
-        labourPerGram: line.labourPerGram ?? String(prod.rows[0].per_gram_lab ?? '0'),
+        castWeight,
+        wastePerTen,
+        purityFactor,
+        labourPerGram,
         goldRate,
         description: line.description,
       });
@@ -136,6 +155,7 @@ export class GoldCastService {
   /** Full return (section 5A): exact inverse of the recorded posting, stock back in. */
   async returnDocument(user: AuthedUser, originalId: string, dto: { docDate: string; counterSessionId?: string; narration?: string }) {
     requireRight(user, 'gold_cast.return');
+    vDocDate(dto.docDate);
     return this.db.withTenant(user.companyId, async (client) => {
       const origRes = await client.query('SELECT * FROM gold_cast_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [originalId]);
       const orig = origRes.rows[0];
@@ -256,6 +276,13 @@ export class GoldCastService {
     requireRight(user, 'gold_cast.create');
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await this.loadDraft(client, id);
+      // REQ-125 (draft edit): same header rules; the rate falls back to the
+      // stored one when the edit omits it, so validate the effective value.
+      vDocDate(dto.docDate);
+      vNonNeg(dto.goldRate ?? doc.gold_rate, 'Gold rate');
+      vNonNeg(dto.receiveGold, 'Received gold');
+      vNonNeg(dto.receiveAmount, 'Received amount');
+      vNonNeg(dto.receiveLabour, 'Received labour');
       await client.query(
         `UPDATE gold_cast_documents SET party_id = $2, doc_date = $3, gold_rate = $4, receive_gold = $5, receive_amount = $6,
                 receive_labour = $7, counter_session_id = $8, narration = $9 WHERE id = $1`,

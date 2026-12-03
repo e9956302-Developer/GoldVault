@@ -63,6 +63,8 @@ export default function CompanyStaffPage() {
 
   async function create(e: React.FormEvent) {
     e.preventDefault();
+    if (!form.name.trim()) { setError('Full name is required.'); return; }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.loginEmail.trim())) { setError('Login email must be a valid email address.'); return; }
     setBusy(true); setError(''); setNotice('');
     try {
       await api('/company/staff', {
@@ -93,6 +95,7 @@ export default function CompanyStaffPage() {
   async function saveEdit(e: React.FormEvent) {
     e.preventDefault();
     if (!editing) return;
+    if (!editing.full_name.trim()) { setError('Full name is required.'); return; }
     setBusy(true); setError(''); setNotice('');
     try {
       await api(`/company/staff/${editing.id}`, {

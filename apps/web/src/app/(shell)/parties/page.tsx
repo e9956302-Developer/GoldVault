@@ -57,6 +57,11 @@ export default function PartiesPage() {
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
+    if (!form.name.trim()) { setError('Name is required.'); return; }
+    const mobileDigits = form.mobile.replace(/[\s+\-]/g, '');
+    if (form.mobile.trim() && !/^\d{10,15}$/.test(mobileDigits)) { setError('Mobile must be 10–15 digits.'); return; }
+    const cnic = form.cnic.trim();
+    if (cnic && !/^(\d{13}|\d{5}-\d{7}-\d)$/.test(cnic)) { setError('CNIC must be 13 digits or in the format #####-#######-#.'); return; }
     setBusy(true); setError(''); setNotice('');
     try {
       if (editingId) {

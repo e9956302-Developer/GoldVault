@@ -5,6 +5,7 @@ import { NumberingService } from '../numbering/numbering.service';
 import { PostingService } from '../posting/posting.service';
 import { computeJoLine, joDeltas, joHeadTotals, JoLineComputed } from '../posting/jewellery-order.formula';
 import { dNeg, MONEY_SCALE } from '../posting/dec';
+import { vDocDate, vInt, vNonNeg, vPct, vPositive } from '../common/validate';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
 
@@ -37,11 +38,17 @@ export class JewelleryOrderService {
     for (const line of lines) {
       const prod = await client.query('SELECT waste, impurity FROM products WHERE id = $1', [line.productId]);
       if (!prod.rows[0]) throw new BadRequestException(`Product not found: ${line.productId}`);
+      // REQ-125: validate the EFFECTIVE line values (client value or the
+      // product default it falls back to) before they feed the formula.
+      const itemWeight = vPositive(line.itemWeight, 'Item weight');
+      const polishRate = vNonNeg(line.polishRate ?? String(prod.rows[0].waste ?? '0'), 'Polish rate');
+      const labourRate = vNonNeg(line.labourRate ?? String(prod.rows[0].impurity ?? '0'), 'Labour rate');
+      vInt(line.noOfPieces ?? '0', 'Number of pieces', { min: 0 });
       computedLines.push(computeJoLine({
         productId: line.productId,
-        itemWeight: line.itemWeight,
-        polishRate: line.polishRate ?? String(prod.rows[0].waste ?? '0'),
-        labourRate: line.labourRate ?? String(prod.rows[0].impurity ?? '0'),
+        itemWeight,
+        polishRate,
+        labourRate,
         goldRate,
         noOfPieces: line.noOfPieces ?? '0',
         description: line.description,
@@ -64,8 +71,20 @@ export class JewelleryOrderService {
     }
   }
 
+  /** REQ-125 header range validation: date sane; the gold rate prices every
+   *  line so it must be > 0; discount is a percentage; other charges and the
+   *  amount received are money legs >= 0. */
+  private validateHeader(dto: any, goldRate: unknown) {
+    vDocDate(dto.docDate);
+    vPositive(goldRate, 'Gold rate');
+    vNonNeg(dto.otherAmount, 'Other charges');
+    vPct(dto.discountPercent, 'Discount %');
+    vNonNeg(dto.receiveAmount, 'Amount received');
+  }
+
   async create(user: AuthedUser, dto: any) {
     requireRight(user, 'jewellery_order.create');
+    this.validateHeader(dto, dto.goldRate ?? '0');
     return this.db.withTenant(user.companyId, async (client) => {
       const computedLines = await this.computeLines(client, dto.lines ?? [], dto.goldRate ?? '0');
       if (computedLines.length === 0) throw new BadRequestException('An order needs at least one line');
@@ -148,6 +167,7 @@ export class JewelleryOrderService {
 
   async returnDocument(user: AuthedUser, originalId: string, dto: { docDate: string; counterSessionId?: string; narration?: string }) {
     requireRight(user, 'jewellery_order.return');
+    vDocDate(dto.docDate);
     return this.db.withTenant(user.companyId, async (client) => {
       const origRes = await client.query('SELECT * FROM jewellery_order_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [originalId]);
       const orig = origRes.rows[0];
@@ -266,6 +286,9 @@ export class JewelleryOrderService {
     requireRight(user, 'jewellery_order.create');
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await this.loadDraft(client, id);
+      // REQ-125 (draft edit): the rate falls back to the stored one when the
+      // edit omits it, so validate the effective value.
+      this.validateHeader(dto, dto.goldRate ?? doc.gold_rate);
       const computedLines = await this.computeLines(client, dto.lines ?? [], dto.goldRate ?? doc.gold_rate);
       if (computedLines.length === 0) throw new BadRequestException('An order needs at least one line');
       // Header totals are derived from the lines at create time; a draft

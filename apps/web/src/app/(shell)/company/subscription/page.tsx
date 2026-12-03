@@ -236,6 +236,11 @@ export default function CompanySubscriptionPage() {
   }
 
   async function submitPayment(inv: CompanyInvoice) {
+    const amount = Number(payAmount);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setError('Payment amount must be greater than zero.');
+      return;
+    }
     setSubmitting(true);
     setError('');
     setNotice('');

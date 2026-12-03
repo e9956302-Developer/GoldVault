@@ -7,6 +7,7 @@ import { computeOpLine, opDeltas, OpLineComputed } from '../posting/old-gold-pur
 import { dNeg, GOLD_SCALE, MONEY_SCALE } from '../posting/dec';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
+import { vCnic, vDec, vDocDate, vMobile, vNonNeg, vPct, vPositive, vPurity96 } from '../common/validate';
 
 /**
  * Old Gold Purchase (spec section 9.1) + Return (section 5A). Buying old gold
@@ -33,14 +34,25 @@ export class OldGoldPurchaseService {
   /** Create-time line computation, shared by create and draft edit (DC.2):
    *  a draft edit re-runs the exact OP formula over the replacement lines. */
   private computeLines(rawLines: any[], goldRate: string): OpLineComputed[] {
-    const lines: OpLineComputed[] = (rawLines ?? []).map((l: any) => computeOpLine({
-      description: l.description,
-      grossWeight: l.grossWeight,
-      purity: l.purity,
-      deductionMode: l.deductionMode ?? 'weight',
-      deductionValue: l.deductionValue ?? '0',
-      goldRate,
-    }));
+    // REQ-125 line rules, checked BEFORE the formula runs: gross weight > 0,
+    // purity on the 96 scale, deduction 0..gross (weight mode) / 0..100
+    // (percent mode).
+    const lines: OpLineComputed[] = (rawLines ?? []).map((l: any) => {
+      const grossWeight = vPositive(l.grossWeight, 'Gross weight');
+      const purity = vPurity96(l.purity, 'Purity');
+      const deductionMode = l.deductionMode ?? 'weight';
+      const deductionValue = deductionMode === 'percent'
+        ? vPct(l.deductionValue ?? '0', 'Deduction percent')
+        : vDec(l.deductionValue ?? '0', 'Deduction', { min: '0', max: grossWeight });
+      return computeOpLine({
+        description: l.description,
+        grossWeight,
+        purity,
+        deductionMode,
+        deductionValue,
+        goldRate,
+      });
+    });
     if (lines.length === 0) throw new BadRequestException('A purchase needs at least one line');
     return lines;
   }
@@ -58,10 +70,15 @@ export class OldGoldPurchaseService {
     let sellerName = dto.sellerName ?? null;
     let sellerCnic = dto.sellerCnic ?? null;
     let sellerPhone = dto.sellerPhone ?? null;
+    // REQ-125: seller contact formats whenever they are given.
+    vCnic(sellerCnic, 'Seller CNIC');
+    vMobile(sellerPhone, 'Seller phone');
     if (!partyId) {
       // Quick walk-in record (spec 9.1): name/phone captured; CNIC mandatory
       // at or above the company's threshold.
       if (!dto.walkIn?.name) throw new BadRequestException('Select a seller or provide walk-in details');
+      vCnic(dto.walkIn.cnic, 'Seller CNIC');
+      vMobile(dto.walkIn.phone, 'Seller phone');
       const company = await client.query('SELECT cnic_threshold FROM companies WHERE id = $1', [user.companyId]);
       const threshold = company.rows[0].cnic_threshold;
       if (Number(total) >= Number(threshold) && !dto.walkIn.cnic) {
@@ -82,8 +99,12 @@ export class OldGoldPurchaseService {
 
   async create(user: AuthedUser, dto: any) {
     requireRight(user, 'old_gold_purchase.create');
+    // REQ-125 header rules: the rate prices every line, so it must be > 0.
+    vDocDate(dto.docDate, 'Date');
+    const goldRate = vDec(dto.goldRate, 'Gold rate', { required: true, min: '0', minExclusive: true });
+    const paidAmount = vNonNeg(dto.paidAmount, 'Paid amount');
     return this.db.withTenant(user.companyId, async (client) => {
-      const lines = this.computeLines(dto.lines, dto.goldRate ?? '0');
+      const lines = this.computeLines(dto.lines, goldRate);
       const total = this.linesTotal(lines);
       // (exact total is recomputed by opDeltas at posting; this is for the CNIC threshold check)
       const { partyId, sellerName, sellerCnic, sellerPhone } = await this.resolveSeller(client, user, dto, total);
@@ -92,7 +113,7 @@ export class OldGoldPurchaseService {
                                                   doc_date, gold_rate, total_amount, paid_amount, counter_session_id, narration, created_by)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
         [user.companyId, dto.branchId, partyId, sellerName, sellerCnic, sellerPhone,
-         dto.docDate, dto.goldRate ?? '0', total, dto.paidAmount ?? '0', dto.counterSessionId ?? null, dto.narration ?? null, user.employeeId],
+         dto.docDate, goldRate, total, paidAmount, dto.counterSessionId ?? null, dto.narration ?? null, user.employeeId],
       );
       const docId: string = doc.rows[0].id;
       for (const l of lines) {
@@ -163,6 +184,7 @@ export class OldGoldPurchaseService {
 
   async returnDocument(user: AuthedUser, originalId: string, dto: { docDate: string; counterSessionId?: string; narration?: string }) {
     requireRight(user, 'old_gold_purchase.return');
+    vDocDate(dto.docDate, 'Date');
     return this.db.withTenant(user.companyId, async (client) => {
       const origRes = await client.query('SELECT * FROM old_gold_purchase_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [originalId]);
       const orig = origRes.rows[0];
@@ -268,9 +290,15 @@ export class OldGoldPurchaseService {
 
   async update(user: AuthedUser, id: string, dto: any) {
     requireRight(user, 'old_gold_purchase.create');
+    // REQ-125 header rules on the draft edit too (a supplied rate must be
+    // > 0; an omitted one keeps the stored rate, already valid).
+    vDocDate(dto.docDate, 'Date');
+    const paidAmount = vNonNeg(dto.paidAmount, 'Paid amount');
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await this.loadDraft(client, id);
-      const lines = this.computeLines(dto.lines, dto.goldRate ?? doc.gold_rate);
+      const rate = dto.goldRate !== undefined && dto.goldRate !== null && dto.goldRate !== ''
+        ? vPositive(dto.goldRate, 'Gold rate') : doc.gold_rate;
+      const lines = this.computeLines(dto.lines, rate);
       const total = this.linesTotal(lines);
       // Seller: re-resolve only when the edit supplies a party / walk-in;
       // otherwise the draft keeps the seller captured at creation.
@@ -285,7 +313,7 @@ export class OldGoldPurchaseService {
                 gold_rate = $6, total_amount = $7, paid_amount = $8, counter_session_id = $9, narration = $10
           WHERE id = $11`,
         [seller.partyId, seller.sellerName, seller.sellerCnic, seller.sellerPhone, dto.docDate,
-         dto.goldRate ?? doc.gold_rate, total, dto.paidAmount ?? '0', dto.counterSessionId ?? null, dto.narration ?? null, id]);
+         rate, total, paidAmount, dto.counterSessionId ?? null, dto.narration ?? null, id]);
       await client.query('DELETE FROM old_gold_purchase_lines WHERE document_id = $1', [id]);
       for (const l of lines) {
         await client.query(

@@ -7,6 +7,7 @@ import { expectedLoss, excessLoss } from '../posting/workshop.formula';
 import { dAdd, dNeg, GOLD_SCALE } from '../posting/dec';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
+import { vDocDate, vNonNeg, vPositive, vPurity96 } from '../common/validate';
 
 interface SettleInput {
   amount: string;
@@ -104,7 +105,18 @@ export class WorkshopService {
   }
 
   private validateSettle(input: SettleInput | undefined, unsettled: string): SettleInput | null {
-    if (!input || Number(input.amount) <= 0) return null;
+    if (!input) return null;
+    // REQ-125: every split part >= 0 (a negative part must be refused, not
+    // silently treated as "no settlement"). The sum and cap rules below
+    // are unchanged.
+    vNonNeg(input.amount, 'Settled loss');
+    vNonNeg(input.waive, 'Waived loss');
+    vNonNeg(input.chargeGold, 'Charge in gold');
+    vNonNeg(input.chargeCashWeight, 'Charge in cash (weight)');
+    if (Number(input.chargeCashWeight) > 0) {
+      vPositive(input.goldRate, 'Gold rate');
+    }
+    if (Number(input.amount) <= 0) return null;
     const parts = Number(input.waive) + Number(input.chargeGold) + Number(input.chargeCashWeight);
     if (Math.abs(parts - Number(input.amount)) > 0.0005) {
       throw new BadRequestException('The waive / charge-in-gold / charge-in-cash parts must add up to the settled loss');
@@ -122,6 +134,13 @@ export class WorkshopService {
       throw new BadRequestException('A job goes to exactly one karigar: an employee or an outside worker (party)');
     }
     if (!dto.lines || dto.lines.length === 0) throw new BadRequestException('A job card needs at least one issued line');
+    // REQ-125: issue line weight > 0; purity (when given — it defaults to
+    // 96 at insert) on the 96 scale.
+    vDocDate(dto.docDate, 'Date');
+    for (const l of dto.lines) {
+      l.weight = vPositive(l.weight, 'Weight');
+      if (l.purity !== undefined && l.purity !== null && l.purity !== '') vPurity96(l.purity, 'Purity');
+    }
   }
 
   private jobTotal(lines: any[]): string {
@@ -195,6 +214,16 @@ export class WorkshopService {
   // ---------------- Returns (WR) ----------------
   async addReturn(user: AuthedUser, jobId: string, dto: any) {
     requireRight(user, 'workshop.return');
+    // REQ-125: return line weights >= 0, and the return must move something
+    // — a material total > 0 OR a loss settlement (settlement-only returns
+    // are a real flow, so the check is on the combination).
+    vDocDate(dto.returnDate, 'Return date');
+    for (const l of dto.lines ?? []) l.weight = vNonNeg(l.weight, 'Returned weight');
+    const hasSettlement = dto.settle && Number(dto.settle.amount) > 0;
+    const linesTotal = (dto.lines ?? []).reduce((sum: number, l: any) => sum + Number(l.weight), 0);
+    if (!hasSettlement && linesTotal <= 0) {
+      throw new BadRequestException('A return needs returned material or a loss settlement');
+    }
     return this.db.withTenant(user.companyId, async (client) => {
       const docRes = await client.query('SELECT * FROM workshop_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [jobId]);
       const doc = docRes.rows[0];

@@ -3,7 +3,8 @@ import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
 import { NumberingService } from '../numbering/numbering.service';
 import { PostingService } from '../posting/posting.service';
-import { dAdd, dMul, dNeg, dRound, GOLD_SCALE, MONEY_SCALE } from '../posting/dec';
+import { dAdd, dIsZero, dMul, dNeg, dRound, GOLD_SCALE, MONEY_SCALE } from '../posting/dec';
+import { vDocDate, vNonNeg, vPositive, vText } from '../common/validate';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
 
@@ -47,8 +48,9 @@ export class ExpensesService {
 
   async createType(user: AuthedUser, dto: { name: string }) {
     requireRight(user, 'expenses.create');
+    // REQ-125 (masters): a type name is required and capped at 80 chars.
+    const trimmed = vText(dto.name, 'Expense type name', { required: true, max: 80 });
     return this.db.withTenant(user.companyId, async (client) => {
-      const trimmed = dto.name.trim();
       const dup = await client.query('SELECT id FROM expense_types WHERE name = $1 AND deleted_at IS NULL', [trimmed]);
       if (dup.rows[0]) throw new ConflictException(`Expense type "${trimmed}" already exists`);
       const res = await client.query(
@@ -65,8 +67,9 @@ export class ExpensesService {
 
   async renameType(user: AuthedUser, id: string, name: string) {
     requireRight(user, 'expenses.create');
+    // REQ-125 (masters): a type name is required and capped at 80 chars.
+    const trimmed = vText(name, 'Expense type name', { required: true, max: 80 });
     return this.db.withTenant(user.companyId, async (client) => {
-      const trimmed = name.trim();
       const before = await client.query('SELECT * FROM expense_types WHERE id = $1 AND deleted_at IS NULL', [id]);
       if (!before.rows[0]) throw new NotFoundException('Expense type not found');
       const dup = await client.query('SELECT id FROM expense_types WHERE name = $1 AND deleted_at IS NULL AND id <> $2', [trimmed, id]);
@@ -117,9 +120,28 @@ export class ExpensesService {
     });
   }
 
+  /** REQ-125 range validation for expense documents (create + draft edit):
+   *  a cash expense carries an amount and/or a gold weight — both >= 0 and
+   *  at least one > 0; a gold expense's gold weight carries it (> 0) with
+   *  its rate >= 0. */
+  private validateDoc(table: 'expense_documents' | 'gold_expense_documents', dto: any) {
+    vDocDate(dto.docDate);
+    if (table === 'expense_documents') {
+      vNonNeg(dto.amount, 'Amount');
+      vNonNeg(dto.goldWeight, 'Gold weight');
+      if (dIsZero(String(dto.amount ?? '0'), 10) && dIsZero(String(dto.goldWeight ?? '0'), 10)) {
+        throw new BadRequestException('An expense must move something — enter an amount or a gold weight greater than 0');
+      }
+    } else {
+      vPositive(dto.goldWeight, 'Gold weight');
+      vNonNeg(dto.goldRate, 'Gold rate');
+    }
+  }
+
   // ---- Generic document engine for the two expense tables ----
   private async createDoc(user: AuthedUser, table: 'expense_documents' | 'gold_expense_documents', right: string, dto: any) {
     requireRight(user, right);
+    this.validateDoc(table, dto);
     return this.db.withTenant(user.companyId, async (client) => {
       let res: any;
       if (table === 'expense_documents') {
@@ -181,6 +203,7 @@ export class ExpensesService {
   private async returnDoc(user: AuthedUser, table: 'expense_documents' | 'gold_expense_documents', prefix: string, right: string,
                           originalId: string, dto: { docDate: string; counterSessionId?: string; narration?: string }) {
     requireRight(user, right);
+    vDocDate(dto.docDate);
     return this.db.withTenant(user.companyId, async (client) => {
       const origRes = await client.query(`SELECT * FROM ${table} WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`, [originalId]);
       const orig = origRes.rows[0];
@@ -260,6 +283,7 @@ export class ExpensesService {
 
   private async updateDoc(user: AuthedUser, table: 'expense_documents' | 'gold_expense_documents', returnPrefix: string, right: string, id: string, dto: any) {
     requireRight(user, right);
+    this.validateDoc(table, dto);
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await this.loadDraftDoc(client, table, returnPrefix, id);
       if (table === 'expense_documents') {

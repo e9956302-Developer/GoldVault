@@ -4,7 +4,8 @@ import { AuditService } from '../audit/audit.service';
 import { NumberingService } from '../numbering/numbering.service';
 import { PostingService } from '../posting/posting.service';
 import { cvComplete, cvDeltas, scMovements, ScLine } from '../posting/utilities.formula';
-import { dAdd, dNeg, GOLD_SCALE, MONEY_SCALE } from '../posting/dec';
+import { dAdd, dIsZero, dNeg, GOLD_SCALE, MONEY_SCALE } from '../posting/dec';
+import { vDocDate, vInt, vNonNeg, vPositive } from '../common/validate';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
 
@@ -26,8 +27,20 @@ export class ConversionsService {
   ) {}
 
   // ---------------- Gold Conversion ----------------
+  /** REQ-125 range validation (create + draft edit): the rate prices the
+   *  conversion in both directions (the missing side is derived from it —
+   *  multiplied or divided), so it must be > 0, and whichever side the
+   *  client actually gave must be > 0. */
+  private validateConversion(dto: any) {
+    vDocDate(dto.docDate);
+    vPositive(dto.goldRate, 'Gold rate');
+    if (dto.convGold) vPositive(dto.convGold, 'Gold weight');
+    if (dto.convAmount) vPositive(dto.convAmount, 'Amount');
+  }
+
   async createConversion(user: AuthedUser, dto: any) {
     requireRight(user, 'gold_conversion.create');
+    this.validateConversion(dto);
     return this.db.withTenant(user.companyId, async (client) => {
       const { convGold, convAmount } = cvComplete({ convGold: dto.convGold, convAmount: dto.convAmount, goldRate: dto.goldRate });
       const res = await client.query(
@@ -82,6 +95,7 @@ export class ConversionsService {
 
   async returnConversion(user: AuthedUser, originalId: string, dto: { docDate: string; narration?: string }) {
     requireRight(user, 'gold_conversion.return');
+    vDocDate(dto.docDate);
     return this.db.withTenant(user.companyId, async (client) => {
       const origRes = await client.query('SELECT * FROM conversion_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [originalId]);
       const orig = origRes.rows[0];
@@ -133,6 +147,20 @@ export class ConversionsService {
     }
     if (outLines.length === 0) throw new BadRequestException('A stock conversion needs at least one OUT line (stock leaving)');
     if (inLines.length === 0) throw new BadRequestException('A stock conversion needs at least one IN line (stock entering)');
+    // REQ-125: per line, quantity is a whole number >= 0 and weight >= 0,
+    // and the line must actually move something — qty and weight are
+    // independent measures here (a line may carry either one alone).
+    const checkLines = (lines: ScLine[], side: string) => {
+      for (const line of lines) {
+        vInt(line.qty, `${side} line quantity`, { min: 0 });
+        vNonNeg(line.weight, `${side} line weight`);
+        if (dIsZero(String(line.qty), 10) && dIsZero(String(line.weight), 10)) {
+          throw new BadRequestException(`Each ${side} line must move a quantity or a weight greater than 0`);
+        }
+      }
+    };
+    checkLines(outLines, 'OUT');
+    checkLines(inLines, 'IN');
     return { outLines, inLines };
   }
 
@@ -153,6 +181,7 @@ export class ConversionsService {
 
   async createStockConversion(user: AuthedUser, dto: any) {
     requireRight(user, 'stock_conversion.create');
+    vDocDate(dto.docDate);
     return this.db.withTenant(user.companyId, async (client) => {
       const { outLines, inLines } = this.normalizeScLines(dto);
       const res = await client.query(
@@ -213,6 +242,7 @@ export class ConversionsService {
 
   async returnStockConversion(user: AuthedUser, originalId: string, dto: { docDate: string; narration?: string }) {
     requireRight(user, 'stock_conversion.return');
+    vDocDate(dto.docDate);
     return this.db.withTenant(user.companyId, async (client) => {
       const origRes = await client.query('SELECT * FROM stock_conversion_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [originalId]);
       const orig = origRes.rows[0];
@@ -342,6 +372,7 @@ export class ConversionsService {
 
   async updateConversion(user: AuthedUser, id: string, dto: any) {
     requireRight(user, 'gold_conversion.create');
+    this.validateConversion(dto);
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await this.loadDraft(client, 'conversion_documents', 'CVR', id);
       // Same completion rule as create: the missing side of the conversion
@@ -401,6 +432,7 @@ export class ConversionsService {
 
   async updateStockConversion(user: AuthedUser, id: string, dto: any) {
     requireRight(user, 'stock_conversion.create');
+    vDocDate(dto.docDate);
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await this.loadDraft(client, 'stock_conversion_documents', 'SCR', id);
       const { outLines, inLines } = this.normalizeScLines(dto);

@@ -329,6 +329,11 @@ export default function SalesPage() {
     if (net === null || Number.isNaN(net)) { fail('Enter the tag\u2019s net weight.'); return; }
     if (purity === null || Number.isNaN(purity)) { fail('Enter the tag\u2019s purity (out of 96).'); return; }
     if ((labour !== null && Number.isNaN(labour)) || (stones !== null && Number.isNaN(stones))) { fail('The tag\u2019s labour / stone charges are not numbers.'); return; }
+    if (gross <= 0) { fail('The tag\u2019s gross weight must be greater than 0.'); return; }
+    if (net <= 0) { fail('The tag\u2019s net weight must be greater than 0.'); return; }
+    if (net > gross) { fail('The tag\u2019s net weight cannot be more than its gross weight.'); return; }
+    if (purity <= 0 || purity > 96) { fail('The tag\u2019s purity must be greater than 0 and cannot be more than 96.'); return; }
+    if ((labour ?? 0) < 0 || (stones ?? 0) < 0) { fail('The tag\u2019s labour / stone charges cannot be negative.'); return; }
     setBusy(true); fail(''); setNotice('');
     try {
       const body: Record<string, unknown> = {
@@ -446,12 +451,15 @@ export default function SalesPage() {
   function validateForm(): Record<string, unknown> | null {
     if (!editingId && !fBranchId) { fail('Choose the branch.'); return null; }
     if (!fDate) { fail('Choose the document date.'); return null; }
+    if (fDate > today()) { fail('The document date cannot be in the future.'); return null; }
     if (customerMode === 'party' && !fPartyId) { fail('Choose the customer, or switch to Walk-in.'); return null; }
     if (customerMode === 'walkin' && fCustomerName.trim() === '') { fail('Enter the walk-in customer\u2019s name.'); return null; }
     const received = parseNum(fReceivedAmount);
     if (received !== null && Number.isNaN(received)) { fail('The received amount is not a number.'); return null; }
+    if (received !== null && received < 0) { fail('The received amount cannot be negative.'); return null; }
     const headerRate = parseNum(fGoldRate);
     if (headerRate !== null && Number.isNaN(headerRate)) { fail('The gold rate is not a number.'); return null; }
+    if (headerRate !== null && headerRate <= 0) { fail('The gold rate must be greater than 0.'); return null; }
     if (!editingId && (headerRate === null || headerRate === 0)) { fail('Enter the gold rate (Rs per gram) for the document — every tag is priced at this one rate.'); return null; }
     if (lines.length === 0) { fail('Add at least one tag to the sale.'); return null; }
     const outLines: Record<string, unknown>[] = [];
@@ -459,6 +467,12 @@ export default function SalesPage() {
       const l = lines[i];
       const discount = parseNum(l.discount);
       if (discount !== null && Number.isNaN(discount)) { fail(`Tag ${l.tagNo}: the discount is not a number.`); return null; }
+      if (discount !== null && discount < 0) { fail(`Tag ${l.tagNo}: the discount cannot be negative.`); return null; }
+      const p = previews[i];
+      if (p && (discount ?? 0) > 0) {
+        const cap = p.goldValue + (parseNum(l.labour) ?? 0) + (parseNum(l.stoneCharges) ?? 0);
+        if ((discount ?? 0) > cap + 0.005) { fail(`Tag ${l.tagNo}: the discount cannot be more than the tag's gold value + labour + stones (Rs ${fmtRs(cap)}).`); return null; }
+      }
       const out: Record<string, unknown> = { stockItemId: l.stockItemId };
       if ((discount ?? 0) !== 0) out.discount = String(discount);
       outLines.push(out);

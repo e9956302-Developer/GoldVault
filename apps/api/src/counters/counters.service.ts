@@ -3,6 +3,7 @@ import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthedUser } from '../auth/auth.types';
 import { hasRight, requireRight } from '../auth/rights';
+import { vNonNeg, vText } from '../common/validate';
 
 /**
  * Cash counters (spec section 8). Sessions open with a counted opening and
@@ -66,6 +67,7 @@ export class CountersService {
 
   async create(user: AuthedUser, dto: { branchId: string; name: string }) {
     requireRight(user, 'counters.manage');
+    vText(dto.name, 'Counter name', { required: true, max: 80 });
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         'INSERT INTO cash_counters (company_id, branch_id, name) VALUES ($1,$2,$3) RETURNING id',
@@ -96,6 +98,7 @@ export class CountersService {
 
   async rename(user: AuthedUser, counterId: string, name: string) {
     requireRight(user, 'counters.manage');
+    vText(name, 'Counter name', { required: true, max: 80 });
     return this.db.withTenant(user.companyId, async (client) => {
       const before = await client.query('SELECT * FROM cash_counters WHERE id = $1 AND deleted_at IS NULL', [counterId]);
       if (!before.rows[0]) throw new NotFoundException('Counter not found');
@@ -128,6 +131,9 @@ export class CountersService {
   }
 
   async open(user: AuthedUser, counterId: string, dto: { openingGold: string; openingCash: string }) {
+    // REQ-125: opening position cannot be negative.
+    dto.openingGold = vNonNeg(dto.openingGold, 'Opening gold');
+    dto.openingCash = vNonNeg(dto.openingCash, 'Opening cash');
     return this.db.withTenant(user.companyId, async (client) => {
       const access = await client.query(
         `SELECT c.branch_id FROM cash_counters c
@@ -157,6 +163,9 @@ export class CountersService {
   }
 
   async close(user: AuthedUser, sessionId: string, dto: { countedGold: string; countedCash: string; differenceNote?: string }) {
+    // REQ-125: counted closing cannot be negative.
+    dto.countedGold = vNonNeg(dto.countedGold, 'Counted gold');
+    dto.countedCash = vNonNeg(dto.countedCash, 'Counted cash');
     return this.db.withTenant(user.companyId, async (client) => {
       const ses = await client.query(
         'SELECT * FROM counter_sessions WHERE id = $1 FOR UPDATE',

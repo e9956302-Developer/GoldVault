@@ -7,6 +7,7 @@ import { summarizeAttendance, AttendanceStatus } from '../posting/hr.formula';
 import { dNeg, MONEY_SCALE } from '../posting/dec';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
+import { vDocDate, vPositive } from '../common/validate';
 
 /**
  * HR foundation (spec sections 6.1-6.4): salary history (increments),
@@ -48,6 +49,10 @@ export class HrService {
   // ---------------- Salary history / increments (6.1, 6.4) ----------------
   async setSalary(user: AuthedUser, employeeId: string, dto: { monthlySalary: string; effectiveFrom: string; note?: string }) {
     requireRight(user, 'hr_payroll.salary');
+    // REQ-125: salary > 0. effectiveFrom is deliberately NOT run through
+    // vDocDate — an increment can legitimately be effective in the future
+    // (see the REQ-125 report flag).
+    dto.monthlySalary = vPositive(dto.monthlySalary, 'Monthly salary');
     return this.db.withTenant(user.companyId, async (client) => {
       const emp = await client.query('SELECT id, branch_id FROM employees WHERE id = $1 AND deleted_at IS NULL', [employeeId]);
       if (!emp.rows[0]) throw new NotFoundException('Employee not found');
@@ -210,6 +215,9 @@ export class HrService {
   // ---------------- Advances (6.3) ----------------
   async createAdvance(user: AuthedUser, dto: any) {
     requireRight(user, 'hr_payroll.advance');
+    // REQ-125: advance amount > 0.
+    vDocDate(dto.docDate, 'Date');
+    dto.amount = vPositive(dto.amount, 'Advance amount');
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await client.query(
         `INSERT INTO advance_documents (company_id, branch_id, employee_id, doc_date, amount, counter_session_id, reason, created_by)
@@ -311,6 +319,8 @@ export class HrService {
 
   async updateAdvance(user: AuthedUser, id: string, dto: any) {
     requireRight(user, 'hr_payroll.advance');
+    vDocDate(dto.docDate, 'Date');
+    dto.amount = vPositive(dto.amount, 'Advance amount');
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await this.loadDraftAdvance(client, id);
       await client.query(
@@ -359,6 +369,9 @@ export class HrService {
   // ---------------- Bonuses (6.4) ----------------
   async createBonus(user: AuthedUser, dto: any) {
     requireRight(user, 'hr_payroll.bonus');
+    // REQ-125: bonus amount > 0.
+    vDocDate(dto.bonusDate, 'Bonus date');
+    dto.amount = vPositive(dto.amount, 'Bonus amount');
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `INSERT INTO bonus_entries (company_id, branch_id, employee_id, bonus_date, occasion, amount, pay_mode, counter_session_id, created_by)
@@ -431,6 +444,8 @@ export class HrService {
 
   async updateBonus(user: AuthedUser, id: string, dto: any) {
     requireRight(user, 'hr_payroll.bonus');
+    vDocDate(dto.bonusDate, 'Bonus date');
+    dto.amount = vPositive(dto.amount, 'Bonus amount');
     return this.db.withTenant(user.companyId, async (client) => {
       const bonus = await this.loadUnpostedBonus(client, id);
       // Mirror create semantics exactly: the counter session is kept only

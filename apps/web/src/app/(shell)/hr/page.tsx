@@ -194,7 +194,8 @@ export default function HrPage() {
     e.preventDefault();
     if (!salEmployeeId) { fail('Choose the employee.'); return; }
     const amt = parseNum(salAmount);
-    if (amt === null || Number.isNaN(amt) || amt < 0) { fail('Enter the monthly salary (Rs).'); return; }
+    if (amt === null || Number.isNaN(amt)) { fail('Enter the monthly salary (Rs).'); return; }
+    if (amt <= 0) { fail('The monthly salary must be greater than 0.'); return; }
     if (!salFrom) { fail('Choose the effective-from date.'); return; }
     setBusy(true); fail(''); setNotice('');
     try {
@@ -246,6 +247,7 @@ export default function HrPage() {
     if (!attBranchId) { fail('Choose the branch.'); return; }
     if (!attEmpId) { fail('Choose the employee.'); return; }
     if (!attDate) { fail('Choose the date.'); return; }
+    if (attDate > today()) { fail('The attendance date cannot be in the future.'); return; }
     setBusy(true); fail(''); setNotice('');
     try {
       await api('/hr/attendance', {
@@ -351,6 +353,7 @@ export default function HrPage() {
     const amt = parseNum(advAmount);
     if (amt === null || Number.isNaN(amt) || amt <= 0) { fail('Enter the advance amount (Rs).'); return; }
     if (!advDate) { fail('Choose the date.'); return; }
+    if (advDate > today()) { fail('The advance date cannot be in the future.'); return; }
     const body: Record<string, unknown> = {
       employeeId: advEmpId, docDate: advDate, amount: String(amt),
       counterSessionId: advSessionId || undefined, reason: advReason.trim() || undefined,
@@ -445,6 +448,7 @@ export default function HrPage() {
     const amt = parseNum(bonusAmount);
     if (amt === null || Number.isNaN(amt) || amt <= 0) { fail('Enter the bonus amount (Rs).'); return; }
     if (!bonusDate) { fail('Choose the bonus date.'); return; }
+    if (bonusDate > today()) { fail('The bonus date cannot be in the future.'); return; }
     const body: Record<string, unknown> = {
       bonusDate, occasion: bonusOccasion.trim() || undefined, amount: String(amt), payMode: bonusMode,
       counterSessionId: bonusMode === 'immediate' ? (bonusSessionId || undefined) : undefined,
@@ -565,6 +569,10 @@ export default function HrPage() {
       for (const d of edit.others) {
         if (d.note.trim() === '' || parseNum(d.amount) === null || Number.isNaN(parseNum(d.amount))) {
           fail(`${l.full_name}: every other-deduction line needs a note and an amount (remove empty lines).`);
+          return;
+        }
+        if ((parseNum(d.amount) ?? 0) < 0) {
+          fail(`${l.full_name}: other-deduction amounts cannot be negative.`);
           return;
         }
       }

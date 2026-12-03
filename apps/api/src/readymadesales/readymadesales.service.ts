@@ -4,9 +4,10 @@ import { AuditService } from '../audit/audit.service';
 import { NumberingService } from '../numbering/numbering.service';
 import { PostingService } from '../posting/posting.service';
 import { computeSaleLine, saleTotals, SaleLineComputed } from '../posting/ready-made-sale.formula';
-import { dDiv, dMul, dNeg, MONEY_SCALE } from '../posting/dec';
+import { dAdd, dDiv, dIsNegative, dMul, dNeg, dSub, MONEY_SCALE } from '../posting/dec';
 import { AuthedUser } from '../auth/auth.types';
 import { hasRight, requireRight } from '../auth/rights';
+import { vDec, vDocDate, vNonNeg, vPositive, vPurity96 } from '../common/validate';
 
 /**
  * Ready-made Sales (spec section 9.2) + Return (section 5A), over tagged
@@ -33,6 +34,16 @@ export class ReadyMadeSalesService {
   // ---------------- Tagged stock items ----------------
   async createTag(user: AuthedUser, dto: any) {
     requireRight(user, 'ready_made_sales.tag');
+    // REQ-125 tagging rules: gross/net weights > 0 with net <= gross,
+    // purity on the 96 scale, labour/stone charges >= 0.
+    const grossWeight = vPositive(dto.grossWeight, 'Gross weight');
+    const netWeight = vPositive(dto.netWeight, 'Net weight');
+    if (dIsNegative(dSub(netWeight, grossWeight, 10), 10)) {
+      throw new BadRequestException('Net weight cannot be more than Gross weight');
+    }
+    const purity = vPurity96(dto.purity, 'Purity');
+    const labour = vNonNeg(dto.labour, 'Labour');
+    const stoneCharges = vNonNeg(dto.stoneCharges, 'Stone charges');
     return this.db.withTenant(user.companyId, async (client) => {
       const branch = await client.query('SELECT code FROM branches WHERE id = $1', [dto.branchId]);
       if (!branch.rows[0]) throw new BadRequestException('Branch not found');
@@ -48,11 +59,11 @@ export class ReadyMadeSalesService {
         `INSERT INTO stock_items (company_id, branch_id, product_id, tag_no, gross_weight, net_weight, purity,
                                   labour, stone_charges, created_by)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
-        [user.companyId, dto.branchId, dto.productId, tagNo, dto.grossWeight, dto.netWeight, dto.purity,
-         dto.labour ?? '0', dto.stoneCharges ?? '0', user.employeeId],
+        [user.companyId, dto.branchId, dto.productId, tagNo, grossWeight, netWeight, purity,
+         labour, stoneCharges, user.employeeId],
       );
       const id: string = res.rows[0].id;
-      await this.posting.applyStockDelta(client, user.companyId, dto.branchId, dto.productId, '1', dto.grossWeight);
+      await this.posting.applyStockDelta(client, user.companyId, dto.branchId, dto.productId, '1', grossWeight);
       await this.audit.log(client, { ...this.ctx(user, 'stock_items'), branchId: dto.branchId, entityId: id, action: 'create', newValue: `tag ${tagNo}` });
       return { id, tagNo, status: 'in_stock' };
     });
@@ -128,12 +139,20 @@ export class ReadyMadeSalesService {
       const item = await client.query('SELECT * FROM stock_items WHERE id = $1 AND deleted_at IS NULL', [line.stockItemId]);
       if (!item.rows[0]) throw new BadRequestException(`Tag not found: ${line.stockItemId}`);
       if (item.rows[0].branch_id !== branchId) throw new BadRequestException(`Tag ${item.rows[0].tag_no} belongs to another branch`);
-      computed.push(computeSaleLine({
+      // REQ-125: line discount >= 0 and never more than the line's gold
+      // value + labour + stones (checked on the priced line).
+      const discount = vNonNeg(line.discount, 'Discount');
+      const priced = computeSaleLine({
         stockItemId: item.rows[0].id, tagNo: item.rows[0].tag_no,
         netWeight: item.rows[0].net_weight, purity: item.rows[0].purity,
         goldRate, labour: item.rows[0].labour, stoneCharges: item.rows[0].stone_charges,
-        discount: line.discount ?? '0',
-      }));
+        discount,
+      });
+      const cap = dAdd(dAdd(priced.goldValue, priced.labour, MONEY_SCALE), priced.stoneCharges, MONEY_SCALE);
+      if (dIsNegative(dSub(cap, discount, 10), 10)) {
+        throw new BadRequestException(`Discount on tag ${item.rows[0].tag_no} cannot be more than the line's gold value + labour + stones (${cap})`);
+      }
+      computed.push(priced);
     }
     return computed;
   }
@@ -152,15 +171,20 @@ export class ReadyMadeSalesService {
 
   async create(user: AuthedUser, dto: any) {
     requireRight(user, 'ready_made_sales.create');
+    // REQ-125 header rules: the rate prices every line, so it must be > 0;
+    // received amount >= 0.
+    vDocDate(dto.docDate, 'Date');
+    const goldRate = vDec(dto.goldRate, 'Gold rate', { required: true, min: '0', minExclusive: true });
+    const receivedAmount = vNonNeg(dto.receivedAmount, 'Received amount');
     return this.db.withTenant(user.companyId, async (client) => {
-      const computed = await this.computeLines(client, dto.branchId, dto.lines, dto.goldRate ?? '0');
-      const totals = saleTotals(computed, dto.receivedAmount ?? '0');
+      const computed = await this.computeLines(client, dto.branchId, dto.lines, goldRate);
+      const totals = saleTotals(computed, receivedAmount);
       const doc = await client.query(
         `INSERT INTO sales_documents (company_id, branch_id, party_id, customer_name, doc_date, gold_rate, total_amount,
                                       discount_total, received_amount, counter_session_id, narration, created_by)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
-        [user.companyId, dto.branchId, dto.partyId ?? null, dto.customerName ?? null, dto.docDate, dto.goldRate ?? '0',
-         totals.totalAmount, totals.discountTotal, dto.receivedAmount ?? '0',
+        [user.companyId, dto.branchId, dto.partyId ?? null, dto.customerName ?? null, dto.docDate, goldRate,
+         totals.totalAmount, totals.discountTotal, receivedAmount,
          dto.counterSessionId ?? null, dto.narration ?? null, user.employeeId],
       );
       const docId: string = doc.rows[0].id;
@@ -243,6 +267,7 @@ export class ReadyMadeSalesService {
 
   async returnDocument(user: AuthedUser, originalId: string, dto: { docDate: string; counterSessionId?: string; narration?: string }) {
     requireRight(user, 'ready_made_sales.return');
+    vDocDate(dto.docDate, 'Date');
     return this.db.withTenant(user.companyId, async (client) => {
       const origRes = await client.query('SELECT * FROM sales_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [originalId]);
       const orig = origRes.rows[0];
@@ -349,17 +374,23 @@ export class ReadyMadeSalesService {
 
   async update(user: AuthedUser, id: string, dto: any) {
     requireRight(user, 'ready_made_sales.create');
+    // REQ-125 header rules on the draft edit too (a supplied rate must be
+    // > 0; an omitted one keeps the stored rate, already valid).
+    vDocDate(dto.docDate, 'Date');
+    const receivedAmount = vNonNeg(dto.receivedAmount, 'Received amount');
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await this.loadDraft(client, id);
-      const computed = await this.computeLines(client, doc.branch_id, dto.lines, dto.goldRate ?? doc.gold_rate);
-      const totals = saleTotals(computed, dto.receivedAmount ?? '0');
+      const rate = dto.goldRate !== undefined && dto.goldRate !== null && dto.goldRate !== ''
+        ? vPositive(dto.goldRate, 'Gold rate') : doc.gold_rate;
+      const computed = await this.computeLines(client, doc.branch_id, dto.lines, rate);
+      const totals = saleTotals(computed, receivedAmount);
       await client.query(
         `UPDATE sales_documents
             SET party_id = $1, customer_name = $2, doc_date = $3, gold_rate = $4, total_amount = $5, discount_total = $6,
                 received_amount = $7, counter_session_id = $8, narration = $9
           WHERE id = $10`,
-        [dto.partyId ?? null, dto.customerName ?? null, dto.docDate, dto.goldRate ?? doc.gold_rate, totals.totalAmount, totals.discountTotal,
-         dto.receivedAmount ?? '0', dto.counterSessionId ?? null, dto.narration ?? null, id]);
+        [dto.partyId ?? null, dto.customerName ?? null, dto.docDate, rate, totals.totalAmount, totals.discountTotal,
+         receivedAmount, dto.counterSessionId ?? null, dto.narration ?? null, id]);
       await client.query('DELETE FROM sales_lines WHERE document_id = $1', [id]);
       await this.insertLines(client, id, computed);
       await this.audit.log(client, {

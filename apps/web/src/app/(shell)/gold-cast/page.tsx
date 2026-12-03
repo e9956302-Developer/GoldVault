@@ -341,9 +341,11 @@ export default function GoldCastPage() {
     if (!editingId && !fBranchId) { fail('Choose the branch.'); return null; }
     if (!fPartyId) { fail('Choose the party.'); return null; }
     if (!fDate) { fail('Choose the document date.'); return null; }
+    if (fDate > today()) { fail('The document date cannot be in the future.'); return null; }
     for (const [label, raw] of [['received gold', fReceiveGold], ['received amount', fReceiveAmount], ['received labour', fReceiveLabour], ['gold rate', fGoldRate]] as const) {
       const v = parseNum(raw);
       if (v !== null && Number.isNaN(v)) { fail(`The ${label} value is not a number.`); return null; }
+      if (v !== null && v < 0) { fail(`The ${label} value cannot be negative.`); return null; }
     }
     if (lines.length === 0) { fail('Add at least one cast line.'); return null; }
     const outLines: Record<string, unknown>[] = [];
@@ -352,9 +354,11 @@ export default function GoldCastPage() {
       if (!l.productId) { fail(`Line ${i + 1}: choose the product.`); return null; }
       const cast = parseNum(l.castWeight);
       if (cast === null || Number.isNaN(cast)) { fail(`Line ${i + 1}: enter the cast weight.`); return null; }
+      if (cast <= 0) { fail(`Line ${i + 1}: cast weight must be greater than 0.`); return null; }
       for (const [label, raw] of [['waste per 10 g', l.wastePerTen], ['purity factor', l.purityFactor], ['labour per gram', l.labourPerGram]] as const) {
         const v = parseNum(raw);
         if (v !== null && Number.isNaN(v)) { fail(`Line ${i + 1}: the ${label} value is not a number.`); return null; }
+        if (v !== null && v < 0) { fail(`Line ${i + 1}: the ${label} value cannot be negative.`); return null; }
       }
       const out: Record<string, unknown> = { productId: l.productId, castWeight: String(cast) };
       if (l.wastePerTen.trim() !== '') out.wastePerTen = l.wastePerTen.trim();

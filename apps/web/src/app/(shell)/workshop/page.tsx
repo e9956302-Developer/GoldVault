@@ -223,12 +223,13 @@ export default function WorkshopPage() {
     if (amount === null || Number.isNaN(amount) || amount <= 0) return 'Enter the loss amount being settled (grams).';
     const waive = parseNum(s.waive) ?? 0; const cg = parseNum(s.chargeGold) ?? 0; const ccw = parseNum(s.chargeCashWeight) ?? 0;
     if ([waive, cg, ccw].some(Number.isNaN)) return 'The settlement split values must be numbers.';
+    if (waive < 0 || cg < 0 || ccw < 0) return 'The settlement split parts cannot be negative.';
     if (Math.abs(waive + cg + ccw - amount) > 0.0005) {
       return `The three parts must add up to the settled amount: waive ${fmtGold(waive)} + gold ${fmtGold(cg)} + cash ${fmtGold(ccw)} = ${fmtGold(waive + cg + ccw)} g, not ${fmtGold(amount)} g.`;
     }
     if (amount > maxAmount + 0.0005) return `Cannot settle ${fmtGold(amount)} g — only ${fmtGold(maxAmount)} g is unaccounted.`;
-    if (ccw > 0 && (parseNum(s.goldRate) === null || Number.isNaN(parseNum(s.goldRate)))) {
-      return 'A gold rate is required when part of the loss is charged in cash.';
+    if (ccw > 0 && (parseNum(s.goldRate) === null || Number.isNaN(parseNum(s.goldRate)) || (parseNum(s.goldRate) ?? 0) <= 0)) {
+      return 'A gold rate (above zero) is required when part of the loss is charged in cash.';
     }
     return null;
   }
@@ -339,14 +340,17 @@ export default function WorkshopPage() {
     if (!editingId && !fBranchId) { fail('Choose the branch.'); return null; }
     if (!fKarigarId) { fail(fKarigarType === 'employee' ? 'Choose the karigar (employee).' : 'Choose the karigar (outside worker / party).'); return null; }
     if (!fDate) { fail('Choose the issue date.'); return null; }
+    if (fDate > today()) { fail('The issue date cannot be in the future.'); return null; }
     const complete = lines.filter((l) => l.productId);
     if (complete.length === 0) { fail('Add at least one issued line with a product.'); return null; }
     for (let i = 0; i < complete.length; i++) {
       const l = complete[i];
       const w = parseNum(l.weight);
-      if (w === null || Number.isNaN(w) || w <= 0) { fail(`Line ${i + 1}: enter the issued weight.`); return null; }
+      if (w === null || Number.isNaN(w) || w <= 0) { fail(`Line ${i + 1}: enter the issued weight (above zero).`); return null; }
       const q = parseNum(l.qty); const p = parseNum(l.purity);
       if ((q !== null && Number.isNaN(q)) || (p !== null && Number.isNaN(p))) { fail(`Line ${i + 1}: quantity and purity must be numbers.`); return null; }
+      if (p !== null && (p <= 0 || p > 96)) { fail(`Line ${i + 1}: purity must be greater than 0 and cannot be more than 96.`); return null; }
+      if (q !== null && (q < 0 || !Number.isInteger(q))) { fail(`Line ${i + 1}: the quantity must be a whole number, 0 or more.`); return null; }
     }
     const body: Record<string, unknown> = {
       docDate: fDate,
@@ -400,10 +404,13 @@ export default function WorkshopPage() {
   async function doReturn() {
     if (!returnFor) return;
     if (!retDate) { fail('Choose the return date.'); return; }
+    if (retDate > today()) { fail('The return date cannot be in the future.'); return; }
     const complete = retLines.filter((l) => l.productId);
     for (let i = 0; i < complete.length; i++) {
       const w = parseNum(complete[i].weight);
       if (w === null || Number.isNaN(w) || w <= 0) { fail(`Return line ${i + 1}: enter the returned weight.`); return; }
+      const q = parseNum(complete[i].qty);
+      if (q !== null && (Number.isNaN(q) || q < 0 || !Number.isInteger(q))) { fail(`Return line ${i + 1}: the quantity must be a whole number, 0 or more.`); return; }
     }
     const returnedNow = complete.reduce((s, l) => s + (parseNum(l.weight) ?? 0), 0);
     const unaccountedAfter = Number(returnFor.figures.unsettled) - returnedNow;

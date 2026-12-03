@@ -333,6 +333,7 @@ function BalanceSection(props: SectionShared & {
 
   function validate(): { partyId: string; gold: string; amount: string }[] | null {
     if (!asOfDate) { props.fail('Choose the as-of date.'); return null; }
+    if (asOfDate > today()) { props.fail('The as-of date cannot be in the future.'); return null; }
     if (effectiveAdjustment && adjustmentReason.trim().length < 3) {
       props.fail('An adjustment document needs a correction reason (at least 3 characters).');
       return null;
@@ -734,6 +735,7 @@ function StockSection(props: SectionShared & {
 
   function validate(): { productId: string; qty: string; weight: string }[] | null {
     if (!asOfDate) { props.fail('Choose the as-of date.'); return null; }
+    if (asOfDate > today()) { props.fail('The as-of date cannot be in the future.'); return null; }
     if (effectiveAdjustment && adjustmentReason.trim().length < 3) {
       props.fail('An adjustment document needs a correction reason (at least 3 characters).');
       return null;
@@ -744,6 +746,9 @@ function StockSection(props: SectionShared & {
       if (!touched) continue;
       if (!l.productId) { props.fail('Every line needs a product — choose one, or clear the line.'); return null; }
       if (Number.isNaN(l.qtyN) || Number.isNaN(l.weightN)) { props.fail(`The line for ${productName(l.productId)} has a value that is not a number.`); return null; }
+      if ((l.qtyN ?? 0) < 0) { props.fail(`The line for ${productName(l.productId)} has a negative quantity.`); return null; }
+      if (l.qtyN !== null && !Number.isInteger(l.qtyN)) { props.fail(`The line for ${productName(l.productId)}: the quantity must be a whole number.`); return null; }
+      if ((l.weightN ?? 0) < 0) { props.fail(`The line for ${productName(l.productId)} has a negative weight.`); return null; }
       out.push({ productId: l.productId, qty: String(l.qtyN ?? 0), weight: String(l.weightN ?? 0) });
     }
     if (out.length === 0) { props.fail('Add at least one complete line before saving the draft.'); return null; }

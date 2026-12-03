@@ -309,14 +309,17 @@ export default function OldGoldPurchasePage() {
   function validateForm(): Record<string, unknown> | null {
     if (!editingId && !fBranchId) { fail('Choose the branch.'); return null; }
     if (!fDate) { fail('Choose the document date.'); return null; }
+    if (fDate > today()) { fail('The document date cannot be in the future.'); return null; }
     if (!editingId) {
       if (sellerMode === 'party' && !fPartyId) { fail('Choose the seller, or switch to Walk-in.'); return null; }
       if (sellerMode === 'walkin' && walkName.trim() === '') { fail('Enter the walk-in seller\u2019s name.'); return null; }
     }
     const paid = parseNum(fPaidAmount);
     if (paid !== null && Number.isNaN(paid)) { fail('The paid amount is not a number.'); return null; }
+    if (paid !== null && paid < 0) { fail('The paid amount cannot be negative.'); return null; }
     const headerRate = parseNum(fGoldRate);
     if (headerRate !== null && Number.isNaN(headerRate)) { fail('The gold rate is not a number.'); return null; }
+    if (headerRate !== null && headerRate <= 0) { fail('The gold rate must be greater than 0.'); return null; }
     if (!editingId && (headerRate === null || headerRate === 0)) { fail('Enter the gold rate (Rs per gram) for the document — every line is priced at this one rate.'); return null; }
     if (lines.length === 0) { fail('Add at least one purchase line.'); return null; }
     const outLines: Record<string, unknown>[] = [];
@@ -326,8 +329,13 @@ export default function OldGoldPurchasePage() {
       const purity = parseNum(l.purity);
       const ded = parseNum(l.deductionValue);
       if (gross === null || Number.isNaN(gross)) { fail(`Line ${i + 1}: enter the gross weight.`); return null; }
+      if (gross <= 0) { fail(`Line ${i + 1}: gross weight must be greater than 0.`); return null; }
       if (purity === null || Number.isNaN(purity)) { fail(`Line ${i + 1}: enter the purity (out of 96).`); return null; }
+      if (purity <= 0 || purity > 96) { fail(`Line ${i + 1}: purity must be greater than 0 and cannot be more than 96.`); return null; }
       if (ded !== null && Number.isNaN(ded)) { fail(`Line ${i + 1}: the deduction value is not a number.`); return null; }
+      if (ded !== null && ded < 0) { fail(`Line ${i + 1}: the deduction cannot be negative.`); return null; }
+      if (ded !== null && l.deductionMode === 'percent' && ded > 100) { fail(`Line ${i + 1}: a percentage deduction must be between 0 and 100.`); return null; }
+      if (ded !== null && l.deductionMode === 'weight' && ded > gross) { fail(`Line ${i + 1}: the deduction weight cannot be more than the gross weight.`); return null; }
       const out: Record<string, unknown> = {
         grossWeight: String(gross),
         purity: String(purity),
@@ -336,6 +344,14 @@ export default function OldGoldPurchasePage() {
       };
       if (l.description.trim() !== '') out.description = l.description.trim();
       outLines.push(out);
+    }
+    const sellerCnic = !editingId && sellerMode === 'walkin' ? walkCnic : editingId ? snapCnic : '';
+    const sellerPhone = !editingId && sellerMode === 'walkin' ? walkPhone : editingId ? snapPhone : '';
+    if (sellerCnic.trim() !== '' && !/^\d{13}$/.test(sellerCnic.trim()) && !/^\d{5}-\d{7}-\d$/.test(sellerCnic.trim())) {
+      fail('The seller’s CNIC must be 13 digits or in the form 35202-1234567-1.'); return null;
+    }
+    if (sellerPhone.trim() !== '' && !/^\+?\d{10,15}$/.test(sellerPhone.replace(/[\s-]/g, ''))) {
+      fail('The seller’s mobile must be 10 to 15 digits.'); return null;
     }
     const body: Record<string, unknown> = {
       docDate: fDate,

@@ -85,6 +85,22 @@ export default function ProductsPage() {
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
+    if (!form.name.trim()) { setError('Name is required.'); return; }
+    const factorError = (label: string, raw: string, mustBePositive: boolean): string | null => {
+      if (raw.trim() === '') return null;
+      const n = Number(raw);
+      if (!Number.isFinite(n)) return `${label} must be a number.`;
+      if (mustBePositive ? n <= 0 : n < 0) return mustBePositive ? `${label} must be greater than zero.` : `${label} cannot be negative.`;
+      return null;
+    };
+    const numError =
+      factorError('Wastage (per 10 g)', form.waste, false) ??
+      factorError('Purity factor', form.impurity, false) ??
+      factorError('Div factor', form.div_factor, true) ??
+      factorError('Mul factor', form.mul_factor, false) ??
+      factorError('Labour per gram', form.per_gram_lab, false) ??
+      factorError('Jeweller labour', form.labour_jeweller, false);
+    if (numError) { setError(numError); return; }
     setBusy(true); setError(''); setNotice('');
     try {
       if (editingId) { await api(`/products/${editingId}`, { method: 'PATCH', body: JSON.stringify(payload()) }); setNotice('Product updated.'); }

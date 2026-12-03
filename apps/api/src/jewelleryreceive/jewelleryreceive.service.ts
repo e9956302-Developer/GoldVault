@@ -4,7 +4,8 @@ import { AuditService } from '../audit/audit.service';
 import { NumberingService } from '../numbering/numbering.service';
 import { PostingService } from '../posting/posting.service';
 import { computeJrLine, jrDeltas, JrLineComputed } from '../posting/jewellery-receive.formula';
-import { dAdd, dNeg, GOLD_SCALE, MONEY_SCALE } from '../posting/dec';
+import { dAdd, dIsZero, dNeg, GOLD_SCALE, MONEY_SCALE } from '../posting/dec';
+import { vDocDate, vInt, vNonNeg, vPositive } from '../common/validate';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
 
@@ -30,8 +31,21 @@ export class JewelleryReceiveService {
     };
   }
 
+  /** REQ-125 header range validation (create path): date sane, header gold
+   *  rate and the paid settlement legs all >= 0. The rate's > 0 condition
+   *  (required when a line carries labour, because the line chain divides
+   *  by it) is checked with the lines in insertLines. */
+  private validateHeader(dto: any) {
+    vDocDate(dto.docDate);
+    vNonNeg(dto.goldRate, 'Gold rate');
+    vNonNeg(dto.paidGold, 'Paid gold');
+    vNonNeg(dto.paidAmount, 'Paid amount');
+    vNonNeg(dto.paidLabour, 'Paid labour');
+  }
+
   async create(user: AuthedUser, dto: any) {
     requireRight(user, 'jewellery_receive.create');
+    this.validateHeader(dto);
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await client.query(
         `INSERT INTO jewellery_receive_documents (company_id, branch_id, party_id, doc_date, gold_rate, sale_return, order_ref, paid_gold,
@@ -53,16 +67,28 @@ export class JewelleryReceiveService {
   /** Create-time line computation + insert (shared by create and draft edit):
    *  computed values always come from computeJrLine, never the client. */
   private async insertLines(client: any, docId: string, lines: any[], goldRate: string) {
-    for (const line of lines) {
+    // REQ-125: validate every line's labour amount up front — the line
+    // chain divides by the gold rate to convert labour into gold, so a
+    // rate of 0 is refused whenever any line carries labour.
+    const labourAmounts = lines.map((l: any) => vNonNeg(l.labourAmount ?? '0', 'Labour amount'));
+    if (labourAmounts.some((v) => !dIsZero(v, 10))) vPositive(goldRate, 'Gold rate');
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
       const prod = await client.query('SELECT mul_factor, div_factor FROM products WHERE id = $1', [line.productId]);
       if (!prod.rows[0]) throw new BadRequestException(`Product not found: ${line.productId}`);
+      // REQ-125: validate the EFFECTIVE line values before the formula —
+      // cast weight > 0, mul factor >= 0, div factor > 0 (it is a divisor).
+      const castWeight = vPositive(line.castWeight, 'Cast weight');
+      vInt(line.noOfPieces ?? '0', 'Number of pieces', { min: 0 });
+      const mulFactor = vNonNeg(line.mulFactor ?? String(prod.rows[0].mul_factor ?? '0'), 'Mul factor');
+      const divFactor = vPositive(line.divFactor ?? String(prod.rows[0].div_factor ?? '0'), 'Div factor');
       const computed = computeJrLine({
         productId: line.productId,
-        castWeight: line.castWeight,
+        castWeight,
         noOfPieces: line.noOfPieces ?? '0',
-        mulFactor: line.mulFactor ?? String(prod.rows[0].mul_factor ?? '0'),
-        divFactor: line.divFactor ?? String(prod.rows[0].div_factor ?? '0'),
-        labourAmount: line.labourAmount ?? '0',
+        mulFactor,
+        divFactor,
+        labourAmount: labourAmounts[i],
         goldRate,
         description: line.description,
       });
@@ -134,6 +160,7 @@ export class JewelleryReceiveService {
 
   async returnDocument(user: AuthedUser, originalId: string, dto: { docDate: string; counterSessionId?: string; narration?: string }) {
     requireRight(user, 'jewellery_receive.return');
+    vDocDate(dto.docDate);
     return this.db.withTenant(user.companyId, async (client) => {
       const origRes = await client.query('SELECT * FROM jewellery_receive_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [originalId]);
       const orig = origRes.rows[0];
@@ -254,6 +281,13 @@ export class JewelleryReceiveService {
     requireRight(user, 'jewellery_receive.create');
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await this.loadDraft(client, id);
+      // REQ-125 (draft edit): same header rules; the rate falls back to the
+      // stored one when the edit omits it, so validate the effective value.
+      vDocDate(dto.docDate);
+      vNonNeg(dto.goldRate ?? doc.gold_rate, 'Gold rate');
+      vNonNeg(dto.paidGold, 'Paid gold');
+      vNonNeg(dto.paidAmount, 'Paid amount');
+      vNonNeg(dto.paidLabour, 'Paid labour');
       await client.query(
         `UPDATE jewellery_receive_documents SET party_id = $2, doc_date = $3, gold_rate = $4, sale_return = $5, order_ref = $6,
                 paid_gold = $7, paid_amount = $8, paid_labour = $9, counter_session_id = $10, narration = $11 WHERE id = $1`,

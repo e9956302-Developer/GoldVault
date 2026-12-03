@@ -3,6 +3,7 @@ import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
+import { vNonNeg, vPositive, vText } from '../common/validate';
 
 const EDITABLE = ['name', 'sku', 'waste', 'impurity', 'div_factor', 'mul_factor', 'per_gram_lab', 'labour_jeweller', 'is_scrap'];
 
@@ -70,8 +71,21 @@ export class ProductsService {
     return res.rows[0].name as string;
   }
 
+  /** REQ-125 master checks: name required/<=80; default factors sane when
+   *  set (waste/impurity/mul/labour >= 0, div factor > 0 — it divides). */
+  private validateProduct(dto: Record<string, any>, partial: boolean) {
+    if (!partial || dto.name !== undefined) vText(dto.name, 'Name', { required: true, max: 80 });
+    if (dto.waste !== undefined && dto.waste !== null) vNonNeg(dto.waste, 'Waste');
+    if (dto.impurity !== undefined && dto.impurity !== null) vNonNeg(dto.impurity, 'Impurity');
+    if (dto.mul_factor !== undefined && dto.mul_factor !== null) vNonNeg(dto.mul_factor, 'Mul factor');
+    if (dto.div_factor !== undefined && dto.div_factor !== null) vPositive(dto.div_factor, 'Div factor');
+    if (dto.per_gram_lab !== undefined && dto.per_gram_lab !== null) vNonNeg(dto.per_gram_lab, 'Labour per gram');
+    if (dto.labour_jeweller !== undefined && dto.labour_jeweller !== null) vNonNeg(dto.labour_jeweller, 'Labour (jeweller)');
+  }
+
   async create(user: AuthedUser, dto: Record<string, any>) {
     requireRight(user, 'products.manage');
+    this.validateProduct(dto, false);
     return this.db.withTenant(user.companyId, async (client) => {
       const categoryName = await this.categoryName(client, dto.category_id);
       const res = await client.query(
@@ -91,6 +105,7 @@ export class ProductsService {
 
   async update(user: AuthedUser, id: string, dto: Record<string, any>) {
     requireRight(user, 'products.manage');
+    this.validateProduct(dto, true);
     return this.db.withTenant(user.companyId, async (client) => {
       const before = await client.query('SELECT * FROM products WHERE id = $1 AND deleted_at IS NULL', [id]);
       if (!before.rows[0]) throw new NotFoundException('Product not found');
@@ -173,7 +188,7 @@ export class ProductsService {
   async createCategory(user: AuthedUser, name: string) {
     requireRight(user, 'products.manage');
     return this.db.withTenant(user.companyId, async (client) => {
-      const trimmed = name.trim();
+      const trimmed = vText(name, 'Category name', { required: true, max: 80 });
       const dup = await client.query('SELECT id FROM product_categories WHERE name = $1 AND deleted_at IS NULL', [trimmed]);
       if (dup.rows[0]) throw new ConflictException(`Category "${trimmed}" already exists`);
       const res = await client.query(
@@ -188,7 +203,7 @@ export class ProductsService {
   async renameCategory(user: AuthedUser, id: string, name: string) {
     requireRight(user, 'products.manage');
     return this.db.withTenant(user.companyId, async (client) => {
-      const trimmed = name.trim();
+      const trimmed = vText(name, 'Category name', { required: true, max: 80 });
       const before = await client.query('SELECT * FROM product_categories WHERE id = $1 AND deleted_at IS NULL', [id]);
       if (!before.rows[0]) throw new NotFoundException('Category not found');
       const dup = await client.query('SELECT id FROM product_categories WHERE name = $1 AND deleted_at IS NULL AND id <> $2', [trimmed, id]);

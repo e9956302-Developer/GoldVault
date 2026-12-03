@@ -189,6 +189,28 @@ export default function AdminPlansPage() {
       return;
     }
 
+    if (![1, 2, 6, 12].includes(Number(form.durationMonths))) {
+      setError('Duration must be 1, 2, 6 or 12 months.');
+      return;
+    }
+    const price = Number(form.price);
+    if (!Number.isFinite(price) || price < 0) {
+      setError('Price cannot be negative.');
+      return;
+    }
+    const branchLimit = Number(form.branchLimit);
+    if (!Number.isInteger(branchLimit) || branchLimit < 0) {
+      setError('Branch limit must be a whole number of 0 or more.');
+      return;
+    }
+    if (form.employeeLimit.trim() !== '') {
+      const employeeLimit = Number(form.employeeLimit);
+      if (!Number.isInteger(employeeLimit) || employeeLimit < 0) {
+        setError('Employee limit must be a whole number of 0 or more.');
+        return;
+      }
+    }
+
     const payload = {
       name: form.name.trim(),
       durationMonths: Number(form.durationMonths),

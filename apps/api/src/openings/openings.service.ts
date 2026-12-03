@@ -6,6 +6,7 @@ import { NumberingService } from '../numbering/numbering.service';
 import { PostingService } from '../posting/posting.service';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
+import { vDec, vDocDate, vNonNeg } from '../common/validate';
 
 export interface BalanceLine { partyId: string; gold: string; amount: string }
 export interface StockLine { productId: string; qty: string; weight: string }
@@ -44,8 +45,28 @@ export class OpeningsService {
     }
   }
 
+  /** REQ-125: as-of date sane; OB lines are SIGNED balances (the matrix's
+   *  one exception) so they get a format check only — negatives allowed. */
+  private validateBalanceLines(dto: { asOfDate: string; lines: BalanceLine[] }) {
+    vDocDate(dto.asOfDate, 'As-of date');
+    for (const line of dto.lines ?? []) {
+      line.gold = vDec(line.gold, 'Opening gold');
+      line.amount = vDec(line.amount, 'Opening amount');
+    }
+  }
+
+  /** REQ-125: OS lines are NOT signed — qty >= 0, weight >= 0. */
+  private validateStockLines(dto: { asOfDate: string; lines: StockLine[] }) {
+    vDocDate(dto.asOfDate, 'As-of date');
+    for (const line of dto.lines ?? []) {
+      line.qty = vDec(line.qty, 'Quantity', { min: '0' });
+      line.weight = vNonNeg(line.weight, 'Weight');
+    }
+  }
+
   async createBalanceDoc(user: AuthedUser, dto: { branchId: string; asOfDate: string; isAdjustment?: boolean; adjustmentReason?: string; lines: BalanceLine[] }) {
     requireRight(user, 'openings.manage');
+    this.validateBalanceLines(dto);
     return this.db.withTenant(user.companyId, async (client) => {
       const branch = await this.branch(client, dto.branchId);
       this.checkAdjustmentRules(branch, !!dto.isAdjustment, dto.adjustmentReason);
@@ -103,6 +124,7 @@ export class OpeningsService {
 
   async createStockDoc(user: AuthedUser, dto: { branchId: string; asOfDate: string; isAdjustment?: boolean; adjustmentReason?: string; lines: StockLine[] }) {
     requireRight(user, 'openings.manage');
+    this.validateStockLines(dto);
     return this.db.withTenant(user.companyId, async (client) => {
       const branch = await this.branch(client, dto.branchId);
       this.checkAdjustmentRules(branch, !!dto.isAdjustment, dto.adjustmentReason);
@@ -252,6 +274,7 @@ export class OpeningsService {
 
   async updateBalanceDoc(user: AuthedUser, id: string, dto: { asOfDate: string; isAdjustment?: boolean; adjustmentReason?: string; lines: BalanceLine[] }) {
     requireRight(user, 'openings.manage');
+    this.validateBalanceLines(dto);
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await this.loadDraft(client, 'opening_balance_documents', id);
       const branch = await this.branch(client, doc.branch_id);
@@ -278,6 +301,7 @@ export class OpeningsService {
 
   async updateStockDoc(user: AuthedUser, id: string, dto: { asOfDate: string; isAdjustment?: boolean; adjustmentReason?: string; lines: StockLine[] }) {
     requireRight(user, 'openings.manage');
+    this.validateStockLines(dto);
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await this.loadDraft(client, 'opening_stock_documents', id);
       const branch = await this.branch(client, doc.branch_id);

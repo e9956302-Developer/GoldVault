@@ -91,6 +91,11 @@ export class SubscriptionsService {
       if (typeof dto.name !== 'string' || dto.name.trim().length === 0) {
         throw new BadRequestException('name must not be empty');
       }
+      // REQ-125 universal rule: master names <= 80 chars (price >= 0 is
+      // already enforced below).
+      if (dto.name.trim().length > 80) {
+        throw new BadRequestException('Plan name cannot be longer than 80 characters');
+      }
     }
     if (!partial || dto.durationMonths !== undefined) this.assertDuration(dto.durationMonths);
     if (!partial || dto.price !== undefined) {

@@ -73,6 +73,7 @@ export default function CountersPage() {
 
   async function create(e: React.FormEvent) {
     e.preventDefault();
+    if (newName.trim() === '') { setError('Enter the counter name.'); return; }
     setBusy(true); setError(''); setNotice('');
     try {
       await api('/counters', { method: 'POST', body: JSON.stringify({ branchId: newBranch, name: newName }) });
@@ -82,6 +83,12 @@ export default function CountersPage() {
 
   async function open(c: Counter) {
     const f = openForm[c.id] ?? { gold: '0', cash: '0' };
+    const g = f.gold.trim() === '' ? 0 : Number(f.gold);
+    const ca = f.cash.trim() === '' ? 0 : Number(f.cash);
+    if (Number.isNaN(g)) { setError('The opening gold value is not a number.'); return; }
+    if (Number.isNaN(ca)) { setError('The opening cash value is not a number.'); return; }
+    if (g < 0) { setError('Opening gold cannot be negative.'); return; }
+    if (ca < 0) { setError('Opening cash cannot be negative.'); return; }
     setBusy(true); setError(''); setNotice('');
     try {
       await api(`/counters/${c.id}/open`, { method: 'POST', body: JSON.stringify({ openingGold: f.gold || '0', openingCash: f.cash || '0' }) });
@@ -91,6 +98,12 @@ export default function CountersPage() {
 
   async function close(c: Counter) {
     const f = closeForm[c.open_session_id!] ?? { gold: '', cash: '', note: '' };
+    const g = f.gold.trim() === '' ? 0 : Number(f.gold);
+    const ca = f.cash.trim() === '' ? 0 : Number(f.cash);
+    if (Number.isNaN(g)) { setError('The counted gold value is not a number.'); return; }
+    if (Number.isNaN(ca)) { setError('The counted cash value is not a number.'); return; }
+    if (g < 0) { setError('Counted gold cannot be negative.'); return; }
+    if (ca < 0) { setError('Counted cash cannot be negative.'); return; }
     setBusy(true); setError(''); setNotice('');
     try {
       await api(`/counters/sessions/${c.open_session_id}/close`, {
@@ -102,6 +115,7 @@ export default function CountersPage() {
   }
 
   async function rename(c: Counter) {
+    if (renameText.trim() === '') { setError('Enter the counter name.'); return; }
     setBusy(true); setError(''); setNotice('');
     try {
       await api(`/counters/${c.id}`, { method: 'PATCH', body: JSON.stringify({ name: renameText }) });

@@ -163,6 +163,11 @@ export default function AdminCompaniesPage() {
 
   async function createCompany(e: React.FormEvent) {
     e.preventDefault();
+    if (!form.name.trim()) { setError('Company name is required.'); return; }
+    if (!form.branchName.trim()) { setError('Branch name is required.'); return; }
+    if (!form.branchCode.trim()) { setError('Branch code is required.'); return; }
+    if (!form.adminName.trim()) { setError('Admin name is required.'); return; }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.adminEmail.trim())) { setError('Admin email must be a valid email address.'); return; }
     setCreating(true);
     setError('');
     setNotice('');

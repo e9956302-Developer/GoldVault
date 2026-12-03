@@ -253,11 +253,14 @@ export default function TransfersPage() {
     if (!fFromBranchId || !fToBranchId) { fail('Choose the source and destination branches.'); return null; }
     if (fFromBranchId === fToBranchId) { fail('Source and destination branches must differ.'); return null; }
     if (!fDate) { fail('Choose the document date.'); return null; }
+    if (fDate > today()) { fail('The document date cannot be in the future.'); return null; }
     const complete = lines.filter((l) => l.productId);
     if (complete.length === 0) { fail('Add at least one line with a product.'); return null; }
     for (const l of complete) {
       const q = parseNum(l.qty); const w = parseNum(l.weight);
       if (q === null || Number.isNaN(q) || w === null || Number.isNaN(w)) { fail('Every line needs a numeric quantity and weight.'); return null; }
+      if (q < 0 || w < 0) { fail('Quantities and weights cannot be negative.'); return null; }
+      if (!Number.isInteger(q)) { fail('Quantities must be whole numbers.'); return null; }
       if (q === 0 && w === 0) { fail('A line with zero quantity and zero weight moves nothing — fill it in or remove it.'); return null; }
     }
     return {
@@ -304,6 +307,7 @@ export default function TransfersPage() {
       const r = receiveLines[l.id];
       const q = parseNum(r?.qty ?? ''); const w = parseNum(r?.weight ?? '');
       if (q === null || Number.isNaN(q) || w === null || Number.isNaN(w)) { fail('Every received quantity and weight must be a number.'); return; }
+      if (q < 0 || w < 0) { fail('Received quantities and weights cannot be negative.'); return; }
       if (q > Number(l.qty) || w > Number(l.weight)) { fail('Received quantities cannot exceed what was sent.'); return; }
       bodyLines.push({ lineId: l.id, receivedQty: String(q), receivedWeight: String(w) });
     }
@@ -322,6 +326,7 @@ export default function TransfersPage() {
   async function doReturn() {
     if (!returnFor) return;
     if (!returnDate) { fail('Choose the return date.'); return; }
+    if (returnDate > today()) { fail('The return date cannot be in the future.'); return; }
     setBusy(true); fail(''); setNotice('');
     try {
       const r = await api<any>(`/transfers/${returnFor.id}/return`, {
@@ -395,8 +400,10 @@ export default function TransfersPage() {
     if (!ctFromSessionId || !ctToSessionId) { fail('Choose both counters — each needs an open session.'); return null; }
     if (ctFromSessionId === ctToSessionId) { fail('Source and destination counters must differ.'); return null; }
     if (!ctDate) { fail('Choose the document date.'); return null; }
+    if (ctDate > today()) { fail('The document date cannot be in the future.'); return null; }
     const g = parseNum(ctGold); const c = parseNum(ctCash);
     if ((g !== null && Number.isNaN(g)) || (c !== null && Number.isNaN(c))) { fail('Gold and cash values must be numbers.'); return null; }
+    if ((g ?? 0) < 0 || (c ?? 0) < 0) { fail('Gold and cash values cannot be negative.'); return null; }
     if ((g ?? 0) === 0 && (c ?? 0) === 0) { fail('Enter a gold weight and/or a cash amount — an empty transfer moves nothing.'); return null; }
     return {
       fromSessionId: ctFromSessionId, toSessionId: ctToSessionId, docDate: ctDate,

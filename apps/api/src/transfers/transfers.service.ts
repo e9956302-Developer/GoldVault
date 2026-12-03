@@ -3,9 +3,10 @@ import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
 import { NumberingService } from '../numbering/numbering.service';
 import { PostingService } from '../posting/posting.service';
-import { dNeg, GOLD_SCALE } from '../posting/dec';
+import { dIsZero, dNeg, GOLD_SCALE } from '../posting/dec';
 import { AuthedUser } from '../auth/auth.types';
 import { hasRight, requireRight } from '../auth/rights';
+import { vDec, vDocDate, vNonNeg, vPositive } from '../common/validate';
 
 /**
  * Inter-Branch Stock Transfer (spec section 9.3) + Return, and Cash/Gold
@@ -37,6 +38,14 @@ export class TransfersService {
   private assertTransferInput(dto: any) {
     if (dto.fromBranchId === dto.toBranchId) throw new BadRequestException('Source and destination branches must differ');
     if (!dto.lines || dto.lines.length === 0) throw new BadRequestException('A transfer needs at least one line');
+    // REQ-125: dispatch line weight > 0, qty >= 1. (The matrix's whole-number
+    // qty rule is NOT forced here: transfer_lines.qty is numeric(14,2) and
+    // dispatch negates it at scale 2 — see the REQ-125 report flag.)
+    vDocDate(dto.docDate, 'Date');
+    for (const l of dto.lines) {
+      l.weight = vPositive(l.weight, 'Weight');
+      l.qty = vDec(l.qty, 'Quantity', { min: '1' });
+    }
   }
 
   async create(user: AuthedUser, dto: any) {
@@ -100,8 +109,11 @@ export class TransfersService {
       const received = new Map<string, { qty: string; weight: string }>();
       for (const l of lines.rows) {
         const r = dto.lines?.find((x: any) => x.lineId === l.id);
-        const qty = r?.receivedQty ?? l.qty;
-        const weight = r?.receivedWeight ?? l.weight;
+        // REQ-125: received quantities are format-checked and >= 0 when the
+        // receiver supplies them (the cannot-exceed-dispatched rule below
+        // and the shortage flow stay as they are).
+        const qty = r?.receivedQty !== undefined && r?.receivedQty !== null ? vNonNeg(r.receivedQty, 'Received quantity') : l.qty;
+        const weight = r?.receivedWeight !== undefined && r?.receivedWeight !== null ? vNonNeg(r.receivedWeight, 'Received weight') : l.weight;
         if (Number(qty) > Number(l.qty) || Number(weight) > Number(l.weight)) {
           throw new BadRequestException('Received quantities cannot exceed what was sent');
         }
@@ -129,6 +141,7 @@ export class TransfersService {
 
   async returnDocument(user: AuthedUser, originalId: string, dto: { docDate: string; narration?: string }) {
     requireRight(user, 'inter_branch_transfer.return');
+    vDocDate(dto.docDate, 'Date');
     return this.db.withTenant(user.companyId, async (client) => {
       const origRes = await client.query('SELECT * FROM transfer_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [originalId]);
       const orig = origRes.rows[0];
@@ -287,7 +300,12 @@ export class TransfersService {
   /** Create-time input rules, shared by create and draft edit (DC.2). */
   private assertCounterTransferInput(dto: any) {
     if (dto.fromSessionId === dto.toSessionId) throw new BadRequestException('Source and destination counters must differ');
-    if ((dto.goldWeight ?? '0') === '0' && (dto.cashAmount ?? '0') === '0') {
+    // REQ-125: both legs >= 0 and at least one leg > 0 (checked on the
+    // normalised values, so '0.00' cannot slip past as before).
+    vDocDate(dto.docDate, 'Date');
+    dto.goldWeight = vNonNeg(dto.goldWeight, 'Gold weight');
+    dto.cashAmount = vNonNeg(dto.cashAmount, 'Cash amount');
+    if (dIsZero(dto.goldWeight, GOLD_SCALE) && dIsZero(dto.cashAmount, 2)) {
       throw new BadRequestException('A counter transfer needs a gold weight and/or a cash amount');
     }
   }

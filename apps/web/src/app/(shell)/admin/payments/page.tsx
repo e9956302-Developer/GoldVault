@@ -292,6 +292,11 @@ export default function AdminPaymentsPage() {
     e.preventDefault();
     setError('');
     setNotice('');
+    const amount = Number(recAmount);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setError('Payment amount must be greater than zero.');
+      return;
+    }
     setRecording(true);
     try {
       const res = await api<{ newPeriodEnd: string | null }>('/admin/payments', {

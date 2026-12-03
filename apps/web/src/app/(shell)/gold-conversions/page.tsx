@@ -219,13 +219,14 @@ export default function GoldConversionsPage() {
     if (!editingId && !fBranchId) { fail('Choose the branch.'); return null; }
     if (!fPartyId) { fail('Choose the party.'); return null; }
     if (!fDate) { fail('Choose the document date.'); return null; }
+    if (fDate > today()) { fail('The document date cannot be in the future.'); return null; }
     const given = parseNum(fGiven);
     const rate = parseNum(fRate);
-    if (given === null || Number.isNaN(given) || given === 0) {
-      fail(fDirection === 'G' ? 'Enter the gold weight to convert.' : 'Enter the amount to convert.');
+    if (given === null || Number.isNaN(given) || given <= 0) {
+      fail(fDirection === 'G' ? 'Enter the gold weight to convert (above zero).' : 'Enter the amount to convert (above zero).');
       return null;
     }
-    if (rate === null || Number.isNaN(rate) || rate === 0) { fail('Enter the gold rate (Rs per gram) — the other side is derived from it.'); return null; }
+    if (rate === null || Number.isNaN(rate) || rate <= 0) { fail('Enter the gold rate (Rs per gram, above zero) — the other side is derived from it.'); return null; }
     const body: Record<string, unknown> = {
       partyId: fPartyId,
       docDate: fDate,

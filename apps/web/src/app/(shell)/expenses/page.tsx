@@ -252,12 +252,16 @@ export default function ExpensesPage() {
   function validateForm(): Record<string, unknown> | null {
     if (!editingId && !fBranchId) { fail('Choose the branch.'); return null; }
     if (!fDate) { fail('Choose the document date.'); return null; }
+    if (fDate > today()) { fail('The document date cannot be in the future.'); return null; }
     const amount = parseNum(fAmount);
     const weight = parseNum(fGoldWeight);
     const rate = parseNum(fGoldRate);
     if (amount !== null && Number.isNaN(amount)) { fail('The amount is not a number.'); return null; }
     if (weight !== null && Number.isNaN(weight)) { fail('The gold weight is not a number.'); return null; }
     if (rate !== null && Number.isNaN(rate)) { fail('The gold rate is not a number.'); return null; }
+    if (amount !== null && amount < 0) { fail('The amount cannot be negative.'); return null; }
+    if (weight !== null && weight < 0) { fail('The gold weight cannot be negative.'); return null; }
+    if (rate !== null && rate < 0) { fail('The gold rate cannot be negative.'); return null; }
     if (kind === 'cash') {
       if ((amount ?? 0) === 0 && (weight ?? 0) === 0) {
         fail('Enter the amount paid out (and the gold weight too, if gold also left the counter) — an expense of zero records nothing.');

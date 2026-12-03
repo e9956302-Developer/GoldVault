@@ -8,6 +8,7 @@ import { computePayLine } from '../posting/payroll.formula';
 import { dNeg, MONEY_SCALE } from '../posting/dec';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
+import { vNonNeg } from '../common/validate';
 
 /**
  * Monthly Payroll (spec section 6.5). Prepare pulls the month's attendance
@@ -134,11 +135,17 @@ export class PayrollService {
         const lineRes = await client.query('SELECT * FROM payroll_lines WHERE id = $1 AND payroll_id = $2', [input.lineId, id]);
         const line = lineRes.rows[0];
         if (!line) throw new BadRequestException(`Payroll line not found: ${input.lineId}`);
-        const advanceDeduction = input.advanceDeduction ?? line.advance_deduction;
+        // REQ-125: deductions >= 0 (the outstanding-advance cap below is
+        // the pre-existing rule and stays).
+        const advanceDeduction = input.advanceDeduction !== undefined && input.advanceDeduction !== null
+          ? vNonNeg(input.advanceDeduction, 'Advance deduction') : line.advance_deduction;
         if (Number(advanceDeduction) > Number(line.advance_outstanding_before)) {
           throw new BadRequestException('Advance deduction cannot exceed the outstanding advance balance');
         }
         const others: { note: string; amount: string }[] = input.otherDeductions ?? JSON.parse(JSON.stringify(line.other_deductions ?? []));
+        if (input.otherDeductions !== undefined && input.otherDeductions !== null) {
+          for (const d of others) d.amount = vNonNeg(d.amount, 'Deduction amount');
+        }
         const otherTotal = others.reduce((sum, d) => sum + Number(d.amount), 0).toFixed(2);
         const computed = computePayLine({
           payMethod: line.pay_method, monthlySalary: line.monthly_salary, daysInMonth: line.days_in_month,

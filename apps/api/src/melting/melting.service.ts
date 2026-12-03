@@ -7,6 +7,7 @@ import { issuePure, jobLoss, sumStrings } from '../posting/melting.formula';
 import { dNeg, GOLD_SCALE, MONEY_SCALE } from '../posting/dec';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
+import { vDec, vDocDate, vNonNeg, vPositive, vPurity96 } from '../common/validate';
 
 /**
  * Melting & Refining (spec section 9.6) + Return (section 5A). The workshop
@@ -37,7 +38,12 @@ export class MeltingService {
    *  (DC.2): pure content per line by the melting formula, plus job totals. */
   private computeIssueLines(rawLines: any[]) {
     if (!rawLines || rawLines.length === 0) throw new BadRequestException('A melting job needs at least one issue line');
-    const computed = (rawLines as any[]).map((l) => ({ ...l, pureWeight: issuePure(l.grossWeight, l.purity) }));
+    // REQ-125: issue gross weight > 0, purity on the 96 scale.
+    const computed = (rawLines as any[]).map((l) => {
+      const grossWeight = vPositive(l.grossWeight, 'Gross weight');
+      const purity = vPurity96(l.purity, 'Purity');
+      return { ...l, grossWeight, purity, pureWeight: issuePure(grossWeight, purity) };
+    });
     return {
       computed,
       totalGross: sumStrings(computed.map((l) => l.grossWeight), 3),
@@ -56,6 +62,7 @@ export class MeltingService {
 
   async create(user: AuthedUser, dto: any) {
     requireRight(user, 'melting_refining.create');
+    vDocDate(dto.docDate, 'Date');
     return this.db.withTenant(user.companyId, async (client) => {
       const { computed, totalGross, totalPure } = this.computeIssueLines(dto.lines);
       const doc = await client.query(
@@ -114,6 +121,11 @@ export class MeltingService {
 
   async addReceipt(user: AuthedUser, jobId: string, dto: any) {
     requireRight(user, 'melting_refining.receive');
+    // REQ-125: receipt pure weight > 0; gold/cash charges >= 0.
+    vDocDate(dto.receiptDate, 'Receipt date');
+    dto.pureWeight = vPositive(dto.pureWeight, 'Pure weight');
+    dto.chargesGold = vNonNeg(dto.chargesGold, 'Gold charges');
+    dto.chargesCash = vNonNeg(dto.chargesCash, 'Cash charges');
     return this.db.withTenant(user.companyId, async (client) => {
       const docRes = await client.query('SELECT * FROM melting_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [jobId]);
       const doc = docRes.rows[0];
@@ -170,6 +182,8 @@ export class MeltingService {
           await this.posting.applyPartyDelta(client, user.companyId, doc.party_id, dNeg(loss, GOLD_SCALE), '0', { entityTable: 'melting_documents', entityId: id, documentNo: doc.company_doc_no, docDate: new Date().toISOString().slice(0, 10) });
         } else if (decision === 'charge_cash') {
           if (!dto.goldRate) throw new BadRequestException('A gold rate is needed to charge the loss in cash');
+          // REQ-125: the rate prices the loss, so it must be > 0.
+          vDec(dto.goldRate, 'Gold rate', { required: true, min: '0', minExclusive: true });
           const amount = (Number(loss) * Number(dto.goldRate)).toFixed(2);
           await this.posting.applyPartyDelta(client, user.companyId, doc.party_id, dNeg(loss, GOLD_SCALE), amount, { entityTable: 'melting_documents', entityId: id, documentNo: doc.company_doc_no, docDate: new Date().toISOString().slice(0, 10) });
         }
@@ -189,6 +203,7 @@ export class MeltingService {
 
   async returnDocument(user: AuthedUser, originalId: string, dto: { docDate: string; narration?: string }) {
     requireRight(user, 'melting_refining.return');
+    vDocDate(dto.docDate, 'Date');
     return this.db.withTenant(user.companyId, async (client) => {
       const origRes = await client.query('SELECT * FROM melting_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [originalId]);
       const orig = origRes.rows[0];
@@ -298,6 +313,7 @@ export class MeltingService {
 
   async update(user: AuthedUser, id: string, dto: any) {
     requireRight(user, 'melting_refining.create');
+    vDocDate(dto.docDate, 'Date');
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await this.loadDraft(client, id);
       const { computed, totalGross, totalPure } = this.computeIssueLines(dto.lines);

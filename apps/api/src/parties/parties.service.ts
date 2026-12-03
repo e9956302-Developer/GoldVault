@@ -3,6 +3,7 @@ import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
+import { vCnic, vMobile, vText } from '../common/validate';
 
 const EDITABLE = ['name', 'mobile', 'cnic', 'address', 'is_customer', 'is_vendor', 'is_refiner', 'is_bullion_dealer'];
 
@@ -46,8 +47,16 @@ export class PartiesService {
     });
   }
 
+  /** REQ-125 master checks: name required/<=80, mobile + CNIC formats. */
+  private validateParty(dto: Record<string, any>, partial: boolean) {
+    if (!partial || dto.name !== undefined) vText(dto.name, 'Name', { required: true, max: 80 });
+    if (dto.mobile !== undefined) vMobile(dto.mobile, 'Mobile');
+    if (dto.cnic !== undefined) vCnic(dto.cnic, 'CNIC');
+  }
+
   async create(user: AuthedUser, dto: Record<string, any>) {
     requireRight(user, 'parties.manage');
+    this.validateParty(dto, false);
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `INSERT INTO parties (company_id, name, mobile, cnic, address, is_customer, is_vendor, is_refiner, is_bullion_dealer)
@@ -66,6 +75,7 @@ export class PartiesService {
 
   async update(user: AuthedUser, id: string, dto: Record<string, any>) {
     requireRight(user, 'parties.manage');
+    this.validateParty(dto, true);
     return this.db.withTenant(user.companyId, async (client) => {
       const before = await client.query('SELECT * FROM parties WHERE id = $1 AND deleted_at IS NULL', [id]);
       if (!before.rows[0]) throw new NotFoundException('Party not found');

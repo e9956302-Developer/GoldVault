@@ -175,10 +175,13 @@ export default function RepairsPage() {
     if (!fBranchId) { fail('Choose the branch.'); return null; }
     if (!fPartyId) { fail('Choose the customer — a repair job is always booked against a customer record.'); return null; }
     if (!fDate) { fail('Choose the intake date.'); return null; }
+    if (fDate > today()) { fail('The intake date cannot be in the future.'); return null; }
     if (!fItem.trim()) { fail('Describe the item taken in (e.g. "22k gold bangle, one stone loose").'); return null; }
     const w = parseNum(fGrossWeight); const est = parseNum(fEstCharges);
     if (w !== null && Number.isNaN(w)) { fail('The intake weight must be a number.'); return null; }
     if (est !== null && Number.isNaN(est)) { fail('The estimated charges must be a number.'); return null; }
+    if (w !== null && w < 0) { fail('The intake weight cannot be negative.'); return null; }
+    if (est !== null && est < 0) { fail('The estimated charges cannot be negative.'); return null; }
     return {
       branchId: fBranchId,
       partyId: fPartyId,
@@ -250,6 +253,9 @@ export default function RepairsPage() {
     if (final === null || Number.isNaN(final)) { fail('Enter the final charges.'); return; }
     if (paid !== null && Number.isNaN(paid)) { fail('The amount paid must be a number.'); return; }
     if (weight === null || Number.isNaN(weight)) { fail('Enter the weight at delivery — it is compared with the intake weight.'); return; }
+    if (final < 0) { fail('The final charges cannot be negative.'); return; }
+    if ((paid ?? 0) < 0) { fail('The amount paid cannot be negative.'); return; }
+    if (weight < 0) { fail('The delivery weight cannot be negative.'); return; }
     if ((paid ?? 0) > 0 && !dSessionId) {
       fail('The customer is paying part of the charges now — choose the counter session the cash goes into.');
       return;
@@ -283,6 +289,7 @@ export default function RepairsPage() {
   async function doReturn() {
     if (!returnFor) return;
     if (!returnDate) { fail('Choose the return date.'); return; }
+    if (returnDate > today()) { fail('The return date cannot be in the future.'); return; }
     setBusy(true); fail(''); setNotice('');
     try {
       const r = await api<any>(`/repairs/${returnFor.id}/return`, {

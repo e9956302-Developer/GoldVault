@@ -243,6 +243,14 @@ export default function StockConversionsPage() {
         fail(`The qty/weight on ${label} line ${i + 1} is not a number.`);
         return null;
       }
+      if ((q ?? 0) < 0 || (w ?? 0) < 0) {
+        fail(`${label} line ${i + 1}: quantity and weight cannot be negative.`);
+        return null;
+      }
+      if (q !== null && !Number.isInteger(q)) {
+        fail(`${label} line ${i + 1}: the quantity must be a whole number.`);
+        return null;
+      }
       if ((q ?? 0) === 0 && (w ?? 0) === 0) {
         fail(`${label} line ${i + 1} moves nothing — enter a qty or a weight, or remove the line.`);
         return null;
@@ -256,6 +264,7 @@ export default function StockConversionsPage() {
   function validateForm(): Record<string, unknown> | null {
     if (!editingId && !fBranchId) { fail('Choose the branch.'); return null; }
     if (!fDate) { fail('Choose the document date.'); return null; }
+    if (fDate > today()) { fail('The document date cannot be in the future.'); return null; }
     const out = validateLineSet(outLines, 'OUT');
     if (!out) return null;
     const inn = validateLineSet(inLines, 'IN');

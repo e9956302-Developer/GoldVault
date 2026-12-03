@@ -5,6 +5,7 @@ import { NumberingService } from '../numbering/numbering.service';
 import { PostingService } from '../posting/posting.service';
 import { computeGcjLine, gcjDeltas, GcjLineComputed } from '../posting/gold-cast-jewellery.formula';
 import { dAdd, dNeg, GOLD_SCALE, MONEY_SCALE } from '../posting/dec';
+import { vDocDate, vInt, vNonNeg, vPositive } from '../common/validate';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
 
@@ -30,8 +31,20 @@ export class GoldCastJewelleryService {
     };
   }
 
+  /** REQ-125 header range validation (create path): date sane, header gold
+   *  rate and the received/paid settlement legs all >= 0. Line values are
+   *  validated on their effective (default-resolved) values in insertLines. */
+  private validateHeader(dto: any) {
+    vDocDate(dto.docDate);
+    vNonNeg(dto.goldRate, 'Gold rate');
+    vNonNeg(dto.receiveGold, 'Received gold');
+    vNonNeg(dto.receiveAmount, 'Received amount');
+    vNonNeg(dto.receiveLabour, 'Received labour');
+  }
+
   async create(user: AuthedUser, dto: any) {
     requireRight(user, 'gold_cast_jewellery.create');
+    this.validateHeader(dto);
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await client.query(
         `INSERT INTO gold_cast_jewellery_documents (company_id, branch_id, party_id, doc_date, gold_rate, receive_gold, receive_amount, receive_labour,
@@ -56,13 +69,22 @@ export class GoldCastJewelleryService {
     for (const line of lines) {
       const prod = await client.query('SELECT mul_factor, div_factor, per_gram_lab FROM products WHERE id = $1', [line.productId]);
       if (!prod.rows[0]) throw new BadRequestException(`Product not found: ${line.productId}`);
+      // REQ-125: validate the EFFECTIVE line values before the formula —
+      // cast weight > 0, pieces a whole number >= 1 (the line moves stock),
+      // mul/labour >= 0, and the div factor > 0 (it is a divisor).
+      const castWeight = vPositive(line.castWeight, 'Cast weight');
+      const noOfPieces = line.noOfPieces ?? '0';
+      vInt(noOfPieces, 'Number of pieces', { min: 1 });
+      const mulFactor = vNonNeg(line.mulFactor ?? String(prod.rows[0].mul_factor ?? '0'), 'Mul factor');
+      const divFactor = vPositive(line.divFactor ?? String(prod.rows[0].div_factor ?? '0'), 'Div factor');
+      const labourPerGram = vNonNeg(line.labourPerGram ?? String(prod.rows[0].per_gram_lab ?? '0'), 'Labour per gram');
       const computed = computeGcjLine({
         productId: line.productId,
-        castWeight: line.castWeight,
-        noOfPieces: line.noOfPieces ?? '0',
-        mulFactor: line.mulFactor ?? String(prod.rows[0].mul_factor ?? '0'),
-        divFactor: line.divFactor ?? String(prod.rows[0].div_factor ?? '0'),
-        labourPerGram: line.labourPerGram ?? String(prod.rows[0].per_gram_lab ?? '0'),
+        castWeight,
+        noOfPieces,
+        mulFactor,
+        divFactor,
+        labourPerGram,
         goldRate,
         description: line.description,
       });
@@ -134,6 +156,7 @@ export class GoldCastJewelleryService {
 
   async returnDocument(user: AuthedUser, originalId: string, dto: { docDate: string; counterSessionId?: string; narration?: string }) {
     requireRight(user, 'gold_cast_jewellery.return');
+    vDocDate(dto.docDate);
     return this.db.withTenant(user.companyId, async (client) => {
       const origRes = await client.query('SELECT * FROM gold_cast_jewellery_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [originalId]);
       const orig = origRes.rows[0];
@@ -256,6 +279,13 @@ export class GoldCastJewelleryService {
     requireRight(user, 'gold_cast_jewellery.create');
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await this.loadDraft(client, id);
+      // REQ-125 (draft edit): same header rules; the rate falls back to the
+      // stored one when the edit omits it, so validate the effective value.
+      vDocDate(dto.docDate);
+      vNonNeg(dto.goldRate ?? doc.gold_rate, 'Gold rate');
+      vNonNeg(dto.receiveGold, 'Received gold');
+      vNonNeg(dto.receiveAmount, 'Received amount');
+      vNonNeg(dto.receiveLabour, 'Received labour');
       await client.query(
         `UPDATE gold_cast_jewellery_documents SET party_id = $2, doc_date = $3, gold_rate = $4, receive_gold = $5, receive_amount = $6,
                 receive_labour = $7, counter_session_id = $8, narration = $9 WHERE id = $1`,

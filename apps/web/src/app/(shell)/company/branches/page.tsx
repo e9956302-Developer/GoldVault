@@ -35,6 +35,8 @@ export default function CompanyBranchesPage() {
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
+    if (!form.name.trim()) { setError('Branch name is required.'); return; }
+    if (!form.code.trim()) { setError('Branch code is required.'); return; }
     setBusy(true); setError(''); setNotice('');
     try {
       if (editingId) {

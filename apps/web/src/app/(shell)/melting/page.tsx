@@ -253,6 +253,7 @@ export default function MeltingPage() {
     if (!editingId && !fBranchId) { fail('Choose the branch.'); return null; }
     if (!fPartyId) { fail('Choose the refiner.'); return null; }
     if (!fDate) { fail('Choose the issue date.'); return null; }
+    if (fDate > today()) { fail('The issue date cannot be in the future.'); return null; }
     const complete = lines.filter((l) => l.productId);
     if (complete.length === 0) { fail('Add at least one issue line with a product.'); return null; }
     for (const l of complete) {
@@ -260,6 +261,8 @@ export default function MeltingPage() {
       if (g === null || Number.isNaN(g) || g <= 0) { fail('Every issue line needs a gross weight above zero.'); return null; }
       if (p === null || Number.isNaN(p) || p <= 0 || p > 96) { fail('Purity is entered on the 96 scale (e.g. 88 for 22k) and must be above zero and at most 96.'); return null; }
       if (q !== null && Number.isNaN(q)) { fail('Quantities must be numbers.'); return null; }
+      if (q !== null && q < 0) { fail('Quantities cannot be negative.'); return null; }
+      if (q !== null && !Number.isInteger(q)) { fail('Quantities must be whole numbers.'); return null; }
     }
     const body: Record<string, unknown> = {
       partyId: fPartyId,
@@ -315,9 +318,11 @@ export default function MeltingPage() {
     if (!view) return;
     const pure = parseNum(rPureWeight);
     if (!rDate) { fail('Choose the receipt date.'); return; }
+    if (rDate > today()) { fail('The receipt date cannot be in the future.'); return; }
     if (pure === null || Number.isNaN(pure) || pure <= 0) { fail('Enter the pure weight received (above zero).'); return; }
     const cg = parseNum(rChargesGold); const cc = parseNum(rChargesCash);
     if ((cg !== null && Number.isNaN(cg)) || (cc !== null && Number.isNaN(cc))) { fail('Charges must be numbers.'); return; }
+    if ((cg ?? 0) < 0 || (cc ?? 0) < 0) { fail('Charges cannot be negative.'); return; }
     setBusy(true); fail(''); setNotice('');
     try {
       const r = await api<any>(`/melting/${view.id}/receipts`, {
@@ -366,6 +371,7 @@ export default function MeltingPage() {
   async function doReturn() {
     if (!returnFor) return;
     if (!returnDate) { fail('Choose the return date.'); return; }
+    if (returnDate > today()) { fail('The return date cannot be in the future.'); return; }
     setBusy(true); fail(''); setNotice('');
     try {
       const r = await api<any>(`/melting/${returnFor.id}/return`, {
