@@ -1,5 +1,6 @@
 import './globals.css';
 import type { ReactNode } from 'react';
+import AutoFocusFirst from '@/components/auto-focus';
 
 export const metadata = { title: 'GoldVault', description: 'GoldVault Jewellers POS' };
 
@@ -14,7 +15,10 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           rel="stylesheet"
         />
       </head>
-      <body>{children}</body>
+      <body>
+        <AutoFocusFirst />
+        {children}
+      </body>
     </html>
   );
 }
