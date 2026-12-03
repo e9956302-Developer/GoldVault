@@ -715,7 +715,7 @@ export default function WorkshopPage() {
             Issuing cannot be undone — material comes back through Returns (WR) and any loss is settled by decision.
           </p>
           <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
-            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Issuing…' : 'Confirm issue'}</button>
+            <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Issuing…' : 'Confirm issue'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setPostConfirm(null)}>Cancel</button>
           </div>
         </div>

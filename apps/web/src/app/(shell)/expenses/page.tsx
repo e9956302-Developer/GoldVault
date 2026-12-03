@@ -11,13 +11,13 @@ import { api } from '@/lib/api';
 // never edited; a mistake is corrected with the paired Return (EXPR / GER),
 // which refunds the expense back into a counter session.
 //
-// Expense types come from GET /expense-types; the API exposes list + create
-// only (no rename/delete), so the small manager on this page can add a type
-// but not rename one — renaming is a known DC.4 leftover.
+// Expense types are a managed master (GET /expense-types): the manager card
+// at the bottom of this page adds, renames and deletes types, with
+// show-deleted + restore — the same pattern as product categories.
 
 interface Branch { id: string; name: string; code: string; is_opened: boolean }
 interface CounterRow { id: string; branch_id: string; name: string; open_session_id: string | null; opened_at: string | null }
-interface ExpenseType { id: string; name: string }
+interface ExpenseType { id: string; name: string; deleted_at?: string | null; delete_reason?: string | null }
 
 interface DocRow {
   id: string;
@@ -101,6 +101,12 @@ export default function ExpensesPage() {
 
   // types manager
   const [newTypeName, setNewTypeName] = useState('');
+  const [deletedTypes, setDeletedTypes] = useState<ExpenseType[]>([]);
+  const [showDeletedTypes, setShowDeletedTypes] = useState(false);
+  const [renamingType, setRenamingType] = useState<string | null>(null);
+  const [renameTypeText, setRenameTypeText] = useState('');
+  const [deletingType, setDeletingType] = useState<string | null>(null);
+  const [typeReason, setTypeReason] = useState('');
 
   // view / confirm state
   const [view, setView] = useState<DocRow | null>(null);
@@ -135,6 +141,12 @@ export default function ExpensesPage() {
   const loadTypes = useCallback(async () => {
     try { setTypes(await api<ExpenseType[]>('/expense-types')); } catch (err: any) { fail(err.message); }
   }, [fail]);
+
+  const loadDeletedTypes = useCallback(async () => {
+    try { setDeletedTypes(await api<ExpenseType[]>('/expense-types?deleted=1')); } catch (err: any) { fail(err.message); }
+  }, [fail]);
+
+  useEffect(() => { if (showDeletedTypes) loadDeletedTypes(); }, [showDeletedTypes, loadDeletedTypes]);
 
   useEffect(() => { setDocs(null); setDeletedDocs(null); loadDocs(); }, [loadDocs]);
   useEffect(() => { if (showDeleted) loadDeleted(); }, [showDeleted, loadDeleted]);
@@ -362,6 +374,39 @@ export default function ExpensesPage() {
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
   }
 
+  async function renameType(id: string) {
+    if (!renameTypeText.trim()) { fail('Enter the expense type name.'); return; }
+    setBusy(true); fail(''); setNotice('');
+    try {
+      await api(`/expense-types/${id}`, { method: 'PATCH', body: JSON.stringify({ name: renameTypeText.trim() }) });
+      setRenamingType(null);
+      notify('Expense type renamed.');
+      await loadTypes();
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+
+  async function deleteType(id: string) {
+    if (!typeReason.trim()) { fail('Enter a reason for deleting this expense type.'); return; }
+    setBusy(true); fail(''); setNotice('');
+    try {
+      await api(`/expense-types/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: typeReason.trim() }) });
+      setDeletingType(null); setTypeReason('');
+      notify('Expense type deleted.');
+      await loadTypes();
+      if (showDeletedTypes) await loadDeletedTypes();
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+
+  async function restoreType(id: string) {
+    setBusy(true); fail(''); setNotice('');
+    try {
+      await api(`/expense-types/${id}/restore`, { method: 'POST', body: '{}' });
+      notify('Expense type restored.');
+      await loadTypes();
+      await loadDeletedTypes();
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+
   const docFigure = (d: DocRow): string =>
     kind === 'cash'
       ? `Rs ${fmtRs(d.amount)}${Number(d.gold_weight) !== 0 ? ` · ${fmtGold(d.gold_weight)} g` : ''}`
@@ -458,7 +503,7 @@ export default function ExpensesPage() {
               <>
                 <div className="gv-field">
                   <label>Amount paid out (Rs)</label>
-                  <input inputMode="decimal" value={fAmount} onChange={(e) => setFAmount(e.target.value)} placeholder="0.00" />
+                  <input data-hotkey="received" inputMode="decimal" value={fAmount} onChange={(e) => setFAmount(e.target.value)} placeholder="0.00" />
                 </div>
                 <div className="gv-field">
                   <label>Gold paid out (g, optional)</label>
@@ -593,7 +638,7 @@ export default function ExpensesPage() {
             Posting cannot be undone — a mistake is corrected with the paired Return ({RETURN_LABEL[kind]}).
           </p>
           <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
-            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
+            <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setPostConfirm(null)}>Cancel</button>
           </div>
         </div>
@@ -699,9 +744,32 @@ export default function ExpensesPage() {
         <h3 style={{ marginTop: 0 }}>Expense types</h3>
         {types.length === 0 && <p className="gv-muted">No expense types yet.</p>}
         {types.length > 0 && (
-          <p style={{ margin: '0 0 0.75rem' }}>
-            {types.map((t) => <span key={t.id} style={{ ...badgeStyle, marginRight: '0.4rem', marginBottom: '0.4rem' }}>{t.name}</span>)}
-          </p>
+          <table className="gv-table" style={{ marginBottom: '0.75rem' }}>
+            <tbody>
+              {types.map((t) => (
+                <tr key={t.id}>
+                  <td>
+                    {renamingType === t.id
+                      ? <input autoFocus value={renameTypeText} onChange={(e) => setRenameTypeText(e.target.value)} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />
+                      : t.name}
+                  </td>
+                  <td style={{ whiteSpace: 'nowrap' }}>
+                    {renamingType === t.id ? (
+                      <><button className="gv-btn-secondary" disabled={busy} onClick={() => renameType(t.id)}>Save</button>{' '}<button className="gv-btn-secondary" onClick={() => setRenamingType(null)}>Cancel</button></>
+                    ) : deletingType === t.id ? (
+                      <>
+                        <input autoFocus placeholder="Reason (required)" value={typeReason} onChange={(e) => setTypeReason(e.target.value)} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />{' '}
+                        <button className="gv-btn-secondary" disabled={busy} onClick={() => deleteType(t.id)}>Confirm delete</button>{' '}
+                        <button className="gv-btn-secondary" onClick={() => setDeletingType(null)}>Cancel</button>
+                      </>
+                    ) : (
+                      <><button className="gv-btn-secondary" onClick={() => { setRenamingType(t.id); setRenameTypeText(t.name); }}>Rename</button>{' '}<button className="gv-btn-secondary" onClick={() => { setDeletingType(t.id); setTypeReason(''); }}>Delete</button></>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         )}
         <form onSubmit={addType} style={{ display: 'flex', gap: '0.5rem', alignItems: 'end', flexWrap: 'wrap' }}>
           <div className="gv-field" style={{ flex: '1 1 14rem', marginBottom: 0 }}>
@@ -710,9 +778,28 @@ export default function ExpensesPage() {
           </div>
           <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? 'Adding…' : 'Add type'}</button>
         </form>
-        <p className="gv-muted" style={{ fontSize: '0.85rem', marginBottom: 0 }}>
-          Renaming or removing a type is not yet available.
-        </p>
+        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', marginTop: '0.85rem', cursor: 'pointer' }}>
+          <input type="checkbox" checked={showDeletedTypes} onChange={(e) => setShowDeletedTypes(e.target.checked)} /> Show deleted
+        </label>
+        {showDeletedTypes && (
+          deletedTypes.length === 0
+            ? <p className="gv-muted" style={{ marginBottom: 0 }}>No deleted expense types.</p>
+            : (
+              <table className="gv-table" style={{ marginTop: '0.5rem' }}>
+                <tbody>
+                  {deletedTypes.map((t) => (
+                    <tr key={t.id}>
+                      <td>{t.name}</td>
+                      <td className="gv-muted">{t.delete_reason ?? ''}</td>
+                      <td style={{ whiteSpace: 'nowrap' }}>
+                        <button className="gv-btn-secondary" disabled={busy} onClick={() => restoreType(t.id)}>Restore</button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )
+        )}
       </div>
     </div>
   );

@@ -47,7 +47,7 @@ class RoleDto {
   @IsString() @MinLength(1) name: string;
 }
 class DeleteRoleDto {
-  @IsOptional() @IsString() reason?: string;
+  @IsString() @MinLength(3) reason: string;
 }
 class SetRightsDto {
   @IsArray() @IsString({ each: true }) rights: string[];
@@ -127,8 +127,8 @@ export class CompanyAdminController {
 
   // ---------- roles ----------
   @Get('roles')
-  listRoles(@CurrentUser() user: AuthedUser) {
-    return this.admin.listRoles(user);
+  listRoles(@CurrentUser() user: AuthedUser, @Query('deleted') deleted = '') {
+    return this.admin.listRoles(user, deleted === '1');
   }
   @Post('roles')
   createRole(@CurrentUser() user: AuthedUser, @Body() dto: RoleDto) {
@@ -140,7 +140,11 @@ export class CompanyAdminController {
   }
   @Delete('roles/:id')
   deleteRole(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: DeleteRoleDto) {
-    return this.admin.deleteRole(user, id, dto?.reason);
+    return this.admin.deleteRole(user, id, dto.reason);
+  }
+  @Post('roles/:id/restore')
+  restoreRole(@CurrentUser() user: AuthedUser, @Param('id') id: string) {
+    return this.admin.restoreRole(user, id);
   }
   @Get('roles/:id/rights')
   getRoleRights(@CurrentUser() user: AuthedUser, @Param('id') id: string) {

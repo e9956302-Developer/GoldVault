@@ -580,7 +580,7 @@ function BalanceSection(props: SectionShared & {
                 <p className="gv-error">This draft has no lines — add lines before posting.</p>
               )}
               <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
-                <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
+                <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
                 <button className="gv-btn-secondary" disabled={busy} onClick={() => setConfirm(null)}>Cancel</button>
               </div>
             </div>
@@ -980,7 +980,7 @@ function StockSection(props: SectionShared & {
                 <p className="gv-error">This draft has no lines — add lines before posting.</p>
               )}
               <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
-                <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
+                <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
                 <button className="gv-btn-secondary" disabled={busy} onClick={() => setConfirm(null)}>Cancel</button>
               </div>
             </div>

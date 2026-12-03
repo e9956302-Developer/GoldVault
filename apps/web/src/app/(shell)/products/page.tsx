@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
+import { AttachmentsSection } from '@/components/attachments';
 
 interface Product {
   id: string;
@@ -229,12 +230,15 @@ export default function ProductsPage() {
             {editingId && <button type="button" className="gv-btn-secondary" onClick={() => { setEditingId(null); setForm({ ...EMPTY }); }}>Cancel edit</button>}
           </div>
         </form>
+        {editingId && (
+          <AttachmentsSection entityTable="products" entityId={editingId} uploadKind="photo" heading="Photos" />
+        )}
       </div>
 
       <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
         <div className="gv-field" style={{ flex: '1 1 16rem', maxWidth: '24rem' }}>
           <label>Search by name or SKU</label>
-          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Start typing…" />
+          <input data-hotkey="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Start typing…" />
         </div>
         <div className="gv-field" style={{ flex: '0 1 14rem' }}>
           <label>Filter by category</label>

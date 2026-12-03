@@ -470,7 +470,7 @@ export default function GoldCashPage() {
             </div>
             <div className="gv-field">
               <label>Cash — leg 1 (Rs)</label>
-              <input inputMode="decimal" value={fAmount1} onChange={(e) => setFAmount1(e.target.value)} placeholder="0.00" />
+              <input data-hotkey="received" inputMode="decimal" value={fAmount1} onChange={(e) => setFAmount1(e.target.value)} placeholder="0.00" />
             </div>
             <div className="gv-field">
               <label>Gold — leg 2 (g)</label>
@@ -632,7 +632,7 @@ export default function GoldCashPage() {
             Posting cannot be undone — a mistake is corrected with the paired Return.
           </p>
           <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
-            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
+            <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setPostConfirm(null)}>Cancel</button>
           </div>
         </div>

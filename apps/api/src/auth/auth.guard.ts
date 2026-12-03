@@ -47,12 +47,15 @@ export class AuthGuard implements CanActivate {
       this.db.platformQuery('UPDATE sessions SET last_seen_at = now() WHERE id = $1', [payload.sid]).catch(() => undefined);
     }
 
+    // Soft-deleted roles (migration 0029) resolve to nothing: neither their
+    // names nor their rights reach the request, even if an employee_roles
+    // row still points at one.
     const roleRows = await this.db.platformQuery<{ name: string; company_id: string | null }>(
-      `SELECT r.name, r.company_id FROM employee_roles er JOIN roles r ON r.id = er.role_id WHERE er.employee_id = $1`,
+      `SELECT r.name, r.company_id FROM employee_roles er JOIN roles r ON r.id = er.role_id WHERE er.employee_id = $1 AND r.deleted_at IS NULL`,
       [payload.sub],
     );
     const rightRows = await this.db.platformQuery<{ right_key: string }>(
-      `SELECT DISTINCT rr.right_key FROM employee_roles er JOIN role_rights rr ON rr.role_id = er.role_id WHERE er.employee_id = $1`,
+      `SELECT DISTINCT rr.right_key FROM employee_roles er JOIN roles r ON r.id = er.role_id JOIN role_rights rr ON rr.role_id = er.role_id WHERE er.employee_id = $1 AND r.deleted_at IS NULL`,
       [payload.sub],
     );
 

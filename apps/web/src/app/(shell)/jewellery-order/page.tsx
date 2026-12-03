@@ -569,7 +569,7 @@ export default function JewelleryOrderPage() {
             </div>
             <div className="gv-field">
               <label>Amount received (Rs)</label>
-              <input inputMode="decimal" value={fReceiveAmount} onChange={(e) => setFReceiveAmount(e.target.value)} placeholder="0.00" />
+              <input data-hotkey="received" inputMode="decimal" value={fReceiveAmount} onChange={(e) => setFReceiveAmount(e.target.value)} placeholder="0.00" />
             </div>
             <div className="gv-field">
               <label>Comments</label>
@@ -752,7 +752,7 @@ export default function JewelleryOrderPage() {
             Posting cannot be undone — a mistake is corrected with the paired Return (JOR).
           </p>
           <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
-            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
+            <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setPostConfirm(null)}>Cancel</button>
           </div>
         </div>

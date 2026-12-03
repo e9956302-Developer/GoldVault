@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
+import { AttachmentsSection, uploadAttachment } from '@/components/attachments';
 
 // Repair Jobs (spec section 9.7) + Return (section 5A) — RP / RPR.
 // A customer's own item taken in for repair. There is NO draft state: the
@@ -104,7 +105,8 @@ export default function RepairsPage() {
   const [fGrossWeight, setFGrossWeight] = useState('');
   const [fEstCharges, setFEstCharges] = useState('');
   const [fPromisedDate, setFPromisedDate] = useState('');
-  const [fPhotoRef, setFPhotoRef] = useState('');
+  const [fPhotoFile, setFPhotoFile] = useState<File | null>(null);
+  const [photoKey, setPhotoKey] = useState(0);
   const [fNarration, setFNarration] = useState('');
 
   // view / action state
@@ -186,7 +188,6 @@ export default function RepairsPage() {
       grossWeightIntake: String(w ?? 0),
       estimatedCharges: String(est ?? 0),
       promisedDate: fPromisedDate || undefined,
-      intakePhotoRef: fPhotoRef.trim() || undefined,
       narration: fNarration.trim() || undefined,
     };
   }
@@ -198,10 +199,25 @@ export default function RepairsPage() {
     setBusy(true); fail(''); setNotice('');
     try {
       const r = await api<any>('/repairs', { method: 'POST', body: JSON.stringify(body) });
+      const photo = fPhotoFile;
       setPanelOpen(false);
       setFItem(''); setFProblem(''); setFGrossWeight(''); setFEstCharges('');
-      setFPromisedDate(''); setFPhotoRef(''); setFNarration(''); setFPartyId('');
-      notify(`Job taken in — Job no. ${r.companyDocNo ?? ''} · Branch serial ${r.branchSerialNo ?? ''}. Give the customer the job number as their claim reference.`);
+      setFPromisedDate(''); setFPhotoFile(null); setPhotoKey((k) => k + 1); setFNarration(''); setFPartyId('');
+      let photoNote = '';
+      let photoError = '';
+      if (photo) {
+        try {
+          await uploadAttachment('repair_jobs', r.id, 'photo', photo);
+          photoNote = ' Intake photo attached.';
+        } catch (err: any) {
+          photoError = err.message;
+        }
+      }
+      if (photoError) {
+        fail(`Job taken in — Job no. ${r.companyDocNo ?? ''} · Branch serial ${r.branchSerialNo ?? ''}. The intake photo upload failed: ${photoError}`);
+      } else {
+        notify(`Job taken in — Job no. ${r.companyDocNo ?? ''} · Branch serial ${r.branchSerialNo ?? ''}. Give the customer the job number as their claim reference.${photoNote}`);
+      }
       await reload();
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
   }
@@ -365,8 +381,8 @@ export default function RepairsPage() {
               <input type="date" value={fPromisedDate} onChange={(e) => setFPromisedDate(e.target.value)} />
             </div>
             <div className="gv-field">
-              <label>Intake photo reference (optional)</label>
-              <input value={fPhotoRef} onChange={(e) => setFPhotoRef(e.target.value)} placeholder="Reference of the intake photo, if kept" />
+              <label>Intake photo (optional)</label>
+              <input key={photoKey} type="file" accept="image/*" onChange={(e) => setFPhotoFile(e.target.files?.[0] ?? null)} />
             </div>
             <div className="gv-field">
               <label>Narration</label>
@@ -479,7 +495,7 @@ export default function RepairsPage() {
             </div>
             <div className="gv-field">
               <label>Paid now (Rs)</label>
-              <input inputMode="decimal" value={dPaidAmount} onChange={(e) => setDPaidAmount(e.target.value)} placeholder="0.00" />
+              <input data-hotkey="received" inputMode="decimal" value={dPaidAmount} onChange={(e) => setDPaidAmount(e.target.value)} placeholder="0.00" />
               {(parseNum(dFinalCharges) ?? 0) > 0 && (
                 <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
                   Balance to the customer&apos;s account: Rs {fmtRs(Math.max(0, (parseNum(dFinalCharges) ?? 0) - (parseNum(dPaidAmount) ?? 0)))}.
@@ -612,6 +628,8 @@ export default function RepairsPage() {
               </tbody>
             </table>
           </div>
+
+          <AttachmentsSection entityTable="repair_jobs" entityId={view.id} uploadKind="photo" heading="Photos" />
 
           {view.original && (
             <p style={{ margin: '0.75rem 0 0' }}>

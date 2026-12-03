@@ -13,12 +13,35 @@ interface Counter {
   opening_cash: string | null;
 }
 interface Profile { branches: { id: string; name: string; code: string }[] }
+interface Session {
+  id: string;
+  counter_id: string;
+  counter_name: string;
+  branch_id: string;
+  opened_by_name: string | null;
+  opened_at: string;
+  opening_gold: string;
+  opening_cash: string;
+  closed_by_name: string | null;
+  closed_at: string | null;
+  counted_gold: string | null;
+  counted_cash: string | null;
+  difference_note: string | null;
+  verified_by_name: string | null;
+  verified_at: string | null;
+  verify_note: string | null;
+  state: 'open' | 'pending_verification' | 'verified';
+}
 
 // Cash counters (spec section 8): each counter opens a session with counted
 // opening gold/cash and closes with counted amounts; a difference at close
-// needs a note. A branch can run several counters at once.
+// needs a note. A closed session sits pending verification until a manager
+// verifies it or rejects the close (re-opening the session). A branch can
+// run several counters at once.
 export default function CountersPage() {
   const [rows, setRows] = useState<Counter[] | null>(null);
+  const [sessions, setSessions] = useState<Session[] | null>(null);
+  const [verifyForm, setVerifyForm] = useState<Record<string, { note: string; reason: string }>>({});
   const [branches, setBranches] = useState<{ id: string; name: string }[]>([]);
   const [newName, setNewName] = useState('');
   const [newBranch, setNewBranch] = useState('');
@@ -34,8 +57,13 @@ export default function CountersPage() {
 
   const load = useCallback(async () => {
     try {
-      const [counters, profile] = await Promise.all([api<Counter[]>('/counters'), api<Profile>('/company/profile')]);
+      const [counters, profile, sessionRows] = await Promise.all([
+        api<Counter[]>('/counters'),
+        api<Profile>('/company/profile'),
+        api<Session[]>('/counters/sessions'),
+      ]);
       setRows(counters);
+      setSessions(sessionRows);
       setBranches(profile.branches);
       setNewBranch((b) => b || profile.branches[0]?.id || '');
     } catch (err: any) { setError(err.message); }
@@ -90,7 +118,37 @@ export default function CountersPage() {
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
+  async function verify(s: Session) {
+    const f = verifyForm[s.id] ?? { note: '', reason: '' };
+    setBusy(true); setError(''); setNotice('');
+    try {
+      await api(`/counters/sessions/${s.id}/verify`, {
+        method: 'POST',
+        body: JSON.stringify({ note: f.note.trim() || undefined }),
+      });
+      setNotice(`Session verified for ${s.counter_name}.`); load();
+    } catch (err: any) { setError(err.message); } finally { setBusy(false); }
+  }
+
+  async function rejectVerification(s: Session) {
+    const f = verifyForm[s.id] ?? { note: '', reason: '' };
+    if (f.reason.trim().length < 3) { setError('A reject reason of at least 3 characters is required.'); return; }
+    setBusy(true); setError(''); setNotice('');
+    try {
+      await api(`/counters/sessions/${s.id}/reject-verification`, {
+        method: 'POST',
+        body: JSON.stringify({ reason: f.reason.trim() }),
+      });
+      setNotice(`Verification rejected — session re-opened for ${s.counter_name}.`); load();
+    } catch (err: any) { setError(err.message); } finally { setBusy(false); }
+  }
+
   const branchName = (id: string) => branches.find((b) => b.id === id)?.name ?? '';
+  const stateBadge = (s: Session) => {
+    if (s.state === 'open') return <span className="gv-badge gv-badge-gold">Open</span>;
+    if (s.state === 'pending_verification') return <span className="gv-badge gv-badge-warn">Pending verification</span>;
+    return <span className="gv-badge gv-badge-ok">Verified</span>;
+  };
 
   return (
     <div>
@@ -164,6 +222,54 @@ export default function CountersPage() {
                   <input inputMode="decimal" placeholder="Counted cash (Rs)" value={cf.cash} onChange={(e) => setCloseForm((s) => ({ ...s, [c.open_session_id!]: { ...cf, cash: e.target.value } }))} style={{ padding: '0.5rem 0.6rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />
                   <input placeholder="Difference note (if any)" value={cf.note} onChange={(e) => setCloseForm((s) => ({ ...s, [c.open_session_id!]: { ...cf, note: e.target.value } }))} style={{ padding: '0.5rem 0.6rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', flex: '1 1 12rem' }} />
                   <button className="gv-btn-secondary" disabled={busy} onClick={() => close(c)}>Close session</button>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      <h2 style={{ margin: '1.5rem 0 0.75rem' }}>Sessions</h2>
+      {!sessions && <p className="gv-muted">Loading…</p>}
+      {sessions && sessions.length === 0 && <p className="gv-muted">No sessions yet.</p>}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+        {sessions?.map((s) => {
+          const vf = verifyForm[s.id] ?? { note: '', reason: '' };
+          return (
+            <div key={s.id} className="gv-card" style={{ padding: '1rem' }}>
+              <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'baseline', flexWrap: 'wrap' }}>
+                <strong>{s.counter_name}</strong>
+                {stateBadge(s)}
+                <span className="gv-muted">{branchName(s.branch_id)}</span>
+                <span>
+                  Opened {new Date(s.opened_at).toLocaleString()}
+                  {s.opened_by_name ? ` by ${s.opened_by_name}` : ''} — opening: {Number(s.opening_gold).toFixed(3)} g / Rs {Number(s.opening_cash).toLocaleString('en-PK')}
+                </span>
+              </div>
+              {s.closed_at && (
+                <p style={{ margin: '0.5rem 0 0' }}>
+                  Closed {new Date(s.closed_at).toLocaleString()}
+                  {s.closed_by_name ? ` by ${s.closed_by_name}` : ''} — counted: {Number(s.counted_gold).toFixed(3)} g / Rs {Number(s.counted_cash).toLocaleString('en-PK')}
+                  {s.difference_note ? ` — ${s.difference_note}` : ''}
+                </p>
+              )}
+              {s.state === 'verified' && (
+                <p style={{ margin: '0.5rem 0 0' }}>
+                  Verified {new Date(s.verified_at!).toLocaleString()}
+                  {s.verified_by_name ? ` by ${s.verified_by_name}` : ''}
+                  {s.verify_note ? ` — ${s.verify_note}` : ''}
+                </p>
+              )}
+              {s.state === 'pending_verification' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', marginTop: '0.6rem' }}>
+                  <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                    <input placeholder="Verify note (optional)" value={vf.note} onChange={(e) => setVerifyForm((st) => ({ ...st, [s.id]: { ...vf, note: e.target.value } }))} style={{ padding: '0.5rem 0.6rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', flex: '1 1 12rem' }} />
+                    <button className="gv-btn-secondary" disabled={busy} onClick={() => verify(s)}>Verify</button>
+                  </div>
+                  <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                    <input placeholder="Reject reason (required)" value={vf.reason} onChange={(e) => setVerifyForm((st) => ({ ...st, [s.id]: { ...vf, reason: e.target.value } }))} style={{ padding: '0.5rem 0.6rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', flex: '1 1 12rem' }} />
+                    <button className="gv-btn-secondary" disabled={busy} onClick={() => rejectVerification(s)}>Reject — re-open session</button>
+                  </div>
                 </div>
               )}
             </div>

@@ -1,8 +1,7 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
-import { api, getToken } from '@/lib/api';
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
+import { api } from '@/lib/api';
+import { listAttachments, uploadAttachment } from '@/components/attachments';
 
 interface BranchSub {
   id: string;
@@ -124,23 +123,71 @@ function statusLabel(status: string): string {
   return status.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-async function uploadEvidence(paymentId: string, file: File) {
-  const fd = new FormData();
-  fd.append('file', file);
-  fd.append('entityTable', 'subscription_payments');
-  fd.append('entityId', paymentId);
-  fd.append('kind', 'document');
-  const res = await fetch(`${API_URL}/api/attachments`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${getToken()}` },
-    body: fd,
-  });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const message = (body as any)?.message ?? `Upload failed (${res.status})`;
-    throw new Error(Array.isArray(message) ? message.join(', ') : message);
+function uploadEvidence(paymentId: string, file: File) {
+  return uploadAttachment('subscription_payments', paymentId, 'document', file);
+}
+
+function PaymentEvidence({ paymentId }: { paymentId: string }) {
+  const [count, setCount] = useState<number | null>(null);
+  const [open, setOpen] = useState(false);
+  const [file, setFile] = useState<File | null>(null);
+  const [fileKey, setFileKey] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+
+  const load = useCallback(async () => {
+    try {
+      const rows = await listAttachments('subscription_payments', paymentId);
+      setCount(rows.length);
+    } catch {
+      setCount(null);
+    }
+  }, [paymentId]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  async function doUpload() {
+    if (!file) return;
+    setBusy(true);
+    setErr('');
+    try {
+      await uploadEvidence(paymentId, file);
+      setFile(null);
+      setFileKey((k) => k + 1);
+      setOpen(false);
+      await load();
+    } catch (e: any) {
+      setErr(e.message);
+    } finally {
+      setBusy(false);
+    }
   }
-  return body;
+
+  return (
+    <span style={{ display: 'inline-flex', gap: '0.4rem', alignItems: 'center', flexWrap: 'wrap' }}>
+      <span className="gv-muted">Evidence: {count === null ? '—' : count}</span>
+      {open ? (
+        <>
+          <input
+            key={fileKey}
+            type="file"
+            accept="image/*,.pdf"
+            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+            style={{ fontSize: '0.85rem' }}
+          />
+          <button type="button" className="gv-btn-secondary" disabled={busy || !file} onClick={doUpload}>
+            {busy ? 'Uploading…' : 'Upload'}
+          </button>
+          <button type="button" className="gv-btn-secondary" onClick={() => setOpen(false)}>Cancel</button>
+        </>
+      ) : (
+        <button type="button" className="gv-btn-secondary" onClick={() => setOpen(true)}>Add evidence</button>
+      )}
+      {err && <span className="gv-error" style={{ margin: 0 }}>{err}</span>}
+    </span>
+  );
 }
 
 // Company Admin — my subscription (spec section 16.3/16.4). This page is
@@ -209,7 +256,7 @@ export default function CompanySubscriptionPage() {
           await uploadEvidence(payment.id, payFile);
           evidenceNote = ' Evidence attached.';
         } catch (err: any) {
-          evidenceNote = ` The payment was saved, but the evidence upload failed (${err.message}) — you can ask the operator to note it, or re-submit the receipt with your next payment.`;
+          evidenceNote = ` The payment was saved, but the evidence upload failed (${err.message}) — add it from the payment's Add evidence control below.`;
         }
       }
       setNotice(
@@ -330,6 +377,7 @@ export default function CompanySubscriptionPage() {
                       <span className="gv-muted">{fmtDate(p.paid_on)}</span>
                       <Badge tone={statusTone(p.status)}>{statusLabel(p.status)}</Badge>
                       {p.status === 'rejected' && p.review_note && <span className="gv-muted">Operator note: {p.review_note}</span>}
+                      <PaymentEvidence paymentId={p.id} />
                     </div>
                   ))}
                 </div>

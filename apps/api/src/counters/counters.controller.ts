@@ -26,6 +26,12 @@ class RenameDto {
 class DeleteDto {
   @IsString() @MinLength(3) reason: string;
 }
+class VerifyDto {
+  @IsOptional() @IsString() note?: string;
+}
+class RejectVerificationDto {
+  @IsString() @MinLength(3) reason: string;
+}
 
 @Controller('counters')
 export class CountersController {
@@ -34,6 +40,10 @@ export class CountersController {
   @Get()
   list(@CurrentUser() user: AuthedUser) {
     return this.counters.list(user);
+  }
+  @Get('sessions')
+  sessions(@CurrentUser() user: AuthedUser) {
+    return this.counters.sessions(user);
   }
   @Post()
   create(@CurrentUser() user: AuthedUser, @Body() dto: CreateCounterDto) {
@@ -58,5 +68,13 @@ export class CountersController {
   @Post('sessions/:sessionId/close')
   close(@CurrentUser() user: AuthedUser, @Param('sessionId') sessionId: string, @Body() dto: CloseDto) {
     return this.counters.close(user, sessionId, dto);
+  }
+  @Post('sessions/:sessionId/verify')
+  verify(@CurrentUser() user: AuthedUser, @Param('sessionId') sessionId: string, @Body() dto: VerifyDto) {
+    return this.counters.verify(user, sessionId, dto.note);
+  }
+  @Post('sessions/:sessionId/reject-verification')
+  rejectVerification(@CurrentUser() user: AuthedUser, @Param('sessionId') sessionId: string, @Body() dto: RejectVerificationDto) {
+    return this.counters.rejectVerification(user, sessionId, dto.reason);
   }
 }

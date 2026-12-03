@@ -40,6 +40,27 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
     })();
   }, [router]);
 
+  // Keyboard scheme (DM360 adoption): F2 posts/saves the open document,
+  // F8 focuses the scan/search field, F9 the discount field, F10 the amount
+  // received/paid field — pages mark targets with data-hotkey attributes.
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      const map: Record<string, string> = { F2: 'post', F8: 'search', F9: 'discount', F10: 'received' };
+      const target = map[e.key];
+      if (!target) return;
+      const el = document.querySelector<HTMLElement>(`[data-hotkey="${target}"]`);
+      if (!el) return;
+      e.preventDefault();
+      if (target === 'post') el.click();
+      else {
+        el.focus();
+        if (el instanceof HTMLInputElement) el.select();
+      }
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   async function saveLabel() {
     if (!profile?.device || !label.trim()) return;
     try {

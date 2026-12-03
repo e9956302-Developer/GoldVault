@@ -1354,7 +1354,7 @@ export default function HrPage() {
                   </div>
                 </div>
                 <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
-                  <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doFinalise}>{busy ? 'Finalising…' : 'Confirm finalise'}</button>
+                  <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doFinalise}>{busy ? 'Finalising…' : 'Confirm finalise'}</button>
                 </div>
               </div>
             </>

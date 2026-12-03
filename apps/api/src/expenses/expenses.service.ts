@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
 import { NumberingService } from '../numbering/numbering.service';
@@ -22,9 +22,25 @@ export class ExpensesService {
   ) {}
 
   // ---- Expense types master (desktop tbl_Expense) ----
-  async listTypes(user: AuthedUser) {
+  // Full rule-9 management, mirroring the product-categories master: rename,
+  // delete-with-reason and restore alongside create. All writes use the same
+  // right as create ('expenses.create'), as categories use one right
+  // ('products.manage') for every master operation.
+  private typeCtx(user: AuthedUser) {
+    return {
+      companyId: user.companyId, employeeId: user.employeeId, sessionId: user.sessionId, deviceId: user.deviceId,
+      entityTable: 'expense_types',
+    };
+  }
+
+  async listTypes(user: AuthedUser, deleted = false) {
     return this.db.withTenant(user.companyId, async (client) => {
-      const res = await client.query('SELECT id, name FROM expense_types WHERE deleted_at IS NULL ORDER BY name');
+      const res = await client.query(
+        `SELECT id, name, deleted_at, delete_reason FROM expense_types
+          WHERE (CASE WHEN $1 THEN deleted_at IS NOT NULL ELSE deleted_at IS NULL END)
+          ORDER BY name`,
+        [deleted],
+      );
       return res.rows;
     });
   }
@@ -32,16 +48,72 @@ export class ExpensesService {
   async createType(user: AuthedUser, dto: { name: string }) {
     requireRight(user, 'expenses.create');
     return this.db.withTenant(user.companyId, async (client) => {
+      const trimmed = dto.name.trim();
+      const dup = await client.query('SELECT id FROM expense_types WHERE name = $1 AND deleted_at IS NULL', [trimmed]);
+      if (dup.rows[0]) throw new ConflictException(`Expense type "${trimmed}" already exists`);
       const res = await client.query(
         'INSERT INTO expense_types (company_id, name) VALUES ($1,$2) RETURNING id',
-        [user.companyId, dto.name],
+        [user.companyId, trimmed],
       );
       const id: string = res.rows[0].id;
       await this.audit.log(client, {
-        companyId: user.companyId, employeeId: user.employeeId, sessionId: user.sessionId, deviceId: user.deviceId,
-        entityTable: 'expense_types', entityId: id, action: 'create', newValue: dto.name,
+        ...this.typeCtx(user), entityId: id, action: 'create', newValue: trimmed,
       });
-      return { id, name: dto.name };
+      return { id, name: trimmed };
+    });
+  }
+
+  async renameType(user: AuthedUser, id: string, name: string) {
+    requireRight(user, 'expenses.create');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const trimmed = name.trim();
+      const before = await client.query('SELECT * FROM expense_types WHERE id = $1 AND deleted_at IS NULL', [id]);
+      if (!before.rows[0]) throw new NotFoundException('Expense type not found');
+      const dup = await client.query('SELECT id FROM expense_types WHERE name = $1 AND deleted_at IS NULL AND id <> $2', [trimmed, id]);
+      if (dup.rows[0]) throw new ConflictException(`Expense type "${trimmed}" already exists`);
+      await client.query('UPDATE expense_types SET name = $2 WHERE id = $1', [id, trimmed]);
+      const after = await client.query('SELECT * FROM expense_types WHERE id = $1', [id]);
+      await this.audit.logDiff(client, { ...this.typeCtx(user), entityId: id }, before.rows[0], after.rows[0], ['name']);
+      return { ok: true };
+    });
+  }
+
+  async deleteType(user: AuthedUser, id: string, reason: string) {
+    requireRight(user, 'expenses.create');
+    return this.db.withTenant(user.companyId, async (client) => {
+      // A type in use by any live expense document (cash or gold) cannot be
+      // deleted — the documents keep naming it in lists and registers.
+      const used = await client.query(
+        `SELECT
+           (SELECT COUNT(*)::int FROM expense_documents WHERE expense_type_id = $1 AND deleted_at IS NULL) +
+           (SELECT COUNT(*)::int FROM gold_expense_documents WHERE expense_type_id = $1 AND deleted_at IS NULL) AS n`,
+        [id],
+      );
+      if (used.rows[0].n > 0) {
+        throw new ConflictException(
+          `This expense type is used by ${used.rows[0].n} expense document(s). It can only be deleted once no live document uses it.`,
+        );
+      }
+      const res = await client.query(
+        'UPDATE expense_types SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1 AND deleted_at IS NULL RETURNING id',
+        [id, user.employeeId, reason],
+      );
+      if (!res.rows[0]) throw new NotFoundException('Expense type not found');
+      await this.audit.log(client, { ...this.typeCtx(user), entityId: id, action: 'delete', reason });
+      return { ok: true };
+    });
+  }
+
+  async restoreType(user: AuthedUser, id: string) {
+    requireRight(user, 'expenses.create');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query(
+        'UPDATE expense_types SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND deleted_at IS NOT NULL RETURNING id',
+        [id],
+      );
+      if (!res.rows[0]) throw new NotFoundException('Deleted expense type not found');
+      await this.audit.log(client, { ...this.typeCtx(user), entityId: id, action: 'restore' });
+      return { ok: true };
     });
   }
 

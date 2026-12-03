@@ -777,7 +777,7 @@ export default function SalesPage() {
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field">
               <label>Received from the customer (Rs)</label>
-              <input inputMode="decimal" value={fReceivedAmount} onChange={(e) => setFReceivedAmount(e.target.value)} placeholder="0.00" />
+              <input data-hotkey="received" inputMode="decimal" value={fReceivedAmount} onChange={(e) => setFReceivedAmount(e.target.value)} placeholder="0.00" />
             </div>
             <div className="gv-field">
               <label>Gold rate (Rs per gram)</label>
@@ -795,6 +795,7 @@ export default function SalesPage() {
             <div className="gv-field" style={{ flex: '1 1 16rem', marginBottom: 0 }}>
               <label>Tag number</label>
               <input
+                data-hotkey="search"
                 value={tagInput}
                 onChange={(e) => setTagInput(e.target.value)}
                 onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addTag(); } }}
@@ -820,7 +821,7 @@ export default function SalesPage() {
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(13rem, 100%), 1fr))', gap: '0 1rem', marginTop: '0.5rem' }}>
                   <div className="gv-field">
                     <label>Discount (Rs)</label>
-                    <input inputMode="decimal" value={l.discount} onChange={(e) => setLine(i, { discount: e.target.value })} placeholder="0.00" style={inputStyle} />
+                    <input data-hotkey="discount" inputMode="decimal" value={l.discount} onChange={(e) => setLine(i, { discount: e.target.value })} placeholder="0.00" style={inputStyle} />
                   </div>
                 </div>
                 <span className="gv-muted" style={{ fontSize: '0.9rem' }}>
@@ -964,7 +965,7 @@ export default function SalesPage() {
             Posting cannot be undone — a mistake is corrected with the paired Return (SLR).
           </p>
           <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
-            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
+            <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setPostConfirm(null)}>Cancel</button>
           </div>
         </div>

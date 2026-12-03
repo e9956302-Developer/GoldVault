@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 
-interface Role { id: string; name: string; rights: string[]; employee_count: number }
+interface Role { id: string; name: string; rights: string[]; employee_count: number; deleted_at?: string | null; delete_reason?: string | null }
 interface ModuleRow { module_key: string; display_name: string; granted_to_company: boolean }
 
 const inputStyle: React.CSSProperties = { padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' };
@@ -14,6 +14,8 @@ const SUFFIXES = ['use', 'manage'] as const;
 // any offending key. '*' belongs to the Owner role only.
 export default function CompanyRolesPage() {
   const [roles, setRoles] = useState<Role[] | null>(null);
+  const [deletedRoles, setDeletedRoles] = useState<Role[]>([]);
+  const [showDeleted, setShowDeleted] = useState(false);
   const [modules, setModules] = useState<ModuleRow[]>([]);
   const [newName, setNewName] = useState('');
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -37,6 +39,13 @@ export default function CompanyRolesPage() {
 
   useEffect(() => { load(); }, [load]);
 
+  const loadDeleted = useCallback(async () => {
+    try { setDeletedRoles(await api<Role[]>('/company/roles?deleted=1')); }
+    catch (err: any) { setError(err.message); }
+  }, []);
+
+  useEffect(() => { if (showDeleted) loadDeleted(); }, [showDeleted, loadDeleted]);
+
   async function create(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true); setError(''); setNotice('');
@@ -57,12 +66,24 @@ export default function CompanyRolesPage() {
   }
 
   async function doDelete(id: string) {
+    if (!deleteReason.trim()) { setError('Enter a reason for deleting this role.'); return; }
     setBusy(true); setError('');
     try {
-      await api(`/company/roles/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: deleteReason || undefined }) });
+      await api(`/company/roles/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: deleteReason.trim() }) });
       setDeletingId(null); setDeleteReason(''); setNotice('Role deleted.');
       if (rightsRole?.id === id) setRightsRole(null);
       load();
+      if (showDeleted) loadDeleted();
+    } catch (err: any) { setError(err.message); } finally { setBusy(false); }
+  }
+
+  async function restore(id: string) {
+    setBusy(true); setError(''); setNotice('');
+    try {
+      await api(`/company/roles/${id}/restore`, { method: 'POST', body: '{}' });
+      setNotice('Role restored.');
+      load();
+      loadDeleted();
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
@@ -129,7 +150,7 @@ export default function CompanyRolesPage() {
                   )}{' '}
                   {deletingId === r.id ? (
                     <>
-                      <input autoFocus placeholder="Reason (optional)" value={deleteReason} onChange={(e) => setDeleteReason(e.target.value)} style={inputStyle} />{' '}
+                      <input autoFocus placeholder="Reason (required)" value={deleteReason} onChange={(e) => setDeleteReason(e.target.value)} style={inputStyle} />{' '}
                       <button className="gv-btn-secondary" disabled={busy} onClick={() => doDelete(r.id)}>Confirm delete</button>{' '}
                       <button className="gv-btn-secondary" onClick={() => setDeletingId(null)}>Cancel</button>
                     </>
@@ -143,6 +164,29 @@ export default function CompanyRolesPage() {
         </table>
       )}
       <p className="gv-muted">A role can only be deleted once no staff member holds it.</p>
+      <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
+        <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted
+      </label>
+      {showDeleted && (
+        deletedRoles.length === 0
+          ? <p className="gv-muted">No deleted roles.</p>
+          : (
+            <table className="gv-table" style={{ marginTop: '0.5rem' }}>
+              <thead><tr><th>Role</th><th>Reason</th><th></th></tr></thead>
+              <tbody>
+                {deletedRoles.map((r) => (
+                  <tr key={r.id}>
+                    <td>{r.name}</td>
+                    <td className="gv-muted">{r.delete_reason ?? ''}</td>
+                    <td style={{ whiteSpace: 'nowrap' }}>
+                      <button className="gv-btn-secondary" disabled={busy} onClick={() => restore(r.id)}>Restore</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )
+      )}
 
       {rightsRole && (
         <div className="gv-card" style={{ padding: '1rem', marginTop: '1.25rem' }}>

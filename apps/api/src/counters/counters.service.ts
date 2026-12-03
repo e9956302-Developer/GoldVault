@@ -6,11 +6,17 @@ import { hasRight, requireRight } from '../auth/rights';
 
 /**
  * Cash counters (spec section 8). Sessions open with a counted opening and
- * close with a counted closing; a difference requires a note. In Phase 1 the
- * expected closing equals the opening (no transaction movements yet — the
- * Phase 2 posting service will feed session movements).
+ * close with a counted closing; a difference requires a note. A closed
+ * session is not final: it sits in PENDING VERIFICATION until a holder of
+ * the counters.verify right verifies it, or rejects the close — which
+ * re-opens the session for a recount. Session state is derived, never
+ * stored: closed_at IS NULL -> 'open'; closed_at set and verified_at NULL
+ * -> 'pending_verification'; verified_at set -> 'verified' (final).
  * All money/gold arithmetic happens in SQL on NUMERIC columns (build rule 3).
  */
+const SESSION_STATE_SQL = `CASE WHEN s.closed_at IS NULL THEN 'open'
+     WHEN s.verified_at IS NULL THEN 'pending_verification'
+     ELSE 'verified' END`;
 @Injectable()
 export class CountersService {
   constructor(
@@ -30,6 +36,29 @@ export class CountersService {
           WHERE c.deleted_at IS NULL
           ORDER BY c.name`,
         [user.employeeId, hasRight(user, '*')],
+      );
+      return res.rows;
+    });
+  }
+
+  /** Session history for the company (newest first), each row carrying its
+   *  derived `state` plus the names of who opened / closed / verified it. */
+  async sessions(user: AuthedUser) {
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query(
+        `SELECT s.id, s.counter_id, c.name AS counter_name, s.branch_id,
+                s.opened_by, ob.full_name AS opened_by_name, s.opened_at, s.opening_gold, s.opening_cash,
+                s.closed_by, cb.full_name AS closed_by_name, s.closed_at, s.counted_gold, s.counted_cash,
+                s.difference_note,
+                s.verified_by, vb.full_name AS verified_by_name, s.verified_at, s.verify_note,
+                ${SESSION_STATE_SQL} AS state
+           FROM counter_sessions s
+           JOIN cash_counters c ON c.id = s.counter_id
+           LEFT JOIN employees ob ON ob.id = s.opened_by
+           LEFT JOIN employees cb ON cb.id = s.closed_by
+           LEFT JOIN employees vb ON vb.id = s.verified_by
+          ORDER BY s.opened_at DESC
+          LIMIT 100`,
       );
       return res.rows;
     });
@@ -130,11 +159,17 @@ export class CountersService {
   async close(user: AuthedUser, sessionId: string, dto: { countedGold: string; countedCash: string; differenceNote?: string }) {
     return this.db.withTenant(user.companyId, async (client) => {
       const ses = await client.query(
-        'SELECT * FROM counter_sessions WHERE id = $1 AND closed_at IS NULL FOR UPDATE',
+        'SELECT * FROM counter_sessions WHERE id = $1 FOR UPDATE',
         [sessionId],
       );
-      if (!ses.rows[0]) throw new NotFoundException('Open session not found');
+      if (!ses.rows[0]) throw new NotFoundException('Session not found');
       const s = ses.rows[0];
+      if (s.verified_at) {
+        throw new BadRequestException('This session is verified and final — it cannot be closed again');
+      }
+      if (s.closed_at) {
+        throw new BadRequestException('This session is already closed and is pending verification');
+      }
       // Expected = opening + the session's posted movements (spec section 8).
       // Difference computed in SQL on NUMERICs.
       const mv = await client.query(
@@ -165,6 +200,80 @@ export class CountersService {
         reason: dto.differenceNote ?? null,
       });
       return { ok: true, difference: { gold: dGold, cash: dCash } };
+    });
+  }
+
+  /** Manager verification of a closed session (right: counters.verify).
+   *  The employee who closed the session cannot verify their own close —
+   *  except the Owner ('*' right), so a one-manager shop is never stuck. */
+  async verify(user: AuthedUser, sessionId: string, note?: string) {
+    requireRight(user, 'counters.verify');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const ses = await client.query('SELECT * FROM counter_sessions WHERE id = $1 FOR UPDATE', [sessionId]);
+      if (!ses.rows[0]) throw new NotFoundException('Session not found');
+      const s = ses.rows[0];
+      if (s.verified_at) {
+        throw new BadRequestException('This session is already verified — verified sessions are final');
+      }
+      if (!s.closed_at) {
+        throw new BadRequestException('This session is still open — it must be closed before it can be verified');
+      }
+      if (s.closed_by === user.employeeId && !hasRight(user, '*')) {
+        throw new BadRequestException(
+          'You closed this session, so you cannot verify it — another manager must verify it (the Owner can verify their own close)',
+        );
+      }
+      const cleanNote = note?.trim() ? note.trim() : null;
+      await client.query(
+        'UPDATE counter_sessions SET verified_by = $1, verified_at = now(), verify_note = $2 WHERE id = $3',
+        [user.employeeId, cleanNote, sessionId],
+      );
+      await this.audit.log(client, {
+        companyId: user.companyId, branchId: s.branch_id, employeeId: user.employeeId, sessionId: user.sessionId,
+        deviceId: user.deviceId, entityTable: 'counter_sessions', entityId: sessionId, action: 'verify',
+        newValue: cleanNote ? `Verified — ${cleanNote}` : 'Verified',
+      });
+      return { ok: true, state: 'verified' };
+    });
+  }
+
+  /** Reject a pending verification: the close is undone and the session
+   *  returns to OPEN for a recount (right: counters.verify, reason required). */
+  async rejectVerification(user: AuthedUser, sessionId: string, reason: string) {
+    requireRight(user, 'counters.verify');
+    const cleanReason = reason?.trim();
+    if (!cleanReason) throw new BadRequestException('A reason is required to reject the verification');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const ses = await client.query('SELECT * FROM counter_sessions WHERE id = $1 FOR UPDATE', [sessionId]);
+      if (!ses.rows[0]) throw new NotFoundException('Session not found');
+      const s = ses.rows[0];
+      if (s.verified_at) {
+        throw new BadRequestException('This session is already verified — verified sessions are final');
+      }
+      if (!s.closed_at) {
+        throw new BadRequestException('This session is still open — only a closed session pending verification can be rejected');
+      }
+      try {
+        await client.query(
+          `UPDATE counter_sessions
+              SET closed_by = NULL, closed_at = NULL, counted_gold = NULL, counted_cash = NULL, difference_note = NULL
+            WHERE id = $1`,
+          [sessionId],
+        );
+      } catch (err: any) {
+        // The one-open-session index: a newer session may have been opened
+        // on this counter while this one awaited verification.
+        if (err?.code === '23505') {
+          throw new ConflictException('This counter already has an open session — it must be closed before this session can be re-opened');
+        }
+        throw err;
+      }
+      await this.audit.log(client, {
+        companyId: user.companyId, branchId: s.branch_id, employeeId: user.employeeId, sessionId: user.sessionId,
+        deviceId: user.deviceId, entityTable: 'counter_sessions', entityId: sessionId, action: 'reject_verification',
+        newValue: 'Close rejected — session re-opened', reason: cleanReason,
+      });
+      return { ok: true, state: 'open' };
     });
   }
 }

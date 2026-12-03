@@ -59,6 +59,18 @@ export class PostingService {
     client: PoolClient,
     args: { companyId: string; sessionId: string; entityTable: string; entityId: string; documentNo: string | null; dGold: string; dAmount: string },
   ) {
+    // Central guard (DC follow-up): a movement can only land on an OPEN
+    // session. Callers pick sessions from open-session lists, but the posting
+    // service is the one path every module shares, so the rule lives here —
+    // a closed (pending verification) or verified session refuses centrally.
+    const session = await client.query(
+      'SELECT closed_at FROM counter_sessions WHERE id = $1 AND company_id = $2',
+      [args.sessionId, args.companyId],
+    );
+    if (!session.rows[0]) throw new Error('Counter session not found for movement');
+    if (session.rows[0].closed_at) {
+      throw new Error('Counter session is closed — movements can only be posted to an open session');
+    }
     await client.query(
       `INSERT INTO counter_movements (company_id, session_id, entity_table, entity_id, document_no, gold_delta, amount_delta)
        VALUES ($1,$2,$3,$4,$5,$6,$7)`,

@@ -12,9 +12,10 @@ const MANAGE = 'company_admin.manage';
  * branches, staff accounts and roles for ONE company (tenant-scoped, RLS
  * underneath). Every entity follows build rule 9 — list / view / edit /
  * delete / restore in the same batch as create; deletes are soft with a
- * mandatory reason (roles are the one exception: the roles table has no
- * soft-delete columns, so an unassigned role is removed outright and a role
- * still assigned to staff is refused with 409).
+ * mandatory reason. Roles joined the standard pattern with migration 0029
+ * (soft-delete columns on roles); a role still assigned to staff is refused
+ * with 409, and a deleted role grants no rights (the auth guard filters
+ * deleted roles out of rights resolution).
  *
  * Rights pipeline (A2): role_rights are tier 2; employee_rights rows are the
  * per-user tier 3 (grant/revoke). Any rights WRITE is cut by the company's
@@ -90,7 +91,7 @@ export class CompanyAdminService {
 
   private async assertRolesOwned(client: any, companyId: string, roleIds: string[]) {
     if (roleIds.length === 0) return;
-    const res = await client.query('SELECT id FROM roles WHERE company_id = $1 AND id = ANY($2::uuid[])', [companyId, roleIds]);
+    const res = await client.query('SELECT id FROM roles WHERE company_id = $1 AND deleted_at IS NULL AND id = ANY($2::uuid[])', [companyId, roleIds]);
     if (res.rows.length !== new Set(roleIds).size) throw new BadRequestException('One or more roles do not belong to this company');
   }
 
@@ -211,7 +212,7 @@ export class CompanyAdminService {
                 e.created_at, e.deleted_at, e.delete_reason,
                 COALESCE((SELECT jsonb_agg(jsonb_build_object('id', r.id, 'name', r.name))
                             FROM employee_roles er JOIN roles r ON r.id = er.role_id
-                           WHERE er.employee_id = e.id), '[]') AS roles,
+                           WHERE er.employee_id = e.id AND r.deleted_at IS NULL), '[]') AS roles,
                 COALESCE((SELECT jsonb_agg(jsonb_build_object('id', b.id, 'name', b.name, 'is_primary', eb.is_primary))
                             FROM employee_branches eb JOIN branches b ON b.id = eb.branch_id
                            WHERE eb.employee_id = e.id), '[]') AS branches
@@ -408,16 +409,17 @@ export class CompanyAdminService {
 
   // ================= roles =================
 
-  async listRoles(user: AuthedUser) {
+  async listRoles(user: AuthedUser, deleted = false) {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
-        `SELECT r.id, r.name,
+        `SELECT r.id, r.name, r.deleted_at, r.delete_reason,
                 COALESCE((SELECT jsonb_agg(rr.right_key ORDER BY rr.right_key) FROM role_rights rr WHERE rr.role_id = r.id), '[]') AS rights,
                 (SELECT COUNT(*)::int FROM employee_roles er WHERE er.role_id = r.id) AS employee_count
            FROM roles r
           WHERE r.company_id = $1
+            AND (CASE WHEN $2 THEN r.deleted_at IS NOT NULL ELSE r.deleted_at IS NULL END)
           ORDER BY r.name`,
-        [user.companyId],
+        [user.companyId, deleted],
       );
       return res.rows;
     });
@@ -427,7 +429,7 @@ export class CompanyAdminService {
     requireRight(user, MANAGE);
     return this.db.withTenant(user.companyId, async (client) => {
       const trimmed = name.trim();
-      const dup = await client.query('SELECT id FROM roles WHERE company_id = $1 AND name = $2', [user.companyId, trimmed]);
+      const dup = await client.query('SELECT id FROM roles WHERE company_id = $1 AND name = $2 AND deleted_at IS NULL', [user.companyId, trimmed]);
       if (dup.rows[0]) throw new ConflictException(`A role named "${trimmed}" already exists in this company`);
       const res = await client.query('INSERT INTO roles (company_id, name) VALUES ($1,$2) RETURNING id', [user.companyId, trimmed]);
       await this.audit.log(client, { ...this.ctx(user, 'roles'), entityId: res.rows[0].id, action: 'create', newValue: trimmed });
@@ -438,10 +440,10 @@ export class CompanyAdminService {
   async renameRole(user: AuthedUser, id: string, name: string) {
     requireRight(user, MANAGE);
     return this.db.withTenant(user.companyId, async (client) => {
-      const before = await client.query('SELECT * FROM roles WHERE id = $1 AND company_id = $2', [id, user.companyId]);
+      const before = await client.query('SELECT * FROM roles WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [id, user.companyId]);
       if (!before.rows[0]) throw new NotFoundException('Role not found');
       const trimmed = name.trim();
-      const dup = await client.query('SELECT id FROM roles WHERE company_id = $1 AND name = $2 AND id <> $3', [user.companyId, trimmed, id]);
+      const dup = await client.query('SELECT id FROM roles WHERE company_id = $1 AND name = $2 AND id <> $3 AND deleted_at IS NULL', [user.companyId, trimmed, id]);
       if (dup.rows[0]) throw new ConflictException(`A role named "${trimmed}" already exists in this company`);
       await client.query('UPDATE roles SET name = $2 WHERE id = $1', [id, trimmed]);
       const after = await client.query('SELECT * FROM roles WHERE id = $1', [id]);
@@ -450,28 +452,45 @@ export class CompanyAdminService {
     });
   }
 
-  /** The roles table has no soft-delete columns: an assigned role is refused
-   *  (409); an unassigned role is removed outright, with the reason (if any)
-   *  kept in the audit log. */
-  async deleteRole(user: AuthedUser, id: string, reason?: string) {
+  /** Standard soft delete (migration 0029): an assigned role is refused
+   *  (409); an unassigned role is soft-deleted with a mandatory reason. The
+   *  role's rights rows are kept — restore brings the role back with its
+   *  rights intact, and while deleted the auth guard grants nothing through
+   *  it. */
+  async deleteRole(user: AuthedUser, id: string, reason: string) {
     requireRight(user, MANAGE);
     return this.db.withTenant(user.companyId, async (client) => {
-      const role = await client.query('SELECT * FROM roles WHERE id = $1 AND company_id = $2', [id, user.companyId]);
+      const role = await client.query('SELECT * FROM roles WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [id, user.companyId]);
       if (!role.rows[0]) throw new NotFoundException('Role not found');
       const assigned = await client.query('SELECT COUNT(*)::int AS n FROM employee_roles WHERE role_id = $1', [id]);
       if (assigned.rows[0].n > 0) {
         throw new ConflictException(`This role is assigned to ${assigned.rows[0].n} staff member(s). Unassign it from everyone before deleting.`);
       }
-      await client.query('DELETE FROM role_rights WHERE role_id = $1', [id]);
-      await client.query('DELETE FROM roles WHERE id = $1', [id]);
-      await this.audit.log(client, { ...this.ctx(user, 'roles'), entityId: id, action: 'delete', oldValue: role.rows[0].name, reason: reason ?? null });
+      await client.query(
+        'UPDATE roles SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1 AND deleted_at IS NULL',
+        [id, user.employeeId, reason],
+      );
+      await this.audit.log(client, { ...this.ctx(user, 'roles'), entityId: id, action: 'delete', oldValue: role.rows[0].name, reason });
+      return { ok: true };
+    });
+  }
+
+  async restoreRole(user: AuthedUser, id: string) {
+    requireRight(user, MANAGE);
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query(
+        'UPDATE roles SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND company_id = $2 AND deleted_at IS NOT NULL RETURNING id',
+        [id, user.companyId],
+      );
+      if (!res.rows[0]) throw new NotFoundException('Deleted role not found');
+      await this.audit.log(client, { ...this.ctx(user, 'roles'), entityId: id, action: 'restore' });
       return { ok: true };
     });
   }
 
   async getRoleRights(user: AuthedUser, id: string) {
     return this.db.withTenant(user.companyId, async (client) => {
-      const role = await client.query('SELECT id FROM roles WHERE id = $1 AND company_id = $2', [id, user.companyId]);
+      const role = await client.query('SELECT id FROM roles WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [id, user.companyId]);
       if (!role.rows[0]) throw new NotFoundException('Role not found');
       const res = await client.query('SELECT right_key FROM role_rights WHERE role_id = $1 ORDER BY right_key', [id]);
       return res.rows.map((r: any) => r.right_key as string);
@@ -481,7 +500,7 @@ export class CompanyAdminService {
   async setRoleRights(user: AuthedUser, id: string, rightKeys: string[]) {
     requireRight(user, MANAGE);
     return this.db.withTenant(user.companyId, async (client) => {
-      const role = await client.query('SELECT * FROM roles WHERE id = $1 AND company_id = $2', [id, user.companyId]);
+      const role = await client.query('SELECT * FROM roles WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [id, user.companyId]);
       if (!role.rows[0]) throw new NotFoundException('Role not found');
       const unique = [...new Set(rightKeys)];
       if (unique.includes('*') && role.rows[0].name !== 'Owner') {

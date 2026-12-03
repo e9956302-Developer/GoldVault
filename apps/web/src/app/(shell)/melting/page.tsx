@@ -628,7 +628,7 @@ export default function MeltingPage() {
             Issuing cannot be undone — the job then runs through receipts and a closing decision.
           </p>
           <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
-            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doIssue}>{busy ? 'Issuing…' : 'Confirm issue'}</button>
+            <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doIssue}>{busy ? 'Issuing…' : 'Confirm issue'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setIssueConfirm(null)}>Cancel</button>
           </div>
         </div>

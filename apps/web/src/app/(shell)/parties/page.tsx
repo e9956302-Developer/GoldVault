@@ -124,7 +124,7 @@ export default function PartiesPage() {
       <div style={{ display: 'flex', gap: '1rem', alignItems: 'end', flexWrap: 'wrap' }}>
         <div className="gv-field" style={{ flex: '1 1 16rem', maxWidth: '24rem' }}>
           <label>Search by name or mobile</label>
-          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Start typing…" />
+          <input data-hotkey="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Start typing…" />
         </div>
         <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer', paddingBottom: '0.6rem' }}>
           <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted

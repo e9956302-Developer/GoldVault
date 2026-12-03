@@ -53,9 +53,17 @@ export class ExpensesController {
   constructor(private readonly svc: ExpensesService) {}
 
   @Get('expense-types')
-  listTypes(@CurrentUser() user: AuthedUser) { return this.svc.listTypes(user); }
+  listTypes(@CurrentUser() user: AuthedUser, @Query('deleted') deleted?: string) {
+    return this.svc.listTypes(user, deleted === '1');
+  }
   @Post('expense-types')
   createType(@CurrentUser() user: AuthedUser, @Body() dto: CreateTypeDto) { return this.svc.createType(user, dto); }
+  @Patch('expense-types/:id')
+  renameType(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: CreateTypeDto) { return this.svc.renameType(user, id, dto.name); }
+  @Delete('expense-types/:id')
+  deleteType(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: DeleteDocDto) { return this.svc.deleteType(user, id, dto.reason); }
+  @Post('expense-types/:id/restore')
+  restoreType(@CurrentUser() user: AuthedUser, @Param('id') id: string) { return this.svc.restoreType(user, id); }
 
   @Get('expenses')
   listExpenses(@CurrentUser() user: AuthedUser, @Query('status') status?: string, @Query('deleted') deleted?: string) {

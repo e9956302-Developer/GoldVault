@@ -15,7 +15,7 @@ SELECT NULL, 'Technician' WHERE NOT EXISTS (SELECT 1 FROM roles WHERE company_id
 -- override and workshop loss-charging — those stay with the Owner by default.
 INSERT INTO role_rights (role_id, right_key)
 SELECT r.id, k FROM roles r, unnest(ARRAY[
-  'parties.manage','products.manage','counters.manage','openings.manage','openings.post',
+  'parties.manage','products.manage','counters.manage','counters.verify','openings.manage','openings.post',
   'company_admin.manage','attachments.upload','crm.manage','crm.send','sharing.share',
   'gold_cash.create','gold_cash.post','gold_cash.return',
   'gold_cast.create','gold_cast.post','gold_cast.return',
