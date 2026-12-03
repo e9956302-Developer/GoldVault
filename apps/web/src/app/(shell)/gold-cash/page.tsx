@@ -1,0 +1,753 @@
+'use client';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { api } from '@/lib/api';
+
+// Gold / Cash Receive & Payment (spec sections 4/5A; conversion decision 21).
+// Documents are header-only: two gold/cash legs plus an optional conversion
+// (the ONLY place gold<->cash conversion exists). Balance convention:
+// positive = the party owes the shop. A RECEIVE reduces what the party owes;
+// a PAYMENT increases it. Posted documents are never edited — correction is
+// the paired Return (GRR/GPR), which posts the exact inverse of the original's
+// recorded deltas. The balance preview below mirrors the server formula
+// (posting/gold-cash.formula.ts), including its sign-flip quirk, and is
+// labelled a preview — the server's posted deltas are what count.
+
+interface Branch { id: string; name: string; code: string; is_opened: boolean }
+interface PartyOpt { id: string; name: string; mobile: string | null; gold_balance: string; amount_balance: string }
+interface CounterRow { id: string; branch_id: string; name: string; open_session_id: string | null; opened_at: string | null }
+
+interface DocRow {
+  id: string;
+  kind: 'receive' | 'payment';
+  party_id: string;
+  party_name: string;
+  company_doc_no: string | null;
+  branch_serial_no: string | null;
+  doc_date: string;
+  status: string;
+  gold_1: string; amount_1: string; gold_2: string; amount_2: string;
+  conv_type: number;
+  gold_convert: string; amount_convert: string;
+  is_return: boolean;
+  original_document_id: string | null;
+  deleted_at?: string | null;
+  delete_reason?: string | null;
+}
+interface DocDetail extends DocRow {
+  branch_id: string;
+  counter_session_id: string | null;
+  narration: string | null;
+  posted_gold_delta: string | null;
+  posted_amount_delta: string | null;
+}
+
+const selectStyle: React.CSSProperties = { padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%', background: 'var(--gv-surface)' };
+const badgeStyle: React.CSSProperties = { display: 'inline-block', fontSize: '0.8rem', padding: '0.1rem 0.55rem', border: '1px solid var(--gv-line)', borderRadius: '999px' };
+
+function fmtDate(s: string | null | undefined): string {
+  if (!s) return '—';
+  const d = new Date(`${String(s).slice(0, 10)}T00:00:00`);
+  return Number.isNaN(d.getTime()) ? String(s).slice(0, 10) : d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+function fmtGold(v: string | number): string {
+  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+}
+function fmtRs(v: string | number): string {
+  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+function today(): string {
+  return new Date().toLocaleDateString('en-CA');
+}
+function parseNum(v: string): number | null {
+  const t = v.trim();
+  if (t === '') return null;
+  return Number(t);
+}
+
+/** Mirror of the server posting formula — preview only. */
+function previewDeltas(
+  kind: 'receive' | 'payment',
+  gold1: number, amount1: number, gold2: number, amount2: number,
+  convType: number, goldConvert: number, amountConvert: number,
+  oldGold: number, oldAmount: number,
+): { dGold: number; dAmount: number } {
+  const legGold = gold1 + gold2;
+  const legAmount = amount1 + amount2;
+  const s = (v: number) => (kind === 'receive' ? -v : v);
+  if (convType === 2) {
+    let gc = goldConvert; let ac = amountConvert;
+    if (oldGold < 0) { gc = -gc; ac = -ac; }
+    return { dGold: s(legGold) - gc, dAmount: s(legAmount) + ac };
+  }
+  if (convType === 3) {
+    let gc = goldConvert; let ac = amountConvert;
+    if (oldAmount < 0) { gc = -gc; ac = -ac; }
+    return { dGold: s(legGold) + gc, dAmount: s(legAmount) - ac };
+  }
+  return { dGold: s(legGold), dAmount: s(legAmount) };
+}
+
+const KIND_LABEL = { receive: 'Receive (GR)', payment: 'Payment (GP)' } as const;
+
+export default function GoldCashPage() {
+  const [branches, setBranches] = useState<Branch[]>([]);
+  const [parties, setParties] = useState<PartyOpt[]>([]);
+  const [counters, setCounters] = useState<CounterRow[]>([]);
+  const [docs, setDocs] = useState<DocRow[] | null>(null);
+  const [deletedDocs, setDeletedDocs] = useState<DocRow[] | null>(null);
+  const [kindFilter, setKindFilter] = useState<'all' | 'receive' | 'payment'>('all');
+  const [statusFilter, setStatusFilter] = useState('');
+  const [showDeleted, setShowDeleted] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  // form state
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [fBranchId, setFBranchId] = useState('');
+  const [fKind, setFKind] = useState<'receive' | 'payment'>('receive');
+  const [fPartyId, setFPartyId] = useState('');
+  const [fDate, setFDate] = useState(today());
+  const [fGold1, setFGold1] = useState('');
+  const [fAmount1, setFAmount1] = useState('');
+  const [fGold2, setFGold2] = useState('');
+  const [fAmount2, setFAmount2] = useState('');
+  const [fConvType, setFConvType] = useState(1);
+  const [fGoldConvert, setFGoldConvert] = useState('');
+  const [fAmountConvert, setFAmountConvert] = useState('');
+  const [fSessionId, setFSessionId] = useState('');
+  const [fNarration, setFNarration] = useState('');
+
+  // view / confirm state
+  const [view, setView] = useState<DocDetail | null>(null);
+  const [postConfirm, setPostConfirm] = useState<DocRow | null>(null);
+  const [returnFor, setReturnFor] = useState<DocDetail | null>(null);
+  const [returnDate, setReturnDate] = useState(today());
+  const [returnSessionId, setReturnSessionId] = useState('');
+  const [returnNarration, setReturnNarration] = useState('');
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deleteReason, setDeleteReason] = useState('');
+
+  const fail = useCallback((msg: string) => { setNotice(''); setError(msg); }, []);
+  const notify = useCallback((msg: string) => { setError(''); setNotice(msg); }, []);
+
+  const loadDocs = useCallback(async () => {
+    try {
+      const params = new URLSearchParams();
+      if (kindFilter !== 'all') params.set('kind', kindFilter);
+      if (statusFilter) params.set('status', statusFilter);
+      const qs = params.toString();
+      setDocs(await api<DocRow[]>(`/gold-cash${qs ? `?${qs}` : ''}`));
+    } catch (err: any) { fail(err.message); }
+  }, [kindFilter, statusFilter, fail]);
+
+  const loadDeleted = useCallback(async () => {
+    try {
+      const params = new URLSearchParams({ deleted: '1' });
+      if (kindFilter !== 'all') params.set('kind', kindFilter);
+      setDeletedDocs(await api<DocRow[]>(`/gold-cash?${params.toString()}`));
+    } catch (err: any) { fail(err.message); }
+  }, [kindFilter, fail]);
+
+  useEffect(() => { loadDocs(); }, [loadDocs]);
+  useEffect(() => { if (showDeleted) loadDeleted(); }, [showDeleted, loadDeleted]);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const profile = await api<{ branches: Branch[] }>('/company/profile');
+        setBranches(profile.branches);
+        if (profile.branches[0]) setFBranchId((cur) => cur || profile.branches[0].id);
+      } catch (err: any) { fail(err.message); }
+      try { setParties(await api<PartyOpt[]>('/parties?limit=200')); } catch (err: any) { fail(err.message); }
+      try { setCounters(await api<CounterRow[]>('/counters')); } catch (err: any) { fail(err.message); }
+    })();
+  }, [fail]);
+
+  const reload = useCallback(async () => {
+    await loadDocs();
+    if (showDeleted) await loadDeleted();
+    try { setParties(await api<PartyOpt[]>('/parties?limit=200')); } catch { /* keep stale picker on a refresh hiccup */ }
+    try { setCounters(await api<CounterRow[]>('/counters')); } catch { /* same */ }
+  }, [loadDocs, loadDeleted, showDeleted]);
+
+  const partyById = useMemo(() => new Map(parties.map((p) => [p.id, p])), [parties]);
+  const selectedParty = fPartyId ? partyById.get(fPartyId) : undefined;
+
+  const openSessionsFor = useCallback((branchId: string) =>
+    counters.filter((c) => c.branch_id === branchId && c.open_session_id), [counters]);
+
+  // For edit, the branch comes from the document being edited; keep it in state:
+  const [editBranchId, setEditBranchId] = useState('');
+  const effectiveBranchId = editingId ? editBranchId : fBranchId;
+  const effectiveSessions = openSessionsFor(effectiveBranchId);
+
+  const preview = useMemo(() => {
+    if (!selectedParty) return null;
+    const g1 = parseNum(fGold1); const a1 = parseNum(fAmount1);
+    const g2 = parseNum(fGold2); const a2 = parseNum(fAmount2);
+    const gc = parseNum(fGoldConvert); const ac = parseNum(fAmountConvert);
+    if ([g1, a1, g2, a2, gc, ac].some((v) => v !== null && Number.isNaN(v))) return null;
+    const oldGold = Number(selectedParty.gold_balance);
+    const oldAmount = Number(selectedParty.amount_balance);
+    const d = previewDeltas(fKind, g1 ?? 0, a1 ?? 0, g2 ?? 0, a2 ?? 0, fConvType, gc ?? 0, ac ?? 0, oldGold, oldAmount);
+    return { oldGold, oldAmount, ...d, newGold: oldGold + d.dGold, newAmount: oldAmount + d.dAmount };
+  }, [selectedParty, fKind, fGold1, fAmount1, fGold2, fAmount2, fConvType, fGoldConvert, fAmountConvert]);
+
+  function resetForm() {
+    setEditingId(null); setEditBranchId('');
+    setFKind(kindFilter === 'payment' ? 'payment' : 'receive');
+    setFPartyId(''); setFDate(today());
+    setFGold1(''); setFAmount1(''); setFGold2(''); setFAmount2('');
+    setFConvType(1); setFGoldConvert(''); setFAmountConvert('');
+    setFSessionId(''); setFNarration('');
+  }
+
+  function openCreate() {
+    resetForm();
+    setPanelOpen(true);
+    setView(null); setPostConfirm(null); setReturnFor(null);
+  }
+
+  async function openEdit(doc: DocRow) {
+    fail(''); setNotice('');
+    try {
+      const d = await api<DocDetail>(`/gold-cash/${doc.id}`);
+      setEditingId(d.id); setEditBranchId(d.branch_id);
+      setFKind(d.kind); setFPartyId(d.party_id); setFDate(String(d.doc_date).slice(0, 10));
+      setFGold1(String(d.gold_1)); setFAmount1(String(d.amount_1));
+      setFGold2(String(d.gold_2)); setFAmount2(String(d.amount_2));
+      setFConvType(d.conv_type);
+      setFGoldConvert(String(d.gold_convert)); setFAmountConvert(String(d.amount_convert));
+      setFSessionId(d.counter_session_id ?? ''); setFNarration(d.narration ?? '');
+      setPanelOpen(true); setView(null); setPostConfirm(null); setReturnFor(null);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (err: any) { fail(err.message); }
+  }
+
+  async function openView(doc: DocRow) {
+    fail('');
+    try {
+      setView(await api<DocDetail>(`/gold-cash/${doc.id}`));
+      setPostConfirm(null); setReturnFor(null);
+    } catch (err: any) { fail(err.message); }
+  }
+
+  async function openReturn(doc: DocRow) {
+    fail(''); setNotice('');
+    try {
+      const d = await api<DocDetail>(`/gold-cash/${doc.id}`);
+      setReturnFor(d);
+      setReturnDate(today());
+      setReturnSessionId('');
+      setReturnNarration('');
+      setView(null); setPostConfirm(null);
+    } catch (err: any) { fail(err.message); }
+  }
+
+  function validateForm(): Record<string, unknown> | null {
+    if (!editingId && !fBranchId) { fail('Choose the branch.'); return null; }
+    if (!fPartyId) { fail('Choose the party.'); return null; }
+    if (!fDate) { fail('Choose the document date.'); return null; }
+    const nums: Record<string, number | null> = {
+      gold1: parseNum(fGold1), amount1: parseNum(fAmount1), gold2: parseNum(fGold2), amount2: parseNum(fAmount2),
+      goldConvert: parseNum(fGoldConvert), amountConvert: parseNum(fAmountConvert),
+    };
+    for (const [k, v] of Object.entries(nums)) {
+      if (v !== null && Number.isNaN(v)) { fail(`The ${k} value is not a number.`); return null; }
+    }
+    const legGold = (nums.gold1 ?? 0) + (nums.gold2 ?? 0);
+    const legAmount = (nums.amount1 ?? 0) + (nums.amount2 ?? 0);
+    if (legGold === 0 && legAmount === 0 && fConvType === 1) {
+      fail('Enter at least one gold or cash leg — an empty document settles nothing.');
+      return null;
+    }
+    if (fConvType !== 1 && ((nums.goldConvert ?? 0) === 0 || (nums.amountConvert ?? 0) === 0)) {
+      fail('A conversion needs both the gold converted and the amount converted — together they set the rate.');
+      return null;
+    }
+    const body: Record<string, unknown> = {
+      partyId: fPartyId,
+      docDate: fDate,
+      gold1: String(nums.gold1 ?? 0), amount1: String(nums.amount1 ?? 0),
+      gold2: String(nums.gold2 ?? 0), amount2: String(nums.amount2 ?? 0),
+      convType: fConvType,
+      goldConvert: fConvType === 1 ? '0' : String(nums.goldConvert ?? 0),
+      amountConvert: fConvType === 1 ? '0' : String(nums.amountConvert ?? 0),
+      counterSessionId: fSessionId || undefined,
+      narration: fNarration.trim() || undefined,
+    };
+    if (!editingId) { body.branchId = fBranchId; body.kind = fKind; }
+    return body;
+  }
+
+  async function saveDraft(e: React.FormEvent) {
+    e.preventDefault();
+    const body = validateForm();
+    if (!body) return;
+    setBusy(true); fail(''); setNotice('');
+    try {
+      if (editingId) {
+        await api(`/gold-cash/${editingId}`, { method: 'PATCH', body: JSON.stringify(body) });
+        notify('Draft updated.');
+      } else {
+        await api('/gold-cash', { method: 'POST', body: JSON.stringify(body) });
+        notify('Draft created. It has no document number yet — numbers are assigned when it is posted.');
+      }
+      setPanelOpen(false); setEditingId(null);
+      await reload();
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+
+  async function doPost() {
+    if (!postConfirm) return;
+    setBusy(true); fail(''); setNotice('');
+    try {
+      const r = await api<any>(`/gold-cash/${postConfirm.id}/post`, { method: 'POST', body: '{}' });
+      const companyNo = r.companyDocNo ?? r.company_doc_no ?? '';
+      const serialNo = r.branchSerialNo ?? r.branch_serial_no ?? '';
+      setPostConfirm(null);
+      notify(`Posted — Company document no. ${companyNo} · Branch serial ${serialNo}.`);
+      await reload();
+    } catch (err: any) { fail(err.message); setPostConfirm(null); await reload(); }
+    finally { setBusy(false); }
+  }
+
+  async function doReturn() {
+    if (!returnFor) return;
+    if (!returnDate) { fail('Choose the return date.'); return; }
+    setBusy(true); fail(''); setNotice('');
+    try {
+      const r = await api<any>(`/gold-cash/${returnFor.id}/return`, {
+        method: 'POST',
+        body: JSON.stringify({
+          docDate: returnDate,
+          counterSessionId: returnSessionId || undefined,
+          narration: returnNarration.trim() || undefined,
+        }),
+      });
+      const companyNo = r.companyDocNo ?? r.company_doc_no ?? '';
+      const serialNo = r.branchSerialNo ?? r.branch_serial_no ?? '';
+      setReturnFor(null);
+      notify(`Return posted — Company document no. ${companyNo} · Branch serial ${serialNo}. The original document is fully reversed.`);
+      await reload();
+    } catch (err: any) { fail(err.message); }
+    finally { setBusy(false); }
+  }
+
+  async function doDelete(id: string) {
+    if (deleteReason.trim().length < 1) { fail('A delete reason is required.'); return; }
+    setBusy(true); fail('');
+    try {
+      await api(`/gold-cash/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: deleteReason.trim() }) });
+      setDeletingId(null); setDeleteReason('');
+      notify('Draft deleted (it can be restored from the deleted view).');
+      if (editingId === id) { setPanelOpen(false); setEditingId(null); }
+      await reload();
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+
+  async function restore(id: string) {
+    setBusy(true); fail(''); setNotice('');
+    try {
+      await api(`/gold-cash/${id}/restore`, { method: 'POST', body: '{}' });
+      notify('Document restored.');
+      await reload();
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+
+  const legGoldTotal = (d: DocRow) => Number(d.gold_1) + Number(d.gold_2);
+  const legAmountTotal = (d: DocRow) => Number(d.amount_1) + Number(d.amount_2);
+  const returnSessions = returnFor ? openSessionsFor(returnFor.branch_id) : [];
+
+  return (
+    <div>
+      <h1 style={{ marginTop: 0 }}>Gold / Cash</h1>
+      <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
+        Receive gold and cash from a party, or pay it out. Positive balance = the party owes the shop — a receive
+        reduces it, a payment increases it. Conversion between gold and cash lives only on these documents.
+        Posted documents are never edited; a mistake is corrected with the paired Return (GRR / GPR).
+      </p>
+      {error && <p className="gv-error">{error}</p>}
+      {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
+
+      {/* ---------- filter row ---------- */}
+      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
+        <div style={{ display: 'flex', gap: '0.35rem' }}>
+          {(['all', 'receive', 'payment'] as const).map((k) => (
+            <button
+              key={k}
+              className={kindFilter === k ? 'gv-btn' : 'gv-btn-secondary'}
+              style={{ width: 'auto' }}
+              onClick={() => setKindFilter(k)}
+            >
+              {k === 'all' ? 'All' : KIND_LABEL[k]}
+            </button>
+          ))}
+        </div>
+        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
+          <option value="">All statuses</option>
+          <option value="draft">Draft</option>
+          <option value="posted">Posted</option>
+        </select>
+        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
+          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted (restore from here)
+        </label>
+        {!showDeleted && (
+          <button className="gv-btn" style={{ width: 'auto', marginLeft: 'auto' }} onClick={openCreate}>New document</button>
+        )}
+      </div>
+
+      {/* ---------- create / edit panel ---------- */}
+      {panelOpen && !showDeleted && (
+        <form onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
+          <h3 style={{ marginTop: 0 }}>{editingId ? `Edit draft — ${KIND_LABEL[fKind]}` : 'New Gold / Cash document'}</h3>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
+            {!editingId && (
+              <>
+                <div className="gv-field">
+                  <label>Branch</label>
+                  <select value={fBranchId} onChange={(e) => { setFBranchId(e.target.value); setFSessionId(''); }} style={selectStyle}>
+                    <option value="">Select branch…</option>
+                    {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
+                  </select>
+                </div>
+                <div className="gv-field">
+                  <label>Kind</label>
+                  <select value={fKind} onChange={(e) => setFKind(e.target.value as 'receive' | 'payment')} style={selectStyle}>
+                    <option value="receive">Receive — party gives gold/cash to the shop (GR)</option>
+                    <option value="payment">Payment — shop gives gold/cash to the party (GP)</option>
+                  </select>
+                </div>
+              </>
+            )}
+            {editingId && (
+              <div className="gv-field">
+                <label>Kind &amp; branch</label>
+                <p style={{ margin: '0.35rem 0' }}>{KIND_LABEL[fKind]} — branch and kind cannot change on a draft; delete it and create a new one if they are wrong.</p>
+              </div>
+            )}
+            <div className="gv-field">
+              <label>Party</label>
+              <select value={fPartyId} onChange={(e) => setFPartyId(e.target.value)} style={selectStyle}>
+                <option value="">Select party…</option>
+                {parties.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}{p.mobile ? ` — ${p.mobile}` : ''} (owes {fmtGold(p.gold_balance)} g · Rs {fmtRs(p.amount_balance)})
+                  </option>
+                ))}
+              </select>
+              {selectedParty && (
+                <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
+                  Current balance — Gold: {fmtGold(selectedParty.gold_balance)} g · Cash: Rs {fmtRs(selectedParty.amount_balance)} (positive = owes the shop).
+                </span>
+              )}
+            </div>
+            <div className="gv-field">
+              <label>Date</label>
+              <input type="date" required value={fDate} onChange={(e) => setFDate(e.target.value)} />
+              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Document numbers take their year from this date.</span>
+            </div>
+            <div className="gv-field">
+              <label>Counter session (physical settlement)</label>
+              {effectiveSessions.length > 0 ? (
+                <select value={fSessionId} onChange={(e) => setFSessionId(e.target.value)} style={selectStyle}>
+                  <option value="">No counter movement</option>
+                  {effectiveSessions.map((c) => (
+                    <option key={c.open_session_id!} value={c.open_session_id!}>{c.name} — open since {c.opened_at ? fmtDate(c.opened_at) : ''}</option>
+                  ))}
+                </select>
+              ) : (
+                <>
+                  <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
+                  <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
+                    No counter session is open for this branch — open one from the Counters screen first if this
+                    settlement should move the counter&apos;s cash/gold. The document can still be saved without one.
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
+            <div className="gv-field">
+              <label>Gold — leg 1 (g)</label>
+              <input inputMode="decimal" value={fGold1} onChange={(e) => setFGold1(e.target.value)} placeholder="0.000" />
+            </div>
+            <div className="gv-field">
+              <label>Cash — leg 1 (Rs)</label>
+              <input inputMode="decimal" value={fAmount1} onChange={(e) => setFAmount1(e.target.value)} placeholder="0.00" />
+            </div>
+            <div className="gv-field">
+              <label>Gold — leg 2 (g)</label>
+              <input inputMode="decimal" value={fGold2} onChange={(e) => setFGold2(e.target.value)} placeholder="0.000" />
+            </div>
+            <div className="gv-field">
+              <label>Cash — leg 2 (Rs)</label>
+              <input inputMode="decimal" value={fAmount2} onChange={(e) => setFAmount2(e.target.value)} placeholder="0.00" />
+            </div>
+          </div>
+          <p className="gv-muted" style={{ marginTop: '-0.25rem', fontSize: '0.85rem' }}>
+            The two legs are added together — use leg 2 only when the settlement arrives in two parts. Leave a leg at zero when nothing moves on it.
+          </p>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
+            <div className="gv-field">
+              <label>Conversion</label>
+              <select value={fConvType} onChange={(e) => setFConvType(Number(e.target.value))} style={selectStyle}>
+                <option value={1}>None</option>
+                <option value={2}>Gold → Amount (convert part of the gold balance into cash)</option>
+                <option value={3}>Amount → Gold (convert part of the cash balance into gold)</option>
+              </select>
+            </div>
+            {fConvType !== 1 && (
+              <>
+                <div className="gv-field">
+                  <label>Gold converted (g)</label>
+                  <input inputMode="decimal" value={fGoldConvert} onChange={(e) => setFGoldConvert(e.target.value)} placeholder="0.000" />
+                </div>
+                <div className="gv-field">
+                  <label>Amount converted (Rs)</label>
+                  <input inputMode="decimal" value={fAmountConvert} onChange={(e) => setFAmountConvert(e.target.value)} placeholder="0.00" />
+                  {(parseNum(fGoldConvert) ?? 0) > 0 && (parseNum(fAmountConvert) ?? 0) > 0 && (
+                    <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
+                      Implied rate: Rs {fmtRs((parseNum(fAmountConvert) ?? 0) / (parseNum(fGoldConvert) ?? 1))} per gram. The two figures together are the conversion — nothing crosses the counter for it.
+                    </span>
+                  )}
+                </div>
+              </>
+            )}
+            <div className="gv-field">
+              <label>Narration</label>
+              <input value={fNarration} onChange={(e) => setFNarration(e.target.value)} placeholder="Optional note on this document" />
+            </div>
+          </div>
+
+          {preview && selectedParty && (
+            <p style={{ borderLeft: '0.25rem solid var(--gv-accent)', padding: '0.5rem 0.75rem', background: 'var(--gv-bg)' }}>
+              <strong>Preview — effect on {selectedParty.name}&apos;s balance if posted:</strong>{' '}
+              Gold {fmtGold(preview.oldGold)} g → {fmtGold(preview.newGold)} g ({preview.dGold >= 0 ? '+' : ''}{fmtGold(preview.dGold)} g) ·{' '}
+              Cash Rs {fmtRs(preview.oldAmount)} → Rs {fmtRs(preview.newAmount)} ({preview.dAmount >= 0 ? '+' : ''}Rs {fmtRs(preview.dAmount)}).
+              A preview only — the posted figures are computed by the server.
+            </p>
+          )}
+
+          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
+            <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
+              {busy ? 'Saving…' : editingId ? 'Save changes' : 'Create draft'}
+            </button>
+            <button type="button" className="gv-btn-secondary" onClick={() => { setPanelOpen(false); setEditingId(null); }}>Cancel</button>
+          </div>
+        </form>
+      )}
+
+      {/* ---------- document list ---------- */}
+      {!showDeleted && (
+        <>
+          {docs === null && <p className="gv-muted">Loading…</p>}
+          {docs !== null && docs.length === 0 && <p className="gv-muted">No documents match these filters yet — create the first one above.</p>}
+          {docs !== null && docs.length > 0 && (
+            <div style={{ overflowX: 'auto' }}>
+              <table className="gv-table">
+                <thead>
+                  <tr><th>Number</th><th>Date</th><th>Party</th><th className="gv-num">Gold (g)</th><th className="gv-num">Cash (Rs)</th><th>Conversion</th><th>Status</th><th></th></tr>
+                </thead>
+                <tbody>
+                  {docs.map((d) => (
+                    <tr key={d.id}>
+                      <td>
+                        {d.status === 'posted'
+                          ? <>{d.company_doc_no ?? '—'}<br /><span className="gv-muted">{d.branch_serial_no ?? ''}</span></>
+                          : <span className="gv-muted">Draft</span>}
+                        <br /><span className="gv-muted" style={{ fontSize: '0.85rem' }}>{d.kind === 'receive' ? 'Receive' : 'Payment'}{d.is_return ? ' · Return' : ''}</span>
+                      </td>
+                      <td>{fmtDate(d.doc_date)}</td>
+                      <td>{d.party_name}</td>
+                      <td className="gv-num">{fmtGold(legGoldTotal(d))}</td>
+                      <td className="gv-num">{fmtRs(legAmountTotal(d))}</td>
+                      <td>
+                        {d.conv_type === 2 && <span style={badgeStyle}>Gold → Amount · {fmtGold(d.gold_convert)} g / Rs {fmtRs(d.amount_convert)}</span>}
+                        {d.conv_type === 3 && <span style={badgeStyle}>Amount → Gold · {fmtGold(d.gold_convert)} g / Rs {fmtRs(d.amount_convert)}</span>}
+                        {d.conv_type === 1 && <span className="gv-muted">—</span>}
+                      </td>
+                      <td><span style={badgeStyle}>{d.status === 'posted' ? 'Posted' : 'Draft'}</span></td>
+                      <td style={{ whiteSpace: 'nowrap' }}>
+                        <button className="gv-btn-secondary" onClick={() => openView(d)}>View</button>{' '}
+                        {d.status === 'draft' && !d.is_return && (
+                          <>
+                            <button className="gv-btn-secondary" onClick={() => openEdit(d)}>Edit</button>{' '}
+                            <button className="gv-btn-secondary" disabled={busy} onClick={() => { setPostConfirm(d); setView(null); setReturnFor(null); }}>Post</button>{' '}
+                            {deletingId === d.id ? (
+                              <>
+                                <input autoFocus placeholder="Reason (required)" value={deleteReason} onChange={(e) => setDeleteReason(e.target.value)} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />{' '}
+                                <button className="gv-btn-secondary" disabled={busy} onClick={() => doDelete(d.id)}>Confirm delete</button>{' '}
+                                <button className="gv-btn-secondary" onClick={() => setDeletingId(null)}>Cancel</button>
+                              </>
+                            ) : (
+                              <button className="gv-btn-secondary" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>Delete</button>
+                            )}
+                          </>
+                        )}
+                        {d.status === 'posted' && !d.is_return && (
+                          <button className="gv-btn-secondary" onClick={() => openReturn(d)}>Create Return</button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <p className="gv-muted" style={{ fontSize: '0.85rem' }}>Showing up to the 100 most recent documents.</p>
+        </>
+      )}
+
+      {/* ---------- deleted view ---------- */}
+      {showDeleted && (
+        <>
+          {deletedDocs === null && <p className="gv-muted">Loading…</p>}
+          {deletedDocs !== null && deletedDocs.length === 0 && <p className="gv-muted">No deleted Gold / Cash documents.</p>}
+          {deletedDocs !== null && deletedDocs.length > 0 && (
+            <div style={{ overflowX: 'auto' }}>
+              <table className="gv-table">
+                <thead><tr><th>Date</th><th>Kind</th><th>Party</th><th className="gv-num">Gold (g)</th><th className="gv-num">Cash (Rs)</th><th>Delete reason</th><th></th></tr></thead>
+                <tbody>
+                  {deletedDocs.map((d) => (
+                    <tr key={d.id}>
+                      <td>{fmtDate(d.doc_date)}</td>
+                      <td>{d.kind === 'receive' ? 'Receive' : 'Payment'}</td>
+                      <td>{d.party_name}</td>
+                      <td className="gv-num">{fmtGold(legGoldTotal(d))}</td>
+                      <td className="gv-num">{fmtRs(legAmountTotal(d))}</td>
+                      <td className="gv-muted">{d.delete_reason ?? ''}</td>
+                      <td><button className="gv-btn-secondary" disabled={busy} onClick={() => restore(d.id)}>Restore</button></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+
+      {/* ---------- post confirmation ---------- */}
+      {postConfirm && (
+        <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
+          <h4 style={{ marginTop: 0 }}>Post this {postConfirm.kind === 'receive' ? 'Receive' : 'Payment'} document?</h4>
+          <p style={{ margin: '0.25rem 0' }}>
+            Party: <strong>{postConfirm.party_name}</strong> · Date: <strong>{fmtDate(postConfirm.doc_date)}</strong> ·{' '}
+            Gold: <strong>{fmtGold(legGoldTotal(postConfirm))} g</strong> · Cash: <strong>Rs {fmtRs(legAmountTotal(postConfirm))}</strong>
+            {postConfirm.conv_type !== 1 && <> · Conversion: <strong>{postConfirm.conv_type === 2 ? 'Gold → Amount' : 'Amount → Gold'} — {fmtGold(postConfirm.gold_convert)} g / Rs {fmtRs(postConfirm.amount_convert)}</strong></>}
+          </p>
+          <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
+            Posting assigns the permanent document numbers ({postConfirm.kind === 'receive' ? 'GR' : 'GP'}-year-… and {postConfirm.kind === 'receive' ? 'GR' : 'GP'}-branch-year-…),
+            applies the balance change immediately, and cannot be unposted — a mistake is corrected afterwards with the paired Return.
+          </p>
+          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
+            <button className="gv-btn-secondary" disabled={busy} onClick={() => setPostConfirm(null)}>Cancel</button>
+          </div>
+        </div>
+      )}
+
+      {/* ---------- return panel ---------- */}
+      {returnFor && (
+        <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
+          <h4 style={{ marginTop: 0 }}>Create the Return for {returnFor.company_doc_no ?? 'this document'}?</h4>
+          <p style={{ margin: '0.25rem 0' }}>
+            The Return ({returnFor.kind === 'receive' ? 'GRR' : 'GPR'}) <strong>fully reverses</strong> this {returnFor.kind === 'receive' ? 'Receive' : 'Payment'} —
+            it posts the exact inverse of the original&apos;s recorded effect
+            {returnFor.posted_gold_delta !== null && <> (gold {fmtGold(returnFor.posted_gold_delta)} g · cash Rs {fmtRs(returnFor.posted_amount_delta ?? '0')})</>},
+            whatever the party&apos;s balance has done since. The original stays posted; both documents remain on record.
+          </p>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem', marginTop: '0.5rem' }}>
+            <div className="gv-field">
+              <label>Return date</label>
+              <input type="date" value={returnDate} onChange={(e) => setReturnDate(e.target.value)} />
+            </div>
+            <div className="gv-field">
+              <label>Counter session (reverses the physical settlement)</label>
+              {returnSessions.length > 0 ? (
+                <select value={returnSessionId} onChange={(e) => setReturnSessionId(e.target.value)} style={selectStyle}>
+                  <option value="">No counter movement</option>
+                  {returnSessions.map((c) => (
+                    <option key={c.open_session_id!} value={c.open_session_id!}>{c.name} — open since {c.opened_at ? fmtDate(c.opened_at) : ''}</option>
+                  ))}
+                </select>
+              ) : (
+                <>
+                  <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
+                  <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
+                    No counter session is open for this branch — the Return will post without a counter movement.
+                  </span>
+                </>
+              )}
+            </div>
+            <div className="gv-field">
+              <label>Narration</label>
+              <input value={returnNarration} onChange={(e) => setReturnNarration(e.target.value)} placeholder={`Blank = "Return of ${returnFor.company_doc_no ?? ''}"`} />
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doReturn}>{busy ? 'Posting return…' : 'Confirm — post the Return'}</button>
+            <button className="gv-btn-secondary" disabled={busy} onClick={() => setReturnFor(null)}>Cancel</button>
+          </div>
+        </div>
+      )}
+
+      {/* ---------- view panel ---------- */}
+      {view && (
+        <div style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'start', flexWrap: 'wrap', gap: '0.5rem' }}>
+            <h4 style={{ margin: 0 }}>
+              {view.kind === 'receive' ? 'Receive' : 'Payment'}{view.is_return ? ' — Return' : ''} · {fmtDate(view.doc_date)} · {view.status === 'posted' ? 'Posted' : 'Draft'}
+            </h4>
+            <button className="gv-btn-secondary" onClick={() => setView(null)}>Close</button>
+          </div>
+          <p className="gv-muted" style={{ margin: '0.35rem 0' }}>
+            Party: <strong style={{ color: 'var(--gv-ink)' }}>{view.party_name}</strong> ·{' '}
+            {view.status === 'posted'
+              ? <>Company document no. {view.company_doc_no ?? '—'} · Branch serial {view.branch_serial_no ?? '—'}</>
+              : 'Draft — numbers are assigned on posting.'}
+            {view.is_return && <> · Return of the original document</>}
+          </p>
+          <div style={{ overflowX: 'auto' }}>
+            <table className="gv-table">
+              <thead><tr><th>Leg</th><th className="gv-num">Gold (g)</th><th className="gv-num">Cash (Rs)</th></tr></thead>
+              <tbody>
+                <tr><td>Leg 1</td><td className="gv-num">{fmtGold(view.gold_1)}</td><td className="gv-num">{fmtRs(view.amount_1)}</td></tr>
+                <tr><td>Leg 2</td><td className="gv-num">{fmtGold(view.gold_2)}</td><td className="gv-num">{fmtRs(view.amount_2)}</td></tr>
+              </tbody>
+              <tfoot>
+                <tr><td><strong>Total legs</strong></td><td className="gv-num"><strong>{fmtGold(legGoldTotal(view))}</strong></td><td className="gv-num"><strong>{fmtRs(legAmountTotal(view))}</strong></td></tr>
+              </tfoot>
+            </table>
+          </div>
+          {view.conv_type !== 1 && (
+            <p style={{ margin: '0.5rem 0 0' }}>
+              Conversion: <strong>{view.conv_type === 2 ? 'Gold → Amount' : 'Amount → Gold'}</strong> — {fmtGold(view.gold_convert)} g converted for Rs {fmtRs(view.amount_convert)}.
+            </p>
+          )}
+          {view.status === 'posted' && view.posted_gold_delta !== null && (
+            <p style={{ margin: '0.5rem 0 0' }}>
+              Posted effect on the party&apos;s balance — Gold: {fmtGold(view.posted_gold_delta)} g · Cash: Rs {fmtRs(view.posted_amount_delta ?? '0')} (positive = owes the shop more).
+            </p>
+          )}
+          {view.narration && <p style={{ margin: '0.5rem 0 0' }}>Narration: {view.narration}</p>}
+          {view.status === 'draft' && !view.is_return && (
+            <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+              <button className="gv-btn-secondary" onClick={() => openEdit(view)}>Edit draft</button>
+              <button className="gv-btn-secondary" disabled={busy} onClick={() => { setPostConfirm(view); setView(null); }}>Post</button>
+            </div>
+          )}
+          {view.status === 'posted' && !view.is_return && (
+            <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+              <button className="gv-btn-secondary" onClick={() => openReturn(view)}>Create Return</button>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
