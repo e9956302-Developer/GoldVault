@@ -1,0 +1,1416 @@
+'use client';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { api } from '@/lib/api';
+
+// HR & Payroll (spec sections 6.1-6.5). Employee accounts themselves are
+// managed under Company Admin -> Staff; this screen is the money side:
+//   - Salary setup: salary_history entries with effective dates (increments).
+//   - Attendance: manual day entries + CSV import by employee code, monthly
+//     counts summary, and month locks (a locked month rejects edits; final-
+//     ising payroll locks the month automatically). The API exposes only the
+//     monthly counts — there is no day-by-day read endpoint — so entries are
+//     written through the entry form and reviewed as monthly counts.
+//   - Advances (ADV): draft -> post. A posted advance has NO Return; it is
+//     settled manually at payroll — the operator chooses each month's
+//     deduction. There is no instalment schedule by design.
+//   - Bonuses: 'immediate' pays out of a counter session at entry (choosing
+//     a session pays and locks the bonus); 'with_salary' waits and is
+//     consumed by the payroll of its month. Paid bonuses cannot be edited.
+//   - Payroll (PAY): one document per branch+month. Prepare computes lines
+//     from salary + attendance; draft lines stay editable (advance deduction
+//     typed per employee); finalise pays the total net out of a counter
+//     session and locks the month. Unfinalise needs the HR override right
+//     and the original session still open.
+
+interface Branch { id: string; name: string; code: string; is_opened: boolean }
+interface StaffBranch { id: string; name: string }
+interface StaffOpt {
+  id: string; full_name: string; is_active: boolean;
+  home_branch_id: string | null; branches: StaffBranch[];
+  pay_method?: string | null; employee_code?: string | null;
+}
+interface CounterRow { id: string; branch_id: string; name: string; open_session_id: string | null; opened_at: string | null }
+
+interface SalaryRow { id: string; monthly_salary: string; effective_from: string; note: string | null; created_at: string }
+interface AttSummaryRow {
+  employeeId: string; fullName: string;
+  present: number; absent: number; leavePaid: number; leaveUnpaid: number; halfDays: number; payableDays: string;
+}
+interface AttDailyRow { employee_id: string; full_name: string; att_date: string; status: string; in_time: string | null; out_time: string | null; note: string | null; source: string }
+interface AdvanceRow {
+  id: string; branch_id: string; employee_id: string; employee_name: string;
+  doc_date: string; amount: string; counter_session_id: string | null; reason: string | null;
+  status: string; company_doc_no: string | null; branch_serial_no: string | null;
+  deleted_at?: string | null; delete_reason?: string | null;
+}
+interface OutstandingRow { employee_id: string; full_name: string; outstanding: string }
+interface BonusRow {
+  id: string; branch_id: string; employee_id: string; employee_name: string;
+  bonus_date: string; occasion: string | null; amount: string; pay_mode: string;
+  counter_session_id: string | null; is_posted: boolean;
+  deleted_at?: string | null; delete_reason?: string | null;
+}
+interface OtherDeduction { note: string; amount: string }
+interface PayrollLineRow {
+  id: string; employee_id: string; full_name: string; pay_method: string;
+  monthly_salary: string; days_in_month: number; payable_days: string; unpaid_units: string;
+  gross_pay: string; bonus_total: string; advance_deduction: string;
+  advance_outstanding_before: string;
+  other_deductions: OtherDeduction[] | string | null; other_deductions_total: string; net_pay: string;
+}
+interface PayrollRow {
+  id: string; branch_id: string; branch_name: string; month: string; status: string;
+  company_doc_no: string | null; branch_serial_no: string | null;
+  total_gross: string; total_bonuses: string; total_deductions: string; total_net: string;
+  deleted_at?: string | null; delete_reason?: string | null;
+}
+interface PayrollDetail extends PayrollRow {
+  counter_session_id: string | null;
+  lines: PayrollLineRow[];
+}
+interface LineEdit { adv: string; others: OtherDeduction[] }
+
+const selectStyle: React.CSSProperties = { padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%', background: 'var(--gv-surface)' };
+const badgeStyle: React.CSSProperties = { display: 'inline-block', fontSize: '0.8rem', padding: '0.1rem 0.55rem', border: '1px solid var(--gv-line)', borderRadius: '999px' };
+const inputStyle: React.CSSProperties = { padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%', background: 'var(--gv-surface)' };
+
+function fmtDate(s: string | null | undefined): string {
+  if (!s) return '—';
+  const d = new Date(`${String(s).slice(0, 10)}T00:00:00`);
+  return Number.isNaN(d.getTime()) ? String(s).slice(0, 10) : d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+function fmtRs(v: string | number | null | undefined): string {
+  if (v === null || v === undefined) return '—';
+  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+function fmtNum(v: string | number): string {
+  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+}
+function today(): string { return new Date().toLocaleDateString('en-CA'); }
+function thisMonth(): string { return today().slice(0, 7); }
+function monthLabel(m: string): string {
+  const d = new Date(`${m.slice(0, 7)}-01T00:00:00`);
+  return Number.isNaN(d.getTime()) ? m.slice(0, 7) : d.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+}
+function parseNum(v: string): number | null {
+  const t = v.trim();
+  if (t === '') return null;
+  return Number(t);
+}
+function parseOthers(raw: OtherDeduction[] | string | null | undefined): OtherDeduction[] {
+  if (!raw) return [];
+  if (Array.isArray(raw)) return raw.map((d) => ({ note: String(d.note ?? ''), amount: String(d.amount ?? '0') }));
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.map((d: any) => ({ note: String(d.note ?? ''), amount: String(d.amount ?? '0') })) : [];
+  } catch { return []; }
+}
+
+const ATT_STATUSES = [
+  { value: 'present', label: 'Present' },
+  { value: 'absent', label: 'Absent' },
+  { value: 'leave_paid', label: 'Paid leave' },
+  { value: 'leave_unpaid', label: 'Unpaid leave' },
+  { value: 'half_day', label: 'Half day' },
+];
+
+export default function HrPage() {
+  const [branches, setBranches] = useState<Branch[]>([]);
+  const [staff, setStaff] = useState<StaffOpt[]>([]);
+  const [counters, setCounters] = useState<CounterRow[]>([]);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const fail = useCallback((msg: string) => { setNotice(''); setError(msg); }, []);
+  const notify = useCallback((msg: string) => { setError(''); setNotice(msg); }, []);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const profile = await api<{ branches: Branch[] }>('/company/profile');
+        setBranches(profile.branches);
+        const first = profile.branches[0]?.id ?? '';
+        if (first) {
+          setAttBranchId((c) => c || first); setAdvBranchId((c) => c || first);
+          setBonusBranchId((c) => c || first); setPayBranchId((c) => c || first);
+        }
+      } catch (err: any) { fail(err.message); }
+      try { setStaff(await api<StaffOpt[]>('/company/staff')); } catch (err: any) { fail(err.message); }
+      try { setCounters(await api<CounterRow[]>('/counters')); } catch (err: any) { fail(err.message); }
+    })();
+  }, [fail]);
+
+  const activeStaff = useMemo(() => staff.filter((s) => s.is_active), [staff]);
+  const staffById = useMemo(() => new Map(staff.map((s) => [s.id, s])), [staff]);
+  const branchName = useCallback((id: string) => branches.find((b) => b.id === id)?.name ?? '—', [branches]);
+  const openSessionsFor = useCallback((branchId: string) =>
+    counters.filter((c) => c.branch_id === branchId && c.open_session_id), [counters]);
+  const staffForBranch = useCallback((branchId: string) => {
+    const scoped = activeStaff.filter((s) => s.home_branch_id === branchId || (s.branches ?? []).some((b) => b.id === branchId));
+    return scoped.length > 0 ? scoped : activeStaff;
+  }, [activeStaff]);
+
+  function sessionPicker(branchId: string, value: string, onChange: (v: string) => void, help: string) {
+    const sessions = openSessionsFor(branchId);
+    return (
+      <>
+        {sessions.length > 0 ? (
+          <select value={value} onChange={(e) => onChange(e.target.value)} style={selectStyle}>
+            <option value="">No counter movement</option>
+            {sessions.map((c) => (
+              <option key={c.open_session_id!} value={c.open_session_id!}>{c.name} — open since {c.opened_at ? fmtDate(c.opened_at) : ''}</option>
+            ))}
+          </select>
+        ) : (
+          <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
+        )}
+        <span className="gv-muted" style={{ fontSize: '0.85rem' }}>{help}</span>
+      </>
+    );
+  }
+
+  // ================= SALARY SETUP =================
+  const [salEmployeeId, setSalEmployeeId] = useState('');
+  const [salHistory, setSalHistory] = useState<SalaryRow[] | null>(null);
+  const [salAmount, setSalAmount] = useState('');
+  const [salFrom, setSalFrom] = useState(today());
+  const [salNote, setSalNote] = useState('');
+
+  const loadSalary = useCallback(async (employeeId: string) => {
+    if (!employeeId) { setSalHistory(null); return; }
+    try { setSalHistory(await api<SalaryRow[]>(`/hr/employees/${employeeId}/salary`)); }
+    catch (err: any) { fail(err.message); }
+  }, [fail]);
+  useEffect(() => { loadSalary(salEmployeeId); }, [salEmployeeId, loadSalary]);
+
+  const currentSalary = useMemo(() => {
+    if (!salHistory || salHistory.length === 0) return null;
+    const t = today();
+    return salHistory.find((r) => String(r.effective_from).slice(0, 10) <= t) ?? null;
+  }, [salHistory]);
+
+  async function saveSalary(e: React.FormEvent) {
+    e.preventDefault();
+    if (!salEmployeeId) { fail('Choose the employee.'); return; }
+    const amt = parseNum(salAmount);
+    if (amt === null || Number.isNaN(amt) || amt < 0) { fail('Enter the monthly salary (Rs).'); return; }
+    if (!salFrom) { fail('Choose the effective-from date.'); return; }
+    setBusy(true); fail(''); setNotice('');
+    try {
+      const r = await api<any>(`/hr/employees/${salEmployeeId}/salary`, {
+        method: 'POST',
+        body: JSON.stringify({ monthlySalary: String(amt), effectiveFrom: salFrom, note: salNote.trim() || undefined }),
+      });
+      notify(r.previousSalary !== null && r.previousSalary !== undefined
+        ? `Salary set to Rs ${fmtRs(salAmount)} from ${fmtDate(salFrom)} (was Rs ${fmtRs(r.previousSalary)}). Payroll uses the salary effective in each month.`
+        : `Salary set to Rs ${fmtRs(salAmount)} from ${fmtDate(salFrom)}.`);
+      setSalAmount(''); setSalNote('');
+      await loadSalary(salEmployeeId);
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+
+  // ================= ATTENDANCE =================
+  const [attBranchId, setAttBranchId] = useState('');
+  const [attMonth, setAttMonth] = useState(thisMonth());
+  const [attSummary, setAttSummary] = useState<AttSummaryRow[] | null>(null);
+  const [attLocked, setAttLocked] = useState<boolean | null>(null);
+  const [attDaily, setAttDaily] = useState<AttDailyRow[] | null>(null);
+  const [showDaily, setShowDaily] = useState(false);
+  const [attEmpId, setAttEmpId] = useState('');
+  const [attDate, setAttDate] = useState(today());
+  const [attStatus, setAttStatus] = useState('present');
+  const [attIn, setAttIn] = useState('');
+  const [attOut, setAttOut] = useState('');
+  const [attNote, setAttNote] = useState('');
+  const [importText, setImportText] = useState('');
+  const [importResult, setImportResult] = useState('');
+
+  const loadAttSummary = useCallback(async () => {
+    if (!attBranchId || !attMonth) { setAttSummary(null); setAttLocked(null); setAttDaily(null); return; }
+    try {
+      setAttSummary(await api<AttSummaryRow[]>(`/hr/attendance/monthly?branchId=${encodeURIComponent(attBranchId)}&month=${encodeURIComponent(attMonth)}`));
+    } catch (err: any) { fail(err.message); }
+    try {
+      const lock = await api<{ locked: boolean }>(`/hr/attendance/lock?branchId=${encodeURIComponent(attBranchId)}&month=${encodeURIComponent(attMonth)}`);
+      setAttLocked(lock.locked);
+    } catch { setAttLocked(null); }
+    try {
+      setAttDaily(await api<AttDailyRow[]>(`/hr/attendance/daily?branchId=${encodeURIComponent(attBranchId)}&month=${encodeURIComponent(attMonth)}`));
+    } catch { setAttDaily(null); }
+  }, [attBranchId, attMonth, fail]);
+  useEffect(() => { loadAttSummary(); }, [loadAttSummary]);
+
+  async function saveAttEntry(e: React.FormEvent) {
+    e.preventDefault();
+    if (!attBranchId) { fail('Choose the branch.'); return; }
+    if (!attEmpId) { fail('Choose the employee.'); return; }
+    if (!attDate) { fail('Choose the date.'); return; }
+    setBusy(true); fail(''); setNotice('');
+    try {
+      await api('/hr/attendance', {
+        method: 'POST',
+        body: JSON.stringify({
+          branchId: attBranchId,
+          entries: [{
+            employeeId: attEmpId, date: attDate, status: attStatus,
+            inTime: attIn.trim() || undefined, outTime: attOut.trim() || undefined, note: attNote.trim() || undefined,
+          }],
+        }),
+      });
+      notify(`Attendance saved — ${staffById.get(attEmpId)?.full_name ?? 'Employee'} marked ${ATT_STATUSES.find((s) => s.value === attStatus)?.label ?? attStatus} on ${fmtDate(attDate)}. Saving again for the same day replaces the entry.`);
+      setAttNote('');
+      await loadAttSummary();
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+
+  async function doImport() {
+    if (!attBranchId) { fail('Choose the branch first.'); return; }
+    const rows: Record<string, string>[] = [];
+    const lines = importText.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length > 0);
+    for (let i = 0; i < lines.length; i++) {
+      const cells = lines[i].split(',').map((c) => c.trim());
+      if (i === 0 && cells[0].toLowerCase().includes('code')) continue; // header row
+      if (cells.length < 3) { fail(`Import line ${i + 1}: expected employeeCode,date,status[,inTime,outTime,note].`); return; }
+      const [employeeCode, date, status, inTime, outTime, note] = cells;
+      if (!ATT_STATUSES.some((s) => s.value === status)) { fail(`Import line ${i + 1}: unknown status "${status}". Use present, absent, leave_paid, leave_unpaid or half_day.`); return; }
+      const row: Record<string, string> = { employeeCode, date, status };
+      if (inTime) row.inTime = inTime;
+      if (outTime) row.outTime = outTime;
+      if (note) row.note = note;
+      rows.push(row);
+    }
+    if (rows.length === 0) { fail('Paste at least one CSV row to import.'); return; }
+    setBusy(true); fail(''); setNotice(''); setImportResult('');
+    try {
+      const r = await api<any>('/hr/attendance/import', { method: 'POST', body: JSON.stringify({ branchId: attBranchId, rows }) });
+      setImportResult(`Imported ${r.written} entries.${(r.unmatched ?? []).length > 0 ? ` Unmatched employee codes (no employee with that code): ${r.unmatched.join(', ')}.` : ''}`);
+      notify('Attendance import finished — see the result under the import box.');
+      await loadAttSummary();
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+
+  async function setLock(locked: boolean) {
+    if (!attBranchId || !attMonth) { fail('Choose the branch and month.'); return; }
+    setBusy(true); fail(''); setNotice('');
+    try {
+      await api('/hr/attendance/lock', { method: 'POST', body: JSON.stringify({ branchId: attBranchId, month: attMonth, locked }) });
+      setAttLocked(locked);
+      notify(locked
+        ? `${monthLabel(attMonth)} attendance for ${branchName(attBranchId)} is now locked — entries for that month will be refused.`
+        : `${monthLabel(attMonth)} attendance for ${branchName(attBranchId)} is unlocked (override recorded in the audit log).`);
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+
+  // ================= ADVANCES =================
+  const [advRows, setAdvRows] = useState<AdvanceRow[] | null>(null);
+  const [advDeleted, setAdvDeleted] = useState<AdvanceRow[] | null>(null);
+  const [advShowDeleted, setAdvShowDeleted] = useState(false);
+  const [advStatusFilter, setAdvStatusFilter] = useState('');
+  const [outstanding, setOutstanding] = useState<OutstandingRow[] | null>(null);
+  const [advPanel, setAdvPanel] = useState(false);
+  const [advEditingId, setAdvEditingId] = useState<string | null>(null);
+  const [advBranchId, setAdvBranchId] = useState('');
+  const [advEmpId, setAdvEmpId] = useState('');
+  const [advDate, setAdvDate] = useState(today());
+  const [advAmount, setAdvAmount] = useState('');
+  const [advSessionId, setAdvSessionId] = useState('');
+  const [advReason, setAdvReason] = useState('');
+  const [advPostConfirm, setAdvPostConfirm] = useState<AdvanceRow | null>(null);
+  const [advDeletingId, setAdvDeletingId] = useState<string | null>(null);
+  const [advDeleteReason, setAdvDeleteReason] = useState('');
+
+  const loadAdvances = useCallback(async () => {
+    try {
+      const qs = advStatusFilter ? `?status=${encodeURIComponent(advStatusFilter)}` : '';
+      setAdvRows(await api<AdvanceRow[]>(`/hr/advances${qs}`));
+    } catch (err: any) { fail(err.message); }
+    try { setOutstanding(await api<OutstandingRow[]>('/hr/advances/outstanding')); } catch (err: any) { fail(err.message); }
+  }, [advStatusFilter, fail]);
+  const loadAdvDeleted = useCallback(async () => {
+    try { setAdvDeleted(await api<AdvanceRow[]>('/hr/advances?deleted=1')); } catch (err: any) { fail(err.message); }
+  }, [fail]);
+  useEffect(() => { loadAdvances(); }, [loadAdvances]);
+  useEffect(() => { if (advShowDeleted) loadAdvDeleted(); }, [advShowDeleted, loadAdvDeleted]);
+
+  function openAdvCreate() {
+    setAdvEditingId(null); setAdvEmpId(''); setAdvDate(today()); setAdvAmount(''); setAdvSessionId(''); setAdvReason('');
+    setAdvPanel(true); setAdvPostConfirm(null);
+  }
+  function openAdvEdit(d: AdvanceRow) {
+    setAdvEditingId(d.id); setAdvBranchId(d.branch_id); setAdvEmpId(d.employee_id);
+    setAdvDate(String(d.doc_date).slice(0, 10)); setAdvAmount(String(d.amount));
+    setAdvSessionId(d.counter_session_id ?? ''); setAdvReason(d.reason ?? '');
+    setAdvPanel(true); setAdvPostConfirm(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+  async function saveAdvance(e: React.FormEvent) {
+    e.preventDefault();
+    if (!advEditingId && !advBranchId) { fail('Choose the branch.'); return; }
+    if (!advEmpId) { fail('Choose the employee.'); return; }
+    const amt = parseNum(advAmount);
+    if (amt === null || Number.isNaN(amt) || amt <= 0) { fail('Enter the advance amount (Rs).'); return; }
+    if (!advDate) { fail('Choose the date.'); return; }
+    const body: Record<string, unknown> = {
+      employeeId: advEmpId, docDate: advDate, amount: String(amt),
+      counterSessionId: advSessionId || undefined, reason: advReason.trim() || undefined,
+    };
+    if (!advEditingId) body.branchId = advBranchId;
+    setBusy(true); fail(''); setNotice('');
+    try {
+      if (advEditingId) {
+        await api(`/hr/advances/${advEditingId}`, { method: 'PATCH', body: JSON.stringify(body) });
+        notify('Draft advance updated.');
+      } else {
+        await api('/hr/advances', { method: 'POST', body: JSON.stringify(body) });
+        notify('Draft advance created. Posting it pays the money out (from the chosen counter session) and puts it on the employee\'s outstanding balance.');
+      }
+      setAdvPanel(false); setAdvEditingId(null);
+      await loadAdvances();
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+  async function doAdvPost() {
+    if (!advPostConfirm) return;
+    setBusy(true); fail(''); setNotice('');
+    try {
+      const r = await api<any>(`/hr/advances/${advPostConfirm.id}/post`, { method: 'POST', body: '{}' });
+      setAdvPostConfirm(null);
+      notify(`Advance posted — ${r.companyDocNo ?? ''} · Branch serial ${r.branchSerialNo ?? ''}. Rs ${fmtRs(advPostConfirm.amount)} is now outstanding against ${advPostConfirm.employee_name}; it is recovered by the deductions the payroll operator types each month.`);
+      await loadAdvances();
+    } catch (err: any) { fail(err.message); setAdvPostConfirm(null); await loadAdvances(); }
+    finally { setBusy(false); }
+  }
+  async function doAdvDelete(id: string) {
+    if (advDeleteReason.trim().length < 1) { fail('A delete reason is required.'); return; }
+    setBusy(true); fail('');
+    try {
+      await api(`/hr/advances/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: advDeleteReason.trim() }) });
+      setAdvDeletingId(null); setAdvDeleteReason('');
+      notify('Draft advance deleted (restorable from the deleted view).');
+      if (advEditingId === id) { setAdvPanel(false); setAdvEditingId(null); }
+      await loadAdvances(); if (advShowDeleted) await loadAdvDeleted();
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+  async function restoreAdvance(id: string) {
+    setBusy(true); fail(''); setNotice('');
+    try {
+      await api(`/hr/advances/${id}/restore`, { method: 'POST', body: '{}' });
+      notify('Advance restored.');
+      await loadAdvances(); await loadAdvDeleted();
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+
+  // ================= BONUSES =================
+  const [bonusRows, setBonusRows] = useState<BonusRow[] | null>(null);
+  const [bonusDeleted, setBonusDeleted] = useState<BonusRow[] | null>(null);
+  const [bonusShowDeleted, setBonusShowDeleted] = useState(false);
+  const [bonusPanel, setBonusPanel] = useState(false);
+  const [bonusEditingId, setBonusEditingId] = useState<string | null>(null);
+  const [bonusBranchId, setBonusBranchId] = useState('');
+  const [bonusEmpId, setBonusEmpId] = useState('');
+  const [bonusDate, setBonusDate] = useState(today());
+  const [bonusOccasion, setBonusOccasion] = useState('');
+  const [bonusAmount, setBonusAmount] = useState('');
+  const [bonusMode, setBonusMode] = useState<'immediate' | 'with_salary'>('with_salary');
+  const [bonusSessionId, setBonusSessionId] = useState('');
+  const [bonusDeletingId, setBonusDeletingId] = useState<string | null>(null);
+  const [bonusDeleteReason, setBonusDeleteReason] = useState('');
+
+  const loadBonuses = useCallback(async () => {
+    try { setBonusRows(await api<BonusRow[]>('/hr/bonuses')); } catch (err: any) { fail(err.message); }
+  }, [fail]);
+  const loadBonusDeleted = useCallback(async () => {
+    try { setBonusDeleted(await api<BonusRow[]>('/hr/bonuses?deleted=1')); } catch (err: any) { fail(err.message); }
+  }, [fail]);
+  useEffect(() => { loadBonuses(); }, [loadBonuses]);
+  useEffect(() => { if (bonusShowDeleted) loadBonusDeleted(); }, [bonusShowDeleted, loadBonusDeleted]);
+
+  function openBonusCreate() {
+    setBonusEditingId(null); setBonusEmpId(''); setBonusDate(today()); setBonusOccasion('');
+    setBonusAmount(''); setBonusMode('with_salary'); setBonusSessionId('');
+    setBonusPanel(true);
+  }
+  function openBonusEdit(d: BonusRow) {
+    setBonusEditingId(d.id); setBonusBranchId(d.branch_id); setBonusEmpId(d.employee_id);
+    setBonusDate(String(d.bonus_date).slice(0, 10)); setBonusOccasion(d.occasion ?? '');
+    setBonusAmount(String(d.amount)); setBonusMode(d.pay_mode === 'immediate' ? 'immediate' : 'with_salary');
+    setBonusSessionId(d.counter_session_id ?? '');
+    setBonusPanel(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+  async function saveBonus(e: React.FormEvent) {
+    e.preventDefault();
+    if (!bonusEditingId && !bonusBranchId) { fail('Choose the branch.'); return; }
+    if (!bonusEditingId && !bonusEmpId) { fail('Choose the employee.'); return; }
+    const amt = parseNum(bonusAmount);
+    if (amt === null || Number.isNaN(amt) || amt <= 0) { fail('Enter the bonus amount (Rs).'); return; }
+    if (!bonusDate) { fail('Choose the bonus date.'); return; }
+    const body: Record<string, unknown> = {
+      bonusDate, occasion: bonusOccasion.trim() || undefined, amount: String(amt), payMode: bonusMode,
+      counterSessionId: bonusMode === 'immediate' ? (bonusSessionId || undefined) : undefined,
+    };
+    if (!bonusEditingId) { body.branchId = bonusBranchId; body.employeeId = bonusEmpId; }
+    setBusy(true); fail(''); setNotice('');
+    try {
+      if (bonusEditingId) {
+        await api(`/hr/bonuses/${bonusEditingId}`, { method: 'PATCH', body: JSON.stringify(body) });
+        notify('Bonus updated.');
+      } else {
+        await api('/hr/bonuses', { method: 'POST', body: JSON.stringify(body) });
+        notify(bonusMode === 'immediate'
+          ? (bonusSessionId
+            ? 'Bonus recorded and paid out of the counter now — it is locked from here on.'
+            : 'Bonus recorded as immediate but no counter session was chosen, so nothing has been paid yet; edit it and choose a session to pay it.')
+          : 'Bonus recorded — it will be added to the payroll of its month and locked once that payroll finalises.');
+      }
+      setBonusPanel(false); setBonusEditingId(null);
+      await loadBonuses();
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+  async function doBonusDelete(id: string) {
+    if (bonusDeleteReason.trim().length < 1) { fail('A delete reason is required.'); return; }
+    setBusy(true); fail('');
+    try {
+      await api(`/hr/bonuses/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: bonusDeleteReason.trim() }) });
+      setBonusDeletingId(null); setBonusDeleteReason('');
+      notify('Bonus deleted (restorable from the deleted view).');
+      if (bonusEditingId === id) { setBonusPanel(false); setBonusEditingId(null); }
+      await loadBonuses(); if (bonusShowDeleted) await loadBonusDeleted();
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+  async function restoreBonus(id: string) {
+    setBusy(true); fail(''); setNotice('');
+    try {
+      await api(`/hr/bonuses/${id}/restore`, { method: 'POST', body: '{}' });
+      notify('Bonus restored.');
+      await loadBonuses(); await loadBonusDeleted();
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+
+  // ================= PAYROLL =================
+  const [payRows, setPayRows] = useState<PayrollRow[] | null>(null);
+  const [payDeleted, setPayDeleted] = useState<PayrollRow[] | null>(null);
+  const [payShowDeleted, setPayShowDeleted] = useState(false);
+  const [payStatusFilter, setPayStatusFilter] = useState('');
+  const [payBranchId, setPayBranchId] = useState('');
+  const [payMonth, setPayMonth] = useState(thisMonth());
+  const [payDetail, setPayDetail] = useState<PayrollDetail | null>(null);
+  const [lineEdits, setLineEdits] = useState<Record<string, LineEdit>>({});
+  const [paySessionId, setPaySessionId] = useState('');
+  const [payDeletingId, setPayDeletingId] = useState<string | null>(null);
+  const [payDeleteReason, setPayDeleteReason] = useState('');
+
+  const loadPayrolls = useCallback(async () => {
+    try {
+      const qs = payStatusFilter ? `?status=${encodeURIComponent(payStatusFilter)}` : '';
+      setPayRows(await api<PayrollRow[]>(`/payroll${qs}`));
+    } catch (err: any) { fail(err.message); }
+  }, [payStatusFilter, fail]);
+  const loadPayDeleted = useCallback(async () => {
+    try { setPayDeleted(await api<PayrollRow[]>('/payroll?deleted=1')); } catch (err: any) { fail(err.message); }
+  }, [fail]);
+  useEffect(() => { loadPayrolls(); }, [loadPayrolls]);
+  useEffect(() => { if (payShowDeleted) loadPayDeleted(); }, [payShowDeleted, loadPayDeleted]);
+
+  const openPayroll = useCallback(async (id: string) => {
+    try {
+      const d = await api<PayrollDetail>(`/payroll/${id}`);
+      setPayDetail(d);
+      const edits: Record<string, LineEdit> = {};
+      for (const l of d.lines) {
+        edits[l.id] = { adv: String(l.advance_deduction), others: parseOthers(l.other_deductions) };
+      }
+      setLineEdits(edits);
+      setPaySessionId('');
+    } catch (err: any) { fail(err.message); }
+  }, [fail]);
+
+  async function doPrepare() {
+    if (!payBranchId) { fail('Choose the branch.'); return; }
+    if (!payMonth) { fail('Choose the month.'); return; }
+    setBusy(true); fail(''); setNotice('');
+    try {
+      const r = await api<any>('/payroll/prepare', { method: 'POST', body: JSON.stringify({ branchId: payBranchId, month: payMonth }) });
+      notify(r.reused
+        ? `A draft payroll already exists for ${branchName(payBranchId)} — ${monthLabel(payMonth)}; opened it below.`
+        : `Payroll prepared for ${branchName(payBranchId)} — ${monthLabel(payMonth)}. Lines are computed from salary and attendance; type each employee's advance deduction, then save.`);
+      await loadPayrolls();
+      await openPayroll(r.id);
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+
+  const lineNetPreview = useCallback((l: PayrollLineRow): number => {
+    const edit = lineEdits[l.id];
+    if (!edit) return Number(l.net_pay);
+    const adv = parseNum(edit.adv) ?? 0;
+    const otherTotal = edit.others.reduce((s, d) => s + (parseNum(d.amount) ?? 0), 0);
+    return Number(l.gross_pay) + Number(l.bonus_total) - adv - otherTotal;
+  }, [lineEdits]);
+  const payPreviewTotal = useMemo(() => {
+    if (!payDetail) return 0;
+    return payDetail.lines.reduce((s, l) => s + lineNetPreview(l), 0);
+  }, [payDetail, lineNetPreview]);
+
+  async function saveLines() {
+    if (!payDetail) return;
+    for (const l of payDetail.lines) {
+      const edit = lineEdits[l.id];
+      if (!edit) continue;
+      const adv = parseNum(edit.adv);
+      if (adv === null || Number.isNaN(adv) || adv < 0) { fail(`${l.full_name}: the advance deduction must be a number (0 or more).`); return; }
+      if (adv > Number(l.advance_outstanding_before)) {
+        fail(`${l.full_name}: the advance deduction Rs ${fmtRs(adv)} exceeds the outstanding advance balance Rs ${fmtRs(l.advance_outstanding_before)}.`);
+        return;
+      }
+      for (const d of edit.others) {
+        if (d.note.trim() === '' || parseNum(d.amount) === null || Number.isNaN(parseNum(d.amount))) {
+          fail(`${l.full_name}: every other-deduction line needs a note and an amount (remove empty lines).`);
+          return;
+        }
+      }
+    }
+    setBusy(true); fail(''); setNotice('');
+    try {
+      const r = await api<any>(`/payroll/${payDetail.id}/lines`, {
+        method: 'POST',
+        body: JSON.stringify({
+          lines: payDetail.lines.map((l) => ({
+            lineId: l.id,
+            advanceDeduction: String(parseNum(lineEdits[l.id]?.adv ?? '0') ?? 0),
+            otherDeductions: (lineEdits[l.id]?.others ?? []).map((d) => ({ note: d.note.trim(), amount: String(parseNum(d.amount) ?? 0) })),
+          })),
+        }),
+      });
+      notify(`Lines saved — total net pay is now Rs ${fmtRs(r.totalNet)}.`);
+      await openPayroll(payDetail.id);
+      await loadPayrolls();
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+
+  async function doFinalise() {
+    if (!payDetail) return;
+    if (!paySessionId) { fail('Choose the counter session the salaries are paid from.'); return; }
+    setBusy(true); fail(''); setNotice('');
+    try {
+      const r = await api<any>(`/payroll/${payDetail.id}/finalise`, { method: 'POST', body: JSON.stringify({ counterSessionId: paySessionId }) });
+      notify(`Payroll finalised — ${r.companyDocNo ?? ''} · Branch serial ${r.branchSerialNo ?? ''}. Total net Rs ${fmtRs(r.totalNet)} paid out of the counter; the month's attendance is now locked.`);
+      await openPayroll(payDetail.id);
+      await loadPayrolls();
+      try { setCounters(await api<CounterRow[]>('/counters')); } catch { /* counters refresh is best-effort */ }
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+  async function doUnfinalise() {
+    if (!payDetail) return;
+    setBusy(true); fail(''); setNotice('');
+    try {
+      await api(`/payroll/${payDetail.id}/unfinalise`, { method: 'POST', body: '{}' });
+      notify('Payroll unfinalised — it is a draft again, the counter payment was reversed, bonuses were released and the month unlocked. (This needs the HR override right and the original counter session still open; the server enforces both.)');
+      await openPayroll(payDetail.id);
+      await loadPayrolls();
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+  async function doPayDelete(id: string) {
+    if (payDeleteReason.trim().length < 1) { fail('A delete reason is required.'); return; }
+    setBusy(true); fail('');
+    try {
+      await api(`/payroll/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: payDeleteReason.trim() }) });
+      setPayDeletingId(null); setPayDeleteReason('');
+      notify('Draft payroll deleted — the branch and month are free for a fresh prepare (restorable from the deleted view).');
+      if (payDetail?.id === id) setPayDetail(null);
+      await loadPayrolls(); if (payShowDeleted) await loadPayDeleted();
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+  async function restorePayroll(id: string) {
+    setBusy(true); fail(''); setNotice('');
+    try {
+      await api(`/payroll/${id}/restore`, { method: 'POST', body: '{}' });
+      notify('Payroll restored.');
+      await loadPayrolls(); await loadPayDeleted();
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+
+  const attEmployees = attBranchId ? staffForBranch(attBranchId) : activeStaff;
+  const paySessions = payDetail ? openSessionsFor(payDetail.branch_id) : [];
+
+  return (
+    <div>
+      <h1 style={{ marginTop: 0 }}>HR &amp; Payroll</h1>
+      <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
+        Salaries, attendance, advances and bonuses — and the monthly payroll that brings them together.
+        Employee accounts (names, logins, roles) live under Company Admin → Staff; this screen never creates
+        employees.
+      </p>
+      {error && <p className="gv-error">{error}</p>}
+      {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
+
+      {/* ================= SALARY SETUP ================= */}
+      <h2>Salary Setup</h2>
+      <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
+        Each entry is the monthly salary from its effective date until the next entry — increments are new
+        entries, never edits. Payroll uses the salary effective in the month being run, and the employee&apos;s
+        pay method (monthly: salary less unpaid days; daily: salary × payable days ÷ days in month) as set on
+        the employee record.
+      </p>
+      <div className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
+          <div className="gv-field">
+            <label>Employee</label>
+            <select value={salEmployeeId} onChange={(e) => setSalEmployeeId(e.target.value)} style={selectStyle}>
+              <option value="">Select employee…</option>
+              {activeStaff.map((s) => <option key={s.id} value={s.id}>{s.full_name}</option>)}
+            </select>
+            {salEmployeeId && (
+              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
+                Current salary: {currentSalary ? <>Rs {fmtRs(currentSalary.monthly_salary)} since {fmtDate(currentSalary.effective_from)}</> : 'no salary set yet — add the first entry below.'}
+                {' '}Pay method: {staffById.get(salEmployeeId)?.pay_method === 'daily' ? 'Daily' : staffById.get(salEmployeeId)?.pay_method ? 'Monthly' : '—'}{staffById.get(salEmployeeId)?.employee_code ? ` · Code: ${staffById.get(salEmployeeId)?.employee_code}` : ''}.
+              </span>
+            )}
+          </div>
+        </div>
+        {salEmployeeId && (
+          <>
+            {salHistory === null && <p className="gv-muted">Loading…</p>}
+            {salHistory !== null && salHistory.length === 0 && <p className="gv-muted">No salary entries yet for this employee.</p>}
+            {salHistory !== null && salHistory.length > 0 && (
+              <div style={{ overflowX: 'auto' }}>
+                <table className="gv-table">
+                  <thead><tr><th>Effective from</th><th className="gv-num">Monthly salary (Rs)</th><th>Note</th><th>Recorded</th></tr></thead>
+                  <tbody>
+                    {salHistory.map((r) => (
+                      <tr key={r.id}>
+                        <td>{fmtDate(r.effective_from)}{currentSalary?.id === r.id && <> <span style={badgeStyle}>Current</span></>}</td>
+                        <td className="gv-num">{fmtRs(r.monthly_salary)}</td>
+                        <td>{r.note ?? '—'}</td>
+                        <td>{fmtDate(r.created_at)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            <form onSubmit={saveSalary} style={{ marginTop: '1rem' }}>
+              <h4 style={{ margin: '0 0 0.5rem' }}>Add a salary entry (new salary / increment)</h4>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
+                <div className="gv-field">
+                  <label>Monthly salary (Rs)</label>
+                  <input inputMode="decimal" value={salAmount} onChange={(e) => setSalAmount(e.target.value)} placeholder="0.00" />
+                </div>
+                <div className="gv-field">
+                  <label>Effective from</label>
+                  <input type="date" value={salFrom} onChange={(e) => setSalFrom(e.target.value)} />
+                </div>
+                <div className="gv-field">
+                  <label>Note</label>
+                  <input value={salNote} onChange={(e) => setSalNote(e.target.value)} placeholder="e.g. Annual increment" />
+                </div>
+              </div>
+              <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? 'Saving…' : 'Save salary entry'}</button>
+            </form>
+          </>
+        )}
+      </div>
+      <p className="gv-muted" style={{ fontSize: '0.85rem', marginTop: '-0.5rem' }}>
+        The pay method (monthly: salary less unpaid days; daily: salary × payable days ÷ days in month) is set
+        on the employee&apos;s staff record and drives the gross calculation on each payroll line.
+      </p>
+
+      {/* ================= ATTENDANCE ================= */}
+      <h2 style={{ marginTop: '2rem' }}>Attendance</h2>
+      <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
+        Manual entries below; machine/biometric files come in through the CSV import. Saving an entry for a
+        day that already has one replaces it. A locked month refuses all edits — finalising payroll locks its
+        month automatically.
+      </p>
+      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'end', flexWrap: 'wrap', marginBottom: '1rem' }}>
+        <div className="gv-field" style={{ minWidth: 'min(16rem, 100%)' }}>
+          <label>Branch</label>
+          <select value={attBranchId} onChange={(e) => setAttBranchId(e.target.value)} style={selectStyle}>
+            <option value="">Select branch…</option>
+            {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
+          </select>
+        </div>
+        <div className="gv-field" style={{ minWidth: 'min(12rem, 100%)' }}>
+          <label>Month</label>
+          <input type="month" value={attMonth} onChange={(e) => setAttMonth(e.target.value)} style={inputStyle} />
+        </div>
+        {attLocked === true
+          ? <button className="gv-btn-secondary" disabled={busy} onClick={() => setLock(false)}>Unlock (override)</button>
+          : <button className="gv-btn-secondary" disabled={busy} onClick={() => setLock(true)}>Lock this month</button>}
+        {attLocked !== null && <span className="gv-muted">{attLocked ? 'This month is LOCKED — entries are refused.' : 'This month is open for entries.'}</span>}
+      </div>
+      <p className="gv-muted" style={{ fontSize: '0.85rem', marginTop: '-0.5rem' }}>
+        Unlocking requires the HR override right (the server refuses without it and records the unlock in the audit log).
+      </p>
+
+      {attSummary === null && <p className="gv-muted">Loading…</p>}
+      {attSummary !== null && attSummary.length === 0 && <p className="gv-muted">No active employees in this branch yet.</p>}
+      {attSummary !== null && attSummary.length > 0 && (
+        <div style={{ overflowX: 'auto' }}>
+          <table className="gv-table">
+            <thead>
+              <tr><th>Employee</th><th className="gv-num">Present</th><th className="gv-num">Absent</th><th className="gv-num">Paid leave</th><th className="gv-num">Unpaid leave</th><th className="gv-num">Half days</th><th className="gv-num">Payable days</th></tr>
+            </thead>
+            <tbody>
+              {attSummary.map((r) => (
+                <tr key={r.employeeId}>
+                  <td>{r.fullName}</td>
+                  <td className="gv-num">{r.present}</td>
+                  <td className="gv-num">{r.absent}</td>
+                  <td className="gv-num">{r.leavePaid}</td>
+                  <td className="gv-num">{r.leaveUnpaid}</td>
+                  <td className="gv-num">{r.halfDays}</td>
+                  <td className="gv-num">{fmtNum(r.payableDays)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <p className="gv-muted" style={{ fontSize: '0.85rem' }}>
+        Monthly counts for {monthLabel(attMonth)} — the same summary payroll is computed from (payable days:
+        present and paid leave count 1, half day 0.5, absent and unpaid leave 0). Individual days are corrected
+        by saving a new entry for that employee and date — check the day-by-day list first so you never correct blind.
+      </p>
+      <p>
+        <button className="gv-btn-secondary" onClick={() => setShowDaily((v) => !v)}>{showDaily ? 'Hide day-by-day entries' : 'Show day-by-day entries'}</button>
+      </p>
+      {showDaily && attDaily !== null && (
+        attDaily.length === 0
+          ? <p className="gv-muted">No attendance entries recorded for this branch and month yet.</p>
+          : (
+            <div style={{ overflowX: 'auto' }}>
+              <table className="gv-table">
+                <thead>
+                  <tr><th>Employee</th><th>Date</th><th>Status</th><th>In</th><th>Out</th><th>Note</th><th>Source</th></tr>
+                </thead>
+                <tbody>
+                  {attDaily.map((r, ix) => (
+                    <tr key={`${r.employee_id}-${r.att_date}-${ix}`}>
+                      <td>{r.full_name}</td>
+                      <td>{fmtDate(r.att_date)}</td>
+                      <td>{ATT_STATUSES.find((s) => s.value === r.status)?.label ?? r.status}</td>
+                      <td>{r.in_time ?? '—'}</td>
+                      <td>{r.out_time ?? '—'}</td>
+                      <td>{r.note ?? '—'}</td>
+                      <td>{r.source}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )
+      )}
+
+      <form onSubmit={saveAttEntry} className="gv-card" style={{ padding: '1.25rem', marginTop: '1rem' }}>
+        <h4 style={{ marginTop: 0 }}>Record / correct a day</h4>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
+          <div className="gv-field">
+            <label>Employee</label>
+            <select value={attEmpId} onChange={(e) => setAttEmpId(e.target.value)} style={selectStyle}>
+              <option value="">Select employee…</option>
+              {attEmployees.map((s) => <option key={s.id} value={s.id}>{s.full_name}</option>)}
+            </select>
+          </div>
+          <div className="gv-field">
+            <label>Date</label>
+            <input type="date" value={attDate} onChange={(e) => setAttDate(e.target.value)} />
+          </div>
+          <div className="gv-field">
+            <label>Status</label>
+            <select value={attStatus} onChange={(e) => setAttStatus(e.target.value)} style={selectStyle}>
+              {ATT_STATUSES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+            </select>
+          </div>
+          <div className="gv-field">
+            <label>In time (optional)</label>
+            <input value={attIn} onChange={(e) => setAttIn(e.target.value)} placeholder="09:00" />
+          </div>
+          <div className="gv-field">
+            <label>Out time (optional)</label>
+            <input value={attOut} onChange={(e) => setAttOut(e.target.value)} placeholder="18:00" />
+          </div>
+          <div className="gv-field">
+            <label>Note (optional)</label>
+            <input value={attNote} onChange={(e) => setAttNote(e.target.value)} placeholder="Optional note" />
+          </div>
+        </div>
+        <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? 'Saving…' : 'Save entry'}</button>
+      </form>
+
+      <div className="gv-card" style={{ padding: '1.25rem', marginTop: '1rem' }}>
+        <h4 style={{ marginTop: 0 }}>Import attendance (CSV paste)</h4>
+        <p className="gv-muted" style={{ marginTop: '-0.25rem' }}>
+          One row per employee per day, matched by <strong>employee code</strong> (the code on the employee
+          record, as printed by biometric machines):<br />
+          <code>employeeCode,date,status,inTime,outTime,note</code> — in/out times and note are optional;
+          status is one of present, absent, leave_paid, leave_unpaid, half_day. A header row is skipped.
+          Imported rows are marked as source “import”; rows for a locked month are refused by the server.
+        </p>
+        <textarea value={importText} onChange={(e) => setImportText(e.target.value)} rows={6}
+          style={{ ...inputStyle, fontFamily: 'monospace', fontSize: '0.85rem' }}
+          placeholder={'EMP001,2026-12-01,present,09:02,18:05,\nEMP002,2026-12-01,leave_unpaid,,,'} />
+        {importResult && <p style={{ margin: '0.5rem 0 0' }}>{importResult}</p>}
+        <div style={{ marginTop: '0.75rem' }}>
+          <button className="gv-btn" disabled={busy} onClick={doImport} style={{ width: 'auto' }}>{busy ? 'Importing…' : 'Import rows'}</button>
+        </div>
+      </div>
+
+      {/* ================= ADVANCES ================= */}
+      <h2 style={{ marginTop: '2rem' }}>Salary Advances (ADV)</h2>
+      <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
+        An advance is paid out when posted (from the chosen counter session) and recovered manually: the
+        payroll operator types how much to deduct each month — there is no automatic instalment schedule. A
+        posted advance has no Return document; deductions are its settlement.
+      </p>
+      {outstanding !== null && outstanding.length > 0 && (
+        <div style={{ overflowX: 'auto', marginBottom: '1rem' }}>
+          <table className="gv-table">
+            <thead><tr><th>Employee</th><th className="gv-num">Outstanding advance (Rs)</th></tr></thead>
+            <tbody>
+              {outstanding.map((r) => (
+                <tr key={r.employee_id}><td>{r.full_name}</td><td className="gv-num">{fmtRs(r.outstanding)}</td></tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {outstanding !== null && outstanding.length === 0 && <p className="gv-muted">No outstanding advances — posted advances minus payroll deductions is zero for everyone.</p>}
+
+      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
+        <select value={advStatusFilter} onChange={(e) => setAdvStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
+          <option value="">All statuses</option>
+          <option value="draft">Draft</option>
+          <option value="posted">Posted</option>
+        </select>
+        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
+          <input type="checkbox" checked={advShowDeleted} onChange={(e) => setAdvShowDeleted(e.target.checked)} /> Show deleted (restore from here)
+        </label>
+        {!advShowDeleted && (
+          <button className="gv-btn" style={{ width: 'auto', marginLeft: 'auto' }} onClick={openAdvCreate}>New advance</button>
+        )}
+      </div>
+
+      {advPanel && !advShowDeleted && (
+        <form onSubmit={saveAdvance} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
+          <h3 style={{ marginTop: 0 }}>{advEditingId ? 'Edit draft advance' : 'New Advance (ADV)'}</h3>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
+            {!advEditingId && (
+              <div className="gv-field">
+                <label>Branch</label>
+                <select value={advBranchId} onChange={(e) => { setAdvBranchId(e.target.value); setAdvSessionId(''); }} style={selectStyle}>
+                  <option value="">Select branch…</option>
+                  {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
+                </select>
+              </div>
+            )}
+            {advEditingId && (
+              <div className="gv-field">
+                <label>Branch</label>
+                <p style={{ margin: '0.35rem 0' }}>{branchName(advBranchId)} — the branch cannot change on a draft.</p>
+              </div>
+            )}
+            <div className="gv-field">
+              <label>Employee</label>
+              <select value={advEmpId} onChange={(e) => setAdvEmpId(e.target.value)} style={selectStyle}>
+                <option value="">Select employee…</option>
+                {staffForBranch(advBranchId).map((s) => <option key={s.id} value={s.id}>{s.full_name}</option>)}
+              </select>
+            </div>
+            <div className="gv-field">
+              <label>Date</label>
+              <input type="date" value={advDate} onChange={(e) => setAdvDate(e.target.value)} />
+            </div>
+            <div className="gv-field">
+              <label>Amount (Rs)</label>
+              <input inputMode="decimal" value={advAmount} onChange={(e) => setAdvAmount(e.target.value)} placeholder="0.00" />
+            </div>
+            <div className="gv-field">
+              <label>Paid from counter session</label>
+              {sessionPicker(advBranchId, advSessionId, setAdvSessionId, 'The money leaves this counter when the advance is posted. Without a session the advance posts with no counter movement.')}
+            </div>
+            <div className="gv-field">
+              <label>Reason</label>
+              <input value={advReason} onChange={(e) => setAdvReason(e.target.value)} placeholder="Why the advance was given" />
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
+            <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? 'Saving…' : advEditingId ? 'Save changes' : 'Create draft'}</button>
+            <button type="button" className="gv-btn-secondary" onClick={() => { setAdvPanel(false); setAdvEditingId(null); }}>Cancel</button>
+          </div>
+        </form>
+      )}
+
+      {!advShowDeleted && (
+        <>
+          {advRows === null && <p className="gv-muted">Loading…</p>}
+          {advRows !== null && advRows.length === 0 && <p className="gv-muted">No advances match this filter yet.</p>}
+          {advRows !== null && advRows.length > 0 && (
+            <div style={{ overflowX: 'auto' }}>
+              <table className="gv-table">
+                <thead><tr><th>Number</th><th>Date</th><th>Employee</th><th className="gv-num">Amount (Rs)</th><th>Reason</th><th>Status</th><th></th></tr></thead>
+                <tbody>
+                  {advRows.map((d) => (
+                    <tr key={d.id}>
+                      <td>{d.status === 'posted' ? <>{d.company_doc_no ?? '—'}<br /><span className="gv-muted">{d.branch_serial_no ?? ''}</span></> : <span className="gv-muted">Draft</span>}</td>
+                      <td>{fmtDate(d.doc_date)}</td>
+                      <td>{d.employee_name}</td>
+                      <td className="gv-num">{fmtRs(d.amount)}</td>
+                      <td>{d.reason ?? '—'}</td>
+                      <td><span style={badgeStyle}>{d.status === 'posted' ? 'Posted' : 'Draft'}</span></td>
+                      <td style={{ whiteSpace: 'nowrap' }}>
+                        {d.status === 'draft' && (
+                          <>
+                            <button className="gv-btn-secondary" onClick={() => openAdvEdit(d)}>Edit</button>{' '}
+                            <button className="gv-btn-secondary" disabled={busy} onClick={() => setAdvPostConfirm(d)}>Post</button>{' '}
+                            {advDeletingId === d.id ? (
+                              <>
+                                <input autoFocus placeholder="Reason (required)" value={advDeleteReason} onChange={(e) => setAdvDeleteReason(e.target.value)} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />{' '}
+                                <button className="gv-btn-secondary" disabled={busy} onClick={() => doAdvDelete(d.id)}>Confirm delete</button>{' '}
+                                <button className="gv-btn-secondary" onClick={() => setAdvDeletingId(null)}>Cancel</button>
+                              </>
+                            ) : (
+                              <button className="gv-btn-secondary" onClick={() => { setAdvDeletingId(d.id); setAdvDeleteReason(''); }}>Delete</button>
+                            )}
+                          </>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+      {advShowDeleted && (
+        <>
+          {advDeleted === null && <p className="gv-muted">Loading…</p>}
+          {advDeleted !== null && advDeleted.length === 0 && <p className="gv-muted">No deleted advances.</p>}
+          {advDeleted !== null && advDeleted.length > 0 && (
+            <div style={{ overflowX: 'auto' }}>
+              <table className="gv-table">
+                <thead><tr><th>Date</th><th>Employee</th><th className="gv-num">Amount (Rs)</th><th>Delete reason</th><th></th></tr></thead>
+                <tbody>
+                  {advDeleted.map((d) => (
+                    <tr key={d.id}>
+                      <td>{fmtDate(d.doc_date)}</td><td>{d.employee_name}</td>
+                      <td className="gv-num">{fmtRs(d.amount)}</td>
+                      <td className="gv-muted">{d.delete_reason ?? ''}</td>
+                      <td><button className="gv-btn-secondary" disabled={busy} onClick={() => restoreAdvance(d.id)}>Restore</button></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+      {advPostConfirm && (
+        <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
+          <h4 style={{ marginTop: 0 }}>Post this advance?</h4>
+          <p style={{ margin: '0.25rem 0' }}>
+            <strong>{advPostConfirm.employee_name}</strong> · {fmtDate(advPostConfirm.doc_date)} · <strong>Rs {fmtRs(advPostConfirm.amount)}</strong>
+            {advPostConfirm.counter_session_id ? ' · paid out of the chosen counter session' : ' · no counter session — no counter movement'}.
+          </p>
+          <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
+            Posting assigns the permanent ADV numbers and puts the amount on the employee&apos;s outstanding
+            balance. A posted advance cannot be edited or returned — it is settled by the deductions typed at
+            payroll, month by month.
+          </p>
+          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doAdvPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
+            <button className="gv-btn-secondary" disabled={busy} onClick={() => setAdvPostConfirm(null)}>Cancel</button>
+          </div>
+        </div>
+      )}
+
+      {/* ================= BONUSES ================= */}
+      <h2 style={{ marginTop: '2rem' }}>Bonuses</h2>
+      <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
+        <strong>Immediate</strong> bonuses pay out of a counter session at entry — choosing a session pays and
+        locks the bonus. <strong>With salary</strong> bonuses wait and are added to the payroll of their month.
+        Once a bonus has been paid (counter payment made, or consumed by a finalised payroll) it can no longer
+        be edited or deleted.
+      </p>
+      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
+        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
+          <input type="checkbox" checked={bonusShowDeleted} onChange={(e) => setBonusShowDeleted(e.target.checked)} /> Show deleted (restore from here)
+        </label>
+        {!bonusShowDeleted && (
+          <button className="gv-btn" style={{ width: 'auto', marginLeft: 'auto' }} onClick={openBonusCreate}>New bonus</button>
+        )}
+      </div>
+
+      {bonusPanel && !bonusShowDeleted && (
+        <form onSubmit={saveBonus} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
+          <h3 style={{ marginTop: 0 }}>{bonusEditingId ? 'Edit bonus (unpaid)' : 'New Bonus'}</h3>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
+            {!bonusEditingId && (
+              <>
+                <div className="gv-field">
+                  <label>Branch</label>
+                  <select value={bonusBranchId} onChange={(e) => { setBonusBranchId(e.target.value); setBonusSessionId(''); }} style={selectStyle}>
+                    <option value="">Select branch…</option>
+                    {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
+                  </select>
+                </div>
+                <div className="gv-field">
+                  <label>Employee</label>
+                  <select value={bonusEmpId} onChange={(e) => setBonusEmpId(e.target.value)} style={selectStyle}>
+                    <option value="">Select employee…</option>
+                    {staffForBranch(bonusBranchId).map((s) => <option key={s.id} value={s.id}>{s.full_name}</option>)}
+                  </select>
+                </div>
+              </>
+            )}
+            {bonusEditingId && (
+              <div className="gv-field">
+                <label>Employee</label>
+                <p style={{ margin: '0.35rem 0' }}>{staffById.get(bonusEmpId)?.full_name ?? '—'} — the employee and branch cannot change on a bonus.</p>
+              </div>
+            )}
+            <div className="gv-field">
+              <label>Bonus date</label>
+              <input type="date" value={bonusDate} onChange={(e) => setBonusDate(e.target.value)} />
+              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>A with-salary bonus joins the payroll of this date&apos;s month.</span>
+            </div>
+            <div className="gv-field">
+              <label>Occasion</label>
+              <input value={bonusOccasion} onChange={(e) => setBonusOccasion(e.target.value)} placeholder="e.g. Eid, target achieved" />
+            </div>
+            <div className="gv-field">
+              <label>Amount (Rs)</label>
+              <input inputMode="decimal" value={bonusAmount} onChange={(e) => setBonusAmount(e.target.value)} placeholder="0.00" />
+            </div>
+            <div className="gv-field">
+              <label>Pay mode</label>
+              <select value={bonusMode} onChange={(e) => setBonusMode(e.target.value as 'immediate' | 'with_salary')} style={selectStyle}>
+                <option value="with_salary">With salary (added to that month&apos;s payroll)</option>
+                <option value="immediate">Immediate (pay from a counter now)</option>
+              </select>
+            </div>
+            {bonusMode === 'immediate' && (
+              <div className="gv-field">
+                <label>Pay from counter session</label>
+                {sessionPicker(bonusBranchId, bonusSessionId, setBonusSessionId, 'Choosing a session pays the bonus out immediately and locks it. Leave it unchosen to record the bonus without paying yet.')}
+              </div>
+            )}
+          </div>
+          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
+            <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? 'Saving…' : bonusEditingId ? 'Save changes' : 'Record bonus'}</button>
+            <button type="button" className="gv-btn-secondary" onClick={() => { setBonusPanel(false); setBonusEditingId(null); }}>Cancel</button>
+          </div>
+        </form>
+      )}
+
+      {!bonusShowDeleted && (
+        <>
+          {bonusRows === null && <p className="gv-muted">Loading…</p>}
+          {bonusRows !== null && bonusRows.length === 0 && <p className="gv-muted">No bonuses recorded yet.</p>}
+          {bonusRows !== null && bonusRows.length > 0 && (
+            <div style={{ overflowX: 'auto' }}>
+              <table className="gv-table">
+                <thead><tr><th>Date</th><th>Employee</th><th>Occasion</th><th className="gv-num">Amount (Rs)</th><th>Pay mode</th><th>State</th><th></th></tr></thead>
+                <tbody>
+                  {bonusRows.map((d) => (
+                    <tr key={d.id}>
+                      <td>{fmtDate(d.bonus_date)}</td>
+                      <td>{d.employee_name}</td>
+                      <td>{d.occasion ?? '—'}</td>
+                      <td className="gv-num">{fmtRs(d.amount)}</td>
+                      <td>{d.pay_mode === 'immediate' ? 'Immediate' : 'With salary'}</td>
+                      <td><span style={badgeStyle}>{d.is_posted ? 'Paid / locked' : 'Unpaid'}</span></td>
+                      <td style={{ whiteSpace: 'nowrap' }}>
+                        {!d.is_posted && (
+                          <>
+                            <button className="gv-btn-secondary" onClick={() => openBonusEdit(d)}>Edit</button>{' '}
+                            {bonusDeletingId === d.id ? (
+                              <>
+                                <input autoFocus placeholder="Reason (required)" value={bonusDeleteReason} onChange={(e) => setBonusDeleteReason(e.target.value)} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />{' '}
+                                <button className="gv-btn-secondary" disabled={busy} onClick={() => doBonusDelete(d.id)}>Confirm delete</button>{' '}
+                                <button className="gv-btn-secondary" onClick={() => setBonusDeletingId(null)}>Cancel</button>
+                              </>
+                            ) : (
+                              <button className="gv-btn-secondary" onClick={() => { setBonusDeletingId(d.id); setBonusDeleteReason(''); }}>Delete</button>
+                            )}
+                          </>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+      {bonusShowDeleted && (
+        <>
+          {bonusDeleted === null && <p className="gv-muted">Loading…</p>}
+          {bonusDeleted !== null && bonusDeleted.length === 0 && <p className="gv-muted">No deleted bonuses.</p>}
+          {bonusDeleted !== null && bonusDeleted.length > 0 && (
+            <div style={{ overflowX: 'auto' }}>
+              <table className="gv-table">
+                <thead><tr><th>Date</th><th>Employee</th><th className="gv-num">Amount (Rs)</th><th>Delete reason</th><th></th></tr></thead>
+                <tbody>
+                  {bonusDeleted.map((d) => (
+                    <tr key={d.id}>
+                      <td>{fmtDate(d.bonus_date)}</td><td>{d.employee_name}</td>
+                      <td className="gv-num">{fmtRs(d.amount)}</td>
+                      <td className="gv-muted">{d.delete_reason ?? ''}</td>
+                      <td><button className="gv-btn-secondary" disabled={busy} onClick={() => restoreBonus(d.id)}>Restore</button></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+
+      {/* ================= PAYROLL ================= */}
+      <h2 style={{ marginTop: '2rem' }}>Payroll (PAY)</h2>
+      <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
+        One payroll per branch per month. Prepare computes each line from the month&apos;s salary and
+        attendance — monthly staff: salary less unpaid days; daily staff: salary × payable days ÷ days in
+        month. With-salary bonuses are added automatically. The advance deduction is <strong>typed by the
+        operator</strong> for each employee (never automatic), plus any noted other deductions. Finalising
+        pays the total net out of a counter session and locks the month.
+      </p>
+      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'end', flexWrap: 'wrap', marginBottom: '1rem' }}>
+        <div className="gv-field" style={{ minWidth: 'min(16rem, 100%)' }}>
+          <label>Branch</label>
+          <select value={payBranchId} onChange={(e) => setPayBranchId(e.target.value)} style={selectStyle}>
+            <option value="">Select branch…</option>
+            {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
+          </select>
+        </div>
+        <div className="gv-field" style={{ minWidth: 'min(12rem, 100%)' }}>
+          <label>Month</label>
+          <input type="month" value={payMonth} onChange={(e) => setPayMonth(e.target.value)} style={inputStyle} />
+        </div>
+        <button className="gv-btn" disabled={busy} onClick={doPrepare} style={{ width: 'auto' }}>{busy ? 'Preparing…' : 'Prepare payroll'}</button>
+        <select value={payStatusFilter} onChange={(e) => setPayStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
+          <option value="">All statuses</option>
+          <option value="draft">Draft</option>
+          <option value="finalised">Finalised</option>
+        </select>
+        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
+          <input type="checkbox" checked={payShowDeleted} onChange={(e) => setPayShowDeleted(e.target.checked)} /> Show deleted (restore from here)
+        </label>
+      </div>
+
+      {!payShowDeleted && (
+        <>
+          {payRows === null && <p className="gv-muted">Loading…</p>}
+          {payRows !== null && payRows.length === 0 && <p className="gv-muted">No payrolls yet — prepare the first one above.</p>}
+          {payRows !== null && payRows.length > 0 && (
+            <div style={{ overflowX: 'auto' }}>
+              <table className="gv-table">
+                <thead><tr><th>Number</th><th>Branch</th><th>Month</th><th className="gv-num">Gross (Rs)</th><th className="gv-num">Bonuses (Rs)</th><th className="gv-num">Deductions (Rs)</th><th className="gv-num">Net (Rs)</th><th>Status</th><th></th></tr></thead>
+                <tbody>
+                  {payRows.map((d) => (
+                    <tr key={d.id}>
+                      <td>{d.status === 'finalised' ? <>{d.company_doc_no ?? '—'}<br /><span className="gv-muted">{d.branch_serial_no ?? ''}</span></> : <span className="gv-muted">Draft</span>}</td>
+                      <td>{d.branch_name}</td>
+                      <td>{monthLabel(d.month)}</td>
+                      <td className="gv-num">{fmtRs(d.total_gross)}</td>
+                      <td className="gv-num">{fmtRs(d.total_bonuses)}</td>
+                      <td className="gv-num">{fmtRs(d.total_deductions)}</td>
+                      <td className="gv-num">{fmtRs(d.total_net)}</td>
+                      <td><span style={badgeStyle}>{d.status === 'finalised' ? 'Finalised' : 'Draft'}</span></td>
+                      <td style={{ whiteSpace: 'nowrap' }}>
+                        <button className="gv-btn-secondary" onClick={() => openPayroll(d.id)}>{d.status === 'draft' ? 'Open / edit lines' : 'View'}</button>{' '}
+                        {d.status === 'draft' && (
+                          payDeletingId === d.id ? (
+                            <>
+                              <input autoFocus placeholder="Reason (required)" value={payDeleteReason} onChange={(e) => setPayDeleteReason(e.target.value)} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />{' '}
+                              <button className="gv-btn-secondary" disabled={busy} onClick={() => doPayDelete(d.id)}>Confirm delete</button>{' '}
+                              <button className="gv-btn-secondary" onClick={() => setPayDeletingId(null)}>Cancel</button>
+                            </>
+                          ) : (
+                            <button className="gv-btn-secondary" onClick={() => { setPayDeletingId(d.id); setPayDeleteReason(''); }}>Delete draft</button>
+                          )
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+      {payShowDeleted && (
+        <>
+          {payDeleted === null && <p className="gv-muted">Loading…</p>}
+          {payDeleted !== null && payDeleted.length === 0 && <p className="gv-muted">No deleted payrolls.</p>}
+          {payDeleted !== null && payDeleted.length > 0 && (
+            <div style={{ overflowX: 'auto' }}>
+              <table className="gv-table">
+                <thead><tr><th>Branch</th><th>Month</th><th className="gv-num">Net (Rs)</th><th>Delete reason</th><th></th></tr></thead>
+                <tbody>
+                  {payDeleted.map((d) => (
+                    <tr key={d.id}>
+                      <td>{d.branch_name}</td><td>{monthLabel(d.month)}</td>
+                      <td className="gv-num">{fmtRs(d.total_net)}</td>
+                      <td className="gv-muted">{d.delete_reason ?? ''}</td>
+                      <td><button className="gv-btn-secondary" disabled={busy} onClick={() => restorePayroll(d.id)}>Restore</button></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+
+      {payDetail && (
+        <div style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'start', flexWrap: 'wrap', gap: '0.5rem' }}>
+            <h4 style={{ margin: 0 }}>
+              Payroll — {branchName(payDetail.branch_id)} · {monthLabel(payDetail.month)} · {payDetail.status === 'finalised' ? 'Finalised' : 'Draft'}
+            </h4>
+            <button className="gv-btn-secondary" onClick={() => setPayDetail(null)}>Close</button>
+          </div>
+          <p className="gv-muted" style={{ margin: '0.35rem 0' }}>
+            {payDetail.status === 'finalised'
+              ? <>Company document no. {payDetail.company_doc_no ?? '—'} · Branch serial {payDetail.branch_serial_no ?? '—'} · Paid out of a counter session.</>
+              : 'Draft — numbers are assigned on finalising. Lines stay editable until then.'}
+          </p>
+          <div style={{ overflowX: 'auto' }}>
+            <table className="gv-table">
+              <thead>
+                <tr>
+                  <th>Employee</th><th>Pay method</th><th className="gv-num">Salary (Rs)</th>
+                  <th className="gv-num">Payable / unpaid days</th><th className="gv-num">Gross (Rs)</th>
+                  <th className="gv-num">Bonuses (Rs)</th><th className="gv-num">Advance outstanding (Rs)</th>
+                  <th className="gv-num">Advance deduction (Rs)</th><th>Other deductions</th>
+                  <th className="gv-num">Net (Rs)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {payDetail.lines.map((l) => {
+                  const edit = lineEdits[l.id] ?? { adv: String(l.advance_deduction), others: parseOthers(l.other_deductions) };
+                  const isDraft = payDetail.status === 'draft';
+                  const net = isDraft ? lineNetPreview(l) : Number(l.net_pay);
+                  return (
+                    <tr key={l.id}>
+                      <td>{l.full_name}</td>
+                      <td>{l.pay_method === 'daily' ? 'Daily' : 'Monthly'}</td>
+                      <td className="gv-num">{fmtRs(l.monthly_salary)}</td>
+                      <td className="gv-num">{fmtNum(l.payable_days)} / {fmtNum(l.unpaid_units)} of {l.days_in_month}</td>
+                      <td className="gv-num">{fmtRs(l.gross_pay)}</td>
+                      <td className="gv-num">{fmtRs(l.bonus_total)}</td>
+                      <td className="gv-num">{fmtRs(l.advance_outstanding_before)}</td>
+                      <td>
+                        {isDraft ? (
+                          <input inputMode="decimal" value={edit.adv} style={{ ...inputStyle, minWidth: '7rem' }}
+                            onChange={(e) => setLineEdits((s) => ({ ...s, [l.id]: { ...edit, adv: e.target.value } }))} />
+                        ) : fmtRs(l.advance_deduction)}
+                      </td>
+                      <td style={{ minWidth: '14rem' }}>
+                        {isDraft ? (
+                          <>
+                            {edit.others.map((d, di) => (
+                              <div key={di} style={{ display: 'flex', gap: '0.35rem', marginBottom: '0.35rem' }}>
+                                <input value={d.note} placeholder="Note" style={inputStyle}
+                                  onChange={(e) => setLineEdits((s) => ({ ...s, [l.id]: { ...edit, others: edit.others.map((x, j) => j === di ? { ...x, note: e.target.value } : x) } }))} />
+                                <input inputMode="decimal" value={d.amount} placeholder="Rs" style={{ ...inputStyle, maxWidth: '7rem' }}
+                                  onChange={(e) => setLineEdits((s) => ({ ...s, [l.id]: { ...edit, others: edit.others.map((x, j) => j === di ? { ...x, amount: e.target.value } : x) } }))} />
+                                <button type="button" className="gv-btn-secondary" onClick={() => setLineEdits((s) => ({ ...s, [l.id]: { ...edit, others: edit.others.filter((_, j) => j !== di) } }))}>Remove</button>
+                              </div>
+                            ))}
+                            <button type="button" className="gv-btn-secondary" onClick={() => setLineEdits((s) => ({ ...s, [l.id]: { ...edit, others: [...edit.others, { note: '', amount: '' }] } }))}>Add deduction</button>
+                            {edit.others.length > 0 && (
+                              <div className="gv-muted" style={{ fontSize: '0.85rem', marginTop: '0.25rem' }}>
+                                Other deductions total: Rs {fmtRs(edit.others.reduce((sum, d) => sum + (parseNum(d.amount) ?? 0), 0))}
+                                {' '}— pending workshop charges (see the Workshop screen) are added here as noted lines.
+                              </div>
+                            )}
+                          </>
+                        ) : (
+                          <>
+                            {parseOthers(l.other_deductions).map((d, di) => (
+                              <div key={di}>{d.note}: Rs {fmtRs(d.amount)}</div>
+                            ))}
+                            {parseOthers(l.other_deductions).length === 0 && '—'}
+                          </>
+                        )}
+                      </td>
+                      <td className="gv-num">
+                        <strong>{fmtRs(net)}</strong>
+                        {net < 0 && <><br /><span style={{ color: 'var(--gv-danger)', fontSize: '0.85rem' }}>Negative — finalising will be refused</span></>}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td colSpan={4}><strong>Totals</strong></td>
+                  <td className="gv-num"><strong>{fmtRs(payDetail.total_gross)}</strong></td>
+                  <td className="gv-num"><strong>{fmtRs(payDetail.total_bonuses)}</strong></td>
+                  <td></td><td></td><td></td>
+                  <td className="gv-num"><strong>{fmtRs(payDetail.status === 'draft' ? payPreviewTotal : payDetail.total_net)}</strong></td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+          {payDetail.status === 'draft' && (
+            <>
+              <p className="gv-muted" style={{ fontSize: '0.85rem' }}>
+                The totals row shows the saved figures; the net column previews your unsaved edits. The advance
+                deduction can never exceed the outstanding column — the server refuses it. Save the lines before
+                finalising so the paid total matches what you see.
+              </p>
+              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.5rem' }}>
+                <button className="gv-btn-secondary" disabled={busy} onClick={saveLines}>{busy ? 'Saving…' : 'Save lines'}</button>
+              </div>
+              <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
+                <h4 style={{ marginTop: 0 }}>Finalise this payroll?</h4>
+                <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
+                  Finalising assigns the PAY numbers, pays the total net out of the chosen counter session,
+                  consumes the month&apos;s with-salary bonuses, applies the advance deductions to outstanding
+                  balances, and locks the month&apos;s attendance. It can be undone only with the HR override
+                  right while the same counter session is still open.
+                </p>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem', marginTop: '0.5rem' }}>
+                  <div className="gv-field">
+                    <label>Pay from counter session</label>
+                    {paySessions.length > 0 ? (
+                      <select value={paySessionId} onChange={(e) => setPaySessionId(e.target.value)} style={selectStyle}>
+                        <option value="">Select counter…</option>
+                        {paySessions.map((c) => (
+                          <option key={c.open_session_id!} value={c.open_session_id!}>{c.name} — open since {c.opened_at ? fmtDate(c.opened_at) : ''}</option>
+                        ))}
+                      </select>
+                    ) : (
+                      <>
+                        <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
+                        <span className="gv-muted" style={{ fontSize: '0.85rem' }}>No counter session is open for this branch — open one from the Counters screen first; a payroll cannot finalise without one.</span>
+                      </>
+                    )}
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+                  <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doFinalise}>{busy ? 'Finalising…' : 'Confirm finalise'}</button>
+                </div>
+              </div>
+            </>
+          )}
+          {payDetail.status === 'finalised' && (
+            <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
+              <button className="gv-btn-secondary" disabled={busy} onClick={doUnfinalise}>Unfinalise (override)</button>
+              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
+                Reverses the counter payment, releases the bonuses and unlocks the month. Needs the HR override
+                right and the original counter session still open — otherwise the server refuses and the
+                correction is a reversal entry instead.
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

@@ -38,13 +38,47 @@ export class PrintingService {
   }
 
   // ---------------- Templates ----------------
-  async listTemplates(user: AuthedUser, docType?: string) {
+  async listTemplates(user: AuthedUser, docType?: string, deleted = false) {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
-        `SELECT * FROM print_templates WHERE deleted_at IS NULL
+        `SELECT * FROM print_templates
+          WHERE ($2::boolean AND deleted_at IS NOT NULL OR NOT $2::boolean AND deleted_at IS NULL)
            AND ($1::text IS NULL OR doc_type = $1) ORDER BY doc_type, company_id NULLS LAST, created_at DESC`,
-        [docType ?? null]);
+        [docType ?? null, deleted]);
       return res.rows;
+    });
+  }
+
+  /** Soft-delete a company template (DC.4 leftover, added with TX.8).
+   * Platform defaults (company_id NULL) belong to the platform and cannot
+   * be deleted by a company user. */
+  async deleteTemplate(user: AuthedUser, id: string, reason: string) {
+    requireRight(user, 'reports.templates');
+    if (!reason?.trim()) throw new BadRequestException('A reason is required to delete a template');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const existing = await client.query('SELECT company_id FROM print_templates WHERE id = $1 AND deleted_at IS NULL', [id]);
+      if (!existing.rows[0]) throw new NotFoundException('Template not found');
+      if (existing.rows[0].company_id !== user.companyId) {
+        throw new BadRequestException('The platform default cannot be deleted — it is shared by all companies');
+      }
+      await client.query('UPDATE print_templates SET deleted_at = now(), deleted_by = $2, delete_reason = $3, updated_at = now() WHERE id = $1',
+        [id, user.employeeId, reason]);
+      await this.audit.log(client, { ...this.ctx(user), entityId: id, action: 'delete', newValue: reason });
+      return { id, deleted: true };
+    });
+  }
+
+  async restoreTemplate(user: AuthedUser, id: string) {
+    requireRight(user, 'reports.templates');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const existing = await client.query('SELECT company_id FROM print_templates WHERE id = $1 AND deleted_at IS NOT NULL', [id]);
+      if (!existing.rows[0]) throw new NotFoundException('Deleted template not found');
+      if (existing.rows[0].company_id !== user.companyId) {
+        throw new BadRequestException('Only your own company templates can be restored');
+      }
+      await client.query('UPDATE print_templates SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL, updated_at = now() WHERE id = $1', [id]);
+      await this.audit.log(client, { ...this.ctx(user), entityId: id, action: 'restore' });
+      return { id, restored: true };
     });
   }
 

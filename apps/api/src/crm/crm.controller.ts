@@ -1,5 +1,5 @@
-import { Body, Controller, Get, Post, Query } from '@nestjs/common';
-import { IsIn, IsOptional, IsString } from 'class-validator';
+import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
+import { IsBoolean, IsIn, IsOptional, IsString } from 'class-validator';
 import { CrmService } from './crm.service';
 import { CurrentUser } from '../auth/decorators';
 import { AuthedUser } from '../auth/auth.types';
@@ -7,6 +7,9 @@ import { AuthedUser } from '../auth/auth.types';
 class SaveTemplateDto {
   @IsIn(['balance_followup', 'order_ready', 'repair_ready', 'occasion', 'owner_summary']) kind: string;
   @IsString() body: string;
+}
+class SetActiveDto {
+  @IsBoolean() isActive: boolean;
 }
 class SendDto {
   @IsOptional() @IsString() partyId?: string;
@@ -29,6 +32,10 @@ export class CrmController {
   listTemplates(@CurrentUser() user: AuthedUser) { return this.svc.listTemplates(user); }
   @Post('templates')
   saveTemplate(@CurrentUser() user: AuthedUser, @Body() dto: SaveTemplateDto) { return this.svc.saveTemplate(user, dto); }
+  @Post('templates/:id/active')
+  setTemplateActive(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: SetActiveDto) {
+    return this.svc.setTemplateActive(user, id, dto.isActive);
+  }
   @Post('send')
   send(@CurrentUser() user: AuthedUser, @Body() dto: SendDto) { return this.svc.send(user, dto); }
   @Get('log')

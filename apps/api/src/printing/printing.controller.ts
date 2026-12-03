@@ -1,10 +1,13 @@
-import { Body, Controller, Get, Param, Post, Query, Res } from '@nestjs/common';
-import { IsBoolean, IsIn, IsOptional, IsString } from 'class-validator';
+import { Body, Controller, Delete, Get, Param, Post, Query, Res } from '@nestjs/common';
+import { IsBoolean, IsIn, IsOptional, IsString, MinLength } from 'class-validator';
 import { Response } from 'express';
 import { PrintingService } from './printing.service';
 import { CurrentUser } from '../auth/decorators';
 import { AuthedUser } from '../auth/auth.types';
 
+class DeleteTemplateDto {
+  @IsString() @MinLength(1) reason: string;
+}
 class SaveTemplateDto {
   @IsOptional() @IsString() id?: string;
   @IsString() docType: string;
@@ -20,11 +23,17 @@ export class PrintingController {
   constructor(private readonly svc: PrintingService) {}
 
   @Get('templates')
-  listTemplates(@CurrentUser() user: AuthedUser, @Query('docType') docType?: string) {
-    return this.svc.listTemplates(user, docType);
+  listTemplates(@CurrentUser() user: AuthedUser, @Query('docType') docType?: string, @Query('deleted') deleted?: string) {
+    return this.svc.listTemplates(user, docType, deleted === '1');
   }
   @Post('templates')
   saveTemplate(@CurrentUser() user: AuthedUser, @Body() dto: SaveTemplateDto) { return this.svc.saveTemplate(user, dto); }
+  @Delete('templates/:id')
+  deleteTemplate(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: DeleteTemplateDto) {
+    return this.svc.deleteTemplate(user, id, dto.reason);
+  }
+  @Post('templates/:id/restore')
+  restoreTemplate(@CurrentUser() user: AuthedUser, @Param('id') id: string) { return this.svc.restoreTemplate(user, id); }
 
   @Get('voucher/:docType/:docId')
   async voucher(@CurrentUser() user: AuthedUser, @Param('docType') docType: string,

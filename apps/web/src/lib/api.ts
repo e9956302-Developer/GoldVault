@@ -86,6 +86,28 @@ export async function api<T = any>(path: string, options: RequestInit & { auth?:
   return body as T;
 }
 
+/** Raw-response variant of api() for non-JSON payloads (voucher HTML/PDF,
+ * file downloads): same base URL, bearer token and one transparent
+ * refresh-and-retry on a 401. Throws with the server's message on failure. */
+export async function apiRaw(path: string, options: RequestInit = {}): Promise<Response> {
+  const doFetch = async (): Promise<Response> => {
+    const headers: Record<string, string> = { ...(options.headers as any) };
+    const token = getToken();
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+    return fetch(`${API_URL}/api${path}`, { ...options, headers });
+  };
+  let res = await doFetch();
+  if (res.status === 401 && !path.startsWith('/auth/')) {
+    if (await tryRefresh()) res = await doFetch();
+  }
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    const message = (body as any)?.message ?? `Request failed (${res.status})`;
+    throw new Error(Array.isArray(message) ? message.join(', ') : message);
+  }
+  return res;
+}
+
 export interface LoginResult {
   accessToken: string;
   refreshToken?: string;

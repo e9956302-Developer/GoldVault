@@ -1,0 +1,681 @@
+'use client';
+import { useCallback, useEffect, useState } from 'react';
+import { api } from '@/lib/api';
+
+// Repair Jobs (spec section 9.7) + Return (section 5A) — RP / RPR.
+// A customer's own item taken in for repair. There is NO draft state: the
+// job number is allocated AT INTAKE because it is the claim reference on
+// the printed slip. Lifecycle: received -> in_workshop -> ready ->
+// delivered. Delivery posts the unpaid part of the final charges to the
+// customer's cash balance and the paid part to the counter. A Return
+// (RPR) cancels the job: it inverts anything posted and records the item
+// going back to the customer. There is no status-history table — the view
+// shows the stored lifecycle facts and the linked Return documents only.
+
+interface Branch { id: string; name: string; code: string; is_opened: boolean }
+interface PartyOpt { id: string; name: string; mobile: string | null; gold_balance: string; amount_balance: string }
+interface CounterRow { id: string; branch_id: string; name: string; open_session_id: string | null; opened_at: string | null }
+
+interface ReturnLink {
+  id: string; company_doc_no: string | null; branch_serial_no: string | null;
+  doc_date: string; status: string; narration: string | null; created_at: string;
+}
+interface RepairRow {
+  id: string;
+  branch_id: string; party_id: string; customer_name: string;
+  company_doc_no: string | null; branch_serial_no: string | null;
+  doc_date: string;
+  item_description: string;
+  intake_photo_ref: string | null;
+  gross_weight_intake: string;
+  problem: string | null;
+  estimated_charges: string;
+  promised_date: string | null;
+  narration: string | null;
+  status: string;
+  final_charges: string | null;
+  paid_amount: string | null;
+  delivery_weight: string | null;
+  weight_difference: string | null;
+  posted_amount_delta: string | null;
+  delivered_at: string | null;
+  workshop_job_id: string | null;
+  is_return: boolean;
+  original_document_id: string | null;
+  is_overdue: boolean;
+  deleted_at?: string | null; delete_reason?: string | null;
+}
+interface RepairDetail extends RepairRow {
+  returns: ReturnLink[];
+  original: { id: string; company_doc_no: string | null; branch_serial_no: string | null; doc_date: string; status: string } | null;
+}
+
+const selectStyle: React.CSSProperties = { padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%', background: 'var(--gv-surface)' };
+const badgeStyle: React.CSSProperties = { display: 'inline-block', fontSize: '0.8rem', padding: '0.1rem 0.55rem', border: '1px solid var(--gv-line)', borderRadius: '999px' };
+
+function fmtDate(s: string | null | undefined): string {
+  if (!s) return '—';
+  const d = new Date(`${String(s).slice(0, 10)}T00:00:00`);
+  return Number.isNaN(d.getTime()) ? String(s).slice(0, 10) : d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+function fmtDateTime(s: string | null | undefined): string {
+  if (!s) return '—';
+  const d = new Date(s);
+  return Number.isNaN(d.getTime()) ? fmtDate(s) : d.toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+}
+function fmtGold(v: string | number): string {
+  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+}
+function fmtRs(v: string | number): string {
+  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+function today(): string {
+  return new Date().toLocaleDateString('en-CA');
+}
+function parseNum(v: string): number | null {
+  const t = v.trim();
+  if (t === '') return null;
+  return Number(t);
+}
+
+const STATUS_LABEL: Record<string, string> = {
+  received: 'Received', in_workshop: 'In workshop', ready: 'Ready', delivered: 'Delivered', cancelled: 'Cancelled',
+};
+
+export default function RepairsPage() {
+  const [branches, setBranches] = useState<Branch[]>([]);
+  const [parties, setParties] = useState<PartyOpt[]>([]);
+  const [counters, setCounters] = useState<CounterRow[]>([]);
+  const [jobs, setJobs] = useState<RepairRow[] | null>(null);
+  const [deletedJobs, setDeletedJobs] = useState<RepairRow[] | null>(null);
+  const [statusFilter, setStatusFilter] = useState('');
+  const [showDeleted, setShowDeleted] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  // intake form state
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [fBranchId, setFBranchId] = useState('');
+  const [fPartyId, setFPartyId] = useState('');
+  const [fDate, setFDate] = useState(today());
+  const [fItem, setFItem] = useState('');
+  const [fProblem, setFProblem] = useState('');
+  const [fGrossWeight, setFGrossWeight] = useState('');
+  const [fEstCharges, setFEstCharges] = useState('');
+  const [fPromisedDate, setFPromisedDate] = useState('');
+  const [fPhotoRef, setFPhotoRef] = useState('');
+  const [fNarration, setFNarration] = useState('');
+
+  // view / action state
+  const [view, setView] = useState<RepairDetail | null>(null);
+  const [deliverFor, setDeliverFor] = useState<RepairRow | null>(null);
+  const [dFinalCharges, setDFinalCharges] = useState('');
+  const [dPaidAmount, setDPaidAmount] = useState('');
+  const [dDeliveryWeight, setDDeliveryWeight] = useState('');
+  const [dSessionId, setDSessionId] = useState('');
+  const [returnFor, setReturnFor] = useState<RepairRow | null>(null);
+  const [returnDate, setReturnDate] = useState(today());
+  const [returnSessionId, setReturnSessionId] = useState('');
+  const [returnNarration, setReturnNarration] = useState('');
+
+  const fail = useCallback((msg: string) => { setNotice(''); setError(msg); }, []);
+  const notify = useCallback((msg: string) => { setError(''); setNotice(msg); }, []);
+
+  const loadJobs = useCallback(async () => {
+    try {
+      const qs = statusFilter ? `?status=${encodeURIComponent(statusFilter)}` : '';
+      setJobs(await api<RepairRow[]>(`/repairs${qs}`));
+    } catch (err: any) { fail(err.message); }
+  }, [statusFilter, fail]);
+  const loadDeleted = useCallback(async () => {
+    try { setDeletedJobs(await api<RepairRow[]>('/repairs?deleted=1')); } catch (err: any) { fail(err.message); }
+  }, [fail]);
+
+  useEffect(() => { loadJobs(); }, [loadJobs]);
+  useEffect(() => { if (showDeleted) loadDeleted(); }, [showDeleted, loadDeleted]);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const profile = await api<{ branches: Branch[] }>('/company/profile');
+        setBranches(profile.branches);
+        if (profile.branches[0]) setFBranchId((cur) => cur || profile.branches[0].id);
+      } catch (err: any) { fail(err.message); }
+      try { setParties(await api<PartyOpt[]>('/parties?limit=200')); } catch (err: any) { fail(err.message); }
+      try { setCounters(await api<CounterRow[]>('/counters')); } catch (err: any) { fail(err.message); }
+    })();
+  }, [fail]);
+
+  const reload = useCallback(async () => {
+    await loadJobs();
+    if (showDeleted) await loadDeleted();
+    try { setCounters(await api<CounterRow[]>('/counters')); } catch { /* keep stale sessions */ }
+    try { setParties(await api<PartyOpt[]>('/parties?limit=200')); } catch { /* keep stale picker */ }
+  }, [loadJobs, loadDeleted, showDeleted]);
+
+  const openSessionsFor = useCallback((branchId: string) =>
+    counters.filter((c) => c.branch_id === branchId && c.open_session_id), [counters]);
+
+  const refreshView = useCallback(async (id: string) => {
+    try { setView(await api<RepairDetail>(`/repairs/${id}`)); } catch (err: any) { fail(err.message); }
+  }, [fail]);
+
+  async function openView(job: RepairRow) {
+    fail('');
+    try {
+      setView(await api<RepairDetail>(`/repairs/${job.id}`));
+      setDeliverFor(null); setReturnFor(null);
+    } catch (err: any) { fail(err.message); }
+  }
+
+  function validateIntake(): Record<string, unknown> | null {
+    if (!fBranchId) { fail('Choose the branch.'); return null; }
+    if (!fPartyId) { fail('Choose the customer — a repair job is always booked against a customer record.'); return null; }
+    if (!fDate) { fail('Choose the intake date.'); return null; }
+    if (!fItem.trim()) { fail('Describe the item taken in (e.g. "22k gold bangle, one stone loose").'); return null; }
+    const w = parseNum(fGrossWeight); const est = parseNum(fEstCharges);
+    if (w !== null && Number.isNaN(w)) { fail('The intake weight must be a number.'); return null; }
+    if (est !== null && Number.isNaN(est)) { fail('The estimated charges must be a number.'); return null; }
+    return {
+      branchId: fBranchId,
+      partyId: fPartyId,
+      docDate: fDate,
+      itemDescription: fItem.trim(),
+      problem: fProblem.trim() || undefined,
+      grossWeightIntake: String(w ?? 0),
+      estimatedCharges: String(est ?? 0),
+      promisedDate: fPromisedDate || undefined,
+      intakePhotoRef: fPhotoRef.trim() || undefined,
+      narration: fNarration.trim() || undefined,
+    };
+  }
+
+  async function doIntake(e: React.FormEvent) {
+    e.preventDefault();
+    const body = validateIntake();
+    if (!body) return;
+    setBusy(true); fail(''); setNotice('');
+    try {
+      const r = await api<any>('/repairs', { method: 'POST', body: JSON.stringify(body) });
+      setPanelOpen(false);
+      setFItem(''); setFProblem(''); setFGrossWeight(''); setFEstCharges('');
+      setFPromisedDate(''); setFPhotoRef(''); setFNarration(''); setFPartyId('');
+      notify(`Job taken in — Job no. ${r.companyDocNo ?? ''} · Branch serial ${r.branchSerialNo ?? ''}. Give the customer the job number as their claim reference.`);
+      await reload();
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+
+  async function doStatus(job: RepairRow, status: 'in_workshop' | 'ready') {
+    setBusy(true); fail(''); setNotice('');
+    try {
+      await api(`/repairs/${job.id}/status`, { method: 'POST', body: JSON.stringify({ status }) });
+      notify(status === 'in_workshop'
+        ? `Job ${job.company_doc_no ?? ''} is now in the workshop.`
+        : `Job ${job.company_doc_no ?? ''} is ready for delivery.`);
+      await reload();
+      if (view && view.id === job.id) await refreshView(job.id);
+    } catch (err: any) { fail(err.message); }
+    finally { setBusy(false); }
+  }
+
+  function openDeliver(job: RepairRow) {
+    setDeliverFor(job);
+    setDFinalCharges(String(job.estimated_charges ?? '0'));
+    setDPaidAmount('');
+    setDDeliveryWeight(String(job.gross_weight_intake ?? '0'));
+    setDSessionId('');
+    setReturnFor(null);
+  }
+
+  async function doDeliver() {
+    if (!deliverFor) return;
+    const final = parseNum(dFinalCharges); const paid = parseNum(dPaidAmount); const weight = parseNum(dDeliveryWeight);
+    if (final === null || Number.isNaN(final)) { fail('Enter the final charges.'); return; }
+    if (paid !== null && Number.isNaN(paid)) { fail('The amount paid must be a number.'); return; }
+    if (weight === null || Number.isNaN(weight)) { fail('Enter the weight at delivery — it is compared with the intake weight.'); return; }
+    if ((paid ?? 0) > 0 && !dSessionId) {
+      fail('The customer is paying part of the charges now — choose the counter session the cash goes into.');
+      return;
+    }
+    setBusy(true); fail(''); setNotice('');
+    try {
+      const r = await api<any>(`/repairs/${deliverFor.id}/deliver`, {
+        method: 'POST',
+        body: JSON.stringify({
+          finalCharges: String(final),
+          paidAmount: String(paid ?? 0),
+          deliveryWeight: String(weight),
+          counterSessionId: dSessionId || undefined,
+        }),
+      });
+      const jobId = deliverFor.id;
+      setDeliverFor(null);
+      notify(`Delivered — final charges Rs ${fmtRs(final)}; Rs ${fmtRs(r.deltas?.dAmount ?? '0')} now owed by the customer${r.deltas?.weightDifference ? `; weight difference ${fmtGold(r.deltas.weightDifference)} g against intake` : ''}.`);
+      await reload();
+      if (view && view.id === jobId) await refreshView(jobId);
+    } catch (err: any) { fail(err.message); }
+    finally { setBusy(false); }
+  }
+
+  function openReturn(job: RepairRow) {
+    setReturnFor(job);
+    setReturnDate(today()); setReturnSessionId(''); setReturnNarration('');
+    setDeliverFor(null);
+  }
+
+  async function doReturn() {
+    if (!returnFor) return;
+    if (!returnDate) { fail('Choose the return date.'); return; }
+    setBusy(true); fail(''); setNotice('');
+    try {
+      const r = await api<any>(`/repairs/${returnFor.id}/return`, {
+        method: 'POST',
+        body: JSON.stringify({
+          docDate: returnDate,
+          counterSessionId: returnSessionId || undefined,
+          narration: returnNarration.trim() || undefined,
+        }),
+      });
+      const jobId = returnFor.id;
+      setReturnFor(null);
+      notify(`Job cancelled — Return no. ${r.companyDocNo ?? ''} · Branch serial ${r.branchSerialNo ?? ''}. The item is recorded as handed back to the customer.`);
+      await reload();
+      if (view && view.id === jobId) await refreshView(jobId);
+    } catch (err: any) { fail(err.message); }
+    finally { setBusy(false); }
+  }
+
+  const deliverSessions = deliverFor ? openSessionsFor(deliverFor.branch_id) : [];
+  const returnSessions = returnFor ? openSessionsFor(returnFor.branch_id) : [];
+  const canReturn = (j: RepairRow) => !j.is_return && j.status !== 'cancelled';
+
+  return (
+    <div>
+      <h1 style={{ marginTop: 0 }}>Repair Jobs</h1>
+      <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
+        A customer&apos;s own item, taken in for repair. The job number is given at intake — it is the
+        customer&apos;s claim reference, so there is no draft stage. A job runs Received → In workshop →
+        Ready → Delivered; a Return (RPR) cancels it and records the item going back to the customer.
+      </p>
+      {error && <p className="gv-error">{error}</p>}
+      {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
+
+      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
+        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
+          <option value="">All statuses</option>
+          <option value="received">Received</option>
+          <option value="in_workshop">In workshop</option>
+          <option value="ready">Ready</option>
+          <option value="delivered">Delivered</option>
+          <option value="cancelled">Cancelled</option>
+        </select>
+        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
+          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted
+        </label>
+        {!showDeleted && (
+          <button className="gv-btn" style={{ width: 'auto', marginLeft: 'auto' }} onClick={() => { setPanelOpen(true); setView(null); setDeliverFor(null); setReturnFor(null); }}>New repair intake</button>
+        )}
+      </div>
+
+      {/* ---------- intake panel ---------- */}
+      {panelOpen && !showDeleted && (
+        <form onSubmit={doIntake} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
+          <h3 style={{ marginTop: 0 }}>New Repair Intake</h3>
+          <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
+            The job number is allocated as soon as this is saved — there is no draft. Check the details
+            before saving; a wrong intake is corrected by cancelling the job (Return) and taking it in again.
+          </p>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
+            <div className="gv-field">
+              <label>Branch</label>
+              <select value={fBranchId} onChange={(e) => setFBranchId(e.target.value)} style={selectStyle}>
+                <option value="">Select branch…</option>
+                {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
+              </select>
+            </div>
+            <div className="gv-field">
+              <label>Customer</label>
+              <select value={fPartyId} onChange={(e) => setFPartyId(e.target.value)} style={selectStyle}>
+                <option value="">Select customer…</option>
+                {parties.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}{p.mobile ? ` — ${p.mobile}` : ''} (owes {fmtGold(p.gold_balance)} g · Rs {fmtRs(p.amount_balance)})
+                  </option>
+                ))}
+              </select>
+              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>A repair is always booked against a customer record — add a walk-in as a party first if they are new.</span>
+            </div>
+            <div className="gv-field">
+              <label>Intake date</label>
+              <input type="date" required value={fDate} onChange={(e) => setFDate(e.target.value)} />
+              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Job numbers take their year from this date.</span>
+            </div>
+            <div className="gv-field">
+              <label>Item description</label>
+              <input value={fItem} onChange={(e) => setFItem(e.target.value)} placeholder='e.g. 22k gold bangle, 2 stones' />
+            </div>
+            <div className="gv-field">
+              <label>Problem / work needed</label>
+              <input value={fProblem} onChange={(e) => setFProblem(e.target.value)} placeholder="e.g. clasp broken, one stone loose" />
+            </div>
+            <div className="gv-field">
+              <label>Weight at intake (g)</label>
+              <input inputMode="decimal" value={fGrossWeight} onChange={(e) => setFGrossWeight(e.target.value)} placeholder="0.000" />
+              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Weighed in front of the customer — delivery weight is compared against it.</span>
+            </div>
+            <div className="gv-field">
+              <label>Estimated charges (Rs)</label>
+              <input inputMode="decimal" value={fEstCharges} onChange={(e) => setFEstCharges(e.target.value)} placeholder="0.00" />
+            </div>
+            <div className="gv-field">
+              <label>Promised date (optional)</label>
+              <input type="date" value={fPromisedDate} onChange={(e) => setFPromisedDate(e.target.value)} />
+              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Jobs still in the shop past this date are flagged overdue.</span>
+            </div>
+            <div className="gv-field">
+              <label>Intake photo reference (optional)</label>
+              <input value={fPhotoRef} onChange={(e) => setFPhotoRef(e.target.value)} placeholder="Reference of the intake photo, if kept" />
+            </div>
+            <div className="gv-field">
+              <label>Narration</label>
+              <input value={fNarration} onChange={(e) => setFNarration(e.target.value)} placeholder="Optional note on this job" />
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
+            <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
+              {busy ? 'Saving…' : 'Take in — allocate job number'}
+            </button>
+            <button type="button" className="gv-btn-secondary" onClick={() => setPanelOpen(false)}>Cancel</button>
+          </div>
+        </form>
+      )}
+
+      {/* ---------- job list ---------- */}
+      {!showDeleted && (
+        <>
+          {jobs === null && <p className="gv-muted">Loading…</p>}
+          {jobs !== null && jobs.length === 0 && <p className="gv-muted">No repair jobs match this filter yet — take the first one in above.</p>}
+          {jobs !== null && jobs.length > 0 && (
+            <div style={{ overflowX: 'auto' }}>
+              <table className="gv-table">
+                <thead>
+                  <tr><th>Job no.</th><th>Date</th><th>Customer</th><th>Item</th><th>Promised</th><th>Status</th><th></th></tr>
+                </thead>
+                <tbody>
+                  {jobs.map((j) => (
+                    <tr key={j.id} style={j.is_overdue ? { background: 'var(--gv-bg)' } : undefined}>
+                      <td>
+                        {j.company_doc_no ?? '—'}<br /><span className="gv-muted">{j.branch_serial_no ?? ''}</span>
+                        {j.is_return && <><br /><span className="gv-muted" style={{ fontSize: '0.85rem' }}>Return (RPR)</span></>}
+                      </td>
+                      <td>{fmtDate(j.doc_date)}</td>
+                      <td>{j.customer_name}</td>
+                      <td>{j.item_description}</td>
+                      <td>
+                        {fmtDate(j.promised_date)}
+                        {j.is_overdue && <> <span style={{ ...badgeStyle, color: 'var(--gv-danger)', borderColor: 'var(--gv-danger)' }}>Overdue</span></>}
+                      </td>
+                      <td><span style={badgeStyle}>{STATUS_LABEL[j.status] ?? j.status}</span></td>
+                      <td style={{ whiteSpace: 'nowrap' }}>
+                        <button className="gv-btn-secondary" onClick={() => openView(j)}>View</button>{' '}
+                        {!j.is_return && j.status === 'received' && (
+                          <button className="gv-btn-secondary" disabled={busy} onClick={() => doStatus(j, 'in_workshop')}>Start work</button>
+                        )}
+                        {!j.is_return && j.status === 'in_workshop' && (
+                          <button className="gv-btn-secondary" disabled={busy} onClick={() => doStatus(j, 'ready')}>Mark ready</button>
+                        )}
+                        {!j.is_return && j.status === 'ready' && (
+                          <>
+                            <button className="gv-btn-secondary" disabled={busy} onClick={() => openDeliver(j)}>Deliver</button>{' '}
+                            <button className="gv-btn-secondary" disabled={busy} onClick={() => doStatus(j, 'in_workshop')}>Back to workshop</button>
+                          </>
+                        )}
+                        {canReturn(j) && (
+                          <> <button className="gv-btn-secondary" onClick={() => openReturn(j)}>Cancel job (Return)</button></>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <p className="gv-muted" style={{ fontSize: '0.85rem' }}>Showing up to the 100 most recent jobs.</p>
+        </>
+      )}
+
+      {/* ---------- deleted view (read-only: repairs have no delete/restore routes) ---------- */}
+      {showDeleted && (
+        <>
+          {deletedJobs === null && <p className="gv-muted">Loading…</p>}
+          {deletedJobs !== null && deletedJobs.length === 0 && <p className="gv-muted">No deleted repair jobs.</p>}
+          {deletedJobs !== null && deletedJobs.length > 0 && (
+            <div style={{ overflowX: 'auto' }}>
+              <table className="gv-table">
+                <thead><tr><th>Job no.</th><th>Date</th><th>Customer</th><th>Item</th><th>Delete reason</th></tr></thead>
+                <tbody>
+                  {deletedJobs.map((j) => (
+                    <tr key={j.id}>
+                      <td>{j.company_doc_no ?? '—'}</td>
+                      <td>{fmtDate(j.doc_date)}</td>
+                      <td>{j.customer_name}</td>
+                      <td>{j.item_description}</td>
+                      <td className="gv-muted">{j.delete_reason ?? ''}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <p className="gv-muted" style={{ fontSize: '0.85rem' }}>
+            Repair jobs cannot be deleted or restored from this screen — a job is cancelled with its Return
+            (RPR), which keeps the record. Deleted rows can only appear here through the platform&apos;s
+            deleted-records handling.
+          </p>
+        </>
+      )}
+
+      {/* ---------- deliver panel ---------- */}
+      {deliverFor && (
+        <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
+          <h4 style={{ marginTop: 0 }}>Deliver job {deliverFor.company_doc_no ?? ''} — {deliverFor.item_description}</h4>
+          <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
+            Customer: <strong style={{ color: 'var(--gv-ink)' }}>{deliverFor.customer_name}</strong> · Weight at intake:{' '}
+            <strong style={{ color: 'var(--gv-ink)' }}>{fmtGold(deliverFor.gross_weight_intake)} g</strong> · Estimated charges: Rs {fmtRs(deliverFor.estimated_charges)}.
+            The part of the final charges not paid now is posted to the customer&apos;s cash balance; the part
+            paid now goes into the chosen counter session.
+          </p>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem', marginTop: '0.5rem' }}>
+            <div className="gv-field">
+              <label>Final charges (Rs)</label>
+              <input inputMode="decimal" value={dFinalCharges} onChange={(e) => setDFinalCharges(e.target.value)} />
+            </div>
+            <div className="gv-field">
+              <label>Paid now (Rs)</label>
+              <input inputMode="decimal" value={dPaidAmount} onChange={(e) => setDPaidAmount(e.target.value)} placeholder="0.00" />
+              {(parseNum(dFinalCharges) ?? 0) > 0 && (
+                <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
+                  Balance to the customer&apos;s account: Rs {fmtRs(Math.max(0, (parseNum(dFinalCharges) ?? 0) - (parseNum(dPaidAmount) ?? 0)))}.
+                </span>
+              )}
+            </div>
+            <div className="gv-field">
+              <label>Weight at delivery (g)</label>
+              <input inputMode="decimal" value={dDeliveryWeight} onChange={(e) => setDDeliveryWeight(e.target.value)} />
+              {(parseNum(dDeliveryWeight) ?? 0) !== Number(deliverFor.gross_weight_intake) && dDeliveryWeight.trim() !== '' && (
+                <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
+                  Difference against intake: {fmtGold((parseNum(dDeliveryWeight) ?? 0) - Number(deliverFor.gross_weight_intake))} g — it is recorded on the job.
+                </span>
+              )}
+            </div>
+            <div className="gv-field">
+              <label>Counter session (for the amount paid now)</label>
+              {deliverSessions.length > 0 ? (
+                <select value={dSessionId} onChange={(e) => setDSessionId(e.target.value)} style={selectStyle}>
+                  <option value="">Select counter…</option>
+                  {deliverSessions.map((c) => (
+                    <option key={c.open_session_id!} value={c.open_session_id!}>{c.name} — open since {c.opened_at ? fmtDate(c.opened_at) : ''}</option>
+                  ))}
+                </select>
+              ) : (
+                <>
+                  <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
+                  <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
+                    No counter session is open for this branch — if the customer pays now, open one from the
+                    Counters screen first; a delivery paid entirely on account needs no session.
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doDeliver}>{busy ? 'Delivering…' : 'Confirm delivery'}</button>
+            <button className="gv-btn-secondary" disabled={busy} onClick={() => setDeliverFor(null)}>Cancel</button>
+          </div>
+        </div>
+      )}
+
+      {/* ---------- return / cancel panel ---------- */}
+      {returnFor && (
+        <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
+          <h4 style={{ marginTop: 0 }}>Cancel job {returnFor.company_doc_no ?? ''} with its Return (RPR)?</h4>
+          <p style={{ margin: '0.25rem 0' }}>
+            Customer: <strong>{returnFor.customer_name}</strong> · Item: <strong>{returnFor.item_description}</strong> ·{' '}
+            Current status: <strong>{STATUS_LABEL[returnFor.status] ?? returnFor.status}</strong>.
+          </p>
+          <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
+            The Return cancels the job and records the item as handed back to the customer, so it never shows
+            as still in the shop.
+            {returnFor.status === 'delivered' && (
+              <> This job was already delivered: the Return also reverses what delivery posted — the
+              receivable of Rs {fmtRs(returnFor.posted_amount_delta ?? '0')} comes off the customer&apos;s
+              balance{Number(returnFor.paid_amount ?? '0') !== 0 && <> and the Rs {fmtRs(returnFor.paid_amount ?? '0')} paid at delivery is taken back out of the counter session chosen below</>}.</>
+            )}
+            {' '}The job itself stays on record as Cancelled, alongside the Return.
+          </p>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem', marginTop: '0.5rem' }}>
+            <div className="gv-field">
+              <label>Return date</label>
+              <input type="date" value={returnDate} onChange={(e) => setReturnDate(e.target.value)} />
+            </div>
+            {returnFor.status === 'delivered' && Number(returnFor.paid_amount ?? '0') !== 0 && (
+              <div className="gv-field">
+                <label>Counter session (reverses the delivery payment)</label>
+                {returnSessions.length > 0 ? (
+                  <select value={returnSessionId} onChange={(e) => setReturnSessionId(e.target.value)} style={selectStyle}>
+                    <option value="">Select counter…</option>
+                    {returnSessions.map((c) => (
+                      <option key={c.open_session_id!} value={c.open_session_id!}>{c.name} — open since {c.opened_at ? fmtDate(c.opened_at) : ''}</option>
+                    ))}
+                  </select>
+                ) : (
+                  <>
+                    <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
+                    <span className="gv-muted" style={{ fontSize: '0.85rem' }}>No counter session is open for this branch — the Return will post without a counter movement.</span>
+                  </>
+                )}
+              </div>
+            )}
+            <div className="gv-field">
+              <label>Narration</label>
+              <input value={returnNarration} onChange={(e) => setReturnNarration(e.target.value)} placeholder={`Blank = "Return/cancellation of ${returnFor.company_doc_no ?? ''} — item handed back"`} />
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doReturn}>{busy ? 'Posting return…' : 'Confirm — cancel the job'}</button>
+            <button className="gv-btn-secondary" disabled={busy} onClick={() => setReturnFor(null)}>Cancel</button>
+          </div>
+        </div>
+      )}
+
+      {/* ---------- view panel ---------- */}
+      {view && (
+        <div style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'start', flexWrap: 'wrap', gap: '0.5rem' }}>
+            <h4 style={{ margin: 0 }}>
+              Repair job {view.company_doc_no ?? ''} — {view.item_description} · {STATUS_LABEL[view.status] ?? view.status}
+              {view.is_return ? ' · Return (RPR)' : ''}
+            </h4>
+            <button className="gv-btn-secondary" onClick={() => setView(null)}>Close</button>
+          </div>
+          <p className="gv-muted" style={{ margin: '0.35rem 0' }}>
+            Company job no. {view.company_doc_no ?? '—'} · Branch serial {view.branch_serial_no ?? '—'} ·{' '}
+            Customer: <strong style={{ color: 'var(--gv-ink)' }}>{view.customer_name}</strong> · Taken in {fmtDate(view.doc_date)}
+            {view.is_overdue && <> · <strong style={{ color: 'var(--gv-danger)' }}>Overdue</strong></>}
+          </p>
+          <div style={{ overflowX: 'auto' }}>
+            <table className="gv-table">
+              <tbody>
+                <tr><td style={{ width: '30%' }}>Item</td><td>{view.item_description}</td></tr>
+                <tr><td>Problem / work needed</td><td>{view.problem ?? '—'}</td></tr>
+                <tr><td>Weight at intake</td><td>{fmtGold(view.gross_weight_intake)} g</td></tr>
+                <tr><td>Estimated charges</td><td>Rs {fmtRs(view.estimated_charges)}</td></tr>
+                <tr><td>Promised date</td><td>{fmtDate(view.promised_date)}</td></tr>
+                {view.intake_photo_ref && <tr><td>Intake photo reference</td><td>{view.intake_photo_ref}</td></tr>}
+                {view.workshop_job_id && <tr><td>Linked workshop job</td><td>{view.workshop_job_id}</td></tr>}
+                {view.status === 'delivered' || view.final_charges !== null ? (
+                  <>
+                    <tr><td>Final charges</td><td>Rs {fmtRs(view.final_charges ?? '0')}</td></tr>
+                    <tr><td>Paid at delivery</td><td>Rs {fmtRs(view.paid_amount ?? '0')}</td></tr>
+                    <tr><td>Posted to customer balance</td><td>Rs {fmtRs(view.posted_amount_delta ?? '0')}</td></tr>
+                    <tr><td>Weight at delivery</td><td>{view.delivery_weight === null ? '—' : `${fmtGold(view.delivery_weight)} g`}</td></tr>
+                    <tr><td>Weight difference</td><td>{view.weight_difference === null ? '—' : `${fmtGold(view.weight_difference)} g`}</td></tr>
+                    <tr><td>Delivered at</td><td>{fmtDateTime(view.delivered_at)}</td></tr>
+                  </>
+                ) : null}
+                {view.narration && <tr><td>Narration</td><td>{view.narration}</td></tr>}
+              </tbody>
+            </table>
+          </div>
+
+          {view.original && (
+            <p style={{ margin: '0.75rem 0 0' }}>
+              This is the Return of job <strong>{view.original.company_doc_no ?? ''}</strong> ({fmtDate(view.original.doc_date)}).
+            </p>
+          )}
+          {view.returns.length > 0 && (
+            <>
+              <h5 style={{ marginBottom: '0.5rem' }}>Linked Return</h5>
+              <div style={{ overflowX: 'auto' }}>
+                <table className="gv-table">
+                  <thead><tr><th>Return no.</th><th>Date</th><th>Status</th><th>Narration</th></tr></thead>
+                  <tbody>
+                    {view.returns.map((r) => (
+                      <tr key={r.id}>
+                        <td>{r.company_doc_no ?? '—'}<br /><span className="gv-muted">{r.branch_serial_no ?? ''}</span></td>
+                        <td>{fmtDate(r.doc_date)}</td>
+                        <td>{STATUS_LABEL[r.status] ?? r.status}</td>
+                        <td className="gv-muted">{r.narration ?? ''}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+
+          {!view.is_return && (
+            <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem', flexWrap: 'wrap' }}>
+              {view.status === 'received' && (
+                <button className="gv-btn-secondary" disabled={busy} onClick={() => doStatus(view, 'in_workshop')}>Start work</button>
+              )}
+              {view.status === 'in_workshop' && (
+                <button className="gv-btn-secondary" disabled={busy} onClick={() => doStatus(view, 'ready')}>Mark ready</button>
+              )}
+              {view.status === 'ready' && (
+                <>
+                  <button className="gv-btn-secondary" disabled={busy} onClick={() => openDeliver(view)}>Deliver</button>
+                  <button className="gv-btn-secondary" disabled={busy} onClick={() => doStatus(view, 'in_workshop')}>Back to workshop</button>
+                </>
+              )}
+              {canReturn(view) && (
+                <button className="gv-btn-secondary" onClick={() => openReturn(view)}>Cancel job (Return)</button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

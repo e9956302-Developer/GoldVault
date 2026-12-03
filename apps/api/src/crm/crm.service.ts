@@ -44,6 +44,22 @@ export class CrmService {
     });
   }
 
+  /** Switch a template version on/off (TX.8 follow-up). The send path uses
+   * the newest ACTIVE version per kind, so deactivating the newest falls
+   * back to the previous active version — exactly the versioning semantics
+   * the page describes. */
+  async setTemplateActive(user: AuthedUser, id: string, isActive: boolean) {
+    requireRight(user, 'crm.manage');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query(
+        'UPDATE crm_templates SET is_active = $2 WHERE id = $1 AND deleted_at IS NULL RETURNING id',
+        [id, isActive]);
+      if (!res.rows[0]) throw new NotFoundException('Template not found');
+      await this.audit.log(client, { ...this.ctx(user, 'crm_templates'), entityId: id, action: 'edit', newValue: `is_active=${isActive}` });
+      return { id, isActive };
+    });
+  }
+
   private async templateBody(client: any, kind: string): Promise<string> {
     const res = await client.query(
       `SELECT body FROM crm_templates WHERE kind = $1 AND is_active = true AND deleted_at IS NULL

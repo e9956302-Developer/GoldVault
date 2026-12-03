@@ -1,0 +1,1029 @@
+'use client';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { api } from '@/lib/api';
+
+// Jewellery Workshop (spec section 7) — job cards (WJ) and returns (WR).
+// A job card issues gold/products to a karigar — an employee, or an outside
+// worker kept as a party. Returns come back partially, in pieces, over any
+// number of returns; the returned product may differ from what was issued.
+// Figures: unaccounted = issued − returned − settled. Loss CRYSTALLISES only
+// at a settlement, where an authorised person (the workshop.charge_loss
+// right — the server enforces it) decides the split: waive / charge in gold
+// / charge in cash. Charging is a decision, never automatic. A cash charge
+// on an employee karigar becomes a pending workshop charge (deducted via
+// payroll); on a party karigar it posts to the party's cash balance.
+// Expected wastage uses the company setting (per_10g | percent + rate) on
+// the server; the API does not expose that setting, so the screen shows the
+// expected/excess figures the server recorded on each settlement instead.
+
+interface Branch { id: string; name: string; code: string; is_opened: boolean }
+interface PartyOpt { id: string; name: string; mobile: string | null }
+interface ProductOpt { id: string; name: string; sku: string | null }
+interface StaffOpt { id: string; full_name: string; is_active: boolean }
+
+interface JobRow {
+  id: string;
+  branch_id: string;
+  karigar_employee_id: string | null;
+  karigar_party_id: string | null;
+  karigar_employee_name: string | null;
+  karigar_party_name: string | null;
+  company_doc_no: string | null;
+  branch_serial_no: string | null;
+  doc_date: string;
+  status: string;
+  work_description: string | null;
+  expected_return_date: string | null;
+  linked_order_ref: string | null;
+  total_issued: string;
+  narration: string | null;
+  returned_total?: string;
+  settled_total?: string;
+  is_overdue?: boolean;
+  deleted_at?: string | null;
+  delete_reason?: string | null;
+}
+interface IssueLineRow {
+  id: string; product_id: string; product_name: string; product_sku: string | null;
+  purity: string; qty: string; weight: string; source: string;
+}
+interface ReturnLineRow {
+  id: string; product_id: string; product_name: string;
+  kind: string; qty: string; weight: string;
+}
+interface ReturnRow {
+  id: string;
+  company_doc_no: string | null; branch_serial_no: string | null;
+  return_date: string;
+  total_returned: string; settled_loss: string;
+  expected_loss: string | null; excess_loss: string | null;
+  waived_loss: string; charged_gold: string;
+  charged_cash_weight: string; charged_cash_amount: string; charge_gold_rate: string | null;
+  decision_reason: string | null; narration: string | null;
+  lines: ReturnLineRow[];
+}
+interface JobFigures { returned: string; settledLoss: string; chargedGold: string; excessRecorded: string; unsettled: string }
+interface JobDetail extends JobRow {
+  lines: IssueLineRow[];
+  returns: ReturnRow[];
+  figures: JobFigures;
+}
+interface KarigarBalanceRow {
+  id: string; employee_id: string | null; party_id: string | null;
+  employee_name: string | null; party_name: string | null; gold_balance: string;
+}
+interface ChargeRow {
+  id: string; full_name: string; job_no: string | null;
+  amount: string; gold_rate: string | null; status: string; created_at: string;
+}
+interface LossEntryRow {
+  id: string; job_no: string | null; purity: string;
+  loss_weight: string; excess_loss: string; decision: string; created_at: string;
+}
+
+interface EditLine { key: number; productId: string; purity: string; qty: string; weight: string; source: string }
+interface RetLine { key: number; productId: string; kind: string; qty: string; weight: string }
+interface SettleState { amount: string; waive: string; chargeGold: string; chargeCashWeight: string; goldRate: string; reason: string }
+const EMPTY_SETTLE: SettleState = { amount: '', waive: '', chargeGold: '', chargeCashWeight: '', goldRate: '', reason: '' };
+
+const selectStyle: React.CSSProperties = { padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%', background: 'var(--gv-surface)' };
+const badgeStyle: React.CSSProperties = { display: 'inline-block', fontSize: '0.8rem', padding: '0.1rem 0.55rem', border: '1px solid var(--gv-line)', borderRadius: '999px' };
+const inputStyle: React.CSSProperties = { padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%', background: 'var(--gv-surface)' };
+
+function fmtDate(s: string | null | undefined): string {
+  if (!s) return '—';
+  const d = new Date(`${String(s).slice(0, 10)}T00:00:00`);
+  return Number.isNaN(d.getTime()) ? String(s).slice(0, 10) : d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+function fmtGold(v: string | number | null | undefined): string {
+  if (v === null || v === undefined) return '—';
+  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+}
+function fmtQty(v: string | number): string {
+  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+function fmtRs(v: string | number | null | undefined): string {
+  if (v === null || v === undefined) return '—';
+  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+function today(): string { return new Date().toLocaleDateString('en-CA'); }
+function parseNum(v: string): number | null {
+  const t = v.trim();
+  if (t === '') return null;
+  return Number(t);
+}
+
+const JOB_STATUS: Record<string, string> = {
+  draft: 'Draft', open: 'Open', partially_returned: 'Partly returned', completed: 'Completed', closed: 'Closed',
+};
+const DECISION_LABEL: Record<string, string> = {
+  waive: 'Waived', charge_gold: 'Charged in gold', charge_cash: 'Charged in cash', split: 'Split decision',
+};
+
+let lineKey = 0;
+const newIssueLine = (): EditLine => ({ key: ++lineKey, productId: '', purity: '96', qty: '', weight: '', source: 'stock' });
+const newRetLine = (): RetLine => ({ key: ++lineKey, productId: '', kind: 'finished', qty: '', weight: '' });
+
+export default function WorkshopPage() {
+  const [branches, setBranches] = useState<Branch[]>([]);
+  const [parties, setParties] = useState<PartyOpt[]>([]);
+  const [products, setProducts] = useState<ProductOpt[]>([]);
+  const [staff, setStaff] = useState<StaffOpt[]>([]);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  // ---- job cards ----
+  const [jobs, setJobs] = useState<JobRow[] | null>(null);
+  const [deletedJobs, setDeletedJobs] = useState<JobRow[] | null>(null);
+  const [statusFilter, setStatusFilter] = useState('');
+  const [showDeleted, setShowDeleted] = useState(false);
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [fBranchId, setFBranchId] = useState('');
+  const [fKarigarType, setFKarigarType] = useState<'employee' | 'party'>('employee');
+  const [fKarigarId, setFKarigarId] = useState('');
+  const [fDate, setFDate] = useState(today());
+  const [fWork, setFWork] = useState('');
+  const [fExpected, setFExpected] = useState('');
+  const [fOrderRef, setFOrderRef] = useState('');
+  const [fNarration, setFNarration] = useState('');
+  const [lines, setLines] = useState<EditLine[]>([newIssueLine()]);
+  const [view, setView] = useState<JobDetail | null>(null);
+  const [postConfirm, setPostConfirm] = useState<JobRow | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deleteReason, setDeleteReason] = useState('');
+
+  // ---- return / close panels ----
+  const [returnFor, setReturnFor] = useState<JobDetail | null>(null);
+  const [retDate, setRetDate] = useState(today());
+  const [retLines, setRetLines] = useState<RetLine[]>([newRetLine()]);
+  const [retNarration, setRetNarration] = useState('');
+  const [retSettleOn, setRetSettleOn] = useState(false);
+  const [retSettle, setRetSettle] = useState<SettleState>({ ...EMPTY_SETTLE });
+  const [closeFor, setCloseFor] = useState<JobDetail | null>(null);
+  const [closeSettle, setCloseSettle] = useState<SettleState>({ ...EMPTY_SETTLE });
+
+  // ---- balances / charges / loss entries ----
+  const [balances, setBalances] = useState<KarigarBalanceRow[] | null>(null);
+  const [charges, setCharges] = useState<ChargeRow[] | null>(null);
+  const [lossEntries, setLossEntries] = useState<LossEntryRow[] | null>(null);
+
+  const fail = useCallback((msg: string) => { setNotice(''); setError(msg); }, []);
+  const notify = useCallback((msg: string) => { setError(''); setNotice(msg); }, []);
+
+  const loadJobs = useCallback(async () => {
+    try {
+      const qs = statusFilter ? `?status=${encodeURIComponent(statusFilter)}` : '';
+      setJobs(await api<JobRow[]>(`/workshop${qs}`));
+    } catch (err: any) { fail(err.message); }
+  }, [statusFilter, fail]);
+  const loadDeleted = useCallback(async () => {
+    try { setDeletedJobs(await api<JobRow[]>('/workshop?deleted=1')); } catch (err: any) { fail(err.message); }
+  }, [fail]);
+  const loadBalances = useCallback(async () => {
+    try { setBalances(await api<KarigarBalanceRow[]>('/workshop/karigars')); } catch (err: any) { fail(err.message); }
+  }, [fail]);
+  const loadCharges = useCallback(async () => {
+    try { setCharges(await api<ChargeRow[]>('/workshop/pending-charges')); } catch (err: any) { fail(err.message); }
+  }, [fail]);
+  const loadLoss = useCallback(async () => {
+    try { setLossEntries(await api<LossEntryRow[]>('/workshop/loss-entries')); } catch (err: any) { fail(err.message); }
+  }, [fail]);
+
+  useEffect(() => { loadJobs(); }, [loadJobs]);
+  useEffect(() => { if (showDeleted) loadDeleted(); }, [showDeleted, loadDeleted]);
+  useEffect(() => { loadBalances(); loadCharges(); loadLoss(); }, [loadBalances, loadCharges, loadLoss]);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const profile = await api<{ branches: Branch[] }>('/company/profile');
+        setBranches(profile.branches);
+        if (profile.branches[0]) setFBranchId((cur) => cur || profile.branches[0].id);
+      } catch (err: any) { fail(err.message); }
+      try { setParties(await api<PartyOpt[]>('/parties?limit=200')); } catch (err: any) { fail(err.message); }
+      try { setProducts(await api<ProductOpt[]>('/products?limit=200')); } catch (err: any) { fail(err.message); }
+      try { setStaff(await api<StaffOpt[]>('/company/staff')); } catch (err: any) { fail(err.message); }
+    })();
+  }, [fail]);
+
+  const reload = useCallback(async () => {
+    await loadJobs(); await loadBalances(); await loadCharges(); await loadLoss();
+    if (showDeleted) await loadDeleted();
+  }, [loadJobs, loadBalances, loadCharges, loadLoss, loadDeleted, showDeleted]);
+
+  const karigarName = useCallback((j: JobRow) => j.karigar_employee_name ?? j.karigar_party_name ?? '—', []);
+  const issuedTotal = useMemo(() => lines.reduce((s, l) => s + (parseNum(l.weight) ?? 0), 0), [lines]);
+  const retTotal = useMemo(() => retLines.reduce((s, l) => s + (parseNum(l.weight) ?? 0), 0), [retLines]);
+
+  // Settlement helpers -------------------------------------------------
+  function settleProblem(s: SettleState, maxAmount: number): string | null {
+    const amount = parseNum(s.amount);
+    if (amount === null || Number.isNaN(amount) || amount <= 0) return 'Enter the loss amount being settled (grams).';
+    const waive = parseNum(s.waive) ?? 0; const cg = parseNum(s.chargeGold) ?? 0; const ccw = parseNum(s.chargeCashWeight) ?? 0;
+    if ([waive, cg, ccw].some(Number.isNaN)) return 'The settlement split values must be numbers.';
+    if (Math.abs(waive + cg + ccw - amount) > 0.0005) {
+      return `The three parts must add up to the settled amount: waive ${fmtGold(waive)} + gold ${fmtGold(cg)} + cash ${fmtGold(ccw)} = ${fmtGold(waive + cg + ccw)} g, not ${fmtGold(amount)} g.`;
+    }
+    if (amount > maxAmount + 0.0005) return `Cannot settle ${fmtGold(amount)} g — only ${fmtGold(maxAmount)} g is unaccounted.`;
+    if (ccw > 0 && (parseNum(s.goldRate) === null || Number.isNaN(parseNum(s.goldRate)))) {
+      return 'A gold rate is required when part of the loss is charged in cash.';
+    }
+    return null;
+  }
+  function settleBody(s: SettleState): Record<string, string> {
+    const body: Record<string, string> = {
+      amount: String(parseNum(s.amount) ?? 0),
+      waive: String(parseNum(s.waive) ?? 0),
+      chargeGold: String(parseNum(s.chargeGold) ?? 0),
+      chargeCashWeight: String(parseNum(s.chargeCashWeight) ?? 0),
+    };
+    if (s.goldRate.trim() !== '') body.goldRate = s.goldRate.trim();
+    if (s.reason.trim() !== '') body.reason = s.reason.trim();
+    return body;
+  }
+  function settleInputs(s: SettleState, set: (v: SettleState) => void, amountReadOnly = false) {
+    return (
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(13rem, 100%), 1fr))', gap: '0 1rem' }}>
+        <div className="gv-field">
+          <label>Loss settled (g)</label>
+          <input inputMode="decimal" value={s.amount} readOnly={amountReadOnly} onChange={(e) => set({ ...s, amount: e.target.value })} placeholder="0.000" style={inputStyle} />
+        </div>
+        <div className="gv-field">
+          <label>Waive (g)</label>
+          <input inputMode="decimal" value={s.waive} onChange={(e) => set({ ...s, waive: e.target.value })} placeholder="0.000" style={inputStyle} />
+        </div>
+        <div className="gv-field">
+          <label>Charge in gold (g)</label>
+          <input inputMode="decimal" value={s.chargeGold} onChange={(e) => set({ ...s, chargeGold: e.target.value })} placeholder="0.000" style={inputStyle} />
+          <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Goes back onto the karigar&apos;s material balance as gold he owes.</span>
+        </div>
+        <div className="gv-field">
+          <label>Charge in cash (g of gold)</label>
+          <input inputMode="decimal" value={s.chargeCashWeight} onChange={(e) => set({ ...s, chargeCashWeight: e.target.value })} placeholder="0.000" style={inputStyle} />
+        </div>
+        <div className="gv-field">
+          <label>Gold rate (Rs/g) — for the cash charge</label>
+          <input inputMode="decimal" value={s.goldRate} onChange={(e) => set({ ...s, goldRate: e.target.value })} placeholder="0.00" style={inputStyle} />
+          {(parseNum(s.chargeCashWeight) ?? 0) > 0 && (parseNum(s.goldRate) ?? 0) > 0 && (
+            <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
+              Cash charge = Rs {fmtRs((parseNum(s.chargeCashWeight) ?? 0) * (parseNum(s.goldRate) ?? 0))}.
+            </span>
+          )}
+        </div>
+        <div className="gv-field">
+          <label>Decision reason</label>
+          <input value={s.reason} onChange={(e) => set({ ...s, reason: e.target.value })} placeholder="Why this split was decided" style={inputStyle} />
+        </div>
+      </div>
+    );
+  }
+
+  // Job form ------------------------------------------------------------
+  function resetForm() {
+    setEditingId(null);
+    setFKarigarType('employee'); setFKarigarId('');
+    setFDate(today()); setFWork(''); setFExpected(''); setFOrderRef(''); setFNarration('');
+    setLines([newIssueLine()]);
+  }
+  function openCreate() {
+    resetForm(); setPanelOpen(true);
+    setView(null); setPostConfirm(null); setReturnFor(null); setCloseFor(null);
+  }
+  async function openEdit(doc: JobRow) {
+    fail(''); setNotice('');
+    try {
+      const d = await api<JobDetail>(`/workshop/${doc.id}`);
+      setEditingId(d.id);
+      setFKarigarType(d.karigar_employee_id ? 'employee' : 'party');
+      setFKarigarId(d.karigar_employee_id ?? d.karigar_party_id ?? '');
+      setFDate(String(d.doc_date).slice(0, 10));
+      setFWork(d.work_description ?? ''); setFExpected(d.expected_return_date ? String(d.expected_return_date).slice(0, 10) : '');
+      setFOrderRef(d.linked_order_ref ?? ''); setFNarration(d.narration ?? '');
+      setLines(d.lines.length > 0 ? d.lines.map((l) => ({
+        key: ++lineKey, productId: l.product_id, purity: String(l.purity), qty: String(l.qty), weight: String(l.weight), source: l.source,
+      })) : [newIssueLine()]);
+      setPanelOpen(true); setView(null); setPostConfirm(null); setReturnFor(null); setCloseFor(null);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (err: any) { fail(err.message); }
+  }
+  async function openView(doc: JobRow) {
+    fail('');
+    try {
+      setView(await api<JobDetail>(`/workshop/${doc.id}`));
+      setPostConfirm(null); setReturnFor(null); setCloseFor(null);
+    } catch (err: any) { fail(err.message); }
+  }
+  async function openReturn(doc: JobRow) {
+    fail(''); setNotice('');
+    try {
+      const d = await api<JobDetail>(`/workshop/${doc.id}`);
+      setReturnFor(d);
+      setRetDate(today()); setRetLines([newRetLine()]); setRetNarration('');
+      setRetSettleOn(false); setRetSettle({ ...EMPTY_SETTLE });
+      setView(null); setPostConfirm(null); setCloseFor(null);
+    } catch (err: any) { fail(err.message); }
+  }
+  async function openClose(doc: JobRow) {
+    fail(''); setNotice('');
+    try {
+      const d = await api<JobDetail>(`/workshop/${doc.id}`);
+      setCloseFor(d);
+      setCloseSettle({ ...EMPTY_SETTLE, amount: d.figures.unsettled });
+      setView(null); setPostConfirm(null); setReturnFor(null);
+    } catch (err: any) { fail(err.message); }
+  }
+
+  function validateForm(): Record<string, unknown> | null {
+    if (!editingId && !fBranchId) { fail('Choose the branch.'); return null; }
+    if (!fKarigarId) { fail(fKarigarType === 'employee' ? 'Choose the karigar (employee).' : 'Choose the karigar (outside worker / party).'); return null; }
+    if (!fDate) { fail('Choose the issue date.'); return null; }
+    const complete = lines.filter((l) => l.productId);
+    if (complete.length === 0) { fail('Add at least one issued line with a product.'); return null; }
+    for (let i = 0; i < complete.length; i++) {
+      const l = complete[i];
+      const w = parseNum(l.weight);
+      if (w === null || Number.isNaN(w) || w <= 0) { fail(`Line ${i + 1}: enter the issued weight.`); return null; }
+      const q = parseNum(l.qty); const p = parseNum(l.purity);
+      if ((q !== null && Number.isNaN(q)) || (p !== null && Number.isNaN(p))) { fail(`Line ${i + 1}: quantity and purity must be numbers.`); return null; }
+    }
+    const body: Record<string, unknown> = {
+      docDate: fDate,
+      workDescription: fWork.trim() || undefined,
+      expectedReturnDate: fExpected || undefined,
+      linkedOrderRef: fOrderRef.trim() || undefined,
+      narration: fNarration.trim() || undefined,
+      lines: complete.map((l) => ({
+        productId: l.productId,
+        purity: l.purity.trim() !== '' ? l.purity.trim() : undefined,
+        qty: String(parseNum(l.qty) ?? 0),
+        weight: String(parseNum(l.weight) ?? 0),
+        source: l.source,
+      })),
+    };
+    if (fKarigarType === 'employee') body.karigarEmployeeId = fKarigarId; else body.karigarPartyId = fKarigarId;
+    if (!editingId) body.branchId = fBranchId;
+    return body;
+  }
+
+  async function saveDraft(e: React.FormEvent) {
+    e.preventDefault();
+    const body = validateForm();
+    if (!body) return;
+    setBusy(true); fail(''); setNotice('');
+    try {
+      if (editingId) {
+        await api(`/workshop/${editingId}`, { method: 'PATCH', body: JSON.stringify(body) });
+        notify('Draft job card updated.');
+      } else {
+        await api('/workshop', { method: 'POST', body: JSON.stringify(body) });
+        notify('Draft job card created. It has no number yet — the WJ number is assigned when the material is issued (Post).');
+      }
+      setPanelOpen(false); setEditingId(null);
+      await reload();
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+
+  async function doPost() {
+    if (!postConfirm) return;
+    setBusy(true); fail(''); setNotice('');
+    try {
+      const r = await api<any>(`/workshop/${postConfirm.id}/post`, { method: 'POST', body: '{}' });
+      setPostConfirm(null);
+      notify(`Issued — Job card ${r.companyDocNo ?? ''} · Branch serial ${r.branchSerialNo ?? ''}. The material is now on ${karigarName(postConfirm)}'s balance and stock-sourced lines have left branch stock.`);
+      await reload();
+    } catch (err: any) { fail(err.message); setPostConfirm(null); await reload(); }
+    finally { setBusy(false); }
+  }
+
+  async function doReturn() {
+    if (!returnFor) return;
+    if (!retDate) { fail('Choose the return date.'); return; }
+    const complete = retLines.filter((l) => l.productId);
+    for (let i = 0; i < complete.length; i++) {
+      const w = parseNum(complete[i].weight);
+      if (w === null || Number.isNaN(w) || w <= 0) { fail(`Return line ${i + 1}: enter the returned weight.`); return; }
+    }
+    const returnedNow = complete.reduce((s, l) => s + (parseNum(l.weight) ?? 0), 0);
+    const unaccountedAfter = Number(returnFor.figures.unsettled) - returnedNow;
+    if (unaccountedAfter < -0.0005) {
+      fail(`This return brings back ${fmtGold(returnedNow)} g but only ${fmtGold(returnFor.figures.unsettled)} g is unaccounted on the job.`);
+      return;
+    }
+    let settle: Record<string, string> | undefined;
+    if (retSettleOn) {
+      const problem = settleProblem(retSettle, Math.max(0, unaccountedAfter));
+      if (problem) { fail(problem); return; }
+      settle = settleBody(retSettle);
+    }
+    setBusy(true); fail(''); setNotice('');
+    try {
+      const r = await api<any>(`/workshop/${returnFor.id}/returns`, {
+        method: 'POST',
+        body: JSON.stringify({
+          returnDate: retDate,
+          lines: complete.map((l) => ({ productId: l.productId, kind: l.kind, qty: String(parseNum(l.qty) ?? 0), weight: String(parseNum(l.weight) ?? 0) })),
+          settle,
+          narration: retNarration.trim() || undefined,
+        }),
+      });
+      setReturnFor(null);
+      notify(`Return posted — ${r.companyDocNo ?? ''} · Branch serial ${r.branchSerialNo ?? ''}. Job status: ${JOB_STATUS[r.jobStatus] ?? r.jobStatus}. Unaccounted now: ${fmtGold(r.figures?.unsettled ?? '0')} g.`);
+      await reload();
+    } catch (err: any) { fail(err.message); }
+    finally { setBusy(false); }
+  }
+
+  async function doClose() {
+    if (!closeFor) return;
+    const unsettled = Number(closeFor.figures.unsettled);
+    const body: Record<string, unknown> = {};
+    if (unsettled > 0) {
+      const problem = settleProblem(closeSettle, unsettled);
+      if (problem) { fail(problem); return; }
+      if (Math.abs((parseNum(closeSettle.amount) ?? 0) - unsettled) > 0.0005) {
+        fail(`To close, the whole unaccounted ${fmtGold(unsettled)} g must be settled as loss.`);
+        return;
+      }
+      body.settle = settleBody(closeSettle);
+    }
+    setBusy(true); fail(''); setNotice('');
+    try {
+      await api(`/workshop/${closeFor.id}/close`, { method: 'POST', body: JSON.stringify(body) });
+      setCloseFor(null);
+      notify('Job closed.');
+      await reload();
+    } catch (err: any) { fail(err.message); }
+    finally { setBusy(false); }
+  }
+
+  async function doDelete(id: string) {
+    if (deleteReason.trim().length < 1) { fail('A delete reason is required.'); return; }
+    setBusy(true); fail('');
+    try {
+      await api(`/workshop/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: deleteReason.trim() }) });
+      setDeletingId(null); setDeleteReason('');
+      notify('Draft job card deleted (it can be restored from the deleted view).');
+      if (editingId === id) { setPanelOpen(false); setEditingId(null); }
+      await reload();
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+  async function restore(id: string) {
+    setBusy(true); fail(''); setNotice('');
+    try {
+      await api(`/workshop/${id}/restore`, { method: 'POST', body: '{}' });
+      notify('Job card restored.');
+      await reload();
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+
+  const retUnaccountedAfter = returnFor ? Number(returnFor.figures.unsettled) - retTotal : 0;
+
+  return (
+    <div>
+      <h1 style={{ marginTop: 0 }}>Workshop</h1>
+      <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
+        Gold and products issued to a karigar on a job card (WJ) come back through returns (WR) — partially, in
+        pieces, as the same or a different finished product. What neither comes back nor is settled stays on the
+        karigar&apos;s material balance. Loss is settled only by an authorised decision — waived, charged in
+        gold, or charged in cash — never automatically.
+      </p>
+      {error && <p className="gv-error">{error}</p>}
+      {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
+
+      {/* ================= JOB CARDS ================= */}
+      <h2>Job Cards (WJ)</h2>
+      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
+        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
+          <option value="">All statuses</option>
+          <option value="draft">Draft</option>
+          <option value="open">Open</option>
+          <option value="partially_returned">Partly returned</option>
+          <option value="completed">Completed</option>
+          <option value="closed">Closed</option>
+        </select>
+        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
+          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted (restore from here)
+        </label>
+        {!showDeleted && (
+          <button className="gv-btn" style={{ width: 'auto', marginLeft: 'auto' }} onClick={openCreate}>New job card</button>
+        )}
+      </div>
+
+      {panelOpen && !showDeleted && (
+        <form onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
+          <h3 style={{ marginTop: 0 }}>{editingId ? 'Edit draft job card (WJ)' : 'New Job Card (WJ)'}</h3>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
+            {!editingId && (
+              <div className="gv-field">
+                <label>Branch</label>
+                <select value={fBranchId} onChange={(e) => setFBranchId(e.target.value)} style={selectStyle}>
+                  <option value="">Select branch…</option>
+                  {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
+                </select>
+              </div>
+            )}
+            {editingId && (
+              <div className="gv-field">
+                <label>Branch</label>
+                <p style={{ margin: '0.35rem 0' }}>The branch cannot change on a draft; delete it and create a new one if it is wrong.</p>
+              </div>
+            )}
+            <div className="gv-field">
+              <label>Karigar type</label>
+              <select value={fKarigarType} onChange={(e) => { setFKarigarType(e.target.value as 'employee' | 'party'); setFKarigarId(''); }} style={selectStyle}>
+                <option value="employee">Employee (in-house karigar)</option>
+                <option value="party">Outside worker (party)</option>
+              </select>
+              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
+                A job goes to exactly one karigar. Cash loss charges land differently: an employee&apos;s charge
+                waits for payroll; a party&apos;s charge posts to his cash balance.
+              </span>
+            </div>
+            <div className="gv-field">
+              <label>Karigar</label>
+              {fKarigarType === 'employee' ? (
+                <select value={fKarigarId} onChange={(e) => setFKarigarId(e.target.value)} style={selectStyle}>
+                  <option value="">Select employee…</option>
+                  {staff.filter((s) => s.is_active).map((s) => <option key={s.id} value={s.id}>{s.full_name}</option>)}
+                </select>
+              ) : (
+                <select value={fKarigarId} onChange={(e) => setFKarigarId(e.target.value)} style={selectStyle}>
+                  <option value="">Select party…</option>
+                  {parties.map((p) => <option key={p.id} value={p.id}>{p.name}{p.mobile ? ` — ${p.mobile}` : ''}</option>)}
+                </select>
+              )}
+            </div>
+            <div className="gv-field">
+              <label>Issue date</label>
+              <input type="date" required value={fDate} onChange={(e) => setFDate(e.target.value)} />
+              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Document numbers take their year from this date.</span>
+            </div>
+            <div className="gv-field">
+              <label>Expected return date</label>
+              <input type="date" value={fExpected} onChange={(e) => setFExpected(e.target.value)} />
+            </div>
+            <div className="gv-field">
+              <label>Work description</label>
+              <input value={fWork} onChange={(e) => setFWork(e.target.value)} placeholder="e.g. Make a ring from the cast piece" />
+            </div>
+            <div className="gv-field">
+              <label>Linked order reference</label>
+              <input value={fOrderRef} onChange={(e) => setFOrderRef(e.target.value)} placeholder="Optional — customer order this job belongs to" />
+            </div>
+            <div className="gv-field">
+              <label>Narration</label>
+              <input value={fNarration} onChange={(e) => setFNarration(e.target.value)} placeholder="Optional note on this job card" />
+            </div>
+          </div>
+
+          <h4 style={{ marginBottom: '0.5rem' }}>Issued lines</h4>
+          <div style={{ overflowX: 'auto' }}>
+            <table className="gv-table">
+              <thead><tr><th>Product</th><th className="gv-num">Purity (of 96)</th><th className="gv-num">Qty</th><th className="gv-num">Weight (g)</th><th>Source</th><th></th></tr></thead>
+              <tbody>
+                {lines.map((l, i) => (
+                  <tr key={l.key}>
+                    <td>
+                      <select value={l.productId} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, productId: e.target.value } : x))} style={selectStyle}>
+                        <option value="">Select product…</option>
+                        {products.map((p) => <option key={p.id} value={p.id}>{p.name}{p.sku ? ` (${p.sku})` : ''}</option>)}
+                      </select>
+                    </td>
+                    <td><input inputMode="decimal" value={l.purity} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, purity: e.target.value } : x))} style={inputStyle} placeholder="96" /></td>
+                    <td><input inputMode="decimal" value={l.qty} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, qty: e.target.value } : x))} style={inputStyle} placeholder="0.00" /></td>
+                    <td><input inputMode="decimal" value={l.weight} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, weight: e.target.value } : x))} style={inputStyle} placeholder="0.000" /></td>
+                    <td>
+                      <select value={l.source} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, source: e.target.value } : x))} style={selectStyle}>
+                        <option value="stock">Branch stock</option>
+                        <option value="customer">Customer material</option>
+                      </select>
+                    </td>
+                    <td><button type="button" className="gv-btn-secondary" disabled={lines.length === 1} onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}>Remove</button></td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td><button type="button" className="gv-btn-secondary" onClick={() => setLines((ls) => [...ls, newIssueLine()])}>Add line</button></td>
+                  <td></td><td></td>
+                  <td className="gv-num"><strong>{fmtGold(issuedTotal)}</strong></td>
+                  <td colSpan={2} className="gv-muted">“Branch stock” lines leave stock when the card is issued; “customer material” lines do not touch stock.</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
+            <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
+              {busy ? 'Saving…' : editingId ? 'Save changes' : 'Create draft'}
+            </button>
+            <button type="button" className="gv-btn-secondary" onClick={() => { setPanelOpen(false); setEditingId(null); }}>Cancel</button>
+          </div>
+        </form>
+      )}
+
+      {!showDeleted && (
+        <>
+          {jobs === null && <p className="gv-muted">Loading…</p>}
+          {jobs !== null && jobs.length === 0 && <p className="gv-muted">No job cards match this filter yet — create the first one above.</p>}
+          {jobs !== null && jobs.length > 0 && (
+            <div style={{ overflowX: 'auto' }}>
+              <table className="gv-table">
+                <thead>
+                  <tr><th>Number</th><th>Date</th><th>Karigar</th><th>Work</th><th className="gv-num">Issued (g)</th><th className="gv-num">Returned (g)</th><th className="gv-num">Settled loss (g)</th><th className="gv-num">Unaccounted (g)</th><th>Status</th><th></th></tr>
+                </thead>
+                <tbody>
+                  {jobs.map((d) => {
+                    const unaccounted = Number(d.total_issued) - Number(d.returned_total ?? 0) - Number(d.settled_total ?? 0);
+                    return (
+                      <tr key={d.id}>
+                        <td>
+                          {d.status === 'draft'
+                            ? <span className="gv-muted">Draft</span>
+                            : <>{d.company_doc_no ?? '—'}<br /><span className="gv-muted">{d.branch_serial_no ?? ''}</span></>}
+                        </td>
+                        <td>{fmtDate(d.doc_date)}</td>
+                        <td>{karigarName(d)}<br /><span className="gv-muted" style={{ fontSize: '0.85rem' }}>{d.karigar_employee_id ? 'Employee' : 'Outside worker'}</span></td>
+                        <td>{d.work_description ?? '—'}{d.is_overdue && <><br /><span style={{ ...badgeStyle, color: 'var(--gv-danger)', borderColor: 'var(--gv-danger)' }}>Overdue — expected {fmtDate(d.expected_return_date)}</span></>}</td>
+                        <td className="gv-num">{fmtGold(d.total_issued)}</td>
+                        <td className="gv-num">{fmtGold(d.returned_total)}</td>
+                        <td className="gv-num">{fmtGold(d.settled_total)}</td>
+                        <td className="gv-num">{d.status === 'draft' ? '—' : fmtGold(unaccounted)}</td>
+                        <td><span style={badgeStyle}>{JOB_STATUS[d.status] ?? d.status}</span></td>
+                        <td style={{ whiteSpace: 'nowrap' }}>
+                          <button className="gv-btn-secondary" onClick={() => openView(d)}>View</button>{' '}
+                          {d.status === 'draft' && (
+                            <>
+                              <button className="gv-btn-secondary" onClick={() => openEdit(d)}>Edit</button>{' '}
+                              <button className="gv-btn-secondary" disabled={busy} onClick={() => { setPostConfirm(d); setView(null); setReturnFor(null); setCloseFor(null); }}>Issue (Post)</button>{' '}
+                              {deletingId === d.id ? (
+                                <>
+                                  <input autoFocus placeholder="Reason (required)" value={deleteReason} onChange={(e) => setDeleteReason(e.target.value)} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />{' '}
+                                  <button className="gv-btn-secondary" disabled={busy} onClick={() => doDelete(d.id)}>Confirm delete</button>{' '}
+                                  <button className="gv-btn-secondary" onClick={() => setDeletingId(null)}>Cancel</button>
+                                </>
+                              ) : (
+                                <button className="gv-btn-secondary" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>Delete</button>
+                              )}
+                            </>
+                          )}
+                          {(d.status === 'open' || d.status === 'partially_returned') && (
+                            <>
+                              <button className="gv-btn-secondary" onClick={() => openReturn(d)}>Add return</button>{' '}
+                              <button className="gv-btn-secondary" onClick={() => openClose(d)}>Close job</button>
+                            </>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <p className="gv-muted" style={{ fontSize: '0.85rem' }}>Showing up to the 100 most recent job cards.</p>
+        </>
+      )}
+
+      {showDeleted && (
+        <>
+          {deletedJobs === null && <p className="gv-muted">Loading…</p>}
+          {deletedJobs !== null && deletedJobs.length === 0 && <p className="gv-muted">No deleted job cards.</p>}
+          {deletedJobs !== null && deletedJobs.length > 0 && (
+            <div style={{ overflowX: 'auto' }}>
+              <table className="gv-table">
+                <thead><tr><th>Date</th><th>Karigar</th><th className="gv-num">Issued (g)</th><th>Delete reason</th><th></th></tr></thead>
+                <tbody>
+                  {deletedJobs.map((d) => (
+                    <tr key={d.id}>
+                      <td>{fmtDate(d.doc_date)}</td>
+                      <td>{karigarName(d)}</td>
+                      <td className="gv-num">{fmtGold(d.total_issued)}</td>
+                      <td className="gv-muted">{d.delete_reason ?? ''}</td>
+                      <td><button className="gv-btn-secondary" disabled={busy} onClick={() => restore(d.id)}>Restore</button></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+
+      {/* issue (post) confirmation */}
+      {postConfirm && (
+        <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
+          <h4 style={{ marginTop: 0 }}>Issue this job card?</h4>
+          <p style={{ margin: '0.25rem 0' }}>
+            Karigar: <strong>{karigarName(postConfirm)}</strong> · Date: <strong>{fmtDate(postConfirm.doc_date)}</strong> ·{' '}
+            Issued: <strong>{fmtGold(postConfirm.total_issued)} g</strong>
+            {postConfirm.work_description && <> · Work: {postConfirm.work_description}</>}
+          </p>
+          <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
+            Issuing assigns the permanent numbers (WJ-year-… and WJ-branch-year-…), puts the issued weight on the
+            karigar&apos;s material balance, and takes stock-sourced lines out of branch stock. An issued card is
+            never edited — material comes back through Returns (WR) and any loss is settled by decision.
+          </p>
+          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Issuing…' : 'Confirm issue'}</button>
+            <button className="gv-btn-secondary" disabled={busy} onClick={() => setPostConfirm(null)}>Cancel</button>
+          </div>
+        </div>
+      )}
+
+      {/* return panel */}
+      {returnFor && (
+        <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
+          <h4 style={{ marginTop: 0 }}>Add a return (WR) to {returnFor.company_doc_no ?? 'this job'}</h4>
+          <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
+            Karigar: <strong style={{ color: 'var(--gv-ink)' }}>{karigarName(returnFor)}</strong> · Issued {fmtGold(returnFor.total_issued)} g ·
+            Returned so far {fmtGold(returnFor.figures.returned)} g · Settled loss {fmtGold(returnFor.figures.settledLoss)} g ·{' '}
+            <strong style={{ color: 'var(--gv-ink)' }}>Unaccounted {fmtGold(returnFor.figures.unsettled)} g</strong>.
+            Returned material goes back into branch stock and off the karigar&apos;s balance. Returns can be
+            added any number of times until nothing is unaccounted.
+          </p>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem', marginTop: '0.5rem' }}>
+            <div className="gv-field">
+              <label>Return date</label>
+              <input type="date" value={retDate} onChange={(e) => setRetDate(e.target.value)} />
+            </div>
+            <div className="gv-field">
+              <label>Narration</label>
+              <input value={retNarration} onChange={(e) => setRetNarration(e.target.value)} placeholder="Optional note on this return" />
+            </div>
+          </div>
+          <div style={{ overflowX: 'auto' }}>
+            <table className="gv-table">
+              <thead><tr><th>Returned product</th><th>Kind</th><th className="gv-num">Qty</th><th className="gv-num">Weight (g)</th><th></th></tr></thead>
+              <tbody>
+                {retLines.map((l, i) => (
+                  <tr key={l.key}>
+                    <td>
+                      <select value={l.productId} onChange={(e) => setRetLines((ls) => ls.map((x, j) => j === i ? { ...x, productId: e.target.value } : x))} style={selectStyle}>
+                        <option value="">Select product…</option>
+                        {products.map((p) => <option key={p.id} value={p.id}>{p.name}{p.sku ? ` (${p.sku})` : ''}</option>)}
+                      </select>
+                    </td>
+                    <td>
+                      <select value={l.kind} onChange={(e) => setRetLines((ls) => ls.map((x, j) => j === i ? { ...x, kind: e.target.value } : x))} style={selectStyle}>
+                        <option value="finished">Finished piece</option>
+                        <option value="extra">Extra material</option>
+                      </select>
+                    </td>
+                    <td><input inputMode="decimal" value={l.qty} onChange={(e) => setRetLines((ls) => ls.map((x, j) => j === i ? { ...x, qty: e.target.value } : x))} style={inputStyle} placeholder="0.00" /></td>
+                    <td><input inputMode="decimal" value={l.weight} onChange={(e) => setRetLines((ls) => ls.map((x, j) => j === i ? { ...x, weight: e.target.value } : x))} style={inputStyle} placeholder="0.000" /></td>
+                    <td><button type="button" className="gv-btn-secondary" disabled={retLines.length === 1} onClick={() => setRetLines((ls) => ls.filter((_, j) => j !== i))}>Remove</button></td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td><button type="button" className="gv-btn-secondary" onClick={() => setRetLines((ls) => [...ls, newRetLine()])}>Add line</button></td>
+                  <td></td><td></td>
+                  <td className="gv-num"><strong>{fmtGold(retTotal)}</strong></td>
+                  <td></td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+          <p style={{ margin: '0.5rem 0 0' }}>
+            Unaccounted after this return: <strong>{fmtGold(Math.max(0, retUnaccountedAfter))} g</strong>
+            {retUnaccountedAfter < -0.0005 && <span style={{ color: 'var(--gv-danger)' }}> — this return brings back more than is unaccounted and will be refused.</span>}
+          </p>
+
+          <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer', marginTop: '0.75rem' }}>
+            <input type="checkbox" checked={retSettleOn} onChange={(e) => setRetSettleOn(e.target.checked)} />
+            Also settle loss with this return (an authorised decision — requires the loss-charging right)
+          </label>
+          {retSettleOn && (
+            <div style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '0.75rem 1rem', marginTop: '0.5rem' }}>
+              <p className="gv-muted" style={{ marginTop: 0 }}>
+                Settling turns unaccounted grams into decided loss. Nothing is charged automatically: the
+                person settling decides how much is waived, how much the karigar owes back in gold, and how
+                much he pays in cash — the three parts must add up to the settled amount. Expected wastage
+                (the company&apos;s setting) is recorded by the server with the settlement; the excess over
+                expectation is what the Loss Entries section below tracks.
+                {returnFor.karigar_employee_id
+                  ? ' A cash charge on an employee karigar becomes a pending charge for payroll.'
+                  : ' A cash charge on an outside worker posts straight onto his party cash balance.'}
+              </p>
+              {settleInputs(retSettle, setRetSettle)}
+            </div>
+          )}
+          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doReturn}>{busy ? 'Posting return…' : 'Confirm — post the Return'}</button>
+            <button className="gv-btn-secondary" disabled={busy} onClick={() => setReturnFor(null)}>Cancel</button>
+          </div>
+        </div>
+      )}
+
+      {/* close panel */}
+      {closeFor && (
+        <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
+          <h4 style={{ marginTop: 0 }}>Close job {closeFor.company_doc_no ?? ''}?</h4>
+          <p style={{ margin: '0.25rem 0' }}>
+            Karigar: <strong>{karigarName(closeFor)}</strong> · Issued {fmtGold(closeFor.total_issued)} g · Returned {fmtGold(closeFor.figures.returned)} g ·
+            Settled loss {fmtGold(closeFor.figures.settledLoss)} g · Charged back in gold {fmtGold(closeFor.figures.chargedGold)} g.
+          </p>
+          {Number(closeFor.figures.unsettled) > 0 ? (
+            <>
+              <p style={{ margin: '0.25rem 0' }}>
+                <strong>{fmtGold(closeFor.figures.unsettled)} g is still unaccounted.</strong> A job cannot close
+                while material is unaccounted — settle the whole remainder as loss now, by decision:
+              </p>
+              {settleInputs(closeSettle, setCloseSettle, true)}
+            </>
+          ) : (
+            <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
+              Nothing is unaccounted — the job can close without a settlement.
+              {Number(closeFor.figures.chargedGold) > 0 && <> The karigar still owes {fmtGold(closeFor.figures.chargedGold)} g charged back in gold; that stays on his material balance after closing.</>}
+            </p>
+          )}
+          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doClose}>{busy ? 'Closing…' : 'Confirm close'}</button>
+            <button className="gv-btn-secondary" disabled={busy} onClick={() => setCloseFor(null)}>Cancel</button>
+          </div>
+        </div>
+      )}
+
+      {/* view panel */}
+      {view && (
+        <div style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'start', flexWrap: 'wrap', gap: '0.5rem' }}>
+            <h4 style={{ margin: 0 }}>
+              Job card {view.company_doc_no ?? '(draft)'} · {karigarName(view)} · {JOB_STATUS[view.status] ?? view.status}
+            </h4>
+            <button className="gv-btn-secondary" onClick={() => setView(null)}>Close</button>
+          </div>
+          <p className="gv-muted" style={{ margin: '0.35rem 0' }}>
+            Issued {fmtDate(view.doc_date)}
+            {view.expected_return_date && <> · Expected back {fmtDate(view.expected_return_date)}</>}
+            {view.work_description && <> · Work: {view.work_description}</>}
+            {view.linked_order_ref && <> · Order ref: {view.linked_order_ref}</>}
+            {view.status !== 'draft' && <> · Company document no. {view.company_doc_no ?? '—'} · Branch serial {view.branch_serial_no ?? '—'}</>}
+          </p>
+          <div style={{ overflowX: 'auto' }}>
+            <table className="gv-table">
+              <thead><tr><th>Issued product</th><th className="gv-num">Purity /96</th><th className="gv-num">Qty</th><th className="gv-num">Weight (g)</th><th>Source</th></tr></thead>
+              <tbody>
+                {view.lines.map((l) => (
+                  <tr key={l.id}>
+                    <td>{l.product_name}{l.product_sku ? <span className="gv-muted"> — {l.product_sku}</span> : ''}</td>
+                    <td className="gv-num">{fmtGold(l.purity)}</td>
+                    <td className="gv-num">{fmtQty(l.qty)}</td>
+                    <td className="gv-num">{fmtGold(l.weight)}</td>
+                    <td>{l.source === 'customer' ? 'Customer material' : 'Branch stock'}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr><td><strong>Total issued</strong></td><td></td><td></td><td className="gv-num"><strong>{fmtGold(view.total_issued)}</strong></td><td></td></tr>
+              </tfoot>
+            </table>
+          </div>
+
+          <p style={{ borderLeft: '0.25rem solid var(--gv-accent)', padding: '0.5rem 0.75rem', background: 'var(--gv-bg)', marginTop: '1rem' }}>
+            <strong>Figures</strong> — Issued: {fmtGold(view.total_issued)} g · Returned: {fmtGold(view.figures.returned)} g ·
+            Settled loss: {fmtGold(view.figures.settledLoss)} g (of which charged back in gold: {fmtGold(view.figures.chargedGold)} g ·
+            excess over expected wastage recorded: {fmtGold(view.figures.excessRecorded)} g) ·{' '}
+            <strong>Unaccounted: {fmtGold(view.figures.unsettled)} g</strong> (issued − returned − settled).
+          </p>
+
+          <h4 style={{ marginBottom: '0.5rem' }}>Returns (WR)</h4>
+          {view.returns.length === 0 && <p className="gv-muted">No returns yet.</p>}
+          {view.returns.map((r) => (
+            <div key={r.id} style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '0.75rem 1rem', marginBottom: '0.75rem' }}>
+              <p style={{ margin: '0 0 0.35rem' }}>
+                <strong>{r.company_doc_no ?? '—'}</strong> <span className="gv-muted">{r.branch_serial_no ?? ''}</span> · {fmtDate(r.return_date)} ·
+                Returned <strong>{fmtGold(r.total_returned)} g</strong>
+                {Number(r.settled_loss) > 0 && (
+                  <> · Settled loss <strong>{fmtGold(r.settled_loss)} g</strong> — waived {fmtGold(r.waived_loss)} g · charged in gold {fmtGold(r.charged_gold)} g ·
+                  charged in cash {fmtGold(r.charged_cash_weight)} g{Number(r.charged_cash_amount) > 0 && <> = Rs {fmtRs(r.charged_cash_amount)} at Rs {fmtRs(r.charge_gold_rate)}/g</>}
+                  {r.expected_loss !== null && <> · Expected wastage {fmtGold(r.expected_loss)} g · Excess {fmtGold(r.excess_loss)} g</>}
+                  {r.decision_reason && <> · Reason: {r.decision_reason}</>}
+                  </>
+                )}
+              </p>
+              {r.lines.length > 0 && (
+                <table className="gv-table">
+                  <thead><tr><th>Product</th><th>Kind</th><th className="gv-num">Qty</th><th className="gv-num">Weight (g)</th></tr></thead>
+                  <tbody>
+                    {r.lines.map((l) => (
+                      <tr key={l.id}>
+                        <td>{l.product_name}</td>
+                        <td>{l.kind === 'extra' ? 'Extra material' : 'Finished piece'}</td>
+                        <td className="gv-num">{fmtQty(l.qty)}</td>
+                        <td className="gv-num">{fmtGold(l.weight)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+              {r.narration && <p className="gv-muted" style={{ margin: '0.35rem 0 0' }}>Narration: {r.narration}</p>}
+            </div>
+          ))}
+          {view.narration && <p style={{ margin: '0.5rem 0 0' }}>Narration: {view.narration}</p>}
+          {(view.status === 'open' || view.status === 'partially_returned') && (
+            <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+              <button className="gv-btn-secondary" onClick={() => openReturn(view)}>Add return</button>
+              <button className="gv-btn-secondary" onClick={() => openClose(view)}>Close job</button>
+            </div>
+          )}
+          {view.status === 'draft' && (
+            <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+              <button className="gv-btn-secondary" onClick={() => openEdit(view)}>Edit draft</button>
+              <button className="gv-btn-secondary" disabled={busy} onClick={() => { setPostConfirm(view); setView(null); }}>Issue (Post)</button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ================= KARIGAR BALANCES ================= */}
+      <h2 style={{ marginTop: '2rem' }}>Karigar Balances</h2>
+      <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
+        Material each karigar currently holds across all jobs (issued − returned − settled + gold charged
+        back). A balance clears as returns and settlements land.
+      </p>
+      {balances === null && <p className="gv-muted">Loading…</p>}
+      {balances !== null && balances.length === 0 && <p className="gv-muted">No karigar balances yet.</p>}
+      {balances !== null && balances.length > 0 && (
+        <div style={{ overflowX: 'auto' }}>
+          <table className="gv-table">
+            <thead><tr><th>Karigar</th><th>Type</th><th className="gv-num">Gold with karigar (g)</th></tr></thead>
+            <tbody>
+              {balances.map((b) => (
+                <tr key={b.id}>
+                  <td>{b.employee_name ?? b.party_name ?? '—'}</td>
+                  <td>{b.employee_id ? 'Employee' : 'Outside worker'}</td>
+                  <td className="gv-num">{fmtGold(b.gold_balance)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* ================= PENDING CHARGES ================= */}
+      <h2 style={{ marginTop: '2rem' }}>Pending Workshop Charges</h2>
+      <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
+        Cash loss charges on employee karigars, waiting to be deducted through payroll (the payroll operator
+        adds them as deduction lines) or paid directly. Charges on outside workers are not listed here — they
+        post straight onto the worker&apos;s party cash balance.
+      </p>
+      {charges === null && <p className="gv-muted">Loading…</p>}
+      {charges !== null && charges.length === 0 && <p className="gv-muted">No pending charges.</p>}
+      {charges !== null && charges.length > 0 && (
+        <div style={{ overflowX: 'auto' }}>
+          <table className="gv-table">
+            <thead><tr><th>Employee</th><th>Job</th><th className="gv-num">Charge (Rs)</th><th className="gv-num">At gold rate (Rs/g)</th><th>Charged on</th></tr></thead>
+            <tbody>
+              {charges.map((c) => (
+                <tr key={c.id}>
+                  <td>{c.full_name}</td>
+                  <td>{c.job_no ?? '—'}</td>
+                  <td className="gv-num">{fmtRs(c.amount)}</td>
+                  <td className="gv-num">{fmtRs(c.gold_rate)}</td>
+                  <td>{fmtDate(c.created_at)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {/* ================= LOSS ENTRIES ================= */}
+      <h2 style={{ marginTop: '2rem' }}>Workshop Loss Entries</h2>
+      <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
+        Every settled gram, written to the workshop loss account per job and karat, with the decision that was
+        made. “Excess” is the part of the loss above the expected wastage for the job.
+      </p>
+      {lossEntries === null && <p className="gv-muted">Loading…</p>}
+      {lossEntries !== null && lossEntries.length === 0 && <p className="gv-muted">No loss has been settled yet.</p>}
+      {lossEntries !== null && lossEntries.length > 0 && (
+        <div style={{ overflowX: 'auto' }}>
+          <table className="gv-table">
+            <thead><tr><th>Job</th><th className="gv-num">Purity /96</th><th className="gv-num">Loss (g)</th><th className="gv-num">Excess (g)</th><th>Decision</th><th>Settled on</th></tr></thead>
+            <tbody>
+              {lossEntries.map((l) => (
+                <tr key={l.id}>
+                  <td>{l.job_no ?? '—'}</td>
+                  <td className="gv-num">{fmtGold(l.purity)}</td>
+                  <td className="gv-num">{fmtGold(l.loss_weight)}</td>
+                  <td className="gv-num">{fmtGold(l.excess_loss)}</td>
+                  <td>{DECISION_LABEL[l.decision] ?? l.decision}</td>
+                  <td>{fmtDate(l.created_at)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <p className="gv-muted" style={{ fontSize: '0.85rem' }}>
+        Note: the company&apos;s expected-wastage setting (method and rate) is applied by the server at
+        settlement; no API endpoint exposes it yet, so this screen shows the expected/excess figures recorded
+        on each settlement rather than a live preview.
+      </p>
+    </div>
+  );
+}

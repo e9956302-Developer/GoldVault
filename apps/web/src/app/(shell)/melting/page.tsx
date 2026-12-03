@@ -1,0 +1,898 @@
+'use client';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { api } from '@/lib/api';
+
+// Melting & Refining (spec section 9.6) + Return (section 5A) — ML / MLR.
+// The workshop pattern applied to a refiner party: issuing a job takes the
+// material out of branch stock and puts its PURE content on the refiner's
+// gold balance. Receipts come back over time and POST IMMEDIATELY as their
+// own ML documents — there is no receipt draft. Loss = issued pure -
+// returned pure - charges taken in gold. Closing a job with a loss above
+// zero needs an authorised decision (waive / leave_owed / charge_cash) —
+// never automatic. A job with receipts can no longer be Returned (MLR):
+// the receipts already posted movements a Return cannot invert exactly,
+// so it is closed with a loss decision instead.
+// Pure content preview mirrors posting/melting.formula.ts:
+//   Pure = Round(Gross * Purity / 96, 4)   (half-even, server decides).
+
+interface Branch { id: string; name: string; code: string; is_opened: boolean }
+interface PartyOpt { id: string; name: string; mobile: string | null; gold_balance: string; amount_balance: string }
+interface ProductOpt { id: string; name: string; sku: string | null }
+
+interface JobRow {
+  id: string;
+  branch_id: string;
+  party_id: string;
+  refiner_name: string;
+  return_product_id: string | null;
+  company_doc_no: string | null; branch_serial_no: string | null;
+  doc_date: string;
+  expected_return_date: string | null;
+  charge_basis: string | null;
+  narration: string | null;
+  total_gross_weight: string;
+  total_issued_pure: string;
+  status: string;
+  is_return: boolean;
+  original_document_id: string | null;
+  close_decision: string | null;
+  close_gold_rate: string | null;
+  close_loss: string | null;
+  returned_pure: string;
+  charges_gold_total: string;
+  current_loss: string;
+  deleted_at?: string | null; delete_reason?: string | null;
+}
+interface IssueLineRow {
+  id: string; product_id: string; product_name: string; product_sku: string | null;
+  qty: string; gross_weight: string; purity: string; pure_weight: string;
+}
+interface ReceiptRow {
+  id: string; product_id: string; product_name: string;
+  company_doc_no: string | null; branch_serial_no: string | null;
+  receipt_date: string; pure_weight: string;
+  charges_gold: string; charges_cash: string; narration: string | null;
+}
+interface JobDetail extends JobRow {
+  return_product_name: string | null;
+  lines: IssueLineRow[];
+  receipts: ReceiptRow[];
+  receipt_totals: { returned_pure: string; charges_gold: string; charges_cash: string };
+}
+
+interface EditLine { key: number; productId: string; qty: string; grossWeight: string; purity: string }
+
+const selectStyle: React.CSSProperties = { padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%', background: 'var(--gv-surface)' };
+const badgeStyle: React.CSSProperties = { display: 'inline-block', fontSize: '0.8rem', padding: '0.1rem 0.55rem', border: '1px solid var(--gv-line)', borderRadius: '999px' };
+const inputStyle: React.CSSProperties = { padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%', background: 'var(--gv-surface)' };
+
+function fmtDate(s: string | null | undefined): string {
+  if (!s) return '—';
+  const d = new Date(`${String(s).slice(0, 10)}T00:00:00`);
+  return Number.isNaN(d.getTime()) ? String(s).slice(0, 10) : d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+function fmtGold(v: string | number): string {
+  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+}
+function fmtGold4(v: string | number): string {
+  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 4, maximumFractionDigits: 4 });
+}
+function fmtRs(v: string | number): string {
+  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+function today(): string {
+  return new Date().toLocaleDateString('en-CA');
+}
+function parseNum(v: string): number | null {
+  const t = v.trim();
+  if (t === '') return null;
+  return Number(t);
+}
+/** .NET-style half-even rounding (dec.ts parity) for previews. */
+function roundHalfEven(v: number, dp: number): number {
+  const f = 10 ** dp;
+  const x = v * f;
+  const fl = Math.floor(x);
+  const diff = x - fl;
+  const r = diff > 0.5 ? fl + 1 : diff < 0.5 ? fl : (fl % 2 === 0 ? fl : fl + 1);
+  return r / f;
+}
+/** Pure content of one issue line — preview of the server formula. */
+function purePreview(gross: string, purity: string): number | null {
+  const g = parseNum(gross); const p = parseNum(purity);
+  if (g === null || p === null || Number.isNaN(g) || Number.isNaN(p)) return null;
+  return roundHalfEven((g * p) / 96, 4);
+}
+
+const STATUS_LABEL: Record<string, string> = {
+  draft: 'Draft', open: 'Open (issued)', partially_received: 'Partially received', closed: 'Closed',
+};
+const DECISION_LABEL: Record<string, string> = {
+  waive: 'Waived', leave_owed: 'Left owed', charge_cash: 'Charged in cash', returned: 'Returned (MLR)',
+};
+
+let lineKey = 0;
+const newLine = (): EditLine => ({ key: ++lineKey, productId: '', qty: '', grossWeight: '', purity: '' });
+
+export default function MeltingPage() {
+  const [branches, setBranches] = useState<Branch[]>([]);
+  const [parties, setParties] = useState<PartyOpt[]>([]);
+  const [products, setProducts] = useState<ProductOpt[]>([]);
+  const [jobs, setJobs] = useState<JobRow[] | null>(null);
+  const [deletedJobs, setDeletedJobs] = useState<JobRow[] | null>(null);
+  const [branchFilter, setBranchFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
+  const [showDeleted, setShowDeleted] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  // form state
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editBranchId, setEditBranchId] = useState('');
+  const [fBranchId, setFBranchId] = useState('');
+  const [fPartyId, setFPartyId] = useState('');
+  const [fReturnProductId, setFReturnProductId] = useState('');
+  const [fDate, setFDate] = useState(today());
+  const [fExpectedDate, setFExpectedDate] = useState('');
+  const [fChargeBasis, setFChargeBasis] = useState('');
+  const [fNarration, setFNarration] = useState('');
+  const [lines, setLines] = useState<EditLine[]>([newLine()]);
+
+  // view / action state
+  const [view, setView] = useState<JobDetail | null>(null);
+  const [issueConfirm, setIssueConfirm] = useState<JobRow | null>(null);
+  const [returnFor, setReturnFor] = useState<JobRow | null>(null);
+  const [returnDate, setReturnDate] = useState(today());
+  const [returnNarration, setReturnNarration] = useState('');
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deleteReason, setDeleteReason] = useState('');
+
+  // receipt entry state (inside the view panel)
+  const [rDate, setRDate] = useState(today());
+  const [rProductId, setRProductId] = useState('');
+  const [rPureWeight, setRPureWeight] = useState('');
+  const [rChargesGold, setRChargesGold] = useState('');
+  const [rChargesCash, setRChargesCash] = useState('');
+  const [rNarration, setRNarration] = useState('');
+
+  // close state (inside the view panel)
+  const [closeOpen, setCloseOpen] = useState(false);
+  const [closeDecision, setCloseDecision] = useState<'waive' | 'leave_owed' | 'charge_cash'>('waive');
+  const [closeGoldRate, setCloseGoldRate] = useState('');
+
+  const fail = useCallback((msg: string) => { setNotice(''); setError(msg); }, []);
+  const notify = useCallback((msg: string) => { setError(''); setNotice(msg); }, []);
+
+  const loadJobs = useCallback(async () => {
+    try {
+      const params = new URLSearchParams();
+      if (branchFilter) params.set('branchId', branchFilter);
+      if (statusFilter) params.set('status', statusFilter);
+      const qs = params.toString();
+      setJobs(await api<JobRow[]>(`/melting${qs ? `?${qs}` : ''}`));
+    } catch (err: any) { fail(err.message); }
+  }, [branchFilter, statusFilter, fail]);
+  const loadDeleted = useCallback(async () => {
+    try { setDeletedJobs(await api<JobRow[]>('/melting?deleted=1')); } catch (err: any) { fail(err.message); }
+  }, [fail]);
+
+  useEffect(() => { loadJobs(); }, [loadJobs]);
+  useEffect(() => { if (showDeleted) loadDeleted(); }, [showDeleted, loadDeleted]);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const profile = await api<{ branches: Branch[] }>('/company/profile');
+        setBranches(profile.branches);
+        if (profile.branches[0]) setFBranchId((cur) => cur || profile.branches[0].id);
+      } catch (err: any) { fail(err.message); }
+      try { setParties(await api<PartyOpt[]>('/parties?limit=200')); } catch (err: any) { fail(err.message); }
+      try { setProducts(await api<ProductOpt[]>('/products?limit=200')); } catch (err: any) { fail(err.message); }
+    })();
+  }, [fail]);
+
+  const reload = useCallback(async () => {
+    await loadJobs();
+    if (showDeleted) await loadDeleted();
+    try { setParties(await api<PartyOpt[]>('/parties?limit=200')); } catch { /* keep stale picker */ }
+  }, [loadJobs, loadDeleted, showDeleted]);
+
+  const refreshView = useCallback(async (id: string) => {
+    try { setView(await api<JobDetail>(`/melting/${id}`)); } catch (err: any) { fail(err.message); }
+  }, [fail]);
+
+  const linePreviews = useMemo(() => lines.map((l) => purePreview(l.grossWeight, l.purity)), [lines]);
+  const formTotals = useMemo(() => ({
+    gross: lines.reduce((s, l) => s + (parseNum(l.grossWeight) ?? 0), 0),
+    pure: linePreviews.reduce((s: number, p) => s + (p ?? 0), 0),
+  }), [lines, linePreviews]);
+
+  function resetForm() {
+    setEditingId(null); setEditBranchId('');
+    setFPartyId(''); setFReturnProductId('');
+    setFDate(today()); setFExpectedDate(''); setFChargeBasis(''); setFNarration('');
+    setLines([newLine()]);
+  }
+  function openCreate() {
+    resetForm(); setPanelOpen(true);
+    setView(null); setIssueConfirm(null); setReturnFor(null);
+  }
+  async function openEdit(job: JobRow) {
+    fail(''); setNotice('');
+    try {
+      const d = await api<JobDetail>(`/melting/${job.id}`);
+      setEditingId(d.id); setEditBranchId(d.branch_id);
+      setFPartyId(d.party_id); setFReturnProductId(d.return_product_id ?? '');
+      setFDate(String(d.doc_date).slice(0, 10));
+      setFExpectedDate(d.expected_return_date ? String(d.expected_return_date).slice(0, 10) : '');
+      setFChargeBasis(d.charge_basis ?? ''); setFNarration(d.narration ?? '');
+      setLines(d.lines.map((l) => ({ key: ++lineKey, productId: l.product_id, qty: String(l.qty), grossWeight: String(l.gross_weight), purity: String(l.purity) })));
+      setPanelOpen(true); setView(null); setIssueConfirm(null); setReturnFor(null);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (err: any) { fail(err.message); }
+  }
+  async function openView(job: JobRow) {
+    fail('');
+    try {
+      const d = await api<JobDetail>(`/melting/${job.id}`);
+      setView(d);
+      setIssueConfirm(null); setReturnFor(null);
+      setCloseOpen(false); setCloseDecision('waive'); setCloseGoldRate('');
+      setRDate(today()); setRProductId(d.return_product_id ?? '');
+      setRPureWeight(''); setRChargesGold(''); setRChargesCash(''); setRNarration('');
+    } catch (err: any) { fail(err.message); }
+  }
+  function openReturn(job: JobRow) {
+    setReturnFor(job); setReturnDate(today()); setReturnNarration('');
+    setIssueConfirm(null);
+  }
+
+  function validateForm(): Record<string, unknown> | null {
+    if (!editingId && !fBranchId) { fail('Choose the branch.'); return null; }
+    if (!fPartyId) { fail('Choose the refiner.'); return null; }
+    if (!fDate) { fail('Choose the issue date.'); return null; }
+    const complete = lines.filter((l) => l.productId);
+    if (complete.length === 0) { fail('Add at least one issue line with a product.'); return null; }
+    for (const l of complete) {
+      const g = parseNum(l.grossWeight); const p = parseNum(l.purity); const q = parseNum(l.qty);
+      if (g === null || Number.isNaN(g) || g <= 0) { fail('Every issue line needs a gross weight above zero.'); return null; }
+      if (p === null || Number.isNaN(p) || p <= 0 || p > 96) { fail('Purity is entered on the 96 scale (e.g. 88 for 22k) and must be above zero and at most 96.'); return null; }
+      if (q !== null && Number.isNaN(q)) { fail('Quantities must be numbers.'); return null; }
+    }
+    const body: Record<string, unknown> = {
+      partyId: fPartyId,
+      returnProductId: fReturnProductId || undefined,
+      docDate: fDate,
+      expectedReturnDate: fExpectedDate || undefined,
+      chargeBasis: fChargeBasis.trim() || undefined,
+      narration: fNarration.trim() || undefined,
+      lines: complete.map((l) => ({
+        productId: l.productId,
+        qty: l.qty.trim() === '' ? undefined : String(parseNum(l.qty) ?? 0),
+        grossWeight: String(parseNum(l.grossWeight) ?? 0),
+        purity: String(parseNum(l.purity) ?? 0),
+      })),
+    };
+    if (!editingId) body.branchId = fBranchId;
+    return body;
+  }
+
+  async function saveDraft(e: React.FormEvent) {
+    e.preventDefault();
+    const body = validateForm();
+    if (!body) return;
+    setBusy(true); fail(''); setNotice('');
+    try {
+      if (editingId) {
+        await api(`/melting/${editingId}`, { method: 'PATCH', body: JSON.stringify(body) });
+        notify('Draft updated.');
+      } else {
+        await api('/melting', { method: 'POST', body: JSON.stringify(body) });
+        notify('Draft created. Nothing has moved yet — the material leaves stock when the job is issued.');
+      }
+      setPanelOpen(false); setEditingId(null);
+      await reload();
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+
+  async function doIssue() {
+    if (!issueConfirm) return;
+    setBusy(true); fail(''); setNotice('');
+    try {
+      const r = await api<any>(`/melting/${issueConfirm.id}/post`, { method: 'POST', body: '{}' });
+      setIssueConfirm(null);
+      notify(`Job issued — Company document no. ${r.companyDocNo ?? ''} · Branch serial ${r.branchSerialNo ?? ''}. ${fmtGold4(issueConfirm.total_issued_pure)} g pure is now on ${issueConfirm.refiner_name}'s balance.`);
+      await reload();
+      if (view && view.id === issueConfirm.id) await refreshView(issueConfirm.id);
+    } catch (err: any) { fail(err.message); setIssueConfirm(null); await reload(); }
+    finally { setBusy(false); }
+  }
+
+  async function doReceipt(e: React.FormEvent) {
+    e.preventDefault();
+    if (!view) return;
+    const pure = parseNum(rPureWeight);
+    if (!rDate) { fail('Choose the receipt date.'); return; }
+    if (pure === null || Number.isNaN(pure) || pure <= 0) { fail('Enter the pure weight received (above zero).'); return; }
+    const cg = parseNum(rChargesGold); const cc = parseNum(rChargesCash);
+    if ((cg !== null && Number.isNaN(cg)) || (cc !== null && Number.isNaN(cc))) { fail('Charges must be numbers.'); return; }
+    setBusy(true); fail(''); setNotice('');
+    try {
+      const r = await api<any>(`/melting/${view.id}/receipts`, {
+        method: 'POST',
+        body: JSON.stringify({
+          receiptDate: rDate,
+          productId: rProductId || undefined,
+          pureWeight: String(pure),
+          chargesGold: String(cg ?? 0),
+          chargesCash: String(cc ?? 0),
+          narration: rNarration.trim() || undefined,
+        }),
+      });
+      notify(`Receipt posted — Company document no. ${r.companyDocNo ?? ''} · Branch serial ${r.branchSerialNo ?? ''}. The job's remaining loss is now ${fmtGold4(r.jobLoss ?? '0')} g.`);
+      setRPureWeight(''); setRChargesGold(''); setRChargesCash(''); setRNarration('');
+      await reload();
+      await refreshView(view.id);
+    } catch (err: any) { fail(err.message); }
+    finally { setBusy(false); }
+  }
+
+  async function doClose() {
+    if (!view) return;
+    const loss = Number(view.current_loss);
+    if (loss > 0 && closeDecision === 'charge_cash') {
+      const rate = parseNum(closeGoldRate);
+      if (rate === null || Number.isNaN(rate) || rate <= 0) { fail('Charging the loss in cash needs the gold rate (Rs per gram).'); return; }
+    }
+    setBusy(true); fail(''); setNotice('');
+    try {
+      const r = await api<any>(`/melting/${view.id}/close`, {
+        method: 'POST',
+        body: JSON.stringify({
+          decision: loss > 0 ? closeDecision : 'waive',
+          goldRate: loss > 0 && closeDecision === 'charge_cash' ? String(parseNum(closeGoldRate) ?? 0) : undefined,
+        }),
+      });
+      setCloseOpen(false);
+      notify(`Job closed — loss ${fmtGold4(r.loss ?? '0')} g, decision: ${DECISION_LABEL[r.decision as string] ?? r.decision}.`);
+      await reload();
+      await refreshView(view.id);
+    } catch (err: any) { fail(err.message); }
+    finally { setBusy(false); }
+  }
+
+  async function doReturn() {
+    if (!returnFor) return;
+    if (!returnDate) { fail('Choose the return date.'); return; }
+    setBusy(true); fail(''); setNotice('');
+    try {
+      const r = await api<any>(`/melting/${returnFor.id}/return`, {
+        method: 'POST',
+        body: JSON.stringify({ docDate: returnDate, narration: returnNarration.trim() || undefined }),
+      });
+      const returnedId = returnFor.id;
+      setReturnFor(null);
+      notify(`Return posted — Company document no. ${r.companyDocNo ?? ''} · Branch serial ${r.branchSerialNo ?? ''}. The issued material is back in stock and the refiner's balance is reversed.`);
+      await reload();
+      if (view && view.id === returnedId) await refreshView(returnedId);
+    } catch (err: any) { fail(err.message); }
+    finally { setBusy(false); }
+  }
+
+  async function doDelete(id: string) {
+    if (deleteReason.trim().length < 1) { fail('A delete reason is required.'); return; }
+    setBusy(true); fail('');
+    try {
+      await api(`/melting/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: deleteReason.trim() }) });
+      setDeletingId(null); setDeleteReason('');
+      notify('Draft deleted (it can be restored from the deleted view).');
+      if (editingId === id) { setPanelOpen(false); setEditingId(null); }
+      await reload();
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+  async function restore(id: string) {
+    setBusy(true); fail(''); setNotice('');
+    try {
+      await api(`/melting/${id}/restore`, { method: 'POST', body: '{}' });
+      notify('Job restored.');
+      await reload();
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+
+  const viewIsOpen = view && (view.status === 'open' || view.status === 'partially_received');
+  const viewLoss = view ? Number(view.current_loss) : 0;
+
+  return (
+    <div>
+      <h1 style={{ marginTop: 0 }}>Melting &amp; Refining</h1>
+      <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
+        Gold issued to a refiner, tracked by its pure content until it comes back. Loss = issued pure −
+        returned − charges taken in gold. Closing a job with a loss needs a decision — it is never written
+        off automatically. Posted jobs are never edited; correction is the Return (MLR), available only
+        before any receipt.
+      </p>
+      {error && <p className="gv-error">{error}</p>}
+      {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
+
+      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
+        <select value={branchFilter} onChange={(e) => setBranchFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
+          <option value="">All branches</option>
+          {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
+        </select>
+        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
+          <option value="">All statuses</option>
+          <option value="draft">Draft</option>
+          <option value="open">Open (issued)</option>
+          <option value="partially_received">Partially received</option>
+          <option value="closed">Closed</option>
+        </select>
+        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
+          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted (restore from here)
+        </label>
+        {!showDeleted && (
+          <button className="gv-btn" style={{ width: 'auto', marginLeft: 'auto' }} onClick={openCreate}>New melting job</button>
+        )}
+      </div>
+
+      {/* ---------- create / edit panel ---------- */}
+      {panelOpen && !showDeleted && (
+        <form onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
+          <h3 style={{ marginTop: 0 }}>{editingId ? 'Edit draft melting job' : 'New Melting Job'}</h3>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
+            {!editingId ? (
+              <div className="gv-field">
+                <label>Branch</label>
+                <select value={fBranchId} onChange={(e) => setFBranchId(e.target.value)} style={selectStyle}>
+                  <option value="">Select branch…</option>
+                  {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
+                </select>
+              </div>
+            ) : (
+              <div className="gv-field">
+                <label>Branch</label>
+                <p style={{ margin: '0.35rem 0' }}>{branches.find((b) => b.id === editBranchId)?.name ?? '—'} — the branch cannot change on a draft; delete it and create a new one if it is wrong.</p>
+              </div>
+            )}
+            <div className="gv-field">
+              <label>Refiner (party)</label>
+              <select value={fPartyId} onChange={(e) => setFPartyId(e.target.value)} style={selectStyle}>
+                <option value="">Select refiner…</option>
+                {parties.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}{p.mobile ? ` — ${p.mobile}` : ''} (carries {fmtGold(p.gold_balance)} g)
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="gv-field">
+              <label>Issue date</label>
+              <input type="date" required value={fDate} onChange={(e) => setFDate(e.target.value)} />
+              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Document numbers take their year from this date.</span>
+            </div>
+            <div className="gv-field">
+              <label>Expected return date (optional)</label>
+              <input type="date" value={fExpectedDate} onChange={(e) => setFExpectedDate(e.target.value)} />
+            </div>
+            <div className="gv-field">
+              <label>Refined gold comes back as (default receipt product)</label>
+              <select value={fReturnProductId} onChange={(e) => setFReturnProductId(e.target.value)} style={selectStyle}>
+                <option value="">Decide at receipt time</option>
+                {products.map((p) => <option key={p.id} value={p.id}>{p.name}{p.sku ? ` (${p.sku})` : ''}</option>)}
+              </select>
+            </div>
+            <div className="gv-field">
+              <label>Charge basis (as agreed with the refiner)</label>
+              <input value={fChargeBasis} onChange={(e) => setFChargeBasis(e.target.value)} placeholder="e.g. Rs 150 per gram, or a lump sum" />
+            </div>
+            <div className="gv-field">
+              <label>Narration</label>
+              <input value={fNarration} onChange={(e) => setFNarration(e.target.value)} placeholder="Optional note on this job" />
+            </div>
+          </div>
+
+          <h4 style={{ marginBottom: '0.5rem' }}>Material issued</h4>
+          <div style={{ overflowX: 'auto' }}>
+            <table className="gv-table">
+              <thead><tr><th>Product</th><th className="gv-num">Qty</th><th className="gv-num">Gross weight (g)</th><th className="gv-num">Purity (of 96)</th><th className="gv-num">Pure content (g)</th><th></th></tr></thead>
+              <tbody>
+                {lines.map((l, i) => (
+                  <tr key={l.key}>
+                    <td>
+                      <select value={l.productId} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, productId: e.target.value } : x))} style={selectStyle}>
+                        <option value="">Select product…</option>
+                        {products.map((p) => <option key={p.id} value={p.id}>{p.name}{p.sku ? ` (${p.sku})` : ''}</option>)}
+                      </select>
+                    </td>
+                    <td><input inputMode="decimal" value={l.qty} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, qty: e.target.value } : x))} style={inputStyle} placeholder="0.00" /></td>
+                    <td><input inputMode="decimal" value={l.grossWeight} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, grossWeight: e.target.value } : x))} style={inputStyle} placeholder="0.000" /></td>
+                    <td><input inputMode="decimal" value={l.purity} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, purity: e.target.value } : x))} style={inputStyle} placeholder="e.g. 88" /></td>
+                    <td className="gv-num">{linePreviews[i] === null ? '—' : fmtGold4(linePreviews[i]!)}</td>
+                    <td>
+                      <button type="button" className="gv-btn-secondary" disabled={lines.length === 1} onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}>Remove</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td><button type="button" className="gv-btn-secondary" onClick={() => setLines((ls) => [...ls, newLine()])}>Add line</button></td>
+                  <td></td>
+                  <td className="gv-num"><strong>{fmtGold(formTotals.gross)}</strong></td>
+                  <td></td>
+                  <td className="gv-num"><strong>{fmtGold4(formTotals.pure)}</strong></td>
+                  <td></td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+          <p className="gv-muted" style={{ fontSize: '0.85rem' }}>
+            Pure content preview = gross × purity ÷ 96, rounded to 4 places — the refiner is accountable for
+            the pure total, not the gross. The server computes the posted figures.
+          </p>
+          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
+            <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
+              {busy ? 'Saving…' : editingId ? 'Save changes' : 'Create draft'}
+            </button>
+            <button type="button" className="gv-btn-secondary" onClick={() => { setPanelOpen(false); setEditingId(null); }}>Cancel</button>
+          </div>
+        </form>
+      )}
+
+      {/* ---------- job list ---------- */}
+      {!showDeleted && (
+        <>
+          {jobs === null && <p className="gv-muted">Loading…</p>}
+          {jobs !== null && jobs.length === 0 && <p className="gv-muted">No melting jobs match these filters yet — create the first one above.</p>}
+          {jobs !== null && jobs.length > 0 && (
+            <div style={{ overflowX: 'auto' }}>
+              <table className="gv-table">
+                <thead>
+                  <tr><th>Number</th><th>Date</th><th>Refiner</th><th className="gv-num">Issued pure (g)</th><th className="gv-num">Returned (g)</th><th className="gv-num">Loss now (g)</th><th>Status</th><th></th></tr>
+                </thead>
+                <tbody>
+                  {jobs.map((j) => (
+                    <tr key={j.id}>
+                      <td>
+                        {j.status === 'draft'
+                          ? <span className="gv-muted">Draft</span>
+                          : <>{j.company_doc_no ?? '—'}<br /><span className="gv-muted">{j.branch_serial_no ?? ''}</span></>}
+                        {j.is_return && <><br /><span className="gv-muted" style={{ fontSize: '0.85rem' }}>Return (MLR)</span></>}
+                      </td>
+                      <td>{fmtDate(j.doc_date)}</td>
+                      <td>{j.refiner_name}</td>
+                      <td className="gv-num">{fmtGold4(j.total_issued_pure)}</td>
+                      <td className="gv-num">{fmtGold4(j.returned_pure)}</td>
+                      <td className="gv-num">{j.status === 'draft' ? '—' : fmtGold4(j.current_loss)}</td>
+                      <td>
+                        <span style={badgeStyle}>{STATUS_LABEL[j.status] ?? j.status}</span>
+                        {j.status === 'closed' && j.close_decision && (
+                          <><br /><span className="gv-muted" style={{ fontSize: '0.85rem' }}>{DECISION_LABEL[j.close_decision] ?? j.close_decision}</span></>
+                        )}
+                      </td>
+                      <td style={{ whiteSpace: 'nowrap' }}>
+                        <button className="gv-btn-secondary" onClick={() => openView(j)}>View</button>{' '}
+                        {j.status === 'draft' && !j.is_return && (
+                          <>
+                            <button className="gv-btn-secondary" onClick={() => openEdit(j)}>Edit</button>{' '}
+                            <button className="gv-btn-secondary" disabled={busy} onClick={() => { setIssueConfirm(j); setReturnFor(null); }}>Issue</button>{' '}
+                            {deletingId === j.id ? (
+                              <>
+                                <input autoFocus placeholder="Reason (required)" value={deleteReason} onChange={(e) => setDeleteReason(e.target.value)} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />{' '}
+                                <button className="gv-btn-secondary" disabled={busy} onClick={() => doDelete(j.id)}>Confirm delete</button>{' '}
+                                <button className="gv-btn-secondary" onClick={() => setDeletingId(null)}>Cancel</button>
+                              </>
+                            ) : (
+                              <button className="gv-btn-secondary" onClick={() => { setDeletingId(j.id); setDeleteReason(''); }}>Delete</button>
+                            )}
+                          </>
+                        )}
+                        {(j.status === 'open' || j.status === 'partially_received') && !j.is_return && (
+                          <button className="gv-btn-secondary" onClick={() => openReturn(j)}>Create Return</button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <p className="gv-muted" style={{ fontSize: '0.85rem' }}>Showing up to the 100 most recent jobs.</p>
+        </>
+      )}
+
+      {/* ---------- deleted view ---------- */}
+      {showDeleted && (
+        <>
+          {deletedJobs === null && <p className="gv-muted">Loading…</p>}
+          {deletedJobs !== null && deletedJobs.length === 0 && <p className="gv-muted">No deleted melting jobs.</p>}
+          {deletedJobs !== null && deletedJobs.length > 0 && (
+            <div style={{ overflowX: 'auto' }}>
+              <table className="gv-table">
+                <thead><tr><th>Date</th><th>Refiner</th><th className="gv-num">Issued pure (g)</th><th>Delete reason</th><th></th></tr></thead>
+                <tbody>
+                  {deletedJobs.map((j) => (
+                    <tr key={j.id}>
+                      <td>{fmtDate(j.doc_date)}</td>
+                      <td>{j.refiner_name}</td>
+                      <td className="gv-num">{fmtGold4(j.total_issued_pure)}</td>
+                      <td className="gv-muted">{j.delete_reason ?? ''}</td>
+                      <td><button className="gv-btn-secondary" disabled={busy} onClick={() => restore(j.id)}>Restore</button></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+
+      {/* ---------- issue confirmation ---------- */}
+      {issueConfirm && (
+        <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
+          <h4 style={{ marginTop: 0 }}>Issue this job to {issueConfirm.refiner_name}?</h4>
+          <p style={{ margin: '0.25rem 0' }}>
+            Date: <strong>{fmtDate(issueConfirm.doc_date)}</strong> · Gross issued: <strong>{fmtGold(issueConfirm.total_gross_weight)} g</strong> ·{' '}
+            Pure content: <strong>{fmtGold4(issueConfirm.total_issued_pure)} g</strong>
+          </p>
+          <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
+            Issuing assigns the permanent numbers (ML-year-… and ML-branch-year-…), takes the material out of
+            branch stock, and puts the pure content on the refiner&apos;s gold balance. An issued job cannot be
+            edited — it runs its course through receipts and a closing decision.
+          </p>
+          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doIssue}>{busy ? 'Issuing…' : 'Confirm issue'}</button>
+            <button className="gv-btn-secondary" disabled={busy} onClick={() => setIssueConfirm(null)}>Cancel</button>
+          </div>
+        </div>
+      )}
+
+      {/* ---------- return panel ---------- */}
+      {returnFor && (
+        <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
+          <h4 style={{ marginTop: 0 }}>Create the Return for {returnFor.company_doc_no ?? 'this job'}?</h4>
+          <p style={{ margin: '0.25rem 0' }}>
+            The Return (MLR) <strong>fully reverses</strong> the issue: the material goes back into branch
+            stock and the refiner&apos;s gold balance is reduced by the issued pure content (
+            {fmtGold4(returnFor.total_issued_pure)} g). The original job is closed as returned; both documents
+            stay on record.
+          </p>
+          <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
+            A Return is only possible while the job has <strong>no receipts</strong>. Once a receipt has
+            posted, the job can no longer be inverted exactly and must be closed with a loss decision instead —
+            the server refuses the Return in that case.
+          </p>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem', marginTop: '0.5rem' }}>
+            <div className="gv-field">
+              <label>Return date</label>
+              <input type="date" value={returnDate} onChange={(e) => setReturnDate(e.target.value)} />
+            </div>
+            <div className="gv-field">
+              <label>Narration</label>
+              <input value={returnNarration} onChange={(e) => setReturnNarration(e.target.value)} placeholder={`Blank = "Return of ${returnFor.company_doc_no ?? ''}"`} />
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doReturn}>{busy ? 'Posting return…' : 'Confirm — post the Return'}</button>
+            <button className="gv-btn-secondary" disabled={busy} onClick={() => setReturnFor(null)}>Cancel</button>
+          </div>
+        </div>
+      )}
+
+      {/* ---------- view panel ---------- */}
+      {view && (
+        <div style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'start', flexWrap: 'wrap', gap: '0.5rem' }}>
+            <h4 style={{ margin: 0 }}>
+              Melting job — {view.refiner_name} · {fmtDate(view.doc_date)} · {STATUS_LABEL[view.status] ?? view.status}
+              {view.is_return ? ' · Return (MLR)' : ''}
+            </h4>
+            <button className="gv-btn-secondary" onClick={() => setView(null)}>Close</button>
+          </div>
+          <p className="gv-muted" style={{ margin: '0.35rem 0' }}>
+            {view.status === 'draft'
+              ? 'Draft — numbers are assigned when the job is issued.'
+              : <>Company document no. {view.company_doc_no ?? '—'} · Branch serial {view.branch_serial_no ?? '—'}</>}
+            {view.expected_return_date && <> · Expected back by {fmtDate(view.expected_return_date)}</>}
+            {view.return_product_name && <> · Returns as: {view.return_product_name}</>}
+            {view.charge_basis && <> · Charge basis: {view.charge_basis}</>}
+          </p>
+
+          <h5 style={{ marginBottom: '0.5rem' }}>Material issued</h5>
+          <div style={{ overflowX: 'auto' }}>
+            <table className="gv-table">
+              <thead><tr><th>Product</th><th className="gv-num">Qty</th><th className="gv-num">Gross (g)</th><th className="gv-num">Purity (of 96)</th><th className="gv-num">Pure (g)</th></tr></thead>
+              <tbody>
+                {view.lines.map((l) => (
+                  <tr key={l.id}>
+                    <td>{l.product_name}{l.product_sku ? ` (${l.product_sku})` : ''}</td>
+                    <td className="gv-num">{fmtGold(l.qty)}</td>
+                    <td className="gv-num">{fmtGold(l.gross_weight)}</td>
+                    <td className="gv-num">{fmtGold(l.purity)}</td>
+                    <td className="gv-num">{fmtGold4(l.pure_weight)}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td><strong>Total</strong></td>
+                  <td></td>
+                  <td className="gv-num"><strong>{fmtGold(view.total_gross_weight)}</strong></td>
+                  <td></td>
+                  <td className="gv-num"><strong>{fmtGold4(view.total_issued_pure)}</strong></td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+
+          <h5 style={{ marginBottom: '0.5rem' }}>Receipts</h5>
+          {view.receipts.length === 0 && <p className="gv-muted">Nothing has come back on this job yet.</p>}
+          {view.receipts.length > 0 && (
+            <div style={{ overflowX: 'auto' }}>
+              <table className="gv-table">
+                <thead><tr><th>Number</th><th>Date</th><th>Product</th><th className="gv-num">Pure received (g)</th><th className="gv-num">Charges — gold (g)</th><th className="gv-num">Charges — cash (Rs)</th></tr></thead>
+                <tbody>
+                  {view.receipts.map((r) => (
+                    <tr key={r.id}>
+                      <td>{r.company_doc_no ?? '—'}<br /><span className="gv-muted">{r.branch_serial_no ?? ''}</span></td>
+                      <td>{fmtDate(r.receipt_date)}</td>
+                      <td>{r.product_name}</td>
+                      <td className="gv-num">{fmtGold4(r.pure_weight)}</td>
+                      <td className="gv-num">{fmtGold4(r.charges_gold)}</td>
+                      <td className="gv-num">{fmtRs(r.charges_cash)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr>
+                    <td colSpan={3}><strong>Total returned</strong></td>
+                    <td className="gv-num"><strong>{fmtGold4(view.receipt_totals.returned_pure)}</strong></td>
+                    <td className="gv-num"><strong>{fmtGold4(view.receipt_totals.charges_gold)}</strong></td>
+                    <td className="gv-num"><strong>{fmtRs(view.receipt_totals.charges_cash)}</strong></td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          )}
+
+          {view.status !== 'draft' && (
+            <p style={{ borderLeft: '0.25rem solid var(--gv-accent)', padding: '0.5rem 0.75rem', background: 'var(--gv-bg)', marginTop: '1rem' }}>
+              <strong>{view.status === 'closed' ? 'Final loss' : 'Loss so far'}: {fmtGold4(view.current_loss)} g</strong>{' '}
+              <span className="gv-muted">
+                (issued pure {fmtGold4(view.total_issued_pure)} g − returned {fmtGold4(view.receipt_totals.returned_pure)} g − charges in gold {fmtGold4(view.receipt_totals.charges_gold)} g)
+              </span>
+              {view.status === 'closed' && view.close_decision && (
+                <> · Decision: <strong>{DECISION_LABEL[view.close_decision] ?? view.close_decision}</strong>
+                  {view.close_decision === 'charge_cash' && view.close_gold_rate && <> at Rs {fmtRs(view.close_gold_rate)} per gram</>}
+                </>
+              )}
+            </p>
+          )}
+          {view.narration && <p style={{ margin: '0.5rem 0 0' }}>Narration: {view.narration}</p>}
+
+          {/* receipt entry */}
+          {viewIsOpen && !view.is_return && (
+            <form onSubmit={doReceipt} style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
+              <h5 style={{ marginTop: 0 }}>Record a receipt</h5>
+              <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
+                A receipt <strong>posts immediately</strong> as its own ML document with its own numbers — it
+                cannot be saved as a draft or edited afterwards. The pure gold enters branch stock and the
+                refiner&apos;s balance falls by what came back plus any charges taken in gold; cash charges
+                become payable to the refiner.
+              </p>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem', marginTop: '0.5rem' }}>
+                <div className="gv-field">
+                  <label>Receipt date</label>
+                  <input type="date" value={rDate} onChange={(e) => setRDate(e.target.value)} />
+                </div>
+                <div className="gv-field">
+                  <label>Received as (product)</label>
+                  <select value={rProductId} onChange={(e) => setRProductId(e.target.value)} style={selectStyle}>
+                    <option value="">Select product…</option>
+                    {products.map((p) => <option key={p.id} value={p.id}>{p.name}{p.sku ? ` (${p.sku})` : ''}</option>)}
+                  </select>
+                </div>
+                <div className="gv-field">
+                  <label>Pure weight received (g)</label>
+                  <input inputMode="decimal" value={rPureWeight} onChange={(e) => setRPureWeight(e.target.value)} placeholder="0.0000" />
+                  <span className="gv-muted" style={{ fontSize: '0.85rem' }}>The refined gold is already pure — enter the pure weight as weighed, no purity conversion.</span>
+                </div>
+                <div className="gv-field">
+                  <label>Charges taken in gold (g)</label>
+                  <input inputMode="decimal" value={rChargesGold} onChange={(e) => setRChargesGold(e.target.value)} placeholder="0.0000" />
+                </div>
+                <div className="gv-field">
+                  <label>Charges in cash (Rs)</label>
+                  <input inputMode="decimal" value={rChargesCash} onChange={(e) => setRChargesCash(e.target.value)} placeholder="0.00" />
+                </div>
+                <div className="gv-field">
+                  <label>Narration</label>
+                  <input value={rNarration} onChange={(e) => setRNarration(e.target.value)} placeholder="Optional note on this receipt" />
+                </div>
+              </div>
+              <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
+                {busy ? 'Posting receipt…' : 'Post receipt now'}
+              </button>
+            </form>
+          )}
+
+          {/* close panel */}
+          {viewIsOpen && !view.is_return && (
+            <div style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
+              {!closeOpen ? (
+                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  <button className="gv-btn-secondary" onClick={() => setCloseOpen(true)}>Close this job</button>
+                  {view.receipts.length === 0 ? (
+                    <button className="gv-btn-secondary" onClick={() => openReturn(view)}>Create Return (MLR)</button>
+                  ) : (
+                    <span className="gv-muted" style={{ fontSize: '0.85rem', alignSelf: 'center' }}>
+                      Return is no longer available — this job has receipts, so it closes with a loss decision instead.
+                    </span>
+                  )}
+                </div>
+              ) : (
+                <>
+                  <h5 style={{ marginTop: 0 }}>Close this job?</h5>
+                  {viewLoss > 0 ? (
+                    <>
+                      <p style={{ margin: '0.25rem 0' }}>
+                        The job still has a loss of <strong>{fmtGold4(view.current_loss)} g</strong> of pure gold
+                        unaccounted for. Closing needs a decision about that loss — it is never written off
+                        silently:
+                      </p>
+                      <div style={{ display: 'grid', gap: '0.5rem', margin: '0.75rem 0' }}>
+                        <label style={{ display: 'flex', gap: '0.5rem', alignItems: 'start', cursor: 'pointer' }}>
+                          <input type="radio" name="close-decision" checked={closeDecision === 'waive'} onChange={() => setCloseDecision('waive')} style={{ marginTop: '0.25rem' }} />
+                          <span><strong>Waive the loss</strong> — the refiner&apos;s gold balance is reduced by {fmtGold4(view.current_loss)} g and nothing more is owed. The shop absorbs the loss.</span>
+                        </label>
+                        <label style={{ display: 'flex', gap: '0.5rem', alignItems: 'start', cursor: 'pointer' }}>
+                          <input type="radio" name="close-decision" checked={closeDecision === 'leave_owed'} onChange={() => setCloseDecision('leave_owed')} style={{ marginTop: '0.25rem' }} />
+                          <span><strong>Leave it owed</strong> — the {fmtGold4(view.current_loss)} g stays on the refiner&apos;s gold balance as gold still owed to the shop, to settle later.</span>
+                        </label>
+                        <label style={{ display: 'flex', gap: '0.5rem', alignItems: 'start', cursor: 'pointer' }}>
+                          <input type="radio" name="close-decision" checked={closeDecision === 'charge_cash'} onChange={() => setCloseDecision('charge_cash')} style={{ marginTop: '0.25rem' }} />
+                          <span><strong>Charge it in cash</strong> — the gold balance is cleared and the refiner instead owes the loss in rupees, at the gold rate below.</span>
+                        </label>
+                      </div>
+                      {closeDecision === 'charge_cash' && (
+                        <div className="gv-field" style={{ maxWidth: '20rem' }}>
+                          <label>Gold rate (Rs per gram)</label>
+                          <input inputMode="decimal" value={closeGoldRate} onChange={(e) => setCloseGoldRate(e.target.value)} placeholder="0.00" />
+                          {(parseNum(closeGoldRate) ?? 0) > 0 && (
+                            <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
+                              Cash charge: Rs {fmtRs(viewLoss * (parseNum(closeGoldRate) ?? 0))} ({fmtGold4(view.current_loss)} g × rate).
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <p style={{ margin: '0.25rem 0' }}>
+                      Everything issued has come back or been charged — the loss is <strong>{fmtGold4(view.current_loss)} g</strong>,
+                      so the job closes cleanly with no decision needed.
+                    </p>
+                  )}
+                  <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
+                    Closing ends the job: no further receipts can be recorded against it.
+                  </p>
+                  <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+                    <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doClose}>{busy ? 'Closing…' : 'Confirm close'}</button>
+                    <button className="gv-btn-secondary" disabled={busy} onClick={() => setCloseOpen(false)}>Cancel</button>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
+          {view.status === 'draft' && !view.is_return && (
+            <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+              <button className="gv-btn-secondary" onClick={() => openEdit(view)}>Edit draft</button>
+              <button className="gv-btn-secondary" disabled={busy} onClick={() => { setIssueConfirm(view); setView(null); }}>Issue</button>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

@@ -90,6 +90,14 @@ export class HrController {
   monthlySummary(@CurrentUser() user: AuthedUser, @Query('branchId') branchId: string, @Query('month') month: string) {
     return this.svc.monthlySummary(user, branchId, month);
   }
+  @Get('attendance/daily')
+  dailyRecords(@CurrentUser() user: AuthedUser, @Query('branchId') branchId: string, @Query('month') month: string) {
+    return this.svc.dailyRecords(user, branchId, month);
+  }
+  @Get('attendance/lock')
+  monthLockState(@CurrentUser() user: AuthedUser, @Query('branchId') branchId: string, @Query('month') month: string) {
+    return this.svc.monthLockState(user, branchId, month);
+  }
   @Post('attendance/lock')
   setMonthLock(@CurrentUser() user: AuthedUser, @Body() dto: MonthLockDto) { return this.svc.setMonthLock(user, dto); }
 

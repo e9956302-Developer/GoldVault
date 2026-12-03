@@ -44,6 +44,7 @@ export class ProductsService {
       const res = await client.query(
         `SELECT p.id, p.name, p.sku, p.waste, p.impurity, p.div_factor, p.mul_factor,
                 p.per_gram_lab, p.labour_jeweller, p.is_scrap, p.category_id,
+                p.share_within, p.share_cross,
                 p.deleted_at, p.delete_reason,
                 c.name AS category_name,
                 COALESCE(SUM(s.qty), 0) AS stock_qty, COALESCE(SUM(s.weight), 0) AS stock_weight

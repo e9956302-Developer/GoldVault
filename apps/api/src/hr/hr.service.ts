@@ -159,6 +159,32 @@ export class HrService {
     });
   }
 
+  /** Day-by-day attendance rows for a branch+month (TX.7 follow-up): the
+   * monthly summary alone cannot show WHICH days an entry covers, and a
+   * correction should never be typed blind. */
+  async dailyRecords(user: AuthedUser, branchId: string, month: string) {
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query(
+        `SELECT a.employee_id, e.full_name, a.att_date, a.status, a.in_time, a.out_time, a.note, a.source
+           FROM attendance_records a JOIN employees e ON e.id = a.employee_id
+          WHERE a.branch_id = $1 AND a.att_date >= $2::date AND a.att_date < ($2::date + INTERVAL '1 month')
+          ORDER BY e.full_name, a.att_date`,
+        [branchId, this.monthStart(month)],
+      );
+      return res.rows;
+    });
+  }
+
+  async monthLockState(user: AuthedUser, branchId: string, month: string) {
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query(
+        'SELECT 1 FROM hr_month_locks WHERE branch_id = $1 AND month = $2',
+        [branchId, this.monthStart(month)],
+      );
+      return { locked: res.rows.length > 0 };
+    });
+  }
+
   async setMonthLock(user: AuthedUser, dto: { branchId: string; month: string; locked: boolean }) {
     return this.db.withTenant(user.companyId, async (client) => {
       if (dto.locked) {

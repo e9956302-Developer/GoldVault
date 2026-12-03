@@ -207,6 +207,7 @@ export class CompanyAdminService {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT e.id, e.full_name, e.login_email, e.branch_id AS home_branch_id, e.is_active,
+                e.pay_method, e.employee_code,
                 e.created_at, e.deleted_at, e.delete_reason,
                 COALESCE((SELECT jsonb_agg(jsonb_build_object('id', r.id, 'name', r.name))
                             FROM employee_roles er JOIN roles r ON r.id = er.role_id

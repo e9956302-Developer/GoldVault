@@ -1,0 +1,1037 @@
+'use client';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { api } from '@/lib/api';
+
+// Transfers (spec sections 9.3 + 9.5).
+// Inter-Branch Transfer (TR / TRR): draft -> dispatch -> receive. Dispatch
+// allocates the dual numbers and takes the stock OUT of the source branch —
+// while in transit the goods are in NEITHER branch's sellable stock. At the
+// destination, receiving less than was sent is a shortage and needs the
+// shortage-approval right (the server enforces; the panel explains). A
+// dispatched/received transfer is never edited — correction is the paired
+// Return (TRR), which moves back what was actually received (or, if the
+// transfer never arrived, undoes the dispatch).
+// Counter Transfer (CT): draft -> post; moves cash/gold between two OPEN
+// sessions of counters in the SAME branch. There is NO Return for counter
+// transfers by design — a mistake is corrected by a new transfer back that
+// references the original (corrects_document_id).
+
+interface Branch { id: string; name: string; code: string; is_opened: boolean }
+interface ProductOpt { id: string; name: string; sku: string | null }
+interface CounterRow { id: string; branch_id: string; name: string; open_session_id: string | null; opened_at: string | null }
+
+interface TransferRow {
+  id: string;
+  from_branch_id: string; to_branch_id: string;
+  from_branch_name: string; to_branch_name: string;
+  company_doc_no: string | null; branch_serial_no: string | null;
+  doc_date: string; status: string; narration: string | null;
+  is_return: boolean; original_document_id: string | null;
+  line_count: string | number;
+  deleted_at?: string | null; delete_reason?: string | null;
+}
+interface TransferLineRow {
+  id: string; product_id: string; product_name: string; product_sku: string | null;
+  qty: string; weight: string; received_qty: string | null; received_weight: string | null;
+}
+interface TransferDetail extends TransferRow {
+  lines: TransferLineRow[];
+  totals: { qty: string; weight: string; received_qty: string; received_weight: string };
+}
+
+interface CTRow {
+  id: string; branch_id: string;
+  from_session_id: string; to_session_id: string;
+  from_counter_name: string; to_counter_name: string;
+  company_doc_no: string | null; branch_serial_no: string | null;
+  doc_date: string; status: string;
+  gold_weight: string; cash_amount: string; narration: string | null;
+  corrects_document_id: string | null;
+  deleted_at?: string | null; delete_reason?: string | null;
+}
+
+interface EditLine { key: number; productId: string; qty: string; weight: string }
+
+const selectStyle: React.CSSProperties = { padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%', background: 'var(--gv-surface)' };
+const badgeStyle: React.CSSProperties = { display: 'inline-block', fontSize: '0.8rem', padding: '0.1rem 0.55rem', border: '1px solid var(--gv-line)', borderRadius: '999px' };
+const inputStyle: React.CSSProperties = { padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%', background: 'var(--gv-surface)' };
+
+function fmtDate(s: string | null | undefined): string {
+  if (!s) return '—';
+  const d = new Date(`${String(s).slice(0, 10)}T00:00:00`);
+  return Number.isNaN(d.getTime()) ? String(s).slice(0, 10) : d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+function fmtGold(v: string | number): string {
+  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+}
+function fmtQty(v: string | number): string {
+  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+function fmtRs(v: string | number): string {
+  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+function today(): string {
+  return new Date().toLocaleDateString('en-CA');
+}
+function parseNum(v: string): number | null {
+  const t = v.trim();
+  if (t === '') return null;
+  return Number(t);
+}
+
+const TR_STATUS: Record<string, string> = { draft: 'Draft', in_transit: 'In transit', received: 'Received' };
+
+let lineKey = 0;
+const newLine = (): EditLine => ({ key: ++lineKey, productId: '', qty: '', weight: '' });
+
+export default function TransfersPage() {
+  const [branches, setBranches] = useState<Branch[]>([]);
+  const [products, setProducts] = useState<ProductOpt[]>([]);
+  const [counters, setCounters] = useState<CounterRow[]>([]);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  // ---- inter-branch state ----
+  const [docs, setDocs] = useState<TransferRow[] | null>(null);
+  const [deletedDocs, setDeletedDocs] = useState<TransferRow[] | null>(null);
+  const [statusFilter, setStatusFilter] = useState('');
+  const [showDeleted, setShowDeleted] = useState(false);
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [fFromBranchId, setFFromBranchId] = useState('');
+  const [fToBranchId, setFToBranchId] = useState('');
+  const [fDate, setFDate] = useState(today());
+  const [fNarration, setFNarration] = useState('');
+  const [lines, setLines] = useState<EditLine[]>([newLine()]);
+  const [view, setView] = useState<TransferDetail | null>(null);
+  const [dispatchConfirm, setDispatchConfirm] = useState<TransferRow | null>(null);
+  const [receiveFor, setReceiveFor] = useState<TransferDetail | null>(null);
+  const [receiveLines, setReceiveLines] = useState<Record<string, { qty: string; weight: string }>>({});
+  const [returnFor, setReturnFor] = useState<TransferRow | null>(null);
+  const [returnDate, setReturnDate] = useState(today());
+  const [returnNarration, setReturnNarration] = useState('');
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deleteReason, setDeleteReason] = useState('');
+
+  // ---- counter transfer state ----
+  const [ctDocs, setCtDocs] = useState<CTRow[] | null>(null);
+  const [ctDeleted, setCtDeleted] = useState<CTRow[] | null>(null);
+  const [ctStatusFilter, setCtStatusFilter] = useState('');
+  const [ctShowDeleted, setCtShowDeleted] = useState(false);
+  const [ctPanelOpen, setCtPanelOpen] = useState(false);
+  const [ctEditingId, setCtEditingId] = useState<string | null>(null);
+  const [ctBranchId, setCtBranchId] = useState('');
+  const [ctFromSessionId, setCtFromSessionId] = useState('');
+  const [ctToSessionId, setCtToSessionId] = useState('');
+  const [ctDate, setCtDate] = useState(today());
+  const [ctGold, setCtGold] = useState('');
+  const [ctCash, setCtCash] = useState('');
+  const [ctNarration, setCtNarration] = useState('');
+  const [ctCorrectsId, setCtCorrectsId] = useState<string | null>(null);
+  const [ctCorrectsNo, setCtCorrectsNo] = useState('');
+  const [ctView, setCtView] = useState<CTRow | null>(null);
+  const [ctPostConfirm, setCtPostConfirm] = useState<CTRow | null>(null);
+  const [ctDeletingId, setCtDeletingId] = useState<string | null>(null);
+  const [ctDeleteReason, setCtDeleteReason] = useState('');
+
+  const fail = useCallback((msg: string) => { setNotice(''); setError(msg); }, []);
+  const notify = useCallback((msg: string) => { setError(''); setNotice(msg); }, []);
+
+  const loadDocs = useCallback(async () => {
+    try {
+      const qs = statusFilter ? `?status=${encodeURIComponent(statusFilter)}` : '';
+      setDocs(await api<TransferRow[]>(`/transfers${qs}`));
+    } catch (err: any) { fail(err.message); }
+  }, [statusFilter, fail]);
+  const loadDeleted = useCallback(async () => {
+    try { setDeletedDocs(await api<TransferRow[]>('/transfers?deleted=1')); } catch (err: any) { fail(err.message); }
+  }, [fail]);
+  const loadCt = useCallback(async () => {
+    try {
+      const qs = ctStatusFilter ? `?status=${encodeURIComponent(ctStatusFilter)}` : '';
+      setCtDocs(await api<CTRow[]>(`/counter-transfers${qs}`));
+    } catch (err: any) { fail(err.message); }
+  }, [ctStatusFilter, fail]);
+  const loadCtDeleted = useCallback(async () => {
+    try { setCtDeleted(await api<CTRow[]>('/counter-transfers?deleted=1')); } catch (err: any) { fail(err.message); }
+  }, [fail]);
+
+  useEffect(() => { loadDocs(); }, [loadDocs]);
+  useEffect(() => { if (showDeleted) loadDeleted(); }, [showDeleted, loadDeleted]);
+  useEffect(() => { loadCt(); }, [loadCt]);
+  useEffect(() => { if (ctShowDeleted) loadCtDeleted(); }, [ctShowDeleted, loadCtDeleted]);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const profile = await api<{ branches: Branch[] }>('/company/profile');
+        setBranches(profile.branches);
+        if (profile.branches[0]) {
+          setFFromBranchId((cur) => cur || profile.branches[0].id);
+          setCtBranchId((cur) => cur || profile.branches[0].id);
+        }
+        if (profile.branches[1]) setFToBranchId((cur) => cur || profile.branches[1].id);
+      } catch (err: any) { fail(err.message); }
+      try { setProducts(await api<ProductOpt[]>('/products?limit=200')); } catch (err: any) { fail(err.message); }
+      try { setCounters(await api<CounterRow[]>('/counters')); } catch (err: any) { fail(err.message); }
+    })();
+  }, [fail]);
+
+  const reload = useCallback(async () => {
+    await loadDocs(); await loadCt();
+    if (showDeleted) await loadDeleted();
+    if (ctShowDeleted) await loadCtDeleted();
+    try { setCounters(await api<CounterRow[]>('/counters')); } catch { /* keep stale sessions on a refresh hiccup */ }
+  }, [loadDocs, loadCt, loadDeleted, loadCtDeleted, showDeleted, ctShowDeleted]);
+
+  const openSessionsFor = useCallback((branchId: string) =>
+    counters.filter((c) => c.branch_id === branchId && c.open_session_id), [counters]);
+  const ctSessions = openSessionsFor(ctBranchId);
+
+  const lineTotals = useMemo(() => ({
+    qty: lines.reduce((s, l) => s + (parseNum(l.qty) ?? 0), 0),
+    weight: lines.reduce((s, l) => s + (parseNum(l.weight) ?? 0), 0),
+  }), [lines]);
+
+  const receiveShortage = useMemo(() => {
+    if (!receiveFor) return false;
+    return receiveFor.lines.some((l) => {
+      const r = receiveLines[l.id];
+      if (!r) return false;
+      return (parseNum(r.qty) ?? 0) < Number(l.qty) || (parseNum(r.weight) ?? 0) < Number(l.weight);
+    });
+  }, [receiveFor, receiveLines]);
+
+  // ---------------- inter-branch actions ----------------
+
+  function resetForm() {
+    setEditingId(null);
+    setFDate(today()); setFNarration('');
+    setLines([newLine()]);
+  }
+  function openCreate() {
+    resetForm(); setPanelOpen(true);
+    setView(null); setDispatchConfirm(null); setReceiveFor(null); setReturnFor(null);
+  }
+  async function openEdit(doc: TransferRow) {
+    fail(''); setNotice('');
+    try {
+      const d = await api<TransferDetail>(`/transfers/${doc.id}`);
+      setEditingId(d.id);
+      setFFromBranchId(d.from_branch_id); setFToBranchId(d.to_branch_id);
+      setFDate(String(d.doc_date).slice(0, 10)); setFNarration(d.narration ?? '');
+      setLines(d.lines.map((l) => ({ key: ++lineKey, productId: l.product_id, qty: String(l.qty), weight: String(l.weight) })));
+      setPanelOpen(true); setView(null); setDispatchConfirm(null); setReceiveFor(null); setReturnFor(null);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (err: any) { fail(err.message); }
+  }
+  async function openView(doc: TransferRow) {
+    fail('');
+    try {
+      setView(await api<TransferDetail>(`/transfers/${doc.id}`));
+      setDispatchConfirm(null); setReceiveFor(null); setReturnFor(null);
+    } catch (err: any) { fail(err.message); }
+  }
+  async function openReceive(doc: TransferRow) {
+    fail(''); setNotice('');
+    try {
+      const d = await api<TransferDetail>(`/transfers/${doc.id}`);
+      const init: Record<string, { qty: string; weight: string }> = {};
+      for (const l of d.lines) init[l.id] = { qty: String(l.qty), weight: String(l.weight) };
+      setReceiveLines(init);
+      setReceiveFor(d);
+      setView(null); setDispatchConfirm(null); setReturnFor(null);
+    } catch (err: any) { fail(err.message); }
+  }
+  function openReturn(doc: TransferRow) {
+    setReturnFor(doc); setReturnDate(today()); setReturnNarration('');
+    setView(null); setDispatchConfirm(null); setReceiveFor(null);
+  }
+
+  function validateForm(): Record<string, unknown> | null {
+    if (!fFromBranchId || !fToBranchId) { fail('Choose the source and destination branches.'); return null; }
+    if (fFromBranchId === fToBranchId) { fail('Source and destination branches must differ.'); return null; }
+    if (!fDate) { fail('Choose the document date.'); return null; }
+    const complete = lines.filter((l) => l.productId);
+    if (complete.length === 0) { fail('Add at least one line with a product.'); return null; }
+    for (const l of complete) {
+      const q = parseNum(l.qty); const w = parseNum(l.weight);
+      if (q === null || Number.isNaN(q) || w === null || Number.isNaN(w)) { fail('Every line needs a numeric quantity and weight.'); return null; }
+      if (q === 0 && w === 0) { fail('A line with zero quantity and zero weight moves nothing — fill it in or remove it.'); return null; }
+    }
+    return {
+      fromBranchId: fFromBranchId, toBranchId: fToBranchId, docDate: fDate,
+      narration: fNarration.trim() || undefined,
+      lines: complete.map((l) => ({ productId: l.productId, qty: String(parseNum(l.qty) ?? 0), weight: String(parseNum(l.weight) ?? 0) })),
+    };
+  }
+
+  async function saveDraft(e: React.FormEvent) {
+    e.preventDefault();
+    const body = validateForm();
+    if (!body) return;
+    setBusy(true); fail(''); setNotice('');
+    try {
+      if (editingId) {
+        await api(`/transfers/${editingId}`, { method: 'PATCH', body: JSON.stringify(body) });
+        notify('Draft updated.');
+      } else {
+        await api('/transfers', { method: 'POST', body: JSON.stringify(body) });
+        notify('Draft created. It has no document number yet — numbers are assigned on dispatch.');
+      }
+      setPanelOpen(false); setEditingId(null);
+      await reload();
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+
+  async function doDispatch() {
+    if (!dispatchConfirm) return;
+    setBusy(true); fail(''); setNotice('');
+    try {
+      const r = await api<any>(`/transfers/${dispatchConfirm.id}/dispatch`, { method: 'POST', body: '{}' });
+      setDispatchConfirm(null);
+      notify(`Dispatched — Company document no. ${r.companyDocNo ?? ''} · Branch serial ${r.branchSerialNo ?? ''}. The stock has left ${dispatchConfirm.from_branch_name} and is in transit.`);
+      await reload();
+    } catch (err: any) { fail(err.message); setDispatchConfirm(null); await reload(); }
+    finally { setBusy(false); }
+  }
+
+  async function doReceive() {
+    if (!receiveFor) return;
+    const bodyLines: { lineId: string; receivedQty: string; receivedWeight: string }[] = [];
+    for (const l of receiveFor.lines) {
+      const r = receiveLines[l.id];
+      const q = parseNum(r?.qty ?? ''); const w = parseNum(r?.weight ?? '');
+      if (q === null || Number.isNaN(q) || w === null || Number.isNaN(w)) { fail('Every received quantity and weight must be a number.'); return; }
+      if (q > Number(l.qty) || w > Number(l.weight)) { fail('Received quantities cannot exceed what was sent.'); return; }
+      bodyLines.push({ lineId: l.id, receivedQty: String(q), receivedWeight: String(w) });
+    }
+    setBusy(true); fail(''); setNotice('');
+    try {
+      const r = await api<any>(`/transfers/${receiveFor.id}/receive`, { method: 'POST', body: JSON.stringify({ lines: bodyLines }) });
+      setReceiveFor(null);
+      notify(r.hasShortage
+        ? 'Received with a shortage — the shortfall stays recorded against the sending branch.'
+        : 'Received in full — the stock is now in the destination branch.');
+      await reload();
+    } catch (err: any) { fail(err.message); }
+    finally { setBusy(false); }
+  }
+
+  async function doReturn() {
+    if (!returnFor) return;
+    if (!returnDate) { fail('Choose the return date.'); return; }
+    setBusy(true); fail(''); setNotice('');
+    try {
+      const r = await api<any>(`/transfers/${returnFor.id}/return`, {
+        method: 'POST',
+        body: JSON.stringify({ docDate: returnDate, narration: returnNarration.trim() || undefined }),
+      });
+      setReturnFor(null);
+      notify(`Return posted — Company document no. ${r.companyDocNo ?? ''} · Branch serial ${r.branchSerialNo ?? ''}. The goods are back in ${returnFor.from_branch_name}.`);
+      await reload();
+    } catch (err: any) { fail(err.message); }
+    finally { setBusy(false); }
+  }
+
+  async function doDelete(id: string) {
+    if (deleteReason.trim().length < 1) { fail('A delete reason is required.'); return; }
+    setBusy(true); fail('');
+    try {
+      await api(`/transfers/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: deleteReason.trim() }) });
+      setDeletingId(null); setDeleteReason('');
+      notify('Draft deleted (it can be restored from the deleted view).');
+      if (editingId === id) { setPanelOpen(false); setEditingId(null); }
+      await reload();
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+  async function restore(id: string) {
+    setBusy(true); fail(''); setNotice('');
+    try {
+      await api(`/transfers/${id}/restore`, { method: 'POST', body: '{}' });
+      notify('Transfer restored.');
+      await reload();
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+
+  // ---------------- counter transfer actions ----------------
+
+  function resetCtForm() {
+    setCtEditingId(null); setCtCorrectsId(null); setCtCorrectsNo('');
+    setCtDate(today()); setCtGold(''); setCtCash(''); setCtNarration('');
+    setCtFromSessionId(''); setCtToSessionId('');
+  }
+  function openCtCreate() {
+    resetCtForm(); setCtPanelOpen(true);
+    setCtView(null); setCtPostConfirm(null);
+  }
+  function openCtEdit(doc: CTRow) {
+    setCtEditingId(doc.id);
+    setCtBranchId(doc.branch_id);
+    setCtFromSessionId(doc.from_session_id); setCtToSessionId(doc.to_session_id);
+    setCtDate(String(doc.doc_date).slice(0, 10));
+    setCtGold(String(doc.gold_weight)); setCtCash(String(doc.cash_amount));
+    setCtNarration(doc.narration ?? '');
+    setCtCorrectsId(doc.corrects_document_id);
+    setCtCorrectsNo('');
+    setCtPanelOpen(true); setCtView(null); setCtPostConfirm(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+  function openTransferBack(doc: CTRow) {
+    resetCtForm();
+    setCtBranchId(doc.branch_id);
+    setCtFromSessionId(doc.to_session_id); setCtToSessionId(doc.from_session_id);
+    setCtGold(String(doc.gold_weight)); setCtCash(String(doc.cash_amount));
+    setCtNarration(`Transfer back of ${doc.company_doc_no ?? 'counter transfer'}`);
+    setCtCorrectsId(doc.id); setCtCorrectsNo(doc.company_doc_no ?? '');
+    setCtPanelOpen(true); setCtView(null); setCtPostConfirm(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    notify('New counter transfer pre-filled as the reverse of the original — check the sessions are still open, then save the draft and post it.');
+  }
+
+  function validateCtForm(): Record<string, unknown> | null {
+    if (!ctBranchId) { fail('Choose the branch.'); return null; }
+    if (!ctFromSessionId || !ctToSessionId) { fail('Choose both counters — each needs an open session.'); return null; }
+    if (ctFromSessionId === ctToSessionId) { fail('Source and destination counters must differ.'); return null; }
+    if (!ctDate) { fail('Choose the document date.'); return null; }
+    const g = parseNum(ctGold); const c = parseNum(ctCash);
+    if ((g !== null && Number.isNaN(g)) || (c !== null && Number.isNaN(c))) { fail('Gold and cash values must be numbers.'); return null; }
+    if ((g ?? 0) === 0 && (c ?? 0) === 0) { fail('Enter a gold weight and/or a cash amount — an empty transfer moves nothing.'); return null; }
+    return {
+      fromSessionId: ctFromSessionId, toSessionId: ctToSessionId, docDate: ctDate,
+      goldWeight: String(g ?? 0), cashAmount: String(c ?? 0),
+      narration: ctNarration.trim() || undefined,
+      correctsDocumentId: ctCorrectsId ?? undefined,
+    };
+  }
+
+  async function saveCtDraft(e: React.FormEvent) {
+    e.preventDefault();
+    const body = validateCtForm();
+    if (!body) return;
+    setBusy(true); fail(''); setNotice('');
+    try {
+      if (ctEditingId) {
+        await api(`/counter-transfers/${ctEditingId}`, { method: 'PATCH', body: JSON.stringify(body) });
+        notify('Counter transfer draft updated.');
+      } else {
+        await api('/counter-transfers', { method: 'POST', body: JSON.stringify(body) });
+        notify('Counter transfer draft created. It has no document number yet — numbers are assigned when it is posted.');
+      }
+      setCtPanelOpen(false); setCtEditingId(null); setCtCorrectsId(null);
+      await reload();
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+
+  async function doCtPost() {
+    if (!ctPostConfirm) return;
+    setBusy(true); fail(''); setNotice('');
+    try {
+      const r = await api<any>(`/counter-transfers/${ctPostConfirm.id}/post`, { method: 'POST', body: '{}' });
+      setCtPostConfirm(null);
+      notify(`Posted — Company document no. ${r.companyDocNo ?? ''} · Branch serial ${r.branchSerialNo ?? ''}.`);
+      await reload();
+    } catch (err: any) { fail(err.message); setCtPostConfirm(null); await reload(); }
+    finally { setBusy(false); }
+  }
+
+  async function doCtDelete(id: string) {
+    if (ctDeleteReason.trim().length < 1) { fail('A delete reason is required.'); return; }
+    setBusy(true); fail('');
+    try {
+      await api(`/counter-transfers/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: ctDeleteReason.trim() }) });
+      setCtDeletingId(null); setCtDeleteReason('');
+      notify('Counter transfer draft deleted (it can be restored from the deleted view).');
+      if (ctEditingId === id) { setCtPanelOpen(false); setCtEditingId(null); }
+      await reload();
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+  async function restoreCt(id: string) {
+    setBusy(true); fail(''); setNotice('');
+    try {
+      await api(`/counter-transfers/${id}/restore`, { method: 'POST', body: '{}' });
+      notify('Counter transfer restored.');
+      await reload();
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+
+  return (
+    <div>
+      <h1 style={{ marginTop: 0 }}>Transfers</h1>
+      <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
+        Move stock between branches, and cash/gold between counters inside one branch. Posted documents are
+        never edited — inter-branch transfers are corrected with their Return (TRR); counter transfers have no
+        Return and are corrected by a new transfer back.
+      </p>
+      {error && <p className="gv-error">{error}</p>}
+      {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
+
+      {/* ================= INTER-BRANCH ================= */}
+      <h2>Inter-Branch Transfers (TR)</h2>
+      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
+        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
+          <option value="">All statuses</option>
+          <option value="draft">Draft</option>
+          <option value="in_transit">In transit</option>
+          <option value="received">Received</option>
+        </select>
+        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
+          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted (restore from here)
+        </label>
+        {!showDeleted && (
+          <button className="gv-btn" style={{ width: 'auto', marginLeft: 'auto' }} onClick={openCreate}>New transfer</button>
+        )}
+      </div>
+
+      {panelOpen && !showDeleted && (
+        <form onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
+          <h3 style={{ marginTop: 0 }}>{editingId ? 'Edit draft transfer' : 'New Inter-Branch Transfer'}</h3>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
+            <div className="gv-field">
+              <label>From branch</label>
+              <select value={fFromBranchId} onChange={(e) => setFFromBranchId(e.target.value)} style={selectStyle}>
+                <option value="">Select branch…</option>
+                {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
+              </select>
+            </div>
+            <div className="gv-field">
+              <label>To branch</label>
+              <select value={fToBranchId} onChange={(e) => setFToBranchId(e.target.value)} style={selectStyle}>
+                <option value="">Select branch…</option>
+                {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
+              </select>
+            </div>
+            <div className="gv-field">
+              <label>Date</label>
+              <input type="date" required value={fDate} onChange={(e) => setFDate(e.target.value)} />
+              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Document numbers take their year from this date.</span>
+            </div>
+            <div className="gv-field">
+              <label>Narration</label>
+              <input value={fNarration} onChange={(e) => setFNarration(e.target.value)} placeholder="Optional note on this transfer" />
+            </div>
+          </div>
+
+          <h4 style={{ marginBottom: '0.5rem' }}>Lines</h4>
+          <div style={{ overflowX: 'auto' }}>
+            <table className="gv-table">
+              <thead><tr><th>Product</th><th className="gv-num">Qty</th><th className="gv-num">Weight (g)</th><th></th></tr></thead>
+              <tbody>
+                {lines.map((l, i) => (
+                  <tr key={l.key}>
+                    <td>
+                      <select value={l.productId} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, productId: e.target.value } : x))} style={selectStyle}>
+                        <option value="">Select product…</option>
+                        {products.map((p) => <option key={p.id} value={p.id}>{p.name}{p.sku ? ` (${p.sku})` : ''}</option>)}
+                      </select>
+                    </td>
+                    <td><input inputMode="decimal" value={l.qty} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, qty: e.target.value } : x))} style={inputStyle} placeholder="0.00" /></td>
+                    <td><input inputMode="decimal" value={l.weight} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, weight: e.target.value } : x))} style={inputStyle} placeholder="0.000" /></td>
+                    <td>
+                      <button type="button" className="gv-btn-secondary" disabled={lines.length === 1} onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}>Remove</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td><button type="button" className="gv-btn-secondary" onClick={() => setLines((ls) => [...ls, newLine()])}>Add line</button></td>
+                  <td className="gv-num"><strong>{fmtQty(lineTotals.qty)}</strong></td>
+                  <td className="gv-num"><strong>{fmtGold(lineTotals.weight)}</strong></td>
+                  <td></td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+          <p className="gv-muted" style={{ fontSize: '0.85rem' }}>
+            Stock is checked when the transfer is dispatched, not while it is a draft.
+          </p>
+          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
+            <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
+              {busy ? 'Saving…' : editingId ? 'Save changes' : 'Create draft'}
+            </button>
+            <button type="button" className="gv-btn-secondary" onClick={() => { setPanelOpen(false); setEditingId(null); }}>Cancel</button>
+          </div>
+        </form>
+      )}
+
+      {!showDeleted && (
+        <>
+          {docs === null && <p className="gv-muted">Loading…</p>}
+          {docs !== null && docs.length === 0 && <p className="gv-muted">No inter-branch transfers match this filter yet.</p>}
+          {docs !== null && docs.length > 0 && (
+            <div style={{ overflowX: 'auto' }}>
+              <table className="gv-table">
+                <thead>
+                  <tr><th>Number</th><th>Date</th><th>From → To</th><th className="gv-num">Lines</th><th>Status</th><th></th></tr>
+                </thead>
+                <tbody>
+                  {docs.map((d) => (
+                    <tr key={d.id}>
+                      <td>
+                        {d.status === 'draft'
+                          ? <span className="gv-muted">Draft</span>
+                          : <>{d.company_doc_no ?? '—'}<br /><span className="gv-muted">{d.branch_serial_no ?? ''}</span></>}
+                        {d.is_return && <><br /><span className="gv-muted" style={{ fontSize: '0.85rem' }}>Return (TRR)</span></>}
+                      </td>
+                      <td>{fmtDate(d.doc_date)}</td>
+                      <td>{d.from_branch_name} → {d.to_branch_name}</td>
+                      <td className="gv-num">{Number(d.line_count)}</td>
+                      <td><span style={badgeStyle}>{TR_STATUS[d.status] ?? d.status}</span></td>
+                      <td style={{ whiteSpace: 'nowrap' }}>
+                        <button className="gv-btn-secondary" onClick={() => openView(d)}>View</button>{' '}
+                        {d.status === 'draft' && !d.is_return && (
+                          <>
+                            <button className="gv-btn-secondary" onClick={() => openEdit(d)}>Edit</button>{' '}
+                            <button className="gv-btn-secondary" disabled={busy} onClick={() => { setDispatchConfirm(d); setView(null); setReceiveFor(null); setReturnFor(null); }}>Dispatch</button>{' '}
+                            {deletingId === d.id ? (
+                              <>
+                                <input autoFocus placeholder="Reason (required)" value={deleteReason} onChange={(e) => setDeleteReason(e.target.value)} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />{' '}
+                                <button className="gv-btn-secondary" disabled={busy} onClick={() => doDelete(d.id)}>Confirm delete</button>{' '}
+                                <button className="gv-btn-secondary" onClick={() => setDeletingId(null)}>Cancel</button>
+                              </>
+                            ) : (
+                              <button className="gv-btn-secondary" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>Delete</button>
+                            )}
+                          </>
+                        )}
+                        {d.status === 'in_transit' && !d.is_return && (
+                          <>
+                            <button className="gv-btn-secondary" onClick={() => openReceive(d)}>Receive</button>{' '}
+                            <button className="gv-btn-secondary" onClick={() => openReturn(d)}>Create Return</button>
+                          </>
+                        )}
+                        {d.status === 'received' && !d.is_return && (
+                          <button className="gv-btn-secondary" onClick={() => openReturn(d)}>Create Return</button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <p className="gv-muted" style={{ fontSize: '0.85rem' }}>Showing up to the 100 most recent transfers.</p>
+        </>
+      )}
+
+      {showDeleted && (
+        <>
+          {deletedDocs === null && <p className="gv-muted">Loading…</p>}
+          {deletedDocs !== null && deletedDocs.length === 0 && <p className="gv-muted">No deleted inter-branch transfers.</p>}
+          {deletedDocs !== null && deletedDocs.length > 0 && (
+            <div style={{ overflowX: 'auto' }}>
+              <table className="gv-table">
+                <thead><tr><th>Date</th><th>From → To</th><th>Delete reason</th><th></th></tr></thead>
+                <tbody>
+                  {deletedDocs.map((d) => (
+                    <tr key={d.id}>
+                      <td>{fmtDate(d.doc_date)}</td>
+                      <td>{d.from_branch_name} → {d.to_branch_name}</td>
+                      <td className="gv-muted">{d.delete_reason ?? ''}</td>
+                      <td><button className="gv-btn-secondary" disabled={busy} onClick={() => restore(d.id)}>Restore</button></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+
+      {/* dispatch confirmation */}
+      {dispatchConfirm && (
+        <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
+          <h4 style={{ marginTop: 0 }}>Dispatch this transfer?</h4>
+          <p style={{ margin: '0.25rem 0' }}>
+            <strong>{dispatchConfirm.from_branch_name} → {dispatchConfirm.to_branch_name}</strong> · Date: <strong>{fmtDate(dispatchConfirm.doc_date)}</strong> ·{' '}
+            {Number(dispatchConfirm.line_count)} line(s).
+          </p>
+          <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
+            Dispatching assigns the permanent numbers (TR-year-… and TR-branch-year-…) and takes the stock out of{' '}
+            {dispatchConfirm.from_branch_name} immediately. Until the destination branch receives it, the goods are{' '}
+            <strong>in transit — in neither branch&apos;s sellable stock</strong>. A dispatched transfer cannot be
+            edited; it is corrected with its Return (TRR).
+          </p>
+          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doDispatch}>{busy ? 'Dispatching…' : 'Confirm dispatch'}</button>
+            <button className="gv-btn-secondary" disabled={busy} onClick={() => setDispatchConfirm(null)}>Cancel</button>
+          </div>
+        </div>
+      )}
+
+      {/* receive panel */}
+      {receiveFor && (
+        <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
+          <h4 style={{ marginTop: 0 }}>Receive {receiveFor.company_doc_no ?? 'transfer'} at {receiveFor.to_branch_name}</h4>
+          <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
+            Sent quantities are pre-filled — change a line only if less actually arrived. Receiving less than was
+            sent is a <strong>shortage</strong>: it is recorded against the sending branch and needs the
+            shortage-approval right; without that right the server will refuse a short receipt. Received
+            quantities can never exceed what was sent.
+          </p>
+          <div style={{ overflowX: 'auto' }}>
+            <table className="gv-table">
+              <thead>
+                <tr><th>Product</th><th className="gv-num">Sent qty</th><th className="gv-num">Received qty</th><th className="gv-num">Sent weight (g)</th><th className="gv-num">Received weight (g)</th><th></th></tr>
+              </thead>
+              <tbody>
+                {receiveFor.lines.map((l) => {
+                  const r = receiveLines[l.id] ?? { qty: String(l.qty), weight: String(l.weight) };
+                  const short = (parseNum(r.qty) ?? 0) < Number(l.qty) || (parseNum(r.weight) ?? 0) < Number(l.weight);
+                  return (
+                    <tr key={l.id}>
+                      <td>{l.product_name}{l.product_sku ? ` (${l.product_sku})` : ''}</td>
+                      <td className="gv-num">{fmtQty(l.qty)}</td>
+                      <td><input inputMode="decimal" value={r.qty} onChange={(e) => setReceiveLines((s) => ({ ...s, [l.id]: { ...r, qty: e.target.value } }))} style={inputStyle} /></td>
+                      <td className="gv-num">{fmtGold(l.weight)}</td>
+                      <td><input inputMode="decimal" value={r.weight} onChange={(e) => setReceiveLines((s) => ({ ...s, [l.id]: { ...r, weight: e.target.value } }))} style={inputStyle} /></td>
+                      <td>{short && <span style={{ ...badgeStyle, color: 'var(--gv-danger)', borderColor: 'var(--gv-danger)' }}>Shortage</span>}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          {receiveShortage && (
+            <p style={{ color: 'var(--gv-danger)', margin: '0.5rem 0 0' }}>
+              This receipt includes a shortage. It will only be accepted if your account holds the
+              shortage-approval right — otherwise the server refuses it and nothing is received.
+            </p>
+          )}
+          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doReceive}>{busy ? 'Receiving…' : 'Confirm receipt'}</button>
+            <button className="gv-btn-secondary" disabled={busy} onClick={() => setReceiveFor(null)}>Cancel</button>
+          </div>
+        </div>
+      )}
+
+      {/* return panel */}
+      {returnFor && (
+        <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
+          <h4 style={{ marginTop: 0 }}>Create the Return for {returnFor.company_doc_no ?? 'this transfer'}?</h4>
+          <p style={{ margin: '0.25rem 0' }}>
+            The Return (TRR) sends the goods back from <strong>{returnFor.to_branch_name}</strong> to{' '}
+            <strong>{returnFor.from_branch_name}</strong>.
+            {returnFor.status === 'received'
+              ? ' It moves back exactly what was received — any shortage stays where it was recorded.'
+              : ' This transfer is still in transit, so the Return undoes the dispatch: the full sent quantities go back.'}
+            {' '}The original stays on record; both documents remain visible.
+          </p>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem', marginTop: '0.5rem' }}>
+            <div className="gv-field">
+              <label>Return date</label>
+              <input type="date" value={returnDate} onChange={(e) => setReturnDate(e.target.value)} />
+            </div>
+            <div className="gv-field">
+              <label>Narration</label>
+              <input value={returnNarration} onChange={(e) => setReturnNarration(e.target.value)} placeholder={`Blank = "Return of ${returnFor.company_doc_no ?? ''}"`} />
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doReturn}>{busy ? 'Posting return…' : 'Confirm — post the Return'}</button>
+            <button className="gv-btn-secondary" disabled={busy} onClick={() => setReturnFor(null)}>Cancel</button>
+          </div>
+        </div>
+      )}
+
+      {/* view panel */}
+      {view && (
+        <div style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'start', flexWrap: 'wrap', gap: '0.5rem' }}>
+            <h4 style={{ margin: 0 }}>
+              Transfer {view.from_branch_name} → {view.to_branch_name} · {fmtDate(view.doc_date)} · {TR_STATUS[view.status] ?? view.status}
+              {view.is_return ? ' · Return (TRR)' : ''}
+            </h4>
+            <button className="gv-btn-secondary" onClick={() => setView(null)}>Close</button>
+          </div>
+          <p className="gv-muted" style={{ margin: '0.35rem 0' }}>
+            {view.status === 'draft'
+              ? 'Draft — numbers are assigned on dispatch.'
+              : <>Company document no. {view.company_doc_no ?? '—'} · Branch serial {view.branch_serial_no ?? '—'}</>}
+            {view.is_return && <> · Return of the original transfer</>}
+          </p>
+          <div style={{ overflowX: 'auto' }}>
+            <table className="gv-table">
+              <thead>
+                <tr><th>Product</th><th className="gv-num">Qty sent</th><th className="gv-num">Weight sent (g)</th><th className="gv-num">Qty received</th><th className="gv-num">Weight received (g)</th></tr>
+              </thead>
+              <tbody>
+                {view.lines.map((l) => (
+                  <tr key={l.id}>
+                    <td>{l.product_name}{l.product_sku ? ` (${l.product_sku})` : ''}</td>
+                    <td className="gv-num">{fmtQty(l.qty)}</td>
+                    <td className="gv-num">{fmtGold(l.weight)}</td>
+                    <td className="gv-num">{l.received_qty === null ? '—' : fmtQty(l.received_qty)}</td>
+                    <td className="gv-num">{l.received_weight === null ? '—' : fmtGold(l.received_weight)}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td><strong>Total</strong></td>
+                  <td className="gv-num"><strong>{fmtQty(view.totals.qty)}</strong></td>
+                  <td className="gv-num"><strong>{fmtGold(view.totals.weight)}</strong></td>
+                  <td className="gv-num"><strong>{fmtQty(view.totals.received_qty)}</strong></td>
+                  <td className="gv-num"><strong>{fmtGold(view.totals.received_weight)}</strong></td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+          {view.narration && <p style={{ margin: '0.5rem 0 0' }}>Narration: {view.narration}</p>}
+          {view.status === 'draft' && !view.is_return && (
+            <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+              <button className="gv-btn-secondary" onClick={() => openEdit(view)}>Edit draft</button>
+              <button className="gv-btn-secondary" disabled={busy} onClick={() => { setDispatchConfirm(view); setView(null); }}>Dispatch</button>
+            </div>
+          )}
+          {view.status === 'in_transit' && !view.is_return && (
+            <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+              <button className="gv-btn-secondary" onClick={() => openReceive(view)}>Receive</button>
+              <button className="gv-btn-secondary" onClick={() => openReturn(view)}>Create Return</button>
+            </div>
+          )}
+          {view.status === 'received' && !view.is_return && (
+            <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+              <button className="gv-btn-secondary" onClick={() => openReturn(view)}>Create Return</button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ================= COUNTER TRANSFERS ================= */}
+      <h2 style={{ marginTop: '2rem' }}>Counter Transfers (CT)</h2>
+      <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
+        Cash and gold between two counters of the <strong>same branch</strong>. Both counters must have an open
+        session. There is no Return document for a counter transfer — a mistake is corrected with a new
+        transfer back (the “Transfer back” action pre-fills one and links it to the original).
+      </p>
+      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
+        <select value={ctStatusFilter} onChange={(e) => setCtStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
+          <option value="">All statuses</option>
+          <option value="draft">Draft</option>
+          <option value="posted">Posted</option>
+        </select>
+        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
+          <input type="checkbox" checked={ctShowDeleted} onChange={(e) => setCtShowDeleted(e.target.checked)} /> Show deleted (restore from here)
+        </label>
+        {!ctShowDeleted && (
+          <button className="gv-btn" style={{ width: 'auto', marginLeft: 'auto' }} onClick={openCtCreate}>New counter transfer</button>
+        )}
+      </div>
+
+      {ctPanelOpen && !ctShowDeleted && (
+        <form onSubmit={saveCtDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
+          <h3 style={{ marginTop: 0 }}>
+            {ctEditingId ? 'Edit draft counter transfer' : ctCorrectsId ? 'New counter transfer — transfer back' : 'New Counter Transfer'}
+          </h3>
+          {ctCorrectsId && (
+            <p style={{ borderLeft: '0.25rem solid var(--gv-accent)', padding: '0.5rem 0.75rem', background: 'var(--gv-bg)' }}>
+              This transfer corrects {ctCorrectsNo || 'the original counter transfer'} — the counters and amounts
+              are pre-filled in reverse. If the original sessions have since closed, pick the counters&apos;
+              current open sessions instead; the link to the original is kept either way.
+            </p>
+          )}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
+            <div className="gv-field">
+              <label>Branch</label>
+              <select value={ctBranchId} onChange={(e) => { setCtBranchId(e.target.value); setCtFromSessionId(''); setCtToSessionId(''); }} style={selectStyle}>
+                <option value="">Select branch…</option>
+                {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
+              </select>
+            </div>
+            <div className="gv-field">
+              <label>Date</label>
+              <input type="date" required value={ctDate} onChange={(e) => setCtDate(e.target.value)} />
+            </div>
+            <div className="gv-field">
+              <label>From counter (open session)</label>
+              {ctSessions.length > 0 ? (
+                <select value={ctFromSessionId} onChange={(e) => setCtFromSessionId(e.target.value)} style={selectStyle}>
+                  <option value="">Select counter…</option>
+                  {ctSessions.map((c) => (
+                    <option key={c.open_session_id!} value={c.open_session_id!}>{c.name} — open since {c.opened_at ? fmtDate(c.opened_at) : ''}</option>
+                  ))}
+                </select>
+              ) : (
+                <>
+                  <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
+                  <span className="gv-muted" style={{ fontSize: '0.85rem' }}>No counter session is open for this branch — open sessions from the Counters screen first.</span>
+                </>
+              )}
+            </div>
+            <div className="gv-field">
+              <label>To counter (open session)</label>
+              {ctSessions.length > 0 ? (
+                <select value={ctToSessionId} onChange={(e) => setCtToSessionId(e.target.value)} style={selectStyle}>
+                  <option value="">Select counter…</option>
+                  {ctSessions.map((c) => (
+                    <option key={c.open_session_id!} value={c.open_session_id!}>{c.name} — open since {c.opened_at ? fmtDate(c.opened_at) : ''}</option>
+                  ))}
+                </select>
+              ) : (
+                <>
+                  <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
+                  <span className="gv-muted" style={{ fontSize: '0.85rem' }}>No counter session is open for this branch.</span>
+                </>
+              )}
+            </div>
+            <div className="gv-field">
+              <label>Gold (g)</label>
+              <input inputMode="decimal" value={ctGold} onChange={(e) => setCtGold(e.target.value)} placeholder="0.000" />
+            </div>
+            <div className="gv-field">
+              <label>Cash (Rs)</label>
+              <input inputMode="decimal" value={ctCash} onChange={(e) => setCtCash(e.target.value)} placeholder="0.00" />
+            </div>
+            <div className="gv-field">
+              <label>Narration</label>
+              <input value={ctNarration} onChange={(e) => setCtNarration(e.target.value)} placeholder="Optional note on this transfer" />
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
+            <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
+              {busy ? 'Saving…' : ctEditingId ? 'Save changes' : 'Create draft'}
+            </button>
+            <button type="button" className="gv-btn-secondary" onClick={() => { setCtPanelOpen(false); setCtEditingId(null); setCtCorrectsId(null); }}>Cancel</button>
+          </div>
+        </form>
+      )}
+
+      {!ctShowDeleted && (
+        <>
+          {ctDocs === null && <p className="gv-muted">Loading…</p>}
+          {ctDocs !== null && ctDocs.length === 0 && <p className="gv-muted">No counter transfers match this filter yet.</p>}
+          {ctDocs !== null && ctDocs.length > 0 && (
+            <div style={{ overflowX: 'auto' }}>
+              <table className="gv-table">
+                <thead>
+                  <tr><th>Number</th><th>Date</th><th>From → To counter</th><th className="gv-num">Gold (g)</th><th className="gv-num">Cash (Rs)</th><th>Status</th><th></th></tr>
+                </thead>
+                <tbody>
+                  {ctDocs.map((d) => (
+                    <tr key={d.id}>
+                      <td>
+                        {d.status === 'posted'
+                          ? <>{d.company_doc_no ?? '—'}<br /><span className="gv-muted">{d.branch_serial_no ?? ''}</span></>
+                          : <span className="gv-muted">Draft</span>}
+                        {d.corrects_document_id && <><br /><span className="gv-muted" style={{ fontSize: '0.85rem' }}>Transfer back (corrects an earlier transfer)</span></>}
+                      </td>
+                      <td>{fmtDate(d.doc_date)}</td>
+                      <td>{d.from_counter_name} → {d.to_counter_name}</td>
+                      <td className="gv-num">{fmtGold(d.gold_weight)}</td>
+                      <td className="gv-num">{fmtRs(d.cash_amount)}</td>
+                      <td><span style={badgeStyle}>{d.status === 'posted' ? 'Posted' : 'Draft'}</span></td>
+                      <td style={{ whiteSpace: 'nowrap' }}>
+                        <button className="gv-btn-secondary" onClick={() => { setCtView(d); setCtPostConfirm(null); }}>View</button>{' '}
+                        {d.status === 'draft' && (
+                          <>
+                            <button className="gv-btn-secondary" onClick={() => openCtEdit(d)}>Edit</button>{' '}
+                            <button className="gv-btn-secondary" disabled={busy} onClick={() => { setCtPostConfirm(d); setCtView(null); }}>Post</button>{' '}
+                            {ctDeletingId === d.id ? (
+                              <>
+                                <input autoFocus placeholder="Reason (required)" value={ctDeleteReason} onChange={(e) => setCtDeleteReason(e.target.value)} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />{' '}
+                                <button className="gv-btn-secondary" disabled={busy} onClick={() => doCtDelete(d.id)}>Confirm delete</button>{' '}
+                                <button className="gv-btn-secondary" onClick={() => setCtDeletingId(null)}>Cancel</button>
+                              </>
+                            ) : (
+                              <button className="gv-btn-secondary" onClick={() => { setCtDeletingId(d.id); setCtDeleteReason(''); }}>Delete</button>
+                            )}
+                          </>
+                        )}
+                        {d.status === 'posted' && (
+                          <button className="gv-btn-secondary" onClick={() => openTransferBack(d)}>Transfer back</button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <p className="gv-muted" style={{ fontSize: '0.85rem' }}>Showing up to the 100 most recent counter transfers.</p>
+        </>
+      )}
+
+      {ctShowDeleted && (
+        <>
+          {ctDeleted === null && <p className="gv-muted">Loading…</p>}
+          {ctDeleted !== null && ctDeleted.length === 0 && <p className="gv-muted">No deleted counter transfers.</p>}
+          {ctDeleted !== null && ctDeleted.length > 0 && (
+            <div style={{ overflowX: 'auto' }}>
+              <table className="gv-table">
+                <thead><tr><th>Date</th><th>From → To counter</th><th className="gv-num">Gold (g)</th><th className="gv-num">Cash (Rs)</th><th>Delete reason</th><th></th></tr></thead>
+                <tbody>
+                  {ctDeleted.map((d) => (
+                    <tr key={d.id}>
+                      <td>{fmtDate(d.doc_date)}</td>
+                      <td>{d.from_counter_name} → {d.to_counter_name}</td>
+                      <td className="gv-num">{fmtGold(d.gold_weight)}</td>
+                      <td className="gv-num">{fmtRs(d.cash_amount)}</td>
+                      <td className="gv-muted">{d.delete_reason ?? ''}</td>
+                      <td><button className="gv-btn-secondary" disabled={busy} onClick={() => restoreCt(d.id)}>Restore</button></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+
+      {/* counter post confirmation */}
+      {ctPostConfirm && (
+        <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
+          <h4 style={{ marginTop: 0 }}>Post this counter transfer?</h4>
+          <p style={{ margin: '0.25rem 0' }}>
+            <strong>{ctPostConfirm.from_counter_name} → {ctPostConfirm.to_counter_name}</strong> · Date: <strong>{fmtDate(ctPostConfirm.doc_date)}</strong> ·{' '}
+            Gold: <strong>{fmtGold(ctPostConfirm.gold_weight)} g</strong> · Cash: <strong>Rs {fmtRs(ctPostConfirm.cash_amount)}</strong>
+          </p>
+          <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
+            Posting assigns the permanent numbers (CT-year-… and CT-branch-year-…) and moves the expected
+            position between the two open sessions immediately. A posted counter transfer cannot be edited or
+            returned — correct it with a new transfer back.
+          </p>
+          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doCtPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
+            <button className="gv-btn-secondary" disabled={busy} onClick={() => setCtPostConfirm(null)}>Cancel</button>
+          </div>
+        </div>
+      )}
+
+      {/* counter view panel */}
+      {ctView && (
+        <div style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'start', flexWrap: 'wrap', gap: '0.5rem' }}>
+            <h4 style={{ margin: 0 }}>
+              Counter transfer {ctView.from_counter_name} → {ctView.to_counter_name} · {fmtDate(ctView.doc_date)} · {ctView.status === 'posted' ? 'Posted' : 'Draft'}
+            </h4>
+            <button className="gv-btn-secondary" onClick={() => setCtView(null)}>Close</button>
+          </div>
+          <p className="gv-muted" style={{ margin: '0.35rem 0' }}>
+            {ctView.status === 'posted'
+              ? <>Company document no. {ctView.company_doc_no ?? '—'} · Branch serial {ctView.branch_serial_no ?? '—'}</>
+              : 'Draft — numbers are assigned on posting.'}
+            {ctView.corrects_document_id && <> · This transfer corrects an earlier counter transfer (transfer back)</>}
+          </p>
+          <p style={{ margin: '0.5rem 0 0' }}>
+            Gold: <strong>{fmtGold(ctView.gold_weight)} g</strong> · Cash: <strong>Rs {fmtRs(ctView.cash_amount)}</strong>
+          </p>
+          {ctView.narration && <p style={{ margin: '0.5rem 0 0' }}>Narration: {ctView.narration}</p>}
+          {ctView.status === 'draft' && (
+            <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+              <button className="gv-btn-secondary" onClick={() => openCtEdit(ctView)}>Edit draft</button>
+              <button className="gv-btn-secondary" disabled={busy} onClick={() => { setCtPostConfirm(ctView); setCtView(null); }}>Post</button>
+            </div>
+          )}
+          {ctView.status === 'posted' && (
+            <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+              <button className="gv-btn-secondary" onClick={() => openTransferBack(ctView)}>Transfer back</button>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
