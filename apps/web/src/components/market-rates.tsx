@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useId, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
+import { createContext, useContext, useEffect, useId, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { api } from '@/lib/api';
 
 // Live international gold & silver rates for the public landing page.
@@ -254,7 +254,7 @@ function AnimatedSeries({
   );
 }
 
-export default function MarketRates() {
+function useMarketRatesState() {
   const [rates, setRates] = useState<Rates | null>(null);
   const [ratesFailed, setRatesFailed] = useState(false);
   const [history, setHistory] = useState<History | null>(null);
@@ -311,12 +311,6 @@ export default function MarketRates() {
   }, [range]);
 
   useEffect(() => {
-    if (expanded) {
-      expandedRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    }
-  }, [expanded]);
-
-  useEffect(() => {
     setHover(null);
   }, [metal, range]);
 
@@ -355,6 +349,13 @@ export default function MarketRates() {
   const hoverDatum = hover != null ? series[hover] : undefined;
   const hoverFlip = hoverPoint != null && hoverPoint.x / CHART_W > 0.62;
 
+  const api_ = {
+    rates, ratesFailed, historyFailed, series, min, max, symbol, caption, convert,
+    effCurrency, setCurrency, unit, setUnit, range, setRange, metal, setMetal,
+    expanded, setExpanded, setHover, linePath, areaPath, gradientId, chartLabel,
+    hoverPoint, hoverDatum, hoverFlip, chartWrapRef, pkrUnavailable,
+  };
+
   const onChartPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
     const el = chartWrapRef.current;
     if (!el || points.length === 0) return;
@@ -373,10 +374,28 @@ export default function MarketRates() {
     setHover(best);
   };
 
+  return { ...api_, onChartPointerMove };
+}
+
+const MarketCtx = createContext<ReturnType<typeof useMarketRatesState> | null>(null);
+
+export function MarketRatesProvider({ children }: { children: ReactNode }) {
+  const value = useMarketRatesState();
+  return <MarketCtx.Provider value={value}>{children}</MarketCtx.Provider>;
+}
+
+function useMarket() {
+  const ctx = useContext(MarketCtx);
+  if (!ctx) throw new Error('MarketRates components must sit inside MarketRatesProvider');
+  return ctx;
+}
+
+export function MarketRatesCard() {
+  const { rates, ratesFailed, symbol, caption, convert, expanded, setExpanded } = useMarket();
   return (
     <section aria-label="Live international gold and silver rates">
       {/* Compact card — the default view: rates only, plus Details. */}
-      <div className="gv-card" style={{ width: 'min(17.5rem, 100%)' }}>
+      <div className="gv-card" style={{ width: '100%' }}>
         {!rates && !ratesFailed && (
           <p style={{ ...mutedSmall, margin: 0 }} role="status">
             Loading live rates…
@@ -414,10 +433,30 @@ export default function MarketRates() {
           </button>
         )}
       </div>
+    </section>
+  );
+}
 
+export function MarketRatesDetails() {
+  const {
+    rates, ratesFailed, historyFailed, series, min, max, symbol, caption, convert,
+    effCurrency, setCurrency, unit, setUnit, range, setRange, metal, setMetal,
+    expanded, setExpanded, linePath, areaPath, gradientId, chartLabel,
+    hoverPoint, hoverDatum, hoverFlip, chartWrapRef, pkrUnavailable, onChartPointerMove, setHover,
+  } = useMarket();
+  const selfRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (expanded) {
+      selfRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, [expanded]);
+
+  if (!expanded) return null;
+  return (
+    <section id="rates-details" aria-label="Live international gold and silver rates — details">
       {/* Expanded band — controls, price cards and the interactive chart. */}
-      {expanded && (
-        <div ref={expandedRef} style={{ marginTop: '1rem' }}>
+        <div ref={selfRef}>
           <div className="gv-card">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
               <h2 style={{ margin: 0, fontSize: '1.05rem' }}>Live international rates</h2>
@@ -610,7 +649,15 @@ export default function MarketRates() {
             )}
           </div>
         </div>
-      )}
     </section>
+  );
+}
+
+export default function MarketRates() {
+  return (
+    <MarketRatesProvider>
+      <MarketRatesCard />
+      <MarketRatesDetails />
+    </MarketRatesProvider>
   );
 }

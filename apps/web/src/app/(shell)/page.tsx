@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { api, getToken } from '@/lib/api';
-import MarketRates from '@/components/market-rates';
+import { MarketRatesProvider, MarketRatesCard, MarketRatesDetails } from '@/components/market-rates';
 
 // Public landing page (route /). The shell layout renders this route bare
 // (no sidebar/header, no auth redirect) — see (shell)/layout.tsx public mode.
@@ -165,6 +165,7 @@ function TrialForm() {
 
 export default function LandingPage() {
   const [signedIn, setSignedIn] = useState(false);
+  const [videoLang, setVideoLang] = useState<'en' | 'ur'>('en');
 
   useEffect(() => {
     setSignedIn(!!getToken());
@@ -174,6 +175,7 @@ export default function LandingPage() {
   const ctaText = signedIn ? 'Open GoldVault' : 'Login';
 
   return (
+    <MarketRatesProvider>
     <div>
       <a
         href="#main"
@@ -208,16 +210,14 @@ export default function LandingPage() {
         </a>
       </header>
 
-      {/* Live international rates band */}
-      <div style={{ ...wrap, paddingTop: '1.5rem' }}>
-        <MarketRates />
-      </div>
-
       <main id="main">
         {/* Hero */}
         <div style={{ ...wrap, paddingTop: '2.5rem', paddingBottom: '1rem' }}>
           <div style={{ display: 'flex', gap: '2rem', flexWrap: 'wrap', alignItems: 'flex-start' }}>
-            <div style={{ flex: '1 1 26rem', minWidth: 'min(26rem, 100%)' }}>
+            <div style={{ flex: '0 1 17.5rem', minWidth: 'min(17.5rem, 100%)' }}>
+              <MarketRatesCard />
+            </div>
+            <div style={{ flex: '1 1 24rem', minWidth: 'min(24rem, 100%)' }}>
               <h1 style={{ marginTop: 0, fontSize: 'clamp(1.7rem, 4vw, 2.6rem)', lineHeight: 1.2 }}>
                 The complete jewellers&apos; business system — gold, cash, stock and staff, in one place.
               </h1>
@@ -266,15 +266,39 @@ export default function LandingPage() {
         {/* Promo video */}
         <div style={wrap}>
           <Section id="watch" title="See GoldVault in action">
+            <div role="group" aria-label="Video language" style={{ display: 'flex', gap: '0.4rem', marginBottom: '0.6rem' }}>
+              {([['en', 'English'], ['ur', 'اردو']] as const).map(([code, label]) => (
+                <button
+                  key={code}
+                  type="button"
+                  onClick={() => setVideoLang(code)}
+                  aria-pressed={videoLang === code}
+                  className="gv-btn"
+                  style={videoLang === code ? { background: 'var(--gv-accent)', color: 'var(--gv-on-accent)', borderColor: 'var(--gv-accent)' } : undefined}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
             <video
+              key={videoLang}
               controls
               preload="metadata"
               playsInline
               style={{ width: '100%', maxWidth: '60rem', display: 'block', borderRadius: '0.75rem', border: '1px solid var(--gv-line)', background: '#000' }}
               aria-label="GoldVault promotional video"
             >
-              <source src="/promo/goldvault-promo.mp4" type="video/mp4" />
-              <track kind="captions" src="/promo/captions.vtt" srcLang="en" label="English" default />
+              {videoLang === 'en' ? (
+                <>
+                  <source src="/promo/goldvault-promo.mp4" type="video/mp4" />
+                  <track kind="captions" src="/promo/captions.vtt" srcLang="en" label="English" default />
+                </>
+              ) : (
+                <>
+                  <source src="/promo/goldvault-promo-ur.mp4" type="video/mp4" />
+                  <track kind="captions" src="/promo/captions-ur.vtt" srcLang="ur" label="اردو" default />
+                </>
+              )}
               Your browser does not support the video tag.
             </video>
           </Section>
@@ -458,6 +482,11 @@ export default function LandingPage() {
             </p>
           </Section>
 
+          {/* Rates details — opened from the compact card at the top */}
+          <div>
+            <MarketRatesDetails />
+          </div>
+
           {/* FAQ */}
           <Section id="faq" title="FAQ">
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
@@ -497,5 +526,6 @@ export default function LandingPage() {
         </div>
       </footer>
     </div>
+    </MarketRatesProvider>
   );
 }
