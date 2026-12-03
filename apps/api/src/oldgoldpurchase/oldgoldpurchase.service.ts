@@ -224,7 +224,8 @@ export class OldGoldPurchaseService {
       const res = await client.query(
         `SELECT d.*, p.name AS party_name,
                 (SELECT COUNT(*) FROM old_gold_purchase_lines l WHERE l.document_id = d.id) AS line_count,
-                (SELECT COALESCE(SUM(pure_weight),0) FROM old_gold_purchase_lines l WHERE l.document_id = d.id) AS total_pure_weight
+                (SELECT COALESCE(SUM(pure_weight),0) FROM old_gold_purchase_lines l WHERE l.document_id = d.id) AS total_pure_weight,
+                (SELECT COALESCE(SUM(gross_weight),0) FROM old_gold_purchase_lines l WHERE l.document_id = d.id) AS total_gross_weight
            FROM old_gold_purchase_documents d JOIN parties p ON p.id = d.party_id
           WHERE ($3::boolean AND d.deleted_at IS NOT NULL OR NOT $3::boolean AND d.deleted_at IS NULL)
             AND ($1::uuid IS NULL OR d.branch_id = $1) AND ($2::text IS NULL OR d.status = $2)

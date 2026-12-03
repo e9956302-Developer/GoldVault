@@ -1,0 +1,1118 @@
+'use client';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { api } from '@/lib/api';
+
+// Ready-made Sales (spec section 9.2) + Return (section 5A) — SL / SLR,
+// over TAGGED stock items. Tagging an item brings it into branch stock
+// (qty 1 at its gross weight); a sale line is priced off the tag
+// (posting/ready-made-sale.formula.ts):
+//   PureWeight = Round(Net * Purity / 96, 4); GoldValue = Round(Pure * Rate, 2);
+//   LineTotal  = GoldValue + Labour + Stones - Discount.
+// A line discount above the company's limit (default 10% of the line's
+// gold value + labour + stones) needs the discount-approval right at
+// POSTING — the screen warns, the server decides. Posting marks the tags
+// sold; a Return restores them under the SAME tag. A shortfall becomes a
+// receivable on the customer's balance — so a walk-in sale must be paid
+// in full. Posted documents are never edited; correction is the Return.
+
+interface Branch { id: string; name: string; code: string; is_opened: boolean }
+interface PartyOpt { id: string; name: string; mobile: string | null; gold_balance: string; amount_balance: string }
+interface ProductOpt { id: string; name: string; sku: string | null }
+interface CounterRow { id: string; branch_id: string; name: string; open_session_id: string | null; opened_at: string | null }
+
+interface StockItem {
+  id: string;
+  branch_id: string;
+  product_id: string;
+  product_name: string;
+  tag_no: string;
+  gross_weight: string;
+  net_weight: string;
+  purity: string;
+  labour: string;
+  stone_charges: string;
+  status: string;
+  deleted_at?: string | null;
+}
+
+interface DocRow {
+  id: string;
+  branch_id: string;
+  party_id: string | null;
+  party_name: string | null;
+  customer_name: string | null;
+  company_doc_no: string | null;
+  branch_serial_no: string | null;
+  doc_date: string;
+  status: string;
+  total_amount: string;
+  discount_total: string;
+  received_amount: string;
+  is_return: boolean;
+  original_document_id: string | null;
+  line_count: string | number;
+  deleted_at?: string | null;
+  delete_reason?: string | null;
+}
+interface SaleLineRow {
+  id: string;
+  stock_item_id: string;
+  tag_no: string;
+  product_name: string;
+  net_weight: string;
+  purity: string;
+  pure_weight: string;
+  gold_rate: string;
+  gold_value: string;
+  labour: string;
+  stone_charges: string;
+  discount: string;
+  line_total: string;
+}
+interface DocDetail extends DocRow {
+  counter_session_id: string | null;
+  narration: string | null;
+  posted_amount_delta: string | null;
+  lines: SaleLineRow[];
+  totals: { line_total: string; discount: string; pure_weight: string; gold_value: string };
+}
+
+interface EditLine {
+  stockItemId: string;
+  tagNo: string;
+  productName: string;
+  netWeight: string;
+  purity: string;
+  labour: string;
+  stoneCharges: string;
+  goldRate: string;
+  discount: string;
+}
+
+const selectStyle: React.CSSProperties = { padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%', background: 'var(--gv-surface)' };
+const badgeStyle: React.CSSProperties = { display: 'inline-block', fontSize: '0.8rem', padding: '0.1rem 0.55rem', border: '1px solid var(--gv-line)', borderRadius: '999px' };
+const inputStyle: React.CSSProperties = { padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%', background: 'var(--gv-surface)' };
+
+function fmtDate(s: string | null | undefined): string {
+  if (!s) return '—';
+  const d = new Date(`${String(s).slice(0, 10)}T00:00:00`);
+  return Number.isNaN(d.getTime()) ? String(s).slice(0, 10) : d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+function fmtGold(v: string | number): string {
+  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+}
+function fmtGold4(v: string | number): string {
+  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 4, maximumFractionDigits: 4 });
+}
+function fmtRs(v: string | number): string {
+  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+function today(): string {
+  return new Date().toLocaleDateString('en-CA');
+}
+function parseNum(v: string): number | null {
+  const t = v.trim();
+  if (t === '') return null;
+  return Number(t);
+}
+/** .NET-style half-even rounding (dec.ts parity) for previews. */
+function roundHalfEven(v: number, dp: number): number {
+  const f = 10 ** dp;
+  const x = v * f;
+  const floor = Math.floor(x);
+  const diff = x - floor;
+  let r: number;
+  if (diff > 0.5) r = floor + 1;
+  else if (diff < 0.5) r = floor;
+  else r = floor % 2 === 0 ? floor : floor + 1;
+  return r / f;
+}
+
+interface LinePreview { pure: number; goldValue: number; lineTotal: number; discountPct: number | null }
+
+export default function SalesPage() {
+  const [branches, setBranches] = useState<Branch[]>([]);
+  const [discountLimit, setDiscountLimit] = useState(10);
+  const [parties, setParties] = useState<PartyOpt[]>([]);
+  const [products, setProducts] = useState<ProductOpt[]>([]);
+  const [counters, setCounters] = useState<CounterRow[]>([]);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  // ---- stock items state ----
+  const [items, setItems] = useState<StockItem[] | null>(null);
+  const [deletedItems, setDeletedItems] = useState<StockItem[] | null>(null);
+  const [itemDeletingId, setItemDeletingId] = useState<string | null>(null);
+  const [itemDeleteReason, setItemDeleteReason] = useState('');
+  const [itemStatusFilter, setItemStatusFilter] = useState('');
+  const [showDeletedItems, setShowDeletedItems] = useState(false);
+  const [tagPanelOpen, setTagPanelOpen] = useState(false);
+  const [tBranchId, setTBranchId] = useState('');
+  const [tProductId, setTProductId] = useState('');
+  const [tTagNo, setTTagNo] = useState('');
+  const [tGross, setTGross] = useState('');
+  const [tNet, setTNet] = useState('');
+  const [tPurity, setTPurity] = useState('');
+  const [tLabour, setTLabour] = useState('');
+  const [tStones, setTStones] = useState('');
+
+  // ---- sales documents state ----
+  const [docs, setDocs] = useState<DocRow[] | null>(null);
+  const [deletedDocs, setDeletedDocs] = useState<DocRow[] | null>(null);
+  const [statusFilter, setStatusFilter] = useState('');
+  const [showDeleted, setShowDeleted] = useState(false);
+
+  // form state
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editBranchId, setEditBranchId] = useState('');
+  const [fBranchId, setFBranchId] = useState('');
+  const [customerMode, setCustomerMode] = useState<'party' | 'walkin'>('party');
+  const [fPartyId, setFPartyId] = useState('');
+  const [fCustomerName, setFCustomerName] = useState('');
+  const [fDate, setFDate] = useState(today());
+  const [fReceivedAmount, setFReceivedAmount] = useState('');
+  const [fSessionId, setFSessionId] = useState('');
+  const [fNarration, setFNarration] = useState('');
+  const [defaultRate, setDefaultRate] = useState('');
+  const [tagInput, setTagInput] = useState('');
+  const [tagBusy, setTagBusy] = useState(false);
+  const [lines, setLines] = useState<EditLine[]>([]);
+
+  // view / confirm state
+  const [view, setView] = useState<DocDetail | null>(null);
+  const [postConfirm, setPostConfirm] = useState<DocDetail | null>(null);
+  const [returnFor, setReturnFor] = useState<DocDetail | null>(null);
+  const [returnDate, setReturnDate] = useState(today());
+  const [returnSessionId, setReturnSessionId] = useState('');
+  const [returnNarration, setReturnNarration] = useState('');
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deleteReason, setDeleteReason] = useState('');
+
+  const fail = useCallback((msg: string) => { setNotice(''); setError(msg); }, []);
+  const notify = useCallback((msg: string) => { setError(''); setNotice(msg); }, []);
+
+  const loadItems = useCallback(async () => {
+    try {
+      const qs = itemStatusFilter ? `?status=${encodeURIComponent(itemStatusFilter)}` : '';
+      setItems(await api<StockItem[]>(`/stock-items${qs}`));
+    } catch (err: any) { fail(err.message); }
+  }, [itemStatusFilter, fail]);
+
+  const loadDeletedItems = useCallback(async () => {
+    try {
+      setDeletedItems(await api<StockItem[]>('/stock-items?deleted=1'));
+    } catch (err: any) { fail(err.message); }
+  }, [fail]);
+
+  const loadDocs = useCallback(async () => {
+    try {
+      const qs = statusFilter ? `?status=${encodeURIComponent(statusFilter)}` : '';
+      setDocs(await api<DocRow[]>(`/sales${qs}`));
+    } catch (err: any) { fail(err.message); }
+  }, [statusFilter, fail]);
+
+  const loadDeleted = useCallback(async () => {
+    try {
+      setDeletedDocs(await api<DocRow[]>('/sales?deleted=1'));
+    } catch (err: any) { fail(err.message); }
+  }, [fail]);
+
+  useEffect(() => { loadItems(); }, [loadItems]);
+  useEffect(() => { if (showDeletedItems) loadDeletedItems(); }, [showDeletedItems, loadDeletedItems]);
+  useEffect(() => { loadDocs(); }, [loadDocs]);
+  useEffect(() => { if (showDeleted) loadDeleted(); }, [showDeleted, loadDeleted]);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const profile = await api<{ branches: Branch[]; company?: { sales_discount_limit_percent?: string } }>('/company/profile');
+        setBranches(profile.branches);
+        if (profile.company?.sales_discount_limit_percent) setDiscountLimit(Number(profile.company.sales_discount_limit_percent) || 10);
+        if (profile.branches[0]) {
+          setFBranchId((cur) => cur || profile.branches[0].id);
+          setTBranchId((cur) => cur || profile.branches[0].id);
+        }
+      } catch (err: any) { fail(err.message); }
+      try { setParties(await api<PartyOpt[]>('/parties?limit=200')); } catch (err: any) { fail(err.message); }
+      try { setProducts(await api<ProductOpt[]>('/products?limit=200')); } catch (err: any) { fail(err.message); }
+      try { setCounters(await api<CounterRow[]>('/counters')); } catch (err: any) { fail(err.message); }
+    })();
+  }, [fail]);
+
+  const reloadDocs = useCallback(async () => {
+    await loadDocs();
+    if (showDeleted) await loadDeleted();
+    await loadItems();
+    try { setParties(await api<PartyOpt[]>('/parties?limit=200')); } catch { /* keep stale picker on a refresh hiccup */ }
+    try { setCounters(await api<CounterRow[]>('/counters')); } catch { /* same */ }
+  }, [loadDocs, loadDeleted, loadItems, showDeleted]);
+
+
+  async function deleteItem(id: string) {
+    if (!itemDeleteReason.trim()) { fail('A reason is required to delete a stock item.'); return; }
+    setBusy(true);
+    try {
+      await api(`/stock-items/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: itemDeleteReason.trim() }) });
+      setItemDeletingId(null); setItemDeleteReason('');
+      notify('Stock item deleted — its stock was reversed.');
+      await loadItems(); if (showDeletedItems) await loadDeletedItems();
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+  async function restoreItem(id: string) {
+    setBusy(true);
+    try {
+      await api(`/stock-items/${id}/restore`, { method: 'POST', body: '{}' });
+      notify('Stock item restored — its stock is back in the branch.');
+      await loadItems(); if (showDeletedItems) await loadDeletedItems();
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+
+  const partyById = useMemo(() => new Map(parties.map((p) => [p.id, p])), [parties]);
+  const branchById = useMemo(() => new Map(branches.map((b) => [b.id, b])), [branches]);
+  const selectedParty = fPartyId ? partyById.get(fPartyId) : undefined;
+
+  const openSessionsFor = useCallback((branchId: string) =>
+    counters.filter((c) => c.branch_id === branchId && c.open_session_id), [counters]);
+  const effectiveBranchId = editingId ? editBranchId : fBranchId;
+  const effectiveSessions = openSessionsFor(effectiveBranchId);
+
+  const previewLine = useCallback((l: EditLine): LinePreview | null => {
+    const net = parseNum(l.netWeight);
+    const purity = parseNum(l.purity);
+    const rate = parseNum(l.goldRate);
+    const labour = parseNum(l.labour);
+    const stones = parseNum(l.stoneCharges);
+    const discount = parseNum(l.discount);
+    if (net === null || purity === null || rate === null) return null;
+    if ([net, purity, rate].some(Number.isNaN)) return null;
+    if ([labour, stones, discount].some((v) => v !== null && Number.isNaN(v))) return null;
+    const pure = roundHalfEven((net * purity) / 96, 4);
+    const goldValue = roundHalfEven(pure * rate, 2);
+    const lab = labour ?? 0; const st = stones ?? 0; const disc = discount ?? 0;
+    const lineTotal = roundHalfEven(goldValue + lab + st - disc, 2);
+    const base = goldValue + lab + st;
+    const discountPct = base > 0 && disc > 0 ? (disc / base) * 100 : disc > 0 ? 100 : 0;
+    return { pure, goldValue, lineTotal, discountPct };
+  }, []);
+
+  const previews = useMemo(() => lines.map(previewLine), [lines, previewLine]);
+  const totals = useMemo(() => {
+    let goldValue = 0; let labour = 0; let stones = 0; let discount = 0; let total = 0; let complete = lines.length > 0;
+    lines.forEach((l, i) => {
+      labour += parseNum(l.labour) ?? 0;
+      stones += parseNum(l.stoneCharges) ?? 0;
+      discount += parseNum(l.discount) ?? 0;
+      const p = previews[i];
+      if (!p) { complete = false; return; }
+      goldValue += p.goldValue; total += p.lineTotal;
+    });
+    return { goldValue, labour, stones, discount, total, complete };
+  }, [lines, previews]);
+
+  const anyBigDiscount = useMemo(() => previews.some((p) => p !== null && p.discountPct !== null && p.discountPct > discountLimit), [previews]);
+
+  const receivedPreview = useMemo(() => {
+    const received = parseNum(fReceivedAmount);
+    if (received === null || Number.isNaN(received) || !totals.complete) return null;
+    return { received, shortfall: totals.total - received };
+  }, [fReceivedAmount, totals]);
+
+  // ---------------- stock item tagging ----------------
+  async function saveTag(e: React.FormEvent) {
+    e.preventDefault();
+    if (!tBranchId) { fail('Choose the branch for the new tag.'); return; }
+    if (!tProductId) { fail('Choose the product for the new tag.'); return; }
+    const gross = parseNum(tGross); const net = parseNum(tNet); const purity = parseNum(tPurity);
+    const labour = parseNum(tLabour); const stones = parseNum(tStones);
+    if (gross === null || Number.isNaN(gross)) { fail('Enter the tag\u2019s gross weight.'); return; }
+    if (net === null || Number.isNaN(net)) { fail('Enter the tag\u2019s net weight.'); return; }
+    if (purity === null || Number.isNaN(purity)) { fail('Enter the tag\u2019s purity (out of 96).'); return; }
+    if ((labour !== null && Number.isNaN(labour)) || (stones !== null && Number.isNaN(stones))) { fail('The tag\u2019s labour / stone charges are not numbers.'); return; }
+    setBusy(true); fail(''); setNotice('');
+    try {
+      const body: Record<string, unknown> = {
+        branchId: tBranchId, productId: tProductId,
+        grossWeight: String(gross), netWeight: String(net), purity: String(purity),
+        labour: String(labour ?? 0), stoneCharges: String(stones ?? 0),
+      };
+      if (tTagNo.trim() !== '') body.tagNo = tTagNo.trim();
+      const r = await api<{ id: string; tagNo: string }>(`/stock-items`, { method: 'POST', body: JSON.stringify(body) });
+      notify(`Tagged ${r.tagNo} — the item is in stock, and one piece at its gross weight was added to the branch stock.`);
+      setTTagNo(''); setTGross(''); setTNet(''); setTPurity(''); setTLabour(''); setTStones('');
+      setTagPanelOpen(false);
+      await loadItems();
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+
+  // ---------------- sales form ----------------
+  function resetForm() {
+    setEditingId(null); setEditBranchId('');
+    setCustomerMode('party'); setFPartyId(''); setFCustomerName('');
+    setFDate(today()); setFReceivedAmount(''); setFSessionId(''); setFNarration('');
+    setTagInput(''); setLines([]);
+  }
+
+  function openCreate() {
+    resetForm();
+    setPanelOpen(true);
+    setView(null); setPostConfirm(null); setReturnFor(null);
+  }
+
+  async function openEdit(doc: DocRow) {
+    fail(''); setNotice('');
+    try {
+      const d = await api<DocDetail>(`/sales/${doc.id}`);
+      setEditingId(d.id); setEditBranchId(d.branch_id);
+      if (d.party_id) { setCustomerMode('party'); setFPartyId(d.party_id); setFCustomerName(''); }
+      else { setCustomerMode('walkin'); setFPartyId(''); setFCustomerName(d.customer_name ?? ''); }
+      setFDate(String(d.doc_date).slice(0, 10));
+      setFReceivedAmount(String(d.received_amount));
+      setFSessionId(d.counter_session_id ?? ''); setFNarration(d.narration ?? '');
+      setTagInput('');
+      setLines(d.lines.map((l) => ({
+        stockItemId: l.stock_item_id,
+        tagNo: l.tag_no,
+        productName: l.product_name,
+        netWeight: String(l.net_weight),
+        purity: String(l.purity),
+        labour: String(l.labour),
+        stoneCharges: String(l.stone_charges),
+        goldRate: String(l.gold_rate),
+        discount: String(l.discount),
+      })));
+      setPanelOpen(true); setView(null); setPostConfirm(null); setReturnFor(null);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (err: any) { fail(err.message); }
+  }
+
+  async function openView(doc: DocRow) {
+    fail('');
+    try {
+      setView(await api<DocDetail>(`/sales/${doc.id}`));
+      setPostConfirm(null); setReturnFor(null);
+    } catch (err: any) { fail(err.message); }
+  }
+
+  async function openPostConfirm(doc: DocRow) {
+    fail(''); setNotice('');
+    try {
+      setPostConfirm(await api<DocDetail>(`/sales/${doc.id}`));
+      setView(null); setReturnFor(null);
+    } catch (err: any) { fail(err.message); }
+  }
+
+  async function openReturn(doc: DocRow) {
+    fail(''); setNotice('');
+    try {
+      const d = await api<DocDetail>(`/sales/${doc.id}`);
+      setReturnFor(d);
+      setReturnDate(today());
+      setReturnSessionId('');
+      setReturnNarration('');
+      setView(null); setPostConfirm(null);
+    } catch (err: any) { fail(err.message); }
+  }
+
+  async function addTag(e?: React.FormEvent) {
+    if (e) e.preventDefault();
+    const tag = tagInput.trim();
+    if (tag === '') { fail('Type or scan a tag number first.'); return; }
+    if (!effectiveBranchId) { fail('Choose the branch first — a tag can only be sold from its own branch.'); return; }
+    if (lines.some((l) => l.tagNo.toLowerCase() === tag.toLowerCase())) { fail(`Tag ${tag} is already on this sale.`); return; }
+    setTagBusy(true); fail('');
+    try {
+      const item = await api<StockItem>(`/stock-items/by-tag/${encodeURIComponent(tag)}`);
+      if (item.status !== 'in_stock') { fail(`Tag ${item.tag_no} is not in stock (status: ${item.status}).`); return; }
+      if (item.branch_id !== effectiveBranchId) { fail(`Tag ${item.tag_no} belongs to another branch.`); return; }
+      setLines((cur) => [...cur, {
+        stockItemId: item.id,
+        tagNo: item.tag_no,
+        productName: item.product_name,
+        netWeight: String(item.net_weight),
+        purity: String(item.purity),
+        labour: String(item.labour),
+        stoneCharges: String(item.stone_charges),
+        goldRate: defaultRate,
+        discount: '',
+      }]);
+      setTagInput('');
+    } catch (err: any) { fail(err.message); } finally { setTagBusy(false); }
+  }
+
+  function setLine(i: number, patch: Partial<EditLine>) {
+    setLines((cur) => cur.map((l, idx) => (idx === i ? { ...l, ...patch } : l)));
+  }
+
+  function validateForm(): Record<string, unknown> | null {
+    if (!editingId && !fBranchId) { fail('Choose the branch.'); return null; }
+    if (!fDate) { fail('Choose the document date.'); return null; }
+    if (customerMode === 'party' && !fPartyId) { fail('Choose the customer, or switch to Walk-in.'); return null; }
+    if (customerMode === 'walkin' && fCustomerName.trim() === '') { fail('Enter the walk-in customer\u2019s name.'); return null; }
+    const received = parseNum(fReceivedAmount);
+    if (received !== null && Number.isNaN(received)) { fail('The received amount is not a number.'); return null; }
+    if (lines.length === 0) { fail('Add at least one tag to the sale.'); return null; }
+    const outLines: Record<string, unknown>[] = [];
+    for (let i = 0; i < lines.length; i++) {
+      const l = lines[i];
+      const rate = parseNum(l.goldRate);
+      const discount = parseNum(l.discount);
+      if (rate === null || Number.isNaN(rate)) { fail(`Tag ${l.tagNo}: enter the gold rate per pure gram.`); return null; }
+      if (discount !== null && Number.isNaN(discount)) { fail(`Tag ${l.tagNo}: the discount is not a number.`); return null; }
+      const out: Record<string, unknown> = { stockItemId: l.stockItemId, goldRate: String(rate) };
+      if ((discount ?? 0) !== 0) out.discount = String(discount);
+      outLines.push(out);
+    }
+    const body: Record<string, unknown> = {
+      docDate: fDate,
+      receivedAmount: String(received ?? 0),
+      counterSessionId: fSessionId || undefined,
+      narration: fNarration.trim() || undefined,
+      lines: outLines,
+    };
+    if (customerMode === 'party') body.partyId = fPartyId;
+    else body.customerName = fCustomerName.trim();
+    if (!editingId) body.branchId = fBranchId;
+    return body;
+  }
+
+  async function saveDraft(e: React.FormEvent) {
+    e.preventDefault();
+    const body = validateForm();
+    if (!body) return;
+    setBusy(true); fail(''); setNotice('');
+    try {
+      if (editingId) {
+        await api(`/sales/${editingId}`, { method: 'PATCH', body: JSON.stringify(body) });
+        notify('Draft updated — its lines were repriced by the server from the tags.');
+      } else {
+        await api('/sales', { method: 'POST', body: JSON.stringify(body) });
+        notify('Draft created. It has no document number yet — numbers are assigned when it is posted.');
+      }
+      setPanelOpen(false); setEditingId(null);
+      await reloadDocs();
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+
+  async function doPost() {
+    if (!postConfirm) return;
+    setBusy(true); fail(''); setNotice('');
+    try {
+      const r = await api<any>(`/sales/${postConfirm.id}/post`, { method: 'POST', body: '{}' });
+      const companyNo = r.companyDocNo ?? r.company_doc_no ?? '';
+      const serialNo = r.branchSerialNo ?? r.branch_serial_no ?? '';
+      setPostConfirm(null);
+      notify(`Posted — Company document no. ${companyNo} · Branch serial ${serialNo}. The tags are now sold.`);
+      await reloadDocs();
+    } catch (err: any) { fail(err.message); setPostConfirm(null); await reloadDocs(); }
+    finally { setBusy(false); }
+  }
+
+  async function doReturn() {
+    if (!returnFor) return;
+    if (!returnDate) { fail('Choose the return date.'); return; }
+    setBusy(true); fail(''); setNotice('');
+    try {
+      const r = await api<any>(`/sales/${returnFor.id}/return`, {
+        method: 'POST',
+        body: JSON.stringify({
+          docDate: returnDate,
+          counterSessionId: returnSessionId || undefined,
+          narration: returnNarration.trim() || undefined,
+        }),
+      });
+      const companyNo = r.companyDocNo ?? r.company_doc_no ?? '';
+      const serialNo = r.branchSerialNo ?? r.branch_serial_no ?? '';
+      setReturnFor(null);
+      notify(`Return posted — Company document no. ${companyNo} · Branch serial ${serialNo}. The items are back in stock under the same tags.`);
+      await reloadDocs();
+    } catch (err: any) { fail(err.message); }
+    finally { setBusy(false); }
+  }
+
+  async function doDelete(id: string) {
+    if (deleteReason.trim().length < 1) { fail('A delete reason is required.'); return; }
+    setBusy(true); fail('');
+    try {
+      await api(`/sales/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: deleteReason.trim() }) });
+      setDeletingId(null); setDeleteReason('');
+      notify('Draft deleted (it can be restored from the deleted view).');
+      if (editingId === id) { setPanelOpen(false); setEditingId(null); }
+      await reloadDocs();
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+
+  async function restore(id: string) {
+    setBusy(true); fail(''); setNotice('');
+    try {
+      await api(`/sales/${id}/restore`, { method: 'POST', body: '{}' });
+      notify('Document restored.');
+      await reloadDocs();
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+
+  const customerLabel = (d: DocRow) => d.party_name ?? d.customer_name ?? '—';
+  const returnSessions = returnFor ? openSessionsFor(returnFor.branch_id) : [];
+
+  const itemTable = (rows: StockItem[], mode: 'live' | 'deleted') => (
+    <div style={{ overflowX: 'auto' }}>
+      <table className="gv-table">
+        <thead>
+          <tr><th>Tag</th><th>Product</th><th>Branch</th><th className="gv-num">Gross (g)</th><th className="gv-num">Net (g)</th><th className="gv-num">Purity /96</th><th className="gv-num">Labour (Rs)</th><th className="gv-num">Stones (Rs)</th><th>Status</th><th></th></tr>
+        </thead>
+        <tbody>
+          {rows.map((i) => (
+            <tr key={i.id}>
+              <td><strong>{i.tag_no}</strong></td>
+              <td>{i.product_name}</td>
+              <td>{branchById.get(i.branch_id)?.name ?? '—'}</td>
+              <td className="gv-num">{fmtGold(i.gross_weight)}</td>
+              <td className="gv-num">{fmtGold(i.net_weight)}</td>
+              <td className="gv-num">{fmtGold4(i.purity)}</td>
+              <td className="gv-num">{fmtRs(i.labour)}</td>
+              <td className="gv-num">{fmtRs(i.stone_charges)}</td>
+              <td><span style={badgeStyle}>{i.status === 'sold' ? 'Sold' : 'In stock'}</span></td>
+              <td style={{ whiteSpace: 'nowrap' }}>
+                {mode === 'deleted' && <button className="gv-btn-secondary" disabled={busy} onClick={() => restoreItem(i.id)}>Restore</button>}
+                {mode === 'live' && i.status === 'in_stock' && (itemDeletingId === i.id ? (
+                  <>
+                    <input value={itemDeleteReason} onChange={(e) => setItemDeleteReason(e.target.value)} placeholder="Reason" style={{ width: '9rem' }} />{' '}
+                    <button className="gv-btn-secondary" disabled={busy} onClick={() => deleteItem(i.id)}>Confirm</button>{' '}
+                    <button className="gv-btn-secondary" onClick={() => setItemDeletingId(null)}>Cancel</button>
+                  </>
+                ) : (
+                  <button className="gv-btn-secondary" disabled={busy} onClick={() => { setItemDeletingId(i.id); setItemDeleteReason(''); }}>Delete</button>
+                ))}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+
+  return (
+    <div>
+      <h1 style={{ marginTop: 0 }}>Ready-made Sales</h1>
+      <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
+        Tagged ready-made pieces: tag an item into stock, then sell it by its tag. The price is built from the
+        tag — pure weight at the day&apos;s rate, plus the tag&apos;s labour and stone charges, less any discount.
+        Posting marks the tags sold; a Return (SLR) brings them back under the same tags.
+      </p>
+      {error && <p className="gv-error">{error}</p>}
+      {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
+
+      {/* ================= STOCK ITEMS ================= */}
+      <h2 style={{ marginBottom: '0.5rem' }}>Stock items (tags)</h2>
+      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
+        <select value={itemStatusFilter} onChange={(e) => setItemStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
+          <option value="">All items</option>
+          <option value="in_stock">In stock</option>
+          <option value="sold">Sold</option>
+        </select>
+        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
+          <input type="checkbox" checked={showDeletedItems} onChange={(e) => setShowDeletedItems(e.target.checked)} /> Show deleted tags
+        </label>
+        {!showDeletedItems && (
+          <button className="gv-btn" style={{ width: 'auto', marginLeft: 'auto' }} onClick={() => setTagPanelOpen((v) => !v)}>
+            {tagPanelOpen ? 'Close tag form' : 'Tag a new item'}
+          </button>
+        )}
+      </div>
+
+      {tagPanelOpen && !showDeletedItems && (
+        <form onSubmit={saveTag} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
+          <h3 style={{ marginTop: 0 }}>Tag a new stock item</h3>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
+            <div className="gv-field">
+              <label>Branch</label>
+              <select value={tBranchId} onChange={(e) => setTBranchId(e.target.value)} style={selectStyle}>
+                <option value="">Select branch…</option>
+                {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
+              </select>
+            </div>
+            <div className="gv-field">
+              <label>Product</label>
+              <select value={tProductId} onChange={(e) => setTProductId(e.target.value)} style={selectStyle}>
+                <option value="">Select product…</option>
+                {products.map((p) => <option key={p.id} value={p.id}>{p.name}{p.sku ? ` — ${p.sku}` : ''}</option>)}
+              </select>
+            </div>
+            <div className="gv-field">
+              <label>Tag number</label>
+              <input value={tTagNo} onChange={(e) => setTTagNo(e.target.value)} placeholder="Blank = assigned automatically" />
+              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Tag numbers are unique across the company — a printed tag can never point at two pieces.</span>
+            </div>
+            <div className="gv-field">
+              <label>Gross weight (g)</label>
+              <input inputMode="decimal" value={tGross} onChange={(e) => setTGross(e.target.value)} placeholder="0.000" />
+            </div>
+            <div className="gv-field">
+              <label>Net weight (g)</label>
+              <input inputMode="decimal" value={tNet} onChange={(e) => setTNet(e.target.value)} placeholder="0.000" />
+              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>The gold weight the price is built on.</span>
+            </div>
+            <div className="gv-field">
+              <label>Purity (of 96)</label>
+              <input inputMode="decimal" value={tPurity} onChange={(e) => setTPurity(e.target.value)} placeholder="e.g. 88 for 22k" />
+            </div>
+            <div className="gv-field">
+              <label>Labour (Rs)</label>
+              <input inputMode="decimal" value={tLabour} onChange={(e) => setTLabour(e.target.value)} placeholder="0.00" />
+            </div>
+            <div className="gv-field">
+              <label>Stone charges (Rs)</label>
+              <input inputMode="decimal" value={tStones} onChange={(e) => setTStones(e.target.value)} placeholder="0.00" />
+            </div>
+          </div>
+          <p className="gv-muted" style={{ fontSize: '0.85rem' }}>
+            Tagging adds one piece at its gross weight to the branch&apos;s stock of that product immediately —
+            there is no draft for a tag.
+          </p>
+          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
+            <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? 'Tagging…' : 'Tag item'}</button>
+            <button type="button" className="gv-btn-secondary" onClick={() => setTagPanelOpen(false)}>Cancel</button>
+          </div>
+        </form>
+      )}
+
+      {!showDeletedItems && (
+        <>
+          {items === null && <p className="gv-muted">Loading…</p>}
+          {items !== null && items.length === 0 && <p className="gv-muted">No stock items match this filter yet — tag the first one above.</p>}
+          {items !== null && items.length > 0 && itemTable(items, 'live')}
+          <p className="gv-muted" style={{ fontSize: '0.85rem' }}>Showing up to the 200 most recent tags.</p>
+        </>
+      )}
+      {showDeletedItems && (
+        <>
+          {deletedItems === null && <p className="gv-muted">Loading…</p>}
+          {deletedItems !== null && deletedItems.length === 0 && <p className="gv-muted">No deleted stock items.</p>}
+          {deletedItems !== null && deletedItems.length > 0 && itemTable(deletedItems, 'deleted')}
+          <p className="gv-muted" style={{ fontSize: '0.85rem' }}>Restoring a tag puts its stock back in the branch. A sold tag can never be deleted or restored — its correction is the sale's Return.</p>
+        </>
+      )}
+
+      {/* ================= SALES DOCUMENTS ================= */}
+      <h2 style={{ margin: '2rem 0 0.5rem' }}>Sales</h2>
+      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
+        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
+          <option value="">All statuses</option>
+          <option value="draft">Draft</option>
+          <option value="posted">Posted</option>
+        </select>
+        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
+          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted (restore from here)
+        </label>
+        {!showDeleted && (
+          <button className="gv-btn" style={{ width: 'auto', marginLeft: 'auto' }} onClick={openCreate}>New Sale</button>
+        )}
+      </div>
+
+      {/* ---------- create / edit panel ---------- */}
+      {panelOpen && !showDeleted && (
+        <form onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
+          <h3 style={{ marginTop: 0 }}>{editingId ? 'Edit draft — Ready-made Sale (SL)' : 'New Ready-made Sale (SL)'}</h3>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
+            {!editingId && (
+              <div className="gv-field">
+                <label>Branch</label>
+                <select value={fBranchId} onChange={(e) => { setFBranchId(e.target.value); setFSessionId(''); }} style={selectStyle}>
+                  <option value="">Select branch…</option>
+                  {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
+                </select>
+              </div>
+            )}
+            {editingId && (
+              <div className="gv-field">
+                <label>Branch</label>
+                <p style={{ margin: '0.35rem 0' }}>The branch cannot change on a draft; delete it and create a new one if it is wrong.</p>
+              </div>
+            )}
+            <div className="gv-field">
+              <label>Customer</label>
+              <div style={{ display: 'flex', gap: '0.35rem', marginBottom: '0.5rem' }}>
+                <button type="button" className={customerMode === 'party' ? 'gv-btn' : 'gv-btn-secondary'} style={{ width: 'auto' }} onClick={() => setCustomerMode('party')}>Existing customer</button>
+                <button type="button" className={customerMode === 'walkin' ? 'gv-btn' : 'gv-btn-secondary'} style={{ width: 'auto' }} onClick={() => setCustomerMode('walkin')}>Walk-in</button>
+              </div>
+              {customerMode === 'party' ? (
+                <>
+                  <select value={fPartyId} onChange={(e) => setFPartyId(e.target.value)} style={selectStyle}>
+                    <option value="">Select party…</option>
+                    {parties.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}{p.mobile ? ` — ${p.mobile}` : ''} (owes {fmtGold(p.gold_balance)} g · Rs {fmtRs(p.amount_balance)})
+                      </option>
+                    ))}
+                  </select>
+                  {selectedParty && (
+                    <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
+                      Current balance — Gold: {fmtGold(selectedParty.gold_balance)} g · Cash: Rs {fmtRs(selectedParty.amount_balance)} (positive = owes the shop). Any unpaid part of this sale is added to it.
+                    </span>
+                  )}
+                </>
+              ) : (
+                <>
+                  <input value={fCustomerName} onChange={(e) => setFCustomerName(e.target.value)} placeholder="Customer name (printed on the voucher)" />
+                  <span className="gv-muted" style={{ fontSize: '0.85rem' }}>A walk-in has no balance — the sale must be paid in full when it is posted.</span>
+                </>
+              )}
+            </div>
+            <div className="gv-field">
+              <label>Date</label>
+              <input type="date" required value={fDate} onChange={(e) => setFDate(e.target.value)} />
+              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Document numbers take their year from this date.</span>
+            </div>
+            <div className="gv-field">
+              <label>Counter session (cash received)</label>
+              {effectiveSessions.length > 0 ? (
+                <select value={fSessionId} onChange={(e) => setFSessionId(e.target.value)} style={selectStyle}>
+                  <option value="">No counter movement</option>
+                  {effectiveSessions.map((c) => (
+                    <option key={c.open_session_id!} value={c.open_session_id!}>{c.name} — open since {c.opened_at ? fmtDate(c.opened_at) : ''}</option>
+                  ))}
+                </select>
+              ) : (
+                <>
+                  <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
+                  <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
+                    No counter session is open for this branch — open one from the Counters screen first if the cash
+                    received should land in a counter. The document can still be saved without one.
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
+            <div className="gv-field">
+              <label>Received from the customer (Rs)</label>
+              <input inputMode="decimal" value={fReceivedAmount} onChange={(e) => setFReceivedAmount(e.target.value)} placeholder="0.00" />
+              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>The shortfall becomes a receivable on the customer&apos;s balance (walk-ins must pay in full).</span>
+            </div>
+            <div className="gv-field">
+              <label>Gold rate for new tags (Rs per pure gram)</label>
+              <input inputMode="decimal" value={defaultRate} onChange={(e) => setDefaultRate(e.target.value)} placeholder="0.00" />
+              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Filled into each tag as it is added — every line keeps its own rate and can be adjusted.</span>
+            </div>
+            <div className="gv-field">
+              <label>Narration</label>
+              <input value={fNarration} onChange={(e) => setFNarration(e.target.value)} placeholder="Optional note on this document" />
+            </div>
+          </div>
+
+          {/* ---------- tag lookup + line editor ---------- */}
+          <h4 style={{ marginBottom: '0.5rem' }}>Sold items — by tag</h4>
+          <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'end', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
+            <div className="gv-field" style={{ flex: '1 1 16rem', marginBottom: 0 }}>
+              <label>Tag number</label>
+              <input
+                value={tagInput}
+                onChange={(e) => setTagInput(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addTag(); } }}
+                placeholder="Type or scan the tag, then Add"
+              />
+            </div>
+            <button type="button" className="gv-btn-secondary" disabled={tagBusy} onClick={() => addTag()}>
+              {tagBusy ? 'Looking up…' : 'Add tag'}
+            </button>
+          </div>
+          {lines.length === 0 && <p className="gv-muted">No tags added yet — a sale needs at least one in-stock tag from this branch.</p>}
+          {lines.map((l, i) => {
+            const p = previews[i];
+            return (
+              <div key={l.stockItemId} style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '0.75rem 1rem', marginBottom: '0.75rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'start', flexWrap: 'wrap', gap: '0.5rem' }}>
+                  <p style={{ margin: 0 }}>
+                    <strong>Tag {l.tagNo}</strong> — {l.productName}
+                    <span className="gv-muted"> · Net {fmtGold(l.netWeight)} g · Purity {fmtGold4(l.purity)} /96 · Labour Rs {fmtRs(l.labour)} · Stones Rs {fmtRs(l.stoneCharges)}</span>
+                  </p>
+                  <button type="button" className="gv-btn-secondary" onClick={() => setLines((cur) => cur.filter((_, idx) => idx !== i))}>Remove</button>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(13rem, 100%), 1fr))', gap: '0 1rem', marginTop: '0.5rem' }}>
+                  <div className="gv-field">
+                    <label>Gold rate (Rs per pure gram)</label>
+                    <input inputMode="decimal" value={l.goldRate} onChange={(e) => setLine(i, { goldRate: e.target.value })} placeholder="0.00" style={inputStyle} />
+                  </div>
+                  <div className="gv-field">
+                    <label>Discount (Rs)</label>
+                    <input inputMode="decimal" value={l.discount} onChange={(e) => setLine(i, { discount: e.target.value })} placeholder="0.00" style={inputStyle} />
+                  </div>
+                </div>
+                <span className="gv-muted" style={{ fontSize: '0.9rem' }}>
+                  {p
+                    ? <>Preview — Pure: {fmtGold4(p.pure)} g · Gold value: Rs {fmtRs(p.goldValue)} · Line total: Rs {fmtRs(p.lineTotal)}</>
+                    : 'Preview appears once the gold rate is entered.'}
+                </span>
+                {p && p.discountPct !== null && p.discountPct > discountLimit && (
+                  <p className="gv-error" style={{ margin: '0.35rem 0 0' }}>
+                    This discount is {p.discountPct.toFixed(1)}% of the line — above the company limit of {discountLimit}%. Posting
+                    will need the discount-approval right; you can save the draft, and the server will decide at posting.
+                  </p>
+                )}
+              </div>
+            );
+          })}
+
+          <p style={{ borderLeft: '0.25rem solid var(--gv-accent)', padding: '0.5rem 0.75rem', background: 'var(--gv-bg)', marginTop: '1rem' }}>
+            <strong>Totals preview</strong> — Gold value: Rs {fmtRs(totals.goldValue)} · Labour: Rs {fmtRs(totals.labour)} · Stones: Rs {fmtRs(totals.stones)} · Discount: Rs {fmtRs(totals.discount)} · <strong>Total: Rs {fmtRs(totals.total)}</strong>.
+            {receivedPreview && (
+              <> Received: Rs {fmtRs(receivedPreview.received)} ·{' '}
+              {receivedPreview.shortfall > 0
+                ? customerMode === 'party'
+                  ? <>Shortfall of <strong>Rs {fmtRs(receivedPreview.shortfall)}</strong> becomes a receivable on the customer&apos;s balance.</>
+                  : <><strong>Shortfall of Rs {fmtRs(receivedPreview.shortfall)}</strong> — a walk-in sale must be paid in full; posting will be refused.</>
+                : receivedPreview.shortfall < 0
+                  ? <>That is Rs {fmtRs(-receivedPreview.shortfall)} MORE than the total — check the received amount.</>
+                  : <>Paid in full.</>}
+              </>
+            )}
+            {anyBigDiscount && <> At least one line&apos;s discount is above the company limit of {discountLimit}% — posting needs discount approval.</>}
+            {' '}Previews only — the posted figures are computed by the server from the tags.
+          </p>
+
+          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
+            <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
+              {busy ? 'Saving…' : editingId ? 'Save changes' : 'Create draft'}
+            </button>
+            <button type="button" className="gv-btn-secondary" onClick={() => { setPanelOpen(false); setEditingId(null); }}>Cancel</button>
+          </div>
+        </form>
+      )}
+
+      {/* ---------- document list ---------- */}
+      {!showDeleted && (
+        <>
+          {docs === null && <p className="gv-muted">Loading…</p>}
+          {docs !== null && docs.length === 0 && <p className="gv-muted">No sales match this filter yet — create the first one above.</p>}
+          {docs !== null && docs.length > 0 && (
+            <div style={{ overflowX: 'auto' }}>
+              <table className="gv-table">
+                <thead>
+                  <tr><th>Number</th><th>Date</th><th>Customer</th><th className="gv-num">Items</th><th className="gv-num">Discount (Rs)</th><th className="gv-num">Received (Rs)</th><th className="gv-num">Total (Rs)</th><th>Status</th><th></th></tr>
+                </thead>
+                <tbody>
+                  {docs.map((d) => (
+                    <tr key={d.id}>
+                      <td>
+                        {d.status === 'posted'
+                          ? <>{d.company_doc_no ?? '—'}<br /><span className="gv-muted">{d.branch_serial_no ?? ''}</span></>
+                          : <span className="gv-muted">Draft</span>}
+                        {d.is_return && <><br /><span className="gv-muted" style={{ fontSize: '0.85rem' }}>Return (SLR)</span></>}
+                      </td>
+                      <td>{fmtDate(d.doc_date)}</td>
+                      <td>{customerLabel(d)}</td>
+                      <td className="gv-num">{d.line_count}</td>
+                      <td className="gv-num">{fmtRs(d.discount_total)}</td>
+                      <td className="gv-num">{fmtRs(d.received_amount)}</td>
+                      <td className="gv-num">{fmtRs(d.total_amount)}</td>
+                      <td><span style={badgeStyle}>{d.status === 'posted' ? 'Posted' : 'Draft'}</span></td>
+                      <td style={{ whiteSpace: 'nowrap' }}>
+                        <button className="gv-btn-secondary" onClick={() => openView(d)}>View</button>{' '}
+                        {d.status === 'draft' && !d.is_return && (
+                          <>
+                            <button className="gv-btn-secondary" onClick={() => openEdit(d)}>Edit</button>{' '}
+                            <button className="gv-btn-secondary" disabled={busy} onClick={() => openPostConfirm(d)}>Post</button>{' '}
+                            {deletingId === d.id ? (
+                              <>
+                                <input autoFocus placeholder="Reason (required)" value={deleteReason} onChange={(e) => setDeleteReason(e.target.value)} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />{' '}
+                                <button className="gv-btn-secondary" disabled={busy} onClick={() => doDelete(d.id)}>Confirm delete</button>{' '}
+                                <button className="gv-btn-secondary" onClick={() => setDeletingId(null)}>Cancel</button>
+                              </>
+                            ) : (
+                              <button className="gv-btn-secondary" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>Delete</button>
+                            )}
+                          </>
+                        )}
+                        {d.status === 'posted' && !d.is_return && (
+                          <button className="gv-btn-secondary" onClick={() => openReturn(d)}>Create Return</button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <p className="gv-muted" style={{ fontSize: '0.85rem' }}>Showing up to the 100 most recent sales.</p>
+        </>
+      )}
+
+      {/* ---------- deleted view ---------- */}
+      {showDeleted && (
+        <>
+          {deletedDocs === null && <p className="gv-muted">Loading…</p>}
+          {deletedDocs !== null && deletedDocs.length === 0 && <p className="gv-muted">No deleted sales.</p>}
+          {deletedDocs !== null && deletedDocs.length > 0 && (
+            <div style={{ overflowX: 'auto' }}>
+              <table className="gv-table">
+                <thead><tr><th>Date</th><th>Customer</th><th className="gv-num">Items</th><th className="gv-num">Total (Rs)</th><th>Delete reason</th><th></th></tr></thead>
+                <tbody>
+                  {deletedDocs.map((d) => (
+                    <tr key={d.id}>
+                      <td>{fmtDate(d.doc_date)}</td>
+                      <td>{customerLabel(d)}</td>
+                      <td className="gv-num">{d.line_count}</td>
+                      <td className="gv-num">{fmtRs(d.total_amount)}</td>
+                      <td className="gv-muted">{d.delete_reason ?? ''}</td>
+                      <td><button className="gv-btn-secondary" disabled={busy} onClick={() => restore(d.id)}>Restore</button></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+
+      {/* ---------- post confirmation ---------- */}
+      {postConfirm && (
+        <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
+          <h4 style={{ marginTop: 0 }}>Post this Sale?</h4>
+          <p style={{ margin: '0.25rem 0' }}>
+            Customer: <strong>{customerLabel(postConfirm)}</strong> · Date: <strong>{fmtDate(postConfirm.doc_date)}</strong> ·{' '}
+            Items: <strong>{postConfirm.lines.map((l) => l.tag_no).join(', ')}</strong> ·{' '}
+            Gold value: <strong>Rs {fmtRs(postConfirm.totals.gold_value)}</strong> · Discount: <strong>Rs {fmtRs(postConfirm.totals.discount)}</strong> ·{' '}
+            Total: <strong>Rs {fmtRs(postConfirm.total_amount)}</strong> · Received: <strong>Rs {fmtRs(postConfirm.received_amount)}</strong>
+            {Number(postConfirm.total_amount) - Number(postConfirm.received_amount) > 0 && (
+              <> · Receivable on the customer: <strong>Rs {fmtRs(Number(postConfirm.total_amount) - Number(postConfirm.received_amount))}</strong></>
+            )}
+          </p>
+          <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
+            Posting assigns the permanent document numbers (SL-year-… and SL-branch-year-…), marks every tag on
+            this sale <strong>sold</strong> and takes the pieces out of stock, and cannot be unposted — a mistake
+            is corrected afterwards with the paired Return (SLR), which restores the items under the same tags.
+          </p>
+          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
+            <button className="gv-btn-secondary" disabled={busy} onClick={() => setPostConfirm(null)}>Cancel</button>
+          </div>
+        </div>
+      )}
+
+      {/* ---------- return panel ---------- */}
+      {returnFor && (
+        <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
+          <h4 style={{ marginTop: 0 }}>Create the Return for {returnFor.company_doc_no ?? 'this document'}?</h4>
+          <p style={{ margin: '0.25rem 0' }}>
+            The Return (SLR) <strong>fully reverses</strong> this sale — it posts the exact inverse of the
+            original&apos;s recorded effect
+            {returnFor.posted_amount_delta !== null && <> (cash Rs {fmtRs(returnFor.posted_amount_delta)})</>}
+            {' '}and brings every item back into stock <strong>under its same tag</strong>
+            {' '}({returnFor.lines.map((l) => l.tag_no).join(', ')}). The original stays posted; both documents remain on record.
+          </p>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem', marginTop: '0.5rem' }}>
+            <div className="gv-field">
+              <label>Return date</label>
+              <input type="date" value={returnDate} onChange={(e) => setReturnDate(e.target.value)} />
+            </div>
+            <div className="gv-field">
+              <label>Counter session (hands the received cash back)</label>
+              {returnSessions.length > 0 ? (
+                <select value={returnSessionId} onChange={(e) => setReturnSessionId(e.target.value)} style={selectStyle}>
+                  <option value="">No counter movement</option>
+                  {returnSessions.map((c) => (
+                    <option key={c.open_session_id!} value={c.open_session_id!}>{c.name} — open since {c.opened_at ? fmtDate(c.opened_at) : ''}</option>
+                  ))}
+                </select>
+              ) : (
+                <>
+                  <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
+                  <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
+                    No counter session is open for this branch — the Return will post without a counter movement.
+                  </span>
+                </>
+              )}
+            </div>
+            <div className="gv-field">
+              <label>Narration</label>
+              <input value={returnNarration} onChange={(e) => setReturnNarration(e.target.value)} placeholder={`Blank = "Return of ${returnFor.company_doc_no ?? ''}"`} />
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doReturn}>{busy ? 'Posting return…' : 'Confirm — post the Return'}</button>
+            <button className="gv-btn-secondary" disabled={busy} onClick={() => setReturnFor(null)}>Cancel</button>
+          </div>
+        </div>
+      )}
+
+      {/* ---------- view panel ---------- */}
+      {view && (
+        <div style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'start', flexWrap: 'wrap', gap: '0.5rem' }}>
+            <h4 style={{ margin: 0 }}>
+              Ready-made Sale{view.is_return ? ' — Return (SLR)' : ''} · {fmtDate(view.doc_date)} · {view.status === 'posted' ? 'Posted' : 'Draft'}
+            </h4>
+            <button className="gv-btn-secondary" onClick={() => setView(null)}>Close</button>
+          </div>
+          <p className="gv-muted" style={{ margin: '0.35rem 0' }}>
+            Customer: <strong style={{ color: 'var(--gv-ink)' }}>{customerLabel(view)}</strong> ·{' '}
+            {view.status === 'posted'
+              ? <>Company document no. {view.company_doc_no ?? '—'} · Branch serial {view.branch_serial_no ?? '—'}</>
+              : 'Draft — numbers are assigned on posting.'}
+            {view.is_return && <> · Return of the original document</>}
+          </p>
+          <div style={{ overflowX: 'auto' }}>
+            <table className="gv-table">
+              <thead>
+                <tr><th>Tag</th><th>Product</th><th className="gv-num">Net (g)</th><th className="gv-num">Purity /96</th><th className="gv-num">Pure (g)</th><th className="gv-num">Rate (Rs/g)</th><th className="gv-num">Gold value (Rs)</th><th className="gv-num">Labour (Rs)</th><th className="gv-num">Stones (Rs)</th><th className="gv-num">Discount (Rs)</th><th className="gv-num">Line total (Rs)</th></tr>
+              </thead>
+              <tbody>
+                {view.lines.map((l) => (
+                  <tr key={l.id}>
+                    <td><strong>{l.tag_no}</strong></td>
+                    <td>{l.product_name}</td>
+                    <td className="gv-num">{fmtGold(l.net_weight)}</td>
+                    <td className="gv-num">{fmtGold4(l.purity)}</td>
+                    <td className="gv-num">{fmtGold4(l.pure_weight)}</td>
+                    <td className="gv-num">{fmtRs(l.gold_rate)}</td>
+                    <td className="gv-num">{fmtRs(l.gold_value)}</td>
+                    <td className="gv-num">{fmtRs(l.labour)}</td>
+                    <td className="gv-num">{fmtRs(l.stone_charges)}</td>
+                    <td className="gv-num">{fmtRs(l.discount)}</td>
+                    <td className="gv-num">{fmtRs(l.line_total)}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td colSpan={4}><strong>Totals</strong></td>
+                  <td className="gv-num"><strong>{fmtGold4(view.totals.pure_weight)}</strong></td>
+                  <td></td>
+                  <td className="gv-num"><strong>{fmtRs(view.totals.gold_value)}</strong></td>
+                  <td></td><td></td>
+                  <td className="gv-num"><strong>{fmtRs(view.totals.discount)}</strong></td>
+                  <td className="gv-num"><strong>{fmtRs(view.totals.line_total)}</strong></td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+          <p style={{ margin: '0.5rem 0 0' }}>
+            Total: Rs {fmtRs(view.total_amount)} · Received: Rs {fmtRs(view.received_amount)} ·{' '}
+            {Number(view.total_amount) - Number(view.received_amount) > 0
+              ? <>Receivable on the customer: <strong>Rs {fmtRs(Number(view.total_amount) - Number(view.received_amount))}</strong>.</>
+              : 'Paid in full.'}
+          </p>
+          {view.status === 'posted' && view.posted_amount_delta !== null && (
+            <p style={{ margin: '0.5rem 0 0' }}>
+              Posted effect on the customer&apos;s cash balance: Rs {fmtRs(view.posted_amount_delta)} (total − received; positive = owes the shop more).
+            </p>
+          )}
+          {view.narration && <p style={{ margin: '0.5rem 0 0' }}>Narration: {view.narration}</p>}
+          {view.status === 'draft' && !view.is_return && (
+            <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+              <button className="gv-btn-secondary" onClick={() => openEdit(view as unknown as DocRow)}>Edit draft</button>
+              <button className="gv-btn-secondary" disabled={busy} onClick={() => openPostConfirm(view as unknown as DocRow)}>Post</button>
+            </div>
+          )}
+          {view.status === 'posted' && !view.is_return && (
+            <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+              <button className="gv-btn-secondary" onClick={() => openReturn(view as unknown as DocRow)}>Create Return</button>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

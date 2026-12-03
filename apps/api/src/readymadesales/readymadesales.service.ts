@@ -72,6 +72,42 @@ export class ReadyMadeSalesService {
     });
   }
 
+  /** Soft-delete a tagged item (DC.4 leftover, added with TX.5 as a pair
+   * with restoreItem). Only an in-stock item can be deleted: its tagging
+   * stock (+1 pc at gross weight) is reversed. A sold item's correction is
+   * the sale's Return, never a delete. */
+  async deleteItem(user: AuthedUser, id: string, reason: string) {
+    requireRight(user, 'ready_made_sales.create');
+    if (!reason?.trim()) throw new BadRequestException('A reason is required to delete a stock item');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query('SELECT * FROM stock_items WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [id]);
+      const item = res.rows[0];
+      if (!item) throw new NotFoundException('Stock item not found');
+      if (item.status !== 'in_stock') throw new BadRequestException('Only an in-stock item can be deleted — a sold item is corrected by returning its sale');
+      await client.query('UPDATE stock_items SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1', [id, user.employeeId, reason]);
+      await this.posting.applyStockDelta(client, user.companyId, item.branch_id, item.product_id, '-1', dNeg(item.gross_weight, 3));
+      await this.audit.log(client, { ...this.ctx(user, 'stock_items'), branchId: item.branch_id, entityId: id, action: 'delete', newValue: reason });
+      return { id, deleted: true };
+    });
+  }
+
+  /** Restore a soft-deleted tagged item: re-applies the tagging stock that
+   * deleteItem reversed. Sold items never reach here (they cannot be
+   * deleted), but the guard stays as a safety net. */
+  async restoreItem(user: AuthedUser, id: string) {
+    requireRight(user, 'ready_made_sales.create');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query('SELECT * FROM stock_items WHERE id = $1 FOR UPDATE', [id]);
+      const item = res.rows[0];
+      if (!item || !item.deleted_at) throw new NotFoundException('Deleted stock item not found');
+      if (item.status === 'sold') throw new BadRequestException('A sold item cannot be restored — its stock was settled by the sale');
+      await client.query('UPDATE stock_items SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1', [id]);
+      await this.posting.applyStockDelta(client, user.companyId, item.branch_id, item.product_id, '1', item.gross_weight);
+      await this.audit.log(client, { ...this.ctx(user, 'stock_items'), branchId: item.branch_id, entityId: id, action: 'restore', newValue: `tag ${item.tag_no}` });
+      return { id, restored: true };
+    });
+  }
+
   async getByTag(user: AuthedUser, tagNo: string) {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(

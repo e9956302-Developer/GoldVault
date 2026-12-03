@@ -235,7 +235,7 @@ export class ModulesService {
   async myCompanyProfile(user: AuthedUser) {
     return this.db.withTenant(user.companyId, async (client) => {
       const comp = await client.query(
-        'SELECT id, name, status, code, software_name, tagline, receipt_footer FROM companies WHERE id = $1',
+        'SELECT id, name, status, code, software_name, tagline, receipt_footer, cnic_threshold, sales_discount_limit_percent FROM companies WHERE id = $1',
         [user.companyId],
       );
       const branches = await client.query(

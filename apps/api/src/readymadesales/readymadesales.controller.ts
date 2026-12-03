@@ -14,6 +14,9 @@ class CreateTagDto {
   @IsOptional() @IsNumberString() labour?: string;
   @IsOptional() @IsNumberString() stoneCharges?: string;
 }
+class DeleteItemDto {
+  @IsString() @MinLength(1) reason: string;
+}
 class SaleLineDto {
   @IsString() stockItemId: string;
   @IsNumberString() goldRate: string;
@@ -59,6 +62,10 @@ export class ReadyMadeSalesController {
   }
   @Get('stock-items/by-tag/:tagNo')
   getByTag(@CurrentUser() user: AuthedUser, @Param('tagNo') tagNo: string) { return this.svc.getByTag(user, tagNo); }
+  @Post('stock-items/:id/restore')
+  restoreItem(@CurrentUser() user: AuthedUser, @Param('id') id: string) { return this.svc.restoreItem(user, id); }
+  @Delete('stock-items/:id')
+  deleteItem(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: DeleteItemDto) { return this.svc.deleteItem(user, id, dto.reason); }
 
   @Get('sales')
   list(@CurrentUser() user: AuthedUser, @Query('branchId') branchId?: string, @Query('status') status?: string, @Query('deleted') deleted?: string) {
