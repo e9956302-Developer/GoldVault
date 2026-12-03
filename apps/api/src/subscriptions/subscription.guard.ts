@@ -18,6 +18,7 @@ import { deriveBranchStatus, BranchSubRow } from './subscription-status';
 const ALLOWLIST_PREFIXES = [
   '/api/auth',
   '/api/health',
+  '/api/market',
   '/api/company/profile',
   '/api/company/subscription',
   '/api/company/invoices',

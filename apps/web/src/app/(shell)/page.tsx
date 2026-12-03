@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState, type ReactNode } from 'react';
 import { getToken } from '@/lib/api';
+import MarketRates from '@/components/market-rates';
 
 // Public landing page (route /). The shell layout renders this route bare
 // (no sidebar/header, no auth redirect) — see (shell)/layout.tsx public mode.
@@ -77,6 +78,11 @@ export default function LandingPage() {
         </a>
       </header>
 
+      {/* Live international rates band */}
+      <div style={{ ...wrap, paddingTop: '1.5rem' }}>
+        <MarketRates />
+      </div>
+
       <main id="main">
         {/* Hero */}
         <div style={{ ...wrap, paddingTop: '2.5rem', paddingBottom: '1rem' }}>
@@ -125,6 +131,23 @@ export default function LandingPage() {
               </table>
             </div>
           </div>
+        </div>
+
+        {/* Promo video */}
+        <div style={wrap}>
+          <Section id="watch" title="See GoldVault in action">
+            <video
+              controls
+              preload="metadata"
+              playsInline
+              style={{ width: '100%', maxWidth: '60rem', display: 'block', borderRadius: '0.75rem', border: '1px solid var(--gv-line)', background: '#000' }}
+              aria-label="GoldVault promotional video"
+            >
+              <source src="/promo/goldvault-promo.mp4" type="video/mp4" />
+              <track kind="captions" src="/promo/captions.vtt" srcLang="en" label="English" default />
+              Your browser does not support the video tag.
+            </video>
+          </Section>
         </div>
 
         {/* Trust strip */}

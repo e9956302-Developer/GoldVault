@@ -7,6 +7,7 @@ import { AuthModule } from './auth/auth.module';
 import { ModulesModule } from './modules/modules.module';
 import { FoundationModule } from './foundation.module';
 import { HealthController } from './health.controller';
+import { MarketModule } from './market/market.module';
 import { PostingModule } from './posting/posting.module';
 import { GoldCashModule } from './goldcash/goldcash.module';
 import { GoldCastModule } from './goldcast/goldcast.module';
@@ -39,7 +40,7 @@ import { AuthGuard } from './auth/auth.guard';
 import { SubscriptionGuard } from './subscriptions/subscription.guard';
 
 @Module({
-  imports: [ConfigModule.forRoot({ isGlobal: true }), DbModule, AuditModule, AuthModule, ModulesModule, FoundationModule, PostingModule, GoldCashModule, GoldCastModule, GoldCastJewelleryModule, JewelleryOrderModule, JewelleryReceiveModule, ExpensesModule, ConversionsModule, OldGoldPurchaseModule, ReadyMadeSalesModule, TransfersModule, MeltingModule, RepairsModule, HrModule, PayrollModule, WorkshopModule, ReportsModule, PrintingModule, AttachmentsModule, CrmModule, SharingModule, DashboardModule, CompanyAdminModule, AdminLifecycleModule, SubscriptionsModule, SubscriptionsOpsModule, PaymentsModule, AdminOverviewModule],
+  imports: [ConfigModule.forRoot({ isGlobal: true }), DbModule, AuditModule, AuthModule, ModulesModule, FoundationModule, PostingModule, GoldCashModule, GoldCastModule, GoldCastJewelleryModule, JewelleryOrderModule, JewelleryReceiveModule, ExpensesModule, ConversionsModule, OldGoldPurchaseModule, ReadyMadeSalesModule, TransfersModule, MeltingModule, RepairsModule, HrModule, PayrollModule, WorkshopModule, ReportsModule, PrintingModule, AttachmentsModule, CrmModule, SharingModule, DashboardModule, CompanyAdminModule, AdminLifecycleModule, SubscriptionsModule, SubscriptionsOpsModule, PaymentsModule, AdminOverviewModule, MarketModule],
   controllers: [HealthController],
   providers: [
     { provide: APP_GUARD, useClass: AuthGuard },

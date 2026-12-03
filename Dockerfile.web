@@ -10,6 +10,9 @@ ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
 COPY apps/web/package.json apps/web/package-lock.json ./
 RUN npm ci
 COPY apps/web/ ./
+# The promo video travels as base64 chunks (the repo push channel is
+# text-only); reassemble it before the build so Next serves it from public/.
+RUN if ls public/promo/goldvault-promo.mp4.b64.* >/dev/null 2>&1; then cat public/promo/goldvault-promo.mp4.b64.* | base64 -d > public/promo/goldvault-promo.mp4 && rm public/promo/goldvault-promo.mp4.b64.*; fi
 RUN npm run build
 EXPOSE 3000
 CMD ["npx", "next", "start"]
