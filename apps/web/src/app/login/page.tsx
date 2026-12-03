@@ -45,8 +45,8 @@ export default function LoginPage() {
         </div>
         {needsTotp && (
           <div className="gv-field">
-            <label htmlFor="totp">Authenticator code</label>
-            <input id="totp" inputMode="numeric" autoComplete="one-time-code" value={totpCode} onChange={(e) => setTotpCode(e.target.value)} required />
+            <label htmlFor="totp">Authenticator code — or a recovery code if you lost your phone</label>
+            <input id="totp" autoComplete="one-time-code" value={totpCode} onChange={(e) => setTotpCode(e.target.value)} required />
           </div>
         )}
         {error && <p className="gv-error">{error}</p>}

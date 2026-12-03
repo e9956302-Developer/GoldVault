@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
+import { randomBytes } from 'crypto';
 import { authenticator } from 'otplib';
 import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
@@ -70,15 +71,47 @@ export class AuthService {
         'This account has been deactivated. Please contact your company admin.',
       );
     }
+    // Brute-force lockout (SB5, adoption A11): 10 failed passwords lock the
+    // account for 30 minutes. Every credential failure is written to the
+    // append-only login_logs forensics table.
+    const lockRows = await this.db.platformQuery<{ failed_login_count: number; locked_until: string | null }>(
+      'SELECT failed_login_count, locked_until FROM employees WHERE id = $1',
+      [emp.id],
+    );
+    const lock = lockRows[0];
+    if (lock?.locked_until && new Date(lock.locked_until).getTime() > Date.now()) {
+      const mins = Math.max(1, Math.ceil((new Date(lock.locked_until).getTime() - Date.now()) / 60000));
+      await this.logAttempt(emp, email, ctx, false, 'locked');
+      throw new UnauthorizedException(
+        `This account is temporarily locked after repeated failed sign-in attempts. Try again in about ${mins} minute${mins === 1 ? '' : 's'}, or contact your company admin.`,
+      );
+    }
     if (!(await bcrypt.compare(password, emp.password_hash))) {
+      const failures = (lock?.failed_login_count ?? 0) + 1;
+      if (failures >= 10) {
+        await this.db.platformQuery(
+          `UPDATE employees SET failed_login_count = 0, locked_until = now() + interval '30 minutes' WHERE id = $1`,
+          [emp.id],
+        );
+      } else {
+        await this.db.platformQuery('UPDATE employees SET failed_login_count = $2 WHERE id = $1', [emp.id, failures]);
+      }
+      await this.logAttempt(emp, email, ctx, false, 'bad_password');
       throw new UnauthorizedException('Invalid email or password');
     }
+    // Password accepted: clear the failure state and stamp the sign-in.
+    await this.db.platformQuery(
+      'UPDATE employees SET failed_login_count = 0, locked_until = NULL, last_login_at = now() WHERE id = $1',
+      [emp.id],
+    );
     const roles = await this.rolesOf(emp.id);
     const totpGateApplies = roles.some((r) => TOTP_GATE_ROLES.includes(r));
 
     if (emp.totp_secret) {
       if (!totpCode) throw new UnauthorizedException('TOTP code required');
-      if (!authenticator.verify({ token: totpCode, secret: emp.totp_secret })) {
+      const totpOk = authenticator.verify({ token: totpCode, secret: emp.totp_secret });
+      if (!totpOk && !(await this.verifyRecoveryCode(emp.id, totpCode))) {
+        await this.logAttempt(emp, email, ctx, false, 'bad_totp');
         throw new UnauthorizedException('Invalid TOTP code');
       }
     }
@@ -102,6 +135,7 @@ export class AuthService {
         [emp.id, deviceId, ctx.ip, ctx.userAgent],
       );
       const sessionId: string = ses.rows[0].id;
+      await this.logAttempt(emp, email, ctx, true, null);
       await this.audit.log(client, {
         companyId: emp.company_id, branchId: emp.branch_id, employeeId: emp.id, sessionId, deviceId,
         ipAddress: ctx.ip, entityTable: 'employees', entityId: emp.id, action: 'login',
@@ -115,6 +149,70 @@ export class AuthService {
         user: { id: emp.id, name: emp.full_name, companyId: emp.company_id, branchId: emp.branch_id, roles },
       };
     });
+  }
+
+  /** Login forensics: append-only, and a logging failure must never break
+   *  sign-in itself, so errors are swallowed deliberately. */
+  private async logAttempt(
+    emp: { id: string; company_id: string } | null,
+    email: string,
+    ctx: LoginContext,
+    success: boolean,
+    reason: string | null,
+  ): Promise<void> {
+    try {
+      await this.db.platformQuery(
+        `INSERT INTO login_logs (employee_id, email_attempted, company_id, ip_address, user_agent, success, reason)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [emp?.id ?? null, email.toLowerCase(), emp?.company_id ?? null, ctx.ip, ctx.userAgent, success, reason],
+      );
+    } catch { /* forensics are best-effort */ }
+  }
+
+  /** TOTP recovery codes (SB5, adoption A10): 10 single-use codes, shown
+   *  ONCE at generation, stored bcrypt-hashed. Regenerating replaces all
+   *  unused codes. Entering one at sign-in works in place of the
+   *  authenticator code and consumes it. */
+  async generateRecoveryCodes(user: { employeeId: string; companyId: string }) {
+    const rows = await this.db.platformQuery<{ totp_secret: string | null }>(
+      'SELECT totp_secret FROM employees WHERE id = $1',
+      [user.employeeId],
+    );
+    if (!rows[0]?.totp_secret) {
+      throw new BadRequestException('Set up an authenticator first — recovery codes protect that setup.');
+    }
+    await this.db.platformQuery('DELETE FROM totp_recovery_codes WHERE employee_id = $1 AND used_at IS NULL', [user.employeeId]);
+    const codes: string[] = [];
+    for (let i = 0; i < 10; i++) {
+      const raw = randomBytes(4).toString('hex').toUpperCase(); // 8 chars
+      codes.push(`${raw.slice(0, 4)}-${raw.slice(4)}`);
+      await this.db.platformQuery(
+        'INSERT INTO totp_recovery_codes (employee_id, code_hash) VALUES ($1, $2)',
+        [user.employeeId, await bcrypt.hash(raw, 10)],
+      );
+    }
+    await this.db.platformQuery(
+      `INSERT INTO login_logs (employee_id, email_attempted, company_id, success, reason)
+       SELECT $1, lower(login_email), $2, true, 'recovery_codes_generated' FROM employees WHERE id = $1`,
+      [user.employeeId, user.companyId],
+    ).catch(() => undefined);
+    return { codes, note: 'Store these somewhere safe. Each code signs you in once if you lose your authenticator. They are shown only now.' };
+  }
+
+  private async verifyRecoveryCode(employeeId: string, input: string): Promise<boolean> {
+    const normalized = input.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+    if (normalized.length !== 8) return false;
+    const rows = await this.db.platformQuery<{ id: string; code_hash: string }>(
+      'SELECT id, code_hash FROM totp_recovery_codes WHERE employee_id = $1 AND used_at IS NULL ORDER BY created_at',
+      [employeeId],
+    );
+    for (const row of rows) {
+      if (await bcrypt.compare(normalized, row.code_hash)) {
+        await this.db.platformQuery('UPDATE totp_recovery_codes SET used_at = now() WHERE id = $1', [row.id]);
+        return true;
+      }
+    }
+    return false;
   }
 
   async logout(user: { sessionId: string; companyId: string; employeeId: string }) {

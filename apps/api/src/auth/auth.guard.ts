@@ -5,7 +5,7 @@ import { DbService } from '../db/db.service';
 import { IS_PUBLIC_KEY } from './decorators';
 import { AuthedUser } from './auth.types';
 
-const TOTP_ALLOWED_PATHS = ['/api/auth/me', '/api/auth/logout', '/api/auth/totp/enroll', '/api/auth/totp/confirm'];
+const TOTP_ALLOWED_PATHS = ['/api/auth/me', '/api/auth/logout', '/api/auth/totp/enroll', '/api/auth/totp/confirm', '/api/auth/totp/recovery-codes'];
 
 /**
  * Server-side enforcement on every request (build standards: hiding a button

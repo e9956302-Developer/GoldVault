@@ -53,6 +53,11 @@ export class AuthController {
     return this.auth.totpConfirm(user, dto.secret, dto.code);
   }
 
+  @Post('totp/recovery-codes')
+  recoveryCodes(@CurrentUser() user: AuthedUser) {
+    return this.auth.generateRecoveryCodes(user);
+  }
+
   @Post('device/label')
   labelDevice(@CurrentUser() user: AuthedUser, @Body() dto: LabelDeviceDto) {
     return this.auth.labelDevice(user, dto.deviceId, dto.label);
