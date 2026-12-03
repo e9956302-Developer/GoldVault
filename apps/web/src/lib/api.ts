@@ -18,17 +18,67 @@ export function getToken(): string | null {
 }
 export function setToken(token: string | null) {
   if (token) localStorage.setItem('gv-token', token);
-  else localStorage.removeItem('gv-token');
+  else {
+    localStorage.removeItem('gv-token');
+    localStorage.removeItem('gv-refresh');
+  }
+}
+export function getRefreshToken(): string | null {
+  return localStorage.getItem('gv-refresh');
+}
+export function setRefreshToken(token: string | null) {
+  if (token) localStorage.setItem('gv-refresh', token);
+  else localStorage.removeItem('gv-refresh');
+}
+
+// Access tokens live 30 minutes (SB5b); the 30-day refresh token rotates on
+// every use. api() renews transparently once on a 401 and retries, so screens
+// never notice — a failed renewal clears the session and surfaces the error.
+let refreshInFlight: Promise<boolean> | null = null;
+async function tryRefresh(): Promise<boolean> {
+  const refreshToken = getRefreshToken();
+  if (!refreshToken) return false;
+  if (!refreshInFlight) {
+    refreshInFlight = (async () => {
+      try {
+        const res = await fetch(`${API_URL}/api/auth/refresh`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-device-token': getDeviceToken() },
+          body: JSON.stringify({ refreshToken }),
+        });
+        if (!res.ok) return false;
+        const body = await res.json().catch(() => ({}));
+        if (!body.accessToken || !body.refreshToken) return false;
+        setToken(body.accessToken);
+        setRefreshToken(body.refreshToken);
+        return true;
+      } catch {
+        return false;
+      } finally {
+        refreshInFlight = null;
+      }
+    })();
+  }
+  return refreshInFlight;
 }
 
 export async function api<T = any>(path: string, options: RequestInit & { auth?: boolean } = {}): Promise<T> {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json', ...(options.headers as any) };
-  if (options.auth !== false) {
-    const token = getToken();
-    if (token) headers['Authorization'] = `Bearer ${token}`;
+  const doFetch = async (): Promise<{ res: Response; body: any }> => {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json', ...(options.headers as any) };
+    if (options.auth !== false) {
+      const token = getToken();
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+    }
+    const res = await fetch(`${API_URL}/api${path}`, { ...options, headers });
+    const body = await res.json().catch(() => ({}));
+    return { res, body };
+  };
+  let { res, body } = await doFetch();
+  if (res.status === 401 && options.auth !== false && !path.startsWith('/auth/')) {
+    if (await tryRefresh()) {
+      ({ res, body } = await doFetch());
+    }
   }
-  const res = await fetch(`${API_URL}/api${path}`, { ...options, headers });
-  const body = await res.json().catch(() => ({}));
   if (!res.ok) {
     const message = (body as any)?.message ?? `Request failed (${res.status})`;
     throw new Error(Array.isArray(message) ? message.join(', ') : message);
@@ -38,6 +88,7 @@ export async function api<T = any>(path: string, options: RequestInit & { auth?:
 
 export interface LoginResult {
   accessToken: string;
+  refreshToken?: string;
   totpPending: boolean;
   user: { id: string; name: string; companyId: string; branchId: string | null; roles: string[] };
 }
@@ -53,5 +104,7 @@ export async function login(email: string, password: string, totpCode?: string):
     const message = (body as any)?.message ?? 'Login failed';
     throw new Error(Array.isArray(message) ? message.join(', ') : message);
   }
-  return body as LoginResult;
+  const result = body as LoginResult;
+  if (result.refreshToken) setRefreshToken(result.refreshToken);
+  return result;
 }

@@ -36,11 +36,16 @@ export class AuthGuard implements CanActivate {
       throw new UnauthorizedException('Invalid or expired token');
     }
 
-    const sessions = await this.db.platformQuery<{ revoked_at: string | null }>(
-      'SELECT revoked_at FROM sessions WHERE id = $1',
+    const sessions = await this.db.platformQuery<{ revoked_at: string | null; last_seen_at: string | null }>(
+      'SELECT revoked_at, last_seen_at FROM sessions WHERE id = $1',
       [payload.sid],
     );
     if (sessions.length === 0 || sessions[0].revoked_at) throw new UnauthorizedException('Session revoked');
+    // Sessions screen freshness: stamp activity at most once per 5 minutes.
+    const lastSeen = sessions[0].last_seen_at ? new Date(sessions[0].last_seen_at).getTime() : 0;
+    if (Date.now() - lastSeen > 5 * 60000) {
+      this.db.platformQuery('UPDATE sessions SET last_seen_at = now() WHERE id = $1', [payload.sid]).catch(() => undefined);
+    }
 
     const roleRows = await this.db.platformQuery<{ name: string; company_id: string | null }>(
       `SELECT r.name, r.company_id FROM employee_roles er JOIN roles r ON r.id = er.role_id WHERE er.employee_id = $1`,

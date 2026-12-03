@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Post, Req } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Req } from '@nestjs/common';
 import { IsEmail, IsOptional, IsString, MinLength } from 'class-validator';
 import { Request } from 'express';
 import { AuthService } from './auth.service';
@@ -18,6 +18,9 @@ class LabelDeviceDto {
   @IsString() deviceId: string;
   @IsString() @MinLength(1) label: string;
 }
+class RefreshDto {
+  @IsString() @MinLength(1) refreshToken: string;
+}
 
 @Controller('auth')
 export class AuthController {
@@ -36,6 +39,26 @@ export class AuthController {
   @Post('logout')
   logout(@CurrentUser() user: AuthedUser) {
     return this.auth.logout(user);
+  }
+
+  @Public()
+  @Post('refresh')
+  refresh(@Body() dto: RefreshDto, @Req() req: Request) {
+    return this.auth.refresh(dto.refreshToken, {
+      ip: req.ip ?? null,
+      userAgent: req.headers['user-agent'] ?? null,
+      deviceToken: (req.headers['x-device-token'] as string) ?? null,
+    });
+  }
+
+  @Get('sessions')
+  sessions(@CurrentUser() user: AuthedUser) {
+    return this.auth.mySessions(user);
+  }
+
+  @Post('sessions/:id/revoke')
+  revokeSession(@CurrentUser() user: AuthedUser, @Param('id') id: string) {
+    return this.auth.revokeSession(user, id);
   }
 
   @Get('me')

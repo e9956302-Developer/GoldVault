@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
-import { randomBytes } from 'crypto';
+import { createHash, randomBytes } from 'crypto';
 import { authenticator } from 'otplib';
 import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
@@ -135,20 +135,111 @@ export class AuthService {
         [emp.id, deviceId, ctx.ip, ctx.userAgent],
       );
       const sessionId: string = ses.rows[0].id;
+      // Rotating refresh token (SB5b, adoption A10): 30-minute access token,
+      // 30-day refresh token whose SHA-256 hash lives on the session row.
+      const refreshToken = randomBytes(32).toString('hex');
+      await client.query(
+        `UPDATE sessions SET refresh_token_hash = $2, refresh_expires_at = now() + interval '30 days', last_seen_at = now() WHERE id = $1`,
+        [sessionId, this.hashToken(refreshToken)],
+      );
       await this.logAttempt(emp, email, ctx, true, null);
       await this.audit.log(client, {
         companyId: emp.company_id, branchId: emp.branch_id, employeeId: emp.id, sessionId, deviceId,
         ipAddress: ctx.ip, entityTable: 'employees', entityId: emp.id, action: 'login',
       });
-      const token = await this.jwt.signAsync({
-        sub: emp.id, companyId: emp.company_id, sid: sessionId, deviceId, totpPending,
-      });
+      const token = await this.jwt.signAsync(
+        { sub: emp.id, companyId: emp.company_id, sid: sessionId, deviceId, totpPending },
+        { expiresIn: '30m' },
+      );
       return {
         accessToken: token,
+        refreshToken,
         totpPending,
         user: { id: emp.id, name: emp.full_name, companyId: emp.company_id, branchId: emp.branch_id, roles },
       };
     });
+  }
+
+  private hashToken(token: string): string {
+    return createHash('sha256').update(token).digest('hex');
+  }
+
+  /**
+   * Refresh-token rotation (SB5b): each refresh mints a NEW session row
+   * (rotated_from points at the old one) and revokes the old row. If a
+   * token whose session is already revoked is ever presented, it can only
+   * be a replay of a stolen token — ALL of that employee's sessions are
+   * revoked and the event is written to the login forensics log.
+   */
+  async refresh(refreshToken: string, ctx: LoginContext) {
+    if (!refreshToken) throw new UnauthorizedException('Session expired — please sign in again');
+    const rows = await this.db.platformQuery<any>(
+      `SELECT s.id AS session_id, s.employee_id, s.device_id, s.revoked_at, s.refresh_expires_at,
+              e.company_id, e.branch_id, e.is_active, e.deleted_at, e.totp_secret
+         FROM sessions s JOIN employees e ON e.id = s.employee_id
+        WHERE s.refresh_token_hash = $1`,
+      [this.hashToken(refreshToken)],
+    );
+    const row = rows[0];
+    if (!row) throw new UnauthorizedException('Session expired — please sign in again');
+    if (row.revoked_at) {
+      await this.db.platformQuery(
+        'UPDATE sessions SET revoked_at = now() WHERE employee_id = $1 AND revoked_at IS NULL',
+        [row.employee_id],
+      );
+      await this.db.platformQuery(
+        `INSERT INTO login_logs (employee_id, email_attempted, company_id, ip_address, user_agent, success, reason)
+         SELECT $1, lower(login_email), $2, $3, $4, false, 'refresh_replay' FROM employees WHERE id = $1`,
+        [row.employee_id, row.company_id, ctx.ip, ctx.userAgent],
+      ).catch(() => undefined);
+      throw new UnauthorizedException('Session expired — please sign in again');
+    }
+    if (!row.refresh_expires_at || new Date(row.refresh_expires_at).getTime() < Date.now()
+      || row.deleted_at || !row.is_active) {
+      throw new UnauthorizedException('Session expired — please sign in again');
+    }
+    const roles = await this.rolesOf(row.employee_id);
+    const totpPending = roles.some((r) => TOTP_GATE_ROLES.includes(r)) && !row.totp_secret;
+    return this.db.withTenant(row.company_id, async (client) => {
+      const ses = await client.query(
+        `INSERT INTO sessions (employee_id, device_id, ip_address, user_agent, rotated_from, last_seen_at)
+         VALUES ($1,$2,$3,$4,$5, now()) RETURNING id`,
+        [row.employee_id, row.device_id, ctx.ip, ctx.userAgent, row.session_id],
+      );
+      const sessionId: string = ses.rows[0].id;
+      const newRefresh = randomBytes(32).toString('hex');
+      await client.query(
+        `UPDATE sessions SET refresh_token_hash = $2, refresh_expires_at = now() + interval '30 days' WHERE id = $1`,
+        [sessionId, this.hashToken(newRefresh)],
+      );
+      await client.query('UPDATE sessions SET revoked_at = now() WHERE id = $1', [row.session_id]);
+      const token = await this.jwt.signAsync(
+        { sub: row.employee_id, companyId: row.company_id, sid: sessionId, deviceId: row.device_id, totpPending },
+        { expiresIn: '30m' },
+      );
+      return { accessToken: token, refreshToken: newRefresh, totpPending };
+    });
+  }
+
+  /** The signed-in user's own live sessions (sessions screen). */
+  async mySessions(user: { employeeId: string; sessionId: string }) {
+    const rows = await this.db.platformQuery(
+      `SELECT s.id, s.created_at, s.last_seen_at, s.ip_address, s.user_agent, d.label AS device_label
+         FROM sessions s LEFT JOIN devices d ON d.id = s.device_id
+        WHERE s.employee_id = $1 AND s.revoked_at IS NULL
+        ORDER BY s.created_at DESC`,
+      [user.employeeId],
+    );
+    return rows.map((r: any) => ({ ...r, current: r.id === user.sessionId }));
+  }
+
+  async revokeSession(user: { employeeId: string }, sessionId: string) {
+    const rows = await this.db.platformQuery(
+      'UPDATE sessions SET revoked_at = now() WHERE id = $1 AND employee_id = $2 AND revoked_at IS NULL RETURNING id',
+      [sessionId, user.employeeId],
+    );
+    if (!rows[0]) throw new BadRequestException('Session not found or already signed out');
+    return { revoked: true };
   }
 
   /** Login forensics: append-only, and a logging failure must never break
