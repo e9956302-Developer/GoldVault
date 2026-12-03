@@ -204,7 +204,9 @@ export class GoldCastJewelleryService {
                 d.receive_gold, d.receive_amount, d.receive_labour, d.is_return, d.original_document_id,
                 d.deleted_at, d.delete_reason,
                 (SELECT COUNT(*) FROM gold_cast_jewellery_lines l WHERE l.document_id = d.id) AS line_count,
-                (SELECT COALESCE(SUM(net_weight),0) FROM gold_cast_jewellery_lines l WHERE l.document_id = d.id) AS total_net_weight
+                (SELECT COALESCE(SUM(net_weight),0) FROM gold_cast_jewellery_lines l WHERE l.document_id = d.id) AS total_net_weight,
+                (SELECT COALESCE(SUM(cast_weight),0) FROM gold_cast_jewellery_lines l WHERE l.document_id = d.id) AS total_cast_weight,
+                (SELECT COALESCE(SUM(labour_total),0) FROM gold_cast_jewellery_lines l WHERE l.document_id = d.id) AS total_labour
            FROM gold_cast_jewellery_documents d JOIN parties p ON p.id = d.party_id
           WHERE ($2::boolean AND d.deleted_at IS NOT NULL OR NOT $2::boolean AND d.deleted_at IS NULL)
             AND ($1::text IS NULL OR d.status = $1)
