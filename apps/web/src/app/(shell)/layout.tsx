@@ -173,6 +173,13 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
   ];
   const isActive = (href: string) =>
     pathname === href || (href !== '/' && href !== '/company' && pathname.startsWith(`${href}/`));
+  // Sidebar sections stay collapsed to their headings; hovering (or tapping /
+  // keyboard-toggling) a heading slides its pages open. The section holding
+  // the current page is the resting state and its heading is tinted.
+  const activeGroup = navGroups.find((g) => g.links.some(([href]) => isActive(href)))?.title ?? navGroups[0].title;
+  const [openGroup, setOpenGroup] = useState<string | null>(null);
+  useEffect(() => { setOpenGroup(null); }, [pathname]);
+  const shownGroup = openGroup === null ? activeGroup : openGroup;
   return (
     <div>
       <header className="gv-header">
@@ -187,15 +194,36 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
         <button className="gv-btn-secondary" onClick={signOut}>Sign out</button>
       </header>
       <div className="gv-shell">
-        <aside className="gv-sidebar">
-          {navGroups.map((g) => (
-            <nav className="gv-nav-group" key={g.title} aria-label={g.title}>
-              <h4>{g.title}</h4>
-              {g.links.map(([href, text]) => (
-                <a key={href} href={href} className={isActive(href) ? 'active' : undefined}>{text}</a>
-              ))}
-            </nav>
-          ))}
+        <aside className="gv-sidebar" onMouseLeave={() => setOpenGroup(null)}>
+          {navGroups.map((g) => {
+            const open = shownGroup === g.title;
+            const hasActive = g.title === activeGroup;
+            return (
+              <nav
+                className="gv-nav-group"
+                key={g.title}
+                aria-label={g.title}
+                onMouseEnter={() => setOpenGroup(g.title)}
+              >
+                <button
+                  type="button"
+                  className={`gv-nav-heading${hasActive ? ' has-active' : ''}`}
+                  aria-expanded={open}
+                  onClick={() => setOpenGroup(open ? '' : g.title)}
+                >
+                  <span>{g.title}</span>
+                  <span className={`gv-nav-chevron${open ? ' open' : ''}`} aria-hidden="true" />
+                </button>
+                <div className={`gv-nav-links${open ? ' open' : ''}`}>
+                  <div className="gv-nav-links-inner">
+                    {g.links.map(([href, text]) => (
+                      <a key={href} href={href} className={isActive(href) ? 'active' : undefined}>{text}</a>
+                    ))}
+                  </div>
+                </div>
+              </nav>
+            );
+          })}
         </aside>
         <div className="gv-content">
           {profile.device && !profile.device.label && !labelSaved && (

@@ -87,12 +87,29 @@ button, input, select, textarea { font-family: inherit; }
 .gv-shell { display: flex; align-items: stretch; min-height: calc(100vh - 3.2rem); }
 .gv-sidebar {
   flex: 0 0 13.5rem; background: var(--gv-surface); border-right: 1px solid var(--gv-line);
-  padding: 0.85rem 0.6rem 1.5rem; display: flex; flex-direction: column; gap: 1rem;
+  padding: 0.85rem 0.6rem 1.5rem; display: flex; flex-direction: column; gap: 0.35rem;
 }
-.gv-nav-group h4 {
-  margin: 0 0.5rem 0.35rem; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.08em;
-  text-transform: uppercase; color: var(--gv-muted);
+.gv-nav-heading {
+  display: flex; align-items: center; justify-content: space-between; width: 100%;
+  margin: 0 0 0.2rem; padding: 0.3rem 0.5rem; background: none; border: 0; cursor: pointer;
+  font-size: 0.72rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--gv-muted); border-radius: var(--gv-radius); text-align: left;
+  transition: background 150ms ease, color 150ms ease;
 }
+.gv-nav-heading:hover { background: var(--gv-surface-2); color: var(--gv-ink); }
+.gv-nav-heading.has-active { color: var(--gv-accent-strong); }
+.gv-nav-chevron {
+  flex: 0 0 auto; width: 0.45rem; height: 0.45rem; margin-left: 0.5rem;
+  border-right: 2px solid currentColor; border-bottom: 2px solid currentColor;
+  transform: rotate(-45deg); transition: transform 200ms ease;
+}
+.gv-nav-chevron.open { transform: rotate(45deg); }
+.gv-nav-links {
+  display: grid; grid-template-rows: 0fr; visibility: hidden;
+  transition: grid-template-rows 220ms ease, visibility 220ms;
+}
+.gv-nav-links.open { grid-template-rows: 1fr; visibility: visible; }
+.gv-nav-links-inner { overflow: hidden; min-height: 0; }
 .gv-nav-group a {
   display: block; padding: 0.38rem 0.6rem; border-radius: var(--gv-radius);
   color: var(--gv-ink); text-decoration: none; font-size: 0.93rem; line-height: 1.3;
@@ -110,6 +127,8 @@ button, input, select, textarea { font-family: inherit; }
   }
   .gv-nav-group { flex: 0 0 auto; }
   .gv-nav-group a { white-space: nowrap; }
+  .gv-nav-links { grid-template-rows: 1fr; visibility: visible; }
+  .gv-nav-chevron { display: none; }
 }
 .gv-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(14rem, 100%), 1fr)); gap: 1rem; }
 .gv-module { padding: 1rem; transition: border-color 150ms ease, box-shadow 150ms ease; }

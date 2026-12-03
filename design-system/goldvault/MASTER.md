@@ -37,8 +37,12 @@ skill's SaaS colour search, its "Dashboard Data" typography pairing, and the dia
 - **Keyboard:** visible `:focus-visible` rings on every interactive element (2px accent
   outline, offset 2px). cursor-pointer on clickables.
 - **Shell:** grouped left sidebar (Overview / Masters / Transactions / Workshop &
-  Services / Insights / Company / Admin) with the active page highlighted in the gold
-  wash; below 64rem viewport the sidebar becomes a horizontal strip under the header.
+  Services / Insights / Company / Admin). Sections rest COLLAPSED to their headings;
+  hovering a heading (or tapping / keyboard-toggling it — headings are real buttons
+  with aria-expanded) slides its pages open; the section holding the current page is
+  the resting open state, its heading is tinted gold, and the active page link is
+  highlighted in the gold wash. Below 64rem viewport the sidebar becomes a horizontal
+  strip under the header with all sections shown.
 - **Forms carry no explanatory prose** (owner ruling, REQ-117): labels, values, errors,
   figure confirmations and mistake-preventing warnings only.
 - All tokens live in `apps/web/src/app/globals.css` as `--gv-*` variables; pages consume
