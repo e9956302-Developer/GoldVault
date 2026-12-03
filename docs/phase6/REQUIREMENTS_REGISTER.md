@@ -169,3 +169,4 @@ The single register of every requirement the owner has given or updated. If a re
 | REQ-112 | Desktop side: decide whether to apply the GoldCast_UpdateTrigger_SignFix.sql sign fix on the live desktop database | Phase 0 addendum (defect found in audit) | Open decision | Owner action (desktop DB) |
 | REQ-113 | One pilot jeweller onboarded after the migration dry-run | Phase 6 remainder | Planned | Pilot |
 | REQ-114 | This requirements register exists and is kept current (see "How to update" above) | Owner instruction 2 Dec 2026 (20:30 PKT) | Live | docs/phase6/REQUIREMENTS_REGISTER.md |
+| REQ-115 | Login: after a valid email + password, the authenticator (TOTP) code is asked in a pop-up dialog (focused code box, recovery-code hint, Back to credentials) instead of an inline field in the login form | Owner suggestion 3 Dec 2026 | Built | apps/web/src/app/login/page.tsx |
