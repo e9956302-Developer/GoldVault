@@ -1,6 +1,6 @@
 'use client';
-import { useEffect, useState, type ReactNode } from 'react';
-import { getToken } from '@/lib/api';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { api, getToken } from '@/lib/api';
 import MarketRates from '@/components/market-rates';
 
 // Public landing page (route /). The shell layout renders this route bare
@@ -34,6 +34,135 @@ function CardList({ title, items }: { title: string; items: string[] }) {
   );
 }
 
+const trialInput: React.CSSProperties = {
+  padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%',
+};
+const trialField: React.CSSProperties = { display: 'flex', flexDirection: 'column', gap: '0.3rem', fontWeight: 600 };
+
+// Trial request form (REQ-128): posts to the public /trial-requests
+// endpoint; the SaaS admin team works the requests in /admin/trial-requests
+// and converts them into trial companies.
+function TrialForm() {
+  const [form, setForm] = useState({
+    fullName: '', shopName: '', email: '', phone: '', whatsapp: '',
+    city: '', address: '', branchesWanted: '', notes: '',
+  });
+  const [sameAsPhone, setSameAsPhone] = useState(true);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(false);
+
+  const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+    setForm((f) => ({ ...f, [k]: e.target.value }));
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setError('');
+    const whatsapp = sameAsPhone ? form.phone.trim() : form.whatsapp.trim();
+    if (form.fullName.trim().length < 2) return setError('Enter your full name');
+    if (form.shopName.trim().length < 2) return setError('Enter your shop or company name');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) return setError('Enter a valid email address');
+    if (!/^[+\d][\d\s-]{6,19}$/.test(form.phone.trim())) return setError('Enter a valid phone number');
+    if (!/^[+\d][\d\s-]{6,19}$/.test(whatsapp)) return setError('Enter a valid WhatsApp number');
+    setBusy(true);
+    try {
+      await api('/trial-requests', {
+        method: 'POST',
+        body: JSON.stringify({
+          fullName: form.fullName.trim(),
+          shopName: form.shopName.trim(),
+          email: form.email.trim(),
+          phone: form.phone.trim(),
+          whatsapp,
+          city: form.city.trim() || undefined,
+          address: form.address.trim() || undefined,
+          branchesWanted: form.branchesWanted ? Number(form.branchesWanted) : undefined,
+          notes: form.notes.trim() || undefined,
+        }),
+      });
+      setDone(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not send your request. Please try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (done) {
+    return (
+      <div className="gv-card" role="status" style={{ maxWidth: '44rem' }}>
+        <h3 style={{ marginTop: 0 }}>Request received</h3>
+        <p style={{ marginBottom: 0 }}>
+          Thank you, {form.fullName.split(' ')[0]}. Our team will contact you on your phone / WhatsApp
+          ({sameAsPhone ? form.phone : form.whatsapp}) to set up your free trial company for {form.shopName}.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <form onSubmit={submit} className="gv-card" style={{ maxWidth: '44rem', display: 'grid', gap: '0.9rem' }} aria-label="Request a free trial">
+      <div style={{ display: 'grid', gap: '0.9rem', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))' }}>
+        <label style={trialField}>
+          Your full name *
+          <input required value={form.fullName} onChange={set('fullName')} style={trialInput} autoComplete="name" />
+        </label>
+        <label style={trialField}>
+          Shop / company name *
+          <input required value={form.shopName} onChange={set('shopName')} style={trialInput} autoComplete="organization" />
+        </label>
+        <label style={trialField}>
+          Email *
+          <input required type="email" value={form.email} onChange={set('email')} style={trialInput} autoComplete="email" />
+        </label>
+        <label style={trialField}>
+          Phone number *
+          <input required type="tel" inputMode="tel" value={form.phone} onChange={set('phone')} style={trialInput} autoComplete="tel" placeholder="03xx xxxxxxx" />
+        </label>
+        <label style={trialField}>
+          WhatsApp number *
+          <input
+            required={!sameAsPhone}
+            type="tel"
+            inputMode="tel"
+            value={sameAsPhone ? form.phone : form.whatsapp}
+            onChange={set('whatsapp')}
+            disabled={sameAsPhone}
+            style={trialInput}
+            placeholder="03xx xxxxxxx"
+          />
+        </label>
+        <label style={{ display: 'flex', gap: '0.45rem', alignItems: 'center', alignSelf: 'end', paddingBottom: '0.55rem' }}>
+          <input type="checkbox" checked={sameAsPhone} onChange={(e) => setSameAsPhone(e.target.checked)} />
+          WhatsApp is the same as my phone number
+        </label>
+        <label style={trialField}>
+          City
+          <input value={form.city} onChange={set('city')} style={trialInput} autoComplete="address-level2" />
+        </label>
+        <label style={trialField}>
+          Number of branches
+          <input type="number" min={1} max={1000} step={1} inputMode="numeric" value={form.branchesWanted} onChange={set('branchesWanted')} style={trialInput} />
+        </label>
+      </div>
+      <label style={trialField}>
+        Address
+        <textarea value={form.address} onChange={set('address')} style={trialInput} rows={2} autoComplete="street-address" />
+      </label>
+      <label style={trialField}>
+        Anything we should know? (optional)
+        <textarea value={form.notes} onChange={set('notes')} style={trialInput} rows={2} />
+      </label>
+      {error && <p role="alert" style={{ color: 'var(--gv-danger, #b3261e)', margin: 0 }}>{error}</p>}
+      <div>
+        <button type="submit" className="gv-btn" style={{ width: 'auto' }} disabled={busy}>
+          {busy ? 'Sending…' : 'Request my free trial'}
+        </button>
+      </div>
+    </form>
+  );
+}
+
 export default function LandingPage() {
   const [signedIn, setSignedIn] = useState(false);
 
@@ -62,6 +191,7 @@ export default function LandingPage() {
           <a href="#modules">Modules</a>
           <a href="#why">Why GoldVault</a>
           <a href="#plans">Plans</a>
+          <a href="#trial">Free trial</a>
           <a href="#security">Security</a>
           <a href="#faq">FAQ</a>
         </nav>
@@ -73,7 +203,7 @@ export default function LandingPage() {
         >
           {ctaText}
         </a>
-        <a href="#plans" className="gv-btn-secondary" style={{ textDecoration: 'none', display: 'inline-block' }}>
+        <a href="#trial" className="gv-btn-secondary" style={{ textDecoration: 'none', display: 'inline-block' }}>
           Start free trial
         </a>
       </header>
@@ -294,6 +424,15 @@ export default function LandingPage() {
                 <li>Sessions can be viewed and revoked.</li>
               </ul>
             </div>
+          </Section>
+
+          {/* Trial request */}
+          <Section id="trial" title="Start your free trial">
+            <p style={{ maxWidth: '44rem' }}>
+              Tell us about your shop and our team will contact you to set up your trial company.
+              You keep the same company if you subscribe later — your data, stock and balances carry over.
+            </p>
+            <TrialForm />
           </Section>
 
           {/* Recovery */}
