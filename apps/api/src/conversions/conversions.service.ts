@@ -260,8 +260,16 @@ export class ConversionsService {
 
   async list(user: AuthedUser, table: 'conversion_documents' | 'stock_conversion_documents', filter: { status?: string; deleted?: boolean } = {}) {
     return this.db.withTenant(user.companyId, async (client) => {
+      // Stock Conversion lists also carry the OUT/IN set totals so the
+      // screen's list columns show real figures without per-row fetches.
+      const extra = table === 'stock_conversion_documents'
+        ? `, (SELECT COALESCE(SUM(weight),0) FROM stock_conversion_lines l WHERE l.document_id = ${table}.id) AS out_weight,
+             (SELECT COALESCE(SUM(qty),0) FROM stock_conversion_lines l WHERE l.document_id = ${table}.id) AS out_qty,
+             (SELECT COALESCE(SUM(weight),0) FROM stock_conversion_in_lines l WHERE l.document_id = ${table}.id) AS in_weight,
+             (SELECT COALESCE(SUM(qty),0) FROM stock_conversion_in_lines l WHERE l.document_id = ${table}.id) AS in_qty`
+        : '';
       const res = await client.query(
-        `SELECT * FROM ${table}
+        `SELECT *${extra} FROM ${table}
           WHERE ($2::boolean AND deleted_at IS NOT NULL OR NOT $2::boolean AND deleted_at IS NULL)
             AND ($1::text IS NULL OR status = $1)
           ORDER BY created_at DESC LIMIT 100`,

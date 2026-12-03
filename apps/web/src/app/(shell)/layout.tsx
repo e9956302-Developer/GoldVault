@@ -89,6 +89,9 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
         <a href="/gold-cast-jewellery">Gold Cast Jewellery</a>
         <a href="/jewellery-order">Jewellery Order</a>
         <a href="/jewellery-receive">Jewellery Receive</a>
+        <a href="/expenses">Expenses</a>
+        <a href="/gold-conversions">Gold Conversion</a>
+        <a href="/stock-conversions">Stock Conversion</a>
         <a href="/company">Dashboard</a>
         <a href="/company/branches">Branches</a>
         <a href="/company/staff">Staff</a>

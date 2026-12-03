@@ -1,0 +1,655 @@
+'use client';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { api } from '@/lib/api';
+
+// Stock Conversion (SC / SCR) — spec section 5, generalized by decision 24.
+// One document carries TWO line sets in a single branch: OUT lines (stock
+// leaving products) and IN lines (stock entering products) — one-to-one,
+// one-to-many, many-to-one and many-to-many are all the same shape. The two
+// sides do NOT have to balance: melting loss, wastage and refining charges
+// are legitimate differences, and the document records what actually
+// happened. Posting aggregates the movements per product (a product on both
+// sides, or on several lines, nets into one stock delta). No counter and no
+// party balance is touched. Posted documents are never edited — correction
+// is the paired Return (SCR), which copies both line sets and negates them.
+//
+// The list endpoint returns document headers only (no line totals), so the
+// list shows — for the totals; the View and Post panels load the detail,
+// which carries both line sets and the per-set totals.
+
+interface Branch { id: string; name: string; code: string; is_opened: boolean }
+interface ProductOpt { id: string; name: string; sku: string | null }
+
+interface DocRow {
+  id: string;
+  branch_id: string;
+  company_doc_no: string | null;
+  branch_serial_no: string | null;
+  doc_date: string;
+  status: string;
+  narration: string | null;
+  is_return: boolean;
+  original_document_id: string | null;
+  deleted_at?: string | null;
+  delete_reason?: string | null;
+  out_weight?: string;
+  in_weight?: string;
+}
+interface ScLineRow {
+  id?: string;
+  product_id: string;
+  product_name?: string;
+  product_sku?: string | null;
+  qty: string;
+  weight: string;
+}
+interface DocDetail extends DocRow {
+  outLines: ScLineRow[];
+  inLines: ScLineRow[];
+  totals: { out_qty: string; out_weight: string; in_qty: string; in_weight: string };
+}
+
+interface EditLine { key: number; productId: string; qty: string; weight: string }
+
+const selectStyle: React.CSSProperties = { padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%', background: 'var(--gv-surface)' };
+const badgeStyle: React.CSSProperties = { display: 'inline-block', fontSize: '0.8rem', padding: '0.1rem 0.55rem', border: '1px solid var(--gv-line)', borderRadius: '999px' };
+const cellInput: React.CSSProperties = { padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%' };
+
+function fmtDate(s: string | null | undefined): string {
+  if (!s) return '—';
+  const d = new Date(`${String(s).slice(0, 10)}T00:00:00`);
+  return Number.isNaN(d.getTime()) ? String(s).slice(0, 10) : d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+function fmtQty(v: string | number): string {
+  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+}
+function fmtGold(v: string | number): string {
+  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+}
+function today(): string {
+  return new Date().toLocaleDateString('en-CA');
+}
+function parseNum(v: string): number | null {
+  const t = v.trim();
+  if (t === '') return null;
+  return Number(t);
+}
+
+let lineKey = 0;
+function blankLine(): EditLine {
+  lineKey += 1;
+  return { key: lineKey, productId: '', qty: '', weight: '' };
+}
+
+export default function StockConversionsPage() {
+  const [branches, setBranches] = useState<Branch[]>([]);
+  const [products, setProducts] = useState<ProductOpt[]>([]);
+  const [docs, setDocs] = useState<DocRow[] | null>(null);
+  const [deletedDocs, setDeletedDocs] = useState<DocRow[] | null>(null);
+  const [statusFilter, setStatusFilter] = useState('');
+  const [showDeleted, setShowDeleted] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  // form state
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editBranchId, setEditBranchId] = useState('');
+  const [fBranchId, setFBranchId] = useState('');
+  const [fDate, setFDate] = useState(today());
+  const [fNarration, setFNarration] = useState('');
+  const [outLines, setOutLines] = useState<EditLine[]>([blankLine()]);
+  const [inLines, setInLines] = useState<EditLine[]>([blankLine()]);
+
+  // view / confirm state
+  const [view, setView] = useState<DocDetail | null>(null);
+  const [postConfirm, setPostConfirm] = useState<DocDetail | null>(null);
+  const [returnFor, setReturnFor] = useState<DocDetail | null>(null);
+  const [returnDate, setReturnDate] = useState(today());
+  const [returnNarration, setReturnNarration] = useState('');
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deleteReason, setDeleteReason] = useState('');
+
+  const fail = useCallback((msg: string) => { setNotice(''); setError(msg); }, []);
+  const notify = useCallback((msg: string) => { setError(''); setNotice(msg); }, []);
+
+  const loadDocs = useCallback(async () => {
+    try {
+      const params = new URLSearchParams();
+      if (statusFilter) params.set('status', statusFilter);
+      const qs = params.toString();
+      setDocs(await api<DocRow[]>(`/stock-conversions${qs ? `?${qs}` : ''}`));
+    } catch (err: any) { fail(err.message); }
+  }, [statusFilter, fail]);
+
+  const loadDeleted = useCallback(async () => {
+    try {
+      setDeletedDocs(await api<DocRow[]>('/stock-conversions?deleted=1'));
+    } catch (err: any) { fail(err.message); }
+  }, [fail]);
+
+  useEffect(() => { loadDocs(); }, [loadDocs]);
+  useEffect(() => { if (showDeleted) loadDeleted(); }, [showDeleted, loadDeleted]);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const profile = await api<{ branches: Branch[] }>('/company/profile');
+        setBranches(profile.branches);
+        if (profile.branches[0]) setFBranchId((cur) => cur || profile.branches[0].id);
+      } catch (err: any) { fail(err.message); }
+      try { setProducts(await api<ProductOpt[]>('/products?limit=200')); } catch (err: any) { fail(err.message); }
+    })();
+  }, [fail]);
+
+  const reload = useCallback(async () => {
+    await loadDocs();
+    if (showDeleted) await loadDeleted();
+    try { setProducts(await api<ProductOpt[]>('/products?limit=200')); } catch { /* keep stale picker on a refresh hiccup */ }
+  }, [loadDocs, loadDeleted, showDeleted]);
+
+  const branchName = useMemo(() => {
+    const m = new Map(branches.map((b) => [b.id, `${b.name} (${b.code})`]));
+    return (id: string) => m.get(id) ?? '—';
+  }, [branches]);
+
+  const setTotals = useCallback((lines: EditLine[]) => {
+    let qty = 0; let weight = 0; let valid = true;
+    for (const l of lines) {
+      const q = parseNum(l.qty); const w = parseNum(l.weight);
+      if ((q !== null && Number.isNaN(q)) || (w !== null && Number.isNaN(w))) valid = false;
+      qty += q ?? 0; weight += w ?? 0;
+    }
+    return { qty, weight, valid };
+  }, []);
+  const outTotals = useMemo(() => setTotals(outLines), [outLines, setTotals]);
+  const inTotals = useMemo(() => setTotals(inLines), [inLines, setTotals]);
+
+  function resetForm() {
+    setEditingId(null); setEditBranchId('');
+    setFDate(today()); setFNarration('');
+    setOutLines([blankLine()]); setInLines([blankLine()]);
+  }
+
+  function openCreate() {
+    resetForm();
+    setPanelOpen(true);
+    setView(null); setPostConfirm(null); setReturnFor(null);
+  }
+
+  function toEditLines(rows: ScLineRow[]): EditLine[] {
+    return rows.map((r) => {
+      lineKey += 1;
+      return { key: lineKey, productId: r.product_id, qty: String(r.qty), weight: String(r.weight) };
+    });
+  }
+
+  async function openEdit(doc: DocRow) {
+    fail(''); setNotice('');
+    try {
+      const d = await api<DocDetail>(`/stock-conversions/${doc.id}`);
+      setEditingId(d.id); setEditBranchId(d.branch_id);
+      setFDate(String(d.doc_date).slice(0, 10));
+      setFNarration(d.narration ?? '');
+      setOutLines(toEditLines(d.outLines));
+      setInLines(toEditLines(d.inLines));
+      setPanelOpen(true); setView(null); setPostConfirm(null); setReturnFor(null);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (err: any) { fail(err.message); }
+  }
+
+  async function openView(doc: DocRow) {
+    fail('');
+    try {
+      setView(await api<DocDetail>(`/stock-conversions/${doc.id}`));
+      setPostConfirm(null); setReturnFor(null);
+    } catch (err: any) { fail(err.message); }
+  }
+
+  async function openPostConfirm(doc: DocRow) {
+    fail(''); setNotice('');
+    try {
+      // The list carries no line totals, so the confirmation loads the detail.
+      setPostConfirm(await api<DocDetail>(`/stock-conversions/${doc.id}`));
+      setView(null); setReturnFor(null);
+    } catch (err: any) { fail(err.message); }
+  }
+
+  async function openReturn(doc: DocRow) {
+    fail(''); setNotice('');
+    try {
+      const d = await api<DocDetail>(`/stock-conversions/${doc.id}`);
+      setReturnFor(d);
+      setReturnDate(today());
+      setReturnNarration('');
+      setView(null); setPostConfirm(null);
+    } catch (err: any) { fail(err.message); }
+  }
+
+  function updateLine(setter: React.Dispatch<React.SetStateAction<EditLine[]>>, key: number, patch: Partial<EditLine>) {
+    setter((rows) => rows.map((r) => (r.key === key ? { ...r, ...patch } : r)));
+  }
+  function removeLine(setter: React.Dispatch<React.SetStateAction<EditLine[]>>, key: number) {
+    setter((rows) => (rows.length > 1 ? rows.filter((r) => r.key !== key) : rows));
+  }
+
+  function validateLineSet(lines: EditLine[], label: string): { productId: string; qty: string; weight: string }[] | null {
+    const out: { productId: string; qty: string; weight: string }[] = [];
+    for (const [i, l] of lines.entries()) {
+      if (!l.productId) { fail(`Choose the product on ${label} line ${i + 1} (or remove the line).`); return null; }
+      const q = parseNum(l.qty); const w = parseNum(l.weight);
+      if ((q !== null && Number.isNaN(q)) || (w !== null && Number.isNaN(w))) {
+        fail(`The qty/weight on ${label} line ${i + 1} is not a number.`);
+        return null;
+      }
+      if ((q ?? 0) === 0 && (w ?? 0) === 0) {
+        fail(`${label} line ${i + 1} moves nothing — enter a qty or a weight, or remove the line.`);
+        return null;
+      }
+      out.push({ productId: l.productId, qty: String(q ?? 0), weight: String(w ?? 0) });
+    }
+    if (out.length === 0) { fail(`A stock conversion needs at least one ${label} line.`); return null; }
+    return out;
+  }
+
+  function validateForm(): Record<string, unknown> | null {
+    if (!editingId && !fBranchId) { fail('Choose the branch.'); return null; }
+    if (!fDate) { fail('Choose the document date.'); return null; }
+    const out = validateLineSet(outLines, 'OUT');
+    if (!out) return null;
+    const inn = validateLineSet(inLines, 'IN');
+    if (!inn) return null;
+    const body: Record<string, unknown> = {
+      docDate: fDate,
+      narration: fNarration.trim() || undefined,
+      outLines: out,
+      inLines: inn,
+    };
+    if (!editingId) body.branchId = fBranchId;
+    return body;
+  }
+
+  async function saveDraft(e: React.FormEvent) {
+    e.preventDefault();
+    const body = validateForm();
+    if (!body) return;
+    setBusy(true); fail(''); setNotice('');
+    try {
+      if (editingId) {
+        await api(`/stock-conversions/${editingId}`, { method: 'PATCH', body: JSON.stringify(body) });
+        notify('Draft updated.');
+      } else {
+        await api('/stock-conversions', { method: 'POST', body: JSON.stringify(body) });
+        notify('Draft created. It has no document number yet — numbers are assigned when it is posted.');
+      }
+      setPanelOpen(false); setEditingId(null);
+      await reload();
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+
+  async function doPost() {
+    if (!postConfirm) return;
+    setBusy(true); fail(''); setNotice('');
+    try {
+      const r = await api<any>(`/stock-conversions/${postConfirm.id}/post`, { method: 'POST', body: '{}' });
+      const companyNo = r.companyDocNo ?? r.company_doc_no ?? '';
+      const serialNo = r.branchSerialNo ?? r.branch_serial_no ?? '';
+      setPostConfirm(null);
+      notify(`Posted — Company document no. ${companyNo} · Branch serial ${serialNo}.`);
+      await reload();
+    } catch (err: any) { fail(err.message); setPostConfirm(null); await reload(); }
+    finally { setBusy(false); }
+  }
+
+  async function doReturn() {
+    if (!returnFor) return;
+    if (!returnDate) { fail('Choose the return date.'); return; }
+    setBusy(true); fail(''); setNotice('');
+    try {
+      const r = await api<any>(`/stock-conversions/${returnFor.id}/return`, {
+        method: 'POST',
+        body: JSON.stringify({ docDate: returnDate, narration: returnNarration.trim() || undefined }),
+      });
+      const companyNo = r.companyDocNo ?? r.company_doc_no ?? '';
+      const serialNo = r.branchSerialNo ?? r.branch_serial_no ?? '';
+      setReturnFor(null);
+      notify(`Return posted — Company document no. ${companyNo} · Branch serial ${serialNo}. Both line sets are reversed exactly.`);
+      await reload();
+    } catch (err: any) { fail(err.message); }
+    finally { setBusy(false); }
+  }
+
+  async function doDelete(id: string) {
+    if (deleteReason.trim().length < 1) { fail('A delete reason is required.'); return; }
+    setBusy(true); fail('');
+    try {
+      await api(`/stock-conversions/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: deleteReason.trim() }) });
+      setDeletingId(null); setDeleteReason('');
+      notify('Draft deleted (it can be restored from the deleted view).');
+      if (editingId === id) { setPanelOpen(false); setEditingId(null); }
+      await reload();
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+
+  async function restore(id: string) {
+    setBusy(true); fail(''); setNotice('');
+    try {
+      await api(`/stock-conversions/${id}/restore`, { method: 'POST', body: '{}' });
+      notify('Document restored.');
+      await reload();
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+
+  function lineEditor(title: string, lines: EditLine[], setter: React.Dispatch<React.SetStateAction<EditLine[]>>, totals: { qty: number; weight: number }) {
+    return (
+      <div>
+        <h4 style={{ margin: '0.75rem 0 0.5rem' }}>{title}</h4>
+        <div style={{ overflowX: 'auto' }}>
+          <table className="gv-table">
+            <thead><tr><th>Product</th><th className="gv-num">Qty</th><th className="gv-num">Weight (g)</th><th></th></tr></thead>
+            <tbody>
+              {lines.map((l) => (
+                <tr key={l.key}>
+                  <td>
+                    <select value={l.productId} onChange={(e) => updateLine(setter, l.key, { productId: e.target.value })} style={selectStyle}>
+                      <option value="">Select product…</option>
+                      {products.map((p) => <option key={p.id} value={p.id}>{p.name}{p.sku ? ` — ${p.sku}` : ''}</option>)}
+                    </select>
+                  </td>
+                  <td><input inputMode="decimal" value={l.qty} onChange={(e) => updateLine(setter, l.key, { qty: e.target.value })} placeholder="0.000" style={cellInput} /></td>
+                  <td><input inputMode="decimal" value={l.weight} onChange={(e) => updateLine(setter, l.key, { weight: e.target.value })} placeholder="0.000" style={cellInput} /></td>
+                  <td>
+                    <button type="button" className="gv-btn-secondary" disabled={lines.length <= 1} onClick={() => removeLine(setter, l.key)}>Remove</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr>
+                <td><strong>Total</strong></td>
+                <td className="gv-num"><strong>{fmtQty(totals.qty)}</strong></td>
+                <td className="gv-num"><strong>{fmtGold(totals.weight)} g</strong></td>
+                <td></td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+        <button type="button" className="gv-btn-secondary" style={{ marginTop: '0.5rem' }} onClick={() => setter((rows) => [...rows, blankLine()])}>Add line</button>
+      </div>
+    );
+  }
+
+  function lineSetTable(title: string, rows: ScLineRow[], totalQty: string, totalWeight: string) {
+    return (
+      <div>
+        <h5 style={{ margin: '0.75rem 0 0.35rem' }}>{title}</h5>
+        <div style={{ overflowX: 'auto' }}>
+          <table className="gv-table">
+            <thead><tr><th>Product</th><th className="gv-num">Qty</th><th className="gv-num">Weight (g)</th></tr></thead>
+            <tbody>
+              {rows.map((l, i) => (
+                <tr key={l.id ?? i}>
+                  <td>{l.product_name ?? '—'}{l.product_sku ? <span className="gv-muted"> — {l.product_sku}</span> : null}</td>
+                  <td className="gv-num">{fmtQty(l.qty)}</td>
+                  <td className="gv-num">{fmtGold(l.weight)}</td>
+                </tr>
+              ))}
+              {rows.length === 0 && <tr><td colSpan={3} className="gv-muted">No lines.</td></tr>}
+            </tbody>
+            <tfoot>
+              <tr><td><strong>Total</strong></td><td className="gv-num"><strong>{fmtQty(totalQty)}</strong></td><td className="gv-num"><strong>{fmtGold(totalWeight)} g</strong></td></tr>
+            </tfoot>
+          </table>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      <h1 style={{ marginTop: 0 }}>Stock Conversion</h1>
+      <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
+        Turn stock of one product into stock of another inside a branch — old gold melted into a new item, one
+        design split into several, several pieces combined into one. OUT lines are what leaves, IN lines are
+        what arrives; the two sides <strong>do not have to balance</strong> — melting loss and wastage are real,
+        and the document records what actually happened. Posted documents are never edited; a mistake is
+        corrected with the paired Return (SCR).
+      </p>
+      {error && <p className="gv-error">{error}</p>}
+      {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
+
+      {/* ---------- filter row ---------- */}
+      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
+        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
+          <option value="">All statuses</option>
+          <option value="draft">Draft</option>
+          <option value="posted">Posted</option>
+        </select>
+        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
+          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted (restore from here)
+        </label>
+        {!showDeleted && (
+          <button className="gv-btn" style={{ width: 'auto', marginLeft: 'auto' }} onClick={openCreate}>New conversion</button>
+        )}
+      </div>
+
+      {/* ---------- create / edit panel ---------- */}
+      {panelOpen && !showDeleted && (
+        <form onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
+          <h3 style={{ marginTop: 0 }}>{editingId ? 'Edit draft — Stock Conversion' : 'New Stock Conversion'}</h3>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
+            {!editingId && (
+              <div className="gv-field">
+                <label>Branch</label>
+                <select value={fBranchId} onChange={(e) => setFBranchId(e.target.value)} style={selectStyle}>
+                  <option value="">Select branch…</option>
+                  {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
+                </select>
+              </div>
+            )}
+            {editingId && (
+              <div className="gv-field">
+                <label>Branch</label>
+                <p style={{ margin: '0.35rem 0' }}>{branchName(editBranchId)} — the branch cannot change on a draft; delete it and create a new one if it is wrong.</p>
+              </div>
+            )}
+            <div className="gv-field">
+              <label>Date</label>
+              <input type="date" required value={fDate} onChange={(e) => setFDate(e.target.value)} />
+              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Document numbers take their year from this date.</span>
+            </div>
+            <div className="gv-field">
+              <label>Narration</label>
+              <input value={fNarration} onChange={(e) => setFNarration(e.target.value)} placeholder="Why is this stock being converted?" />
+            </div>
+          </div>
+
+          {lineEditor('OUT — stock leaving', outLines, setOutLines, outTotals)}
+          {lineEditor('IN — stock entering', inLines, setInLines, inTotals)}
+          <p className="gv-muted" style={{ fontSize: '0.85rem' }}>
+            OUT total {fmtGold(outTotals.weight)} g → IN total {fmtGold(inTotals.weight)} g. The difference is
+            expected whenever metal is lost in melting or making — it is not an error. The same product may
+            appear on several lines or on both sides; posting adds its lines together.
+          </p>
+
+          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
+            <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
+              {busy ? 'Saving…' : editingId ? 'Save changes' : 'Create draft'}
+            </button>
+            <button type="button" className="gv-btn-secondary" onClick={() => { setPanelOpen(false); setEditingId(null); }}>Cancel</button>
+          </div>
+        </form>
+      )}
+
+      {/* ---------- document list ---------- */}
+      {!showDeleted && (
+        <>
+          {docs === null && <p className="gv-muted">Loading…</p>}
+          {docs !== null && docs.length === 0 && <p className="gv-muted">No conversions match this filter yet — create the first one above.</p>}
+          {docs !== null && docs.length > 0 && (
+            <div style={{ overflowX: 'auto' }}>
+              <table className="gv-table">
+                <thead>
+                  <tr><th>Number</th><th>Date</th><th>Branch</th><th>Narration</th><th className="gv-num">Out (g)</th><th className="gv-num">In (g)</th><th>Status</th><th></th></tr>
+                </thead>
+                <tbody>
+                  {docs.map((d) => (
+                    <tr key={d.id}>
+                      <td>
+                        {d.status === 'posted'
+                          ? <>{d.company_doc_no ?? '—'}<br /><span className="gv-muted">{d.branch_serial_no ?? ''}</span></>
+                          : <span className="gv-muted">Draft</span>}
+                        {d.is_return && <><br /><span className="gv-muted" style={{ fontSize: '0.85rem' }}>Return</span></>}
+                      </td>
+                      <td>{fmtDate(d.doc_date)}</td>
+                      <td>{branchName(d.branch_id)}</td>
+                      <td>{d.narration ?? <span className="gv-muted">—</span>}</td>
+                      <td className="gv-num">{fmtGold(d.out_weight)}</td>
+                      <td className="gv-num">{fmtGold(d.in_weight)}</td>
+                      <td><span style={badgeStyle}>{d.status === 'posted' ? 'Posted' : 'Draft'}</span></td>
+                      <td style={{ whiteSpace: 'nowrap' }}>
+                        <button className="gv-btn-secondary" onClick={() => openView(d)}>View</button>{' '}
+                        {d.status === 'draft' && !d.is_return && (
+                          <>
+                            <button className="gv-btn-secondary" onClick={() => openEdit(d)}>Edit</button>{' '}
+                            <button className="gv-btn-secondary" disabled={busy} onClick={() => openPostConfirm(d)}>Post</button>{' '}
+                            {deletingId === d.id ? (
+                              <>
+                                <input autoFocus placeholder="Reason (required)" value={deleteReason} onChange={(e) => setDeleteReason(e.target.value)} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />{' '}
+                                <button className="gv-btn-secondary" disabled={busy} onClick={() => doDelete(d.id)}>Confirm delete</button>{' '}
+                                <button className="gv-btn-secondary" onClick={() => setDeletingId(null)}>Cancel</button>
+                              </>
+                            ) : (
+                              <button className="gv-btn-secondary" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>Delete</button>
+                            )}
+                          </>
+                        )}
+                        {d.status === 'posted' && !d.is_return && (
+                          <button className="gv-btn-secondary" onClick={() => openReturn(d)}>Create Return</button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <p className="gv-muted" style={{ fontSize: '0.85rem' }}>
+            Showing up to the 100 most recent documents. The Out/In weight totals are not part of the list
+            response, so they are shown as — here; open View (or Post) to see both line sets with their totals.
+          </p>
+        </>
+      )}
+
+      {/* ---------- deleted view ---------- */}
+      {showDeleted && (
+        <>
+          {deletedDocs === null && <p className="gv-muted">Loading…</p>}
+          {deletedDocs !== null && deletedDocs.length === 0 && <p className="gv-muted">No deleted stock conversions.</p>}
+          {deletedDocs !== null && deletedDocs.length > 0 && (
+            <div style={{ overflowX: 'auto' }}>
+              <table className="gv-table">
+                <thead><tr><th>Date</th><th>Branch</th><th>Narration</th><th>Delete reason</th><th></th></tr></thead>
+                <tbody>
+                  {deletedDocs.map((d) => (
+                    <tr key={d.id}>
+                      <td>{fmtDate(d.doc_date)}</td>
+                      <td>{branchName(d.branch_id)}</td>
+                      <td>{d.narration ?? <span className="gv-muted">—</span>}</td>
+                      <td className="gv-muted">{d.delete_reason ?? ''}</td>
+                      <td><button className="gv-btn-secondary" disabled={busy} onClick={() => restore(d.id)}>Restore</button></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+
+      {/* ---------- post confirmation ---------- */}
+      {postConfirm && (
+        <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
+          <h4 style={{ marginTop: 0 }}>Post this Stock Conversion?</h4>
+          <p style={{ margin: '0.25rem 0' }}>
+            Branch: <strong>{branchName(postConfirm.branch_id)}</strong> · Date: <strong>{fmtDate(postConfirm.doc_date)}</strong> ·{' '}
+            Out: <strong>{fmtQty(postConfirm.totals.out_qty)} pcs · {fmtGold(postConfirm.totals.out_weight)} g</strong> ·{' '}
+            In: <strong>{fmtQty(postConfirm.totals.in_qty)} pcs · {fmtGold(postConfirm.totals.in_weight)} g</strong>
+          </p>
+          <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
+            Posting assigns the permanent document numbers (SC-year-… and SC-branch-year-…), moves the stock
+            immediately, and cannot be unposted — a mistake is corrected afterwards with the paired Return (SCR).
+          </p>
+          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
+            <button className="gv-btn-secondary" disabled={busy} onClick={() => setPostConfirm(null)}>Cancel</button>
+          </div>
+        </div>
+      )}
+
+      {/* ---------- return panel ---------- */}
+      {returnFor && (
+        <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
+          <h4 style={{ marginTop: 0 }}>Create the Return for {returnFor.company_doc_no ?? 'this document'}?</h4>
+          <p style={{ margin: '0.25rem 0' }}>
+            The Return (SCR) <strong>fully reverses</strong> this conversion — it copies both line sets
+            (out {fmtGold(returnFor.totals.out_weight)} g · in {fmtGold(returnFor.totals.in_weight)} g) and posts
+            them negated, restoring the stock exactly. The original stays posted; both documents remain on record.
+          </p>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem', marginTop: '0.5rem' }}>
+            <div className="gv-field">
+              <label>Return date</label>
+              <input type="date" value={returnDate} onChange={(e) => setReturnDate(e.target.value)} />
+            </div>
+            <div className="gv-field">
+              <label>Narration</label>
+              <input value={returnNarration} onChange={(e) => setReturnNarration(e.target.value)} placeholder={`Blank = "Return of ${returnFor.company_doc_no ?? ''}"`} />
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doReturn}>{busy ? 'Posting return…' : 'Confirm — post the Return'}</button>
+            <button className="gv-btn-secondary" disabled={busy} onClick={() => setReturnFor(null)}>Cancel</button>
+          </div>
+        </div>
+      )}
+
+      {/* ---------- view panel ---------- */}
+      {view && (
+        <div style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'start', flexWrap: 'wrap', gap: '0.5rem' }}>
+            <h4 style={{ margin: 0 }}>
+              Stock Conversion{view.is_return ? ' — Return' : ''} · {fmtDate(view.doc_date)} · {view.status === 'posted' ? 'Posted' : 'Draft'}
+            </h4>
+            <button className="gv-btn-secondary" onClick={() => setView(null)}>Close</button>
+          </div>
+          <p className="gv-muted" style={{ margin: '0.35rem 0' }}>
+            Branch: <strong style={{ color: 'var(--gv-ink)' }}>{branchName(view.branch_id)}</strong> ·{' '}
+            {view.status === 'posted'
+              ? <>Company document no. {view.company_doc_no ?? '—'} · Branch serial {view.branch_serial_no ?? '—'}</>
+              : 'Draft — numbers are assigned on posting.'}
+            {view.is_return && <> · Return of the original document</>}
+          </p>
+          {lineSetTable('OUT — stock leaving', view.outLines, view.totals.out_qty, view.totals.out_weight)}
+          {lineSetTable('IN — stock entering', view.inLines, view.totals.in_qty, view.totals.in_weight)}
+          <p style={{ margin: '0.5rem 0 0' }}>
+            Net weight change: {fmtGold(Number(view.totals.in_weight) - Number(view.totals.out_weight))} g
+            <span className="gv-muted"> — a negative figure is the metal lost in the conversion, which is expected and recorded, not an error.</span>
+          </p>
+          {view.narration && <p style={{ margin: '0.5rem 0 0' }}>Narration: {view.narration}</p>}
+          {view.status === 'draft' && !view.is_return && (
+            <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+              <button className="gv-btn-secondary" onClick={() => openEdit(view)}>Edit draft</button>
+              <button className="gv-btn-secondary" disabled={busy} onClick={() => { setPostConfirm(view); setView(null); }}>Post</button>
+            </div>
+          )}
+          {view.status === 'posted' && !view.is_return && (
+            <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+              <button className="gv-btn-secondary" onClick={() => openReturn(view)}>Create Return</button>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
