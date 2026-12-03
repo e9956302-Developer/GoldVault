@@ -10,7 +10,6 @@ class OpLineDto {
   @IsNumberString() purity: string;
   @IsOptional() @IsIn(['weight', 'percent']) deductionMode?: string;
   @IsOptional() @IsNumberString() deductionValue?: string;
-  @IsNumberString() goldRate: string;
 }
 class WalkInDto {
   @IsString() name: string;
@@ -25,6 +24,7 @@ class CreateOpDto {
   @IsOptional() @IsString() sellerCnic?: string;
   @IsOptional() @IsString() sellerPhone?: string;
   @IsDateString() docDate: string;
+  @IsNumberString() goldRate: string;
   @IsOptional() @IsNumberString() paidAmount?: string;
   @IsOptional() @IsString() counterSessionId?: string;
   @IsOptional() @IsString() narration?: string;
@@ -42,6 +42,7 @@ class UpdateOpDto {
   @IsOptional() @IsString() sellerCnic?: string;
   @IsOptional() @IsString() sellerPhone?: string;
   @IsDateString() docDate: string;
+  @IsOptional() @IsNumberString() goldRate?: string;
   @IsOptional() @IsNumberString() paidAmount?: string;
   @IsOptional() @IsString() counterSessionId?: string;
   @IsOptional() @IsString() narration?: string;

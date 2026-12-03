@@ -85,7 +85,7 @@ export default function PartiesPage() {
     setBusy(true); setError('');
     try {
       await api(`/parties/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: deleteReason.trim() }) });
-      setDeletingId(null); setDeleteReason(''); setNotice('Party deleted (it can be restored by an administrator).');
+      setDeletingId(null); setDeleteReason(''); setNotice('Party deleted.');
       load(search, showDeleted);
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
@@ -127,7 +127,7 @@ export default function PartiesPage() {
           <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Start typing…" />
         </div>
         <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer', paddingBottom: '0.6rem' }}>
-          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted (restore from here)
+          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted
         </label>
       </div>
       {!rows && <p className="gv-muted">Loading…</p>}
@@ -165,7 +165,6 @@ export default function PartiesPage() {
           </tbody>
         </table>
       )}
-      <p className="gv-muted" style={{ marginTop: '0.75rem' }}>Balances move only through documents — they cannot be typed in here.</p>
     </div>
   );
 }

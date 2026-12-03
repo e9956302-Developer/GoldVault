@@ -47,7 +47,7 @@ interface LineRow {
   product_id: string; product_name: string; product_sku: string | null;
   cast_weight: string; waste_per_ten: string; waste: string; tot_weight: string;
   purity_factor: string; impurity_weight: string; net_weight: string;
-  labour_per_gram: string; labour_total: string; gold_rate: string;
+  labour_per_gram: string; labour_total: string;
   description: string | null;
 }
 interface DocDetail {
@@ -59,6 +59,7 @@ interface DocDetail {
   branch_serial_no: string | null;
   doc_date: string;
   status: string;
+  gold_rate: string | null;
   receive_gold: string; receive_amount: string; receive_labour: string;
   counter_session_id: string | null;
   narration: string | null;
@@ -76,10 +77,9 @@ interface EditLine {
   wastePerTen: string;
   purityFactor: string;
   labourPerGram: string;
-  goldRate: string;
   description: string;
 }
-const EMPTY_LINE: EditLine = { productId: '', castWeight: '', wastePerTen: '', purityFactor: '', labourPerGram: '', goldRate: '', description: '' };
+const EMPTY_LINE: EditLine = { productId: '', castWeight: '', wastePerTen: '', purityFactor: '', labourPerGram: '', description: '' };
 
 const selectStyle: React.CSSProperties = { padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%', background: 'var(--gv-surface)' };
 const badgeStyle: React.CSSProperties = { display: 'inline-block', fontSize: '0.8rem', padding: '0.1rem 0.55rem', border: '1px solid var(--gv-line)', borderRadius: '999px' };
@@ -142,6 +142,7 @@ export default function GoldCastPage() {
   const [fBranchId, setFBranchId] = useState('');
   const [fPartyId, setFPartyId] = useState('');
   const [fDate, setFDate] = useState(today());
+  const [fGoldRate, setFGoldRate] = useState('');
   const [fReceiveGold, setFReceiveGold] = useState('');
   const [fReceiveAmount, setFReceiveAmount] = useState('');
   const [fReceiveLabour, setFReceiveLabour] = useState('');
@@ -260,7 +261,7 @@ export default function GoldCastPage() {
 
   function resetForm() {
     setEditingId(null); setEditBranchId('');
-    setFPartyId(''); setFDate(today());
+    setFPartyId(''); setFDate(today()); setFGoldRate('');
     setFReceiveGold(''); setFReceiveAmount(''); setFReceiveLabour('');
     setFSessionId(''); setFNarration('');
     setLines([{ ...EMPTY_LINE }]);
@@ -278,6 +279,7 @@ export default function GoldCastPage() {
       const d = await api<DocDetail>(`/gold-cast/${doc.id}`);
       setEditingId(d.id); setEditBranchId(d.branch_id);
       setFPartyId(d.party_id); setFDate(String(d.doc_date).slice(0, 10));
+      setFGoldRate(d.gold_rate != null ? String(d.gold_rate) : '');
       setFReceiveGold(String(d.receive_gold)); setFReceiveAmount(String(d.receive_amount)); setFReceiveLabour(String(d.receive_labour));
       setFSessionId(d.counter_session_id ?? ''); setFNarration(d.narration ?? '');
       setLines(d.lines.length > 0 ? d.lines.map((l) => ({
@@ -286,7 +288,6 @@ export default function GoldCastPage() {
         wastePerTen: String(l.waste_per_ten),
         purityFactor: String(l.purity_factor),
         labourPerGram: String(l.labour_per_gram),
-        goldRate: String(l.gold_rate),
         description: l.description ?? '',
       })) : [{ ...EMPTY_LINE }]);
       setPanelOpen(true); setView(null); setPostConfirm(null); setReturnFor(null);
@@ -340,7 +341,7 @@ export default function GoldCastPage() {
     if (!editingId && !fBranchId) { fail('Choose the branch.'); return null; }
     if (!fPartyId) { fail('Choose the party.'); return null; }
     if (!fDate) { fail('Choose the document date.'); return null; }
-    for (const [label, raw] of [['received gold', fReceiveGold], ['received amount', fReceiveAmount], ['received labour', fReceiveLabour]] as const) {
+    for (const [label, raw] of [['received gold', fReceiveGold], ['received amount', fReceiveAmount], ['received labour', fReceiveLabour], ['gold rate', fGoldRate]] as const) {
       const v = parseNum(raw);
       if (v !== null && Number.isNaN(v)) { fail(`The ${label} value is not a number.`); return null; }
     }
@@ -351,7 +352,7 @@ export default function GoldCastPage() {
       if (!l.productId) { fail(`Line ${i + 1}: choose the product.`); return null; }
       const cast = parseNum(l.castWeight);
       if (cast === null || Number.isNaN(cast)) { fail(`Line ${i + 1}: enter the cast weight.`); return null; }
-      for (const [label, raw] of [['waste per 10 g', l.wastePerTen], ['purity factor', l.purityFactor], ['labour per gram', l.labourPerGram], ['gold rate', l.goldRate]] as const) {
+      for (const [label, raw] of [['waste per 10 g', l.wastePerTen], ['purity factor', l.purityFactor], ['labour per gram', l.labourPerGram]] as const) {
         const v = parseNum(raw);
         if (v !== null && Number.isNaN(v)) { fail(`Line ${i + 1}: the ${label} value is not a number.`); return null; }
       }
@@ -359,13 +360,13 @@ export default function GoldCastPage() {
       if (l.wastePerTen.trim() !== '') out.wastePerTen = l.wastePerTen.trim();
       if (l.purityFactor.trim() !== '') out.purityFactor = l.purityFactor.trim();
       if (l.labourPerGram.trim() !== '') out.labourPerGram = l.labourPerGram.trim();
-      if (l.goldRate.trim() !== '') out.goldRate = l.goldRate.trim();
       if (l.description.trim() !== '') out.description = l.description.trim();
       outLines.push(out);
     }
     const body: Record<string, unknown> = {
       partyId: fPartyId,
       docDate: fDate,
+      goldRate: fGoldRate.trim() || undefined,
       receiveGold: String(parseNum(fReceiveGold) ?? 0),
       receiveAmount: String(parseNum(fReceiveAmount) ?? 0),
       receiveLabour: String(parseNum(fReceiveLabour) ?? 0),
@@ -457,12 +458,6 @@ export default function GoldCastPage() {
   return (
     <div>
       <h1 style={{ marginTop: 0 }}>Gold Cast</h1>
-      <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
-        A party&apos;s raw gold is cast into product weight: each line runs the cast chain — waste per 10 g, total
-        weight, net pure weight out of 96, and per-gram labour. The party owes the net weight and the labour;
-        gold and labour received up front (the header settlement) reduce that. Posted documents are never
-        edited; a mistake is corrected with the paired Return (GCR).
-      </p>
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
@@ -474,7 +469,7 @@ export default function GoldCastPage() {
           <option value="posted">Posted</option>
         </select>
         <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
-          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted (restore from here)
+          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted
         </label>
         {!showDeleted && (
           <button className="gv-btn" style={{ width: 'auto', marginLeft: 'auto' }} onClick={openCreate}>New Gold Cast</button>
@@ -498,7 +493,7 @@ export default function GoldCastPage() {
             {editingId && (
               <div className="gv-field">
                 <label>Branch</label>
-                <p style={{ margin: '0.35rem 0' }}>The branch cannot change on a draft; delete it and create a new one if it is wrong.</p>
+                <p style={{ margin: '0.35rem 0' }}>The branch cannot change on a draft.</p>
               </div>
             )}
             <div className="gv-field">
@@ -513,14 +508,17 @@ export default function GoldCastPage() {
               </select>
               {selectedParty && (
                 <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
-                  Current balance — Gold: {fmtGold(selectedParty.gold_balance)} g · Cash: Rs {fmtRs(selectedParty.amount_balance)} (positive = owes the shop).
+                  Current balance — Gold: {fmtGold(selectedParty.gold_balance)} g · Cash: Rs {fmtRs(selectedParty.amount_balance)}
                 </span>
               )}
             </div>
             <div className="gv-field">
               <label>Date</label>
               <input type="date" required value={fDate} onChange={(e) => setFDate(e.target.value)} />
-              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Document numbers take their year from this date.</span>
+            </div>
+            <div className="gv-field">
+              <label>Gold rate (Rs per gram)</label>
+              <input inputMode="decimal" value={fGoldRate} onChange={(e) => setFGoldRate(e.target.value)} placeholder="0.00" />
             </div>
             <div className="gv-field">
               <label>Counter session (physical settlement)</label>
@@ -535,8 +533,7 @@ export default function GoldCastPage() {
                 <>
                   <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
                   <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
-                    No counter session is open for this branch — open one from the Counters screen first if the
-                    received gold/cash should move the counter. The document can still be saved without one.
+                    No counter session is open for this branch.
                   </span>
                 </>
               )}
@@ -547,17 +544,15 @@ export default function GoldCastPage() {
             <div className="gv-field">
               <label>Gold received (g)</label>
               <input inputMode="decimal" value={fReceiveGold} onChange={(e) => setFReceiveGold(e.target.value)} placeholder="0.000" />
-              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Pure gold the party handed over with the casting — reduces the gold they owe.</span>
             </div>
             <div className="gv-field">
               <label>Labour received (Rs)</label>
               <input inputMode="decimal" value={fReceiveLabour} onChange={(e) => setFReceiveLabour(e.target.value)} placeholder="0.00" />
-              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Labour charges already paid — reduces the cash they owe.</span>
             </div>
             <div className="gv-field">
               <label>Amount received (Rs)</label>
               <input inputMode="decimal" value={fReceiveAmount} onChange={(e) => setFReceiveAmount(e.target.value)} placeholder="0.00" />
-              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Recorded on the voucher and moved at the counter, but — as in the desktop — it does not change the party&apos;s balance.</span>
+              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Does not change the party&apos;s balance.</span>
             </div>
             <div className="gv-field">
               <label>Narration</label>
@@ -580,7 +575,6 @@ export default function GoldCastPage() {
                         <option key={pr.id} value={pr.id}>{pr.name}{pr.sku ? ` — ${pr.sku}` : ''}</option>
                       ))}
                     </select>
-                    <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Choosing a product fills its waste, purity and labour defaults below — adjust them for this line if needed.</span>
                   </div>
                   <div className="gv-field">
                     <label>Cast weight (g)</label>
@@ -599,10 +593,6 @@ export default function GoldCastPage() {
                     <input inputMode="decimal" value={l.labourPerGram} onChange={(e) => setLine(i, { labourPerGram: e.target.value })} placeholder="Product default" style={inputStyle} />
                   </div>
                   <div className="gv-field">
-                    <label>Gold rate (Rs/g, for the voucher)</label>
-                    <input inputMode="decimal" value={l.goldRate} onChange={(e) => setLine(i, { goldRate: e.target.value })} placeholder="0.00" style={inputStyle} />
-                  </div>
-                  <div className="gv-field">
                     <label>Description</label>
                     <input value={l.description} onChange={(e) => setLine(i, { description: e.target.value })} placeholder="Optional" style={inputStyle} />
                   </div>
@@ -611,7 +601,7 @@ export default function GoldCastPage() {
                   <span className="gv-muted" style={{ fontSize: '0.9rem' }}>
                     {p
                       ? <>Preview — Waste: {fmtGold4(p.waste)} g · Total weight: {fmtGold4(p.tot)} g · Net pure: {fmtGold4(p.net)} g · Impurity: {fmtGold4(p.impurity)} g · Labour: Rs {fmtRs(p.labour)}</>
-                      : 'Preview appears once a product and cast weight are entered.'}
+                      : ''}
                   </span>
                   <button type="button" className="gv-btn-secondary" disabled={lines.length <= 1} onClick={() => setLines((cur) => cur.filter((_, idx) => idx !== i))}>Remove line</button>
                 </div>
@@ -627,7 +617,6 @@ export default function GoldCastPage() {
               ({balancePreview.dGold >= 0 ? '+' : ''}{fmtGold(balancePreview.dGold)} g) · Cash Rs {fmtRs(balancePreview.oldAmount)} → Rs {fmtRs(balancePreview.newAmount)}
               ({balancePreview.dAmount >= 0 ? '+' : ''}Rs {fmtRs(balancePreview.dAmount)}).</>
             )}
-            {' '}Previews only — the posted figures are computed by the server.
           </p>
 
           <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
@@ -693,7 +682,6 @@ export default function GoldCastPage() {
               </table>
             </div>
           )}
-          <p className="gv-muted" style={{ fontSize: '0.85rem' }}>Showing up to the 100 most recent documents. Cast and labour totals are on each document&apos;s View panel — the list carries net weight only.</p>
         </>
       )}
 
@@ -736,9 +724,7 @@ export default function GoldCastPage() {
             {Number(postConfirm.receive_amount) !== 0 && <> · Rs {fmtRs(postConfirm.receive_amount)} amount (recorded, counter only)</>}
           </p>
           <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
-            Posting assigns the permanent document numbers (GC-year-… and GC-branch-year-…), charges the party&apos;s
-            balance and takes the cast weight out of stock immediately, and cannot be unposted — a mistake is
-            corrected afterwards with the paired Return (GCR).
+            Posting cannot be undone — a mistake is corrected with the paired Return (GCR).
           </p>
           <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
             <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
@@ -752,11 +738,9 @@ export default function GoldCastPage() {
         <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
           <h4 style={{ marginTop: 0 }}>Create the Return for {returnFor.company_doc_no ?? 'this document'}?</h4>
           <p style={{ margin: '0.25rem 0' }}>
-            The Return (GCR) <strong>fully reverses</strong> this Gold Cast — it posts the exact inverse of the
-            original&apos;s recorded effect
+            The Return (GCR) <strong>fully reverses</strong> this Gold Cast — recorded effect
             {returnFor.posted_gold_delta !== null && <> (gold {fmtGold(returnFor.posted_gold_delta)} g · cash Rs {fmtRs(returnFor.posted_amount_delta ?? '0')})</>}
-            {' '}and puts the cast weight back into stock, whatever the party&apos;s balance has done since.
-            The original stays posted; both documents remain on record.
+            . The original stays posted.
           </p>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem', marginTop: '0.5rem' }}>
             <div className="gv-field">
@@ -776,7 +760,7 @@ export default function GoldCastPage() {
                 <>
                   <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
                   <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
-                    No counter session is open for this branch — the Return will post without a counter movement.
+                    No counter session is open for this branch.
                   </span>
                 </>
               )}
@@ -808,11 +792,12 @@ export default function GoldCastPage() {
               ? <>Company document no. {view.company_doc_no ?? '—'} · Branch serial {view.branch_serial_no ?? '—'}</>
               : 'Draft — numbers are assigned on posting.'}
             {view.is_return && <> · Return of the original document</>}
+            {view.gold_rate != null && <> · Gold rate: <strong style={{ color: 'var(--gv-ink)' }}>Rs {fmtRs(view.gold_rate)} /g</strong></>}
           </p>
           <div style={{ overflowX: 'auto' }}>
             <table className="gv-table">
               <thead>
-                <tr><th>Product</th><th className="gv-num">Cast (g)</th><th className="gv-num">Waste /10 g</th><th className="gv-num">Waste (g)</th><th className="gv-num">Total (g)</th><th className="gv-num">Purity /96</th><th className="gv-num">Impurity (g)</th><th className="gv-num">Net (g)</th><th className="gv-num">Labour /g (Rs)</th><th className="gv-num">Labour (Rs)</th><th className="gv-num">Rate (Rs/g)</th></tr>
+                <tr><th>Product</th><th className="gv-num">Cast (g)</th><th className="gv-num">Waste /10 g</th><th className="gv-num">Waste (g)</th><th className="gv-num">Total (g)</th><th className="gv-num">Purity /96</th><th className="gv-num">Impurity (g)</th><th className="gv-num">Net (g)</th><th className="gv-num">Labour /g (Rs)</th><th className="gv-num">Labour (Rs)</th></tr>
               </thead>
               <tbody>
                 {view.lines.map((l) => (
@@ -827,7 +812,6 @@ export default function GoldCastPage() {
                     <td className="gv-num">{fmtGold4(l.net_weight)}</td>
                     <td className="gv-num">{fmtRs(l.labour_per_gram)}</td>
                     <td className="gv-num">{fmtRs(l.labour_total)}</td>
-                    <td className="gv-num">{fmtRs(l.gold_rate)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -839,7 +823,6 @@ export default function GoldCastPage() {
                   <td className="gv-num"><strong>{fmtGold4(view.totals.net_weight)}</strong></td>
                   <td></td>
                   <td className="gv-num"><strong>{fmtRs(view.totals.labour_total)}</strong></td>
-                  <td></td>
                 </tr>
               </tfoot>
             </table>
@@ -849,7 +832,7 @@ export default function GoldCastPage() {
           </p>
           {view.status === 'posted' && view.posted_gold_delta !== null && (
             <p style={{ margin: '0.5rem 0 0' }}>
-              Posted effect on the party&apos;s balance — Gold: {fmtGold(view.posted_gold_delta)} g · Cash: Rs {fmtRs(view.posted_amount_delta ?? '0')} (positive = owes the shop more).
+              Posted effect on the party&apos;s balance — Gold: {fmtGold(view.posted_gold_delta)} g · Cash: Rs {fmtRs(view.posted_amount_delta ?? '0')}.
             </p>
           )}
           {view.narration && <p style={{ margin: '0.5rem 0 0' }}>Narration: {view.narration}</p>}

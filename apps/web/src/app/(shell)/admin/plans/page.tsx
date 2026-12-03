@@ -244,7 +244,7 @@ export default function AdminPlansPage() {
         method: 'DELETE',
         body: JSON.stringify({ reason: deleteReason.trim() }),
       });
-      setNotice(`Plan “${plan.name}” deleted. It can be restored from the deleted view.`);
+      setNotice(`Plan “${plan.name}” deleted.`);
       setDeletingId(null);
       setDeleteReason('');
       if (editingId === plan.id) resetForm();
@@ -277,7 +277,7 @@ export default function AdminPlansPage() {
     <div>
       <h1 style={{ marginTop: 0 }}>Subscription Plans</h1>
       <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
-        Create the packages companies subscribe to. Editing a plan changes the template for future assignments only; existing subscriptions keep their snapshots.
+        Editing a plan affects future assignments only — existing subscriptions keep their snapshots.
       </p>
 
       {error && <p className="gv-error">{error}</p>}
@@ -396,7 +396,7 @@ export default function AdminPlansPage() {
 
       {!plans && <p className="gv-muted">Loading…</p>}
       {plans && plans.length === 0 && (
-        <p className="gv-muted">{showDeleted ? 'No deleted plans.' : 'No plans yet — create the first one above.'}</p>
+        <p className="gv-muted">{showDeleted ? 'No deleted plans.' : 'No plans yet.'}</p>
       )}
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>

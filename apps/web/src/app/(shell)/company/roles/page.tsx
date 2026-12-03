@@ -142,7 +142,7 @@ export default function CompanyRolesPage() {
           </tbody>
         </table>
       )}
-      <p className="gv-muted">A role can only be deleted once no staff member holds it. Roles are removed outright (the roles table keeps no deleted copies); the deletion is written to the audit log.</p>
+      <p className="gv-muted">A role can only be deleted once no staff member holds it.</p>
 
       {rightsRole && (
         <div className="gv-card" style={{ padding: '1rem', marginTop: '1.25rem' }}>
@@ -150,7 +150,7 @@ export default function CompanyRolesPage() {
           {rights.includes('*') && (
             <p>This role holds <strong>* (all rights)</strong>.{rightsRole.name !== 'Owner' ? ' Only the Owner role may hold it — saving will be refused by the server unless it is removed.' : ''}</p>
           )}
-          {modules.length === 0 && <p className="gv-muted">No modules are in this company&apos;s package yet, so there is nothing to grant. The SaaS admin adds modules from the Companies portal.</p>}
+          {modules.length === 0 && <p className="gv-muted">No modules are in this company&apos;s package yet.</p>}
           {modules.map((m) => (
             <div key={m.module_key} style={{ display: 'flex', gap: '1rem', alignItems: 'center', flexWrap: 'wrap', padding: '0.35rem 0', borderBottom: '1px solid var(--gv-line)' }}>
               <span style={{ flex: '1 1 12rem' }}>{m.display_name}</span>
@@ -180,7 +180,6 @@ export default function CompanyRolesPage() {
             <input placeholder="Add a specific right, e.g. payroll.finalise" value={customRight} onChange={(e) => setCustomRight(e.target.value)} style={{ ...inputStyle, flex: '1 1 16rem' }} />
             <button className="gv-btn-secondary" onClick={() => { const k = customRight.trim(); if (k) { if (!rights.includes(k)) setRights([...rights, k]); setCustomRight(''); } }}>Add right</button>
           </div>
-          <p className="gv-muted">Specific rights are accepted only when their module is inside the company&apos;s package — the server names any that are not.</p>
           <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
             <button className="gv-btn" disabled={busy} onClick={saveRights} style={{ width: 'auto' }}>{busy ? 'Saving…' : 'Save permissions'}</button>
             <button className="gv-btn-secondary" onClick={() => setRightsRole(null)}>Close</button>

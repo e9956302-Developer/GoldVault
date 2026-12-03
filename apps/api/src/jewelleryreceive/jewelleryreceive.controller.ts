@@ -11,13 +11,13 @@ class JrLineDto {
   @IsOptional() @IsNumberString() mulFactor?: string;
   @IsOptional() @IsNumberString() divFactor?: string;
   @IsOptional() @IsNumberString() labourAmount?: string;
-  @IsOptional() @IsNumberString() goldRate?: string;
   @IsOptional() @IsString() description?: string;
 }
 class CreateJrDto {
   @IsString() branchId: string;
   @IsString() partyId: string;
   @IsDateString() docDate: string;
+  @IsOptional() @IsNumberString() goldRate?: string;
   @IsOptional() @IsBoolean() saleReturn?: boolean;
   @IsOptional() @IsString() orderRef?: string;
   @IsOptional() @IsNumberString() paidGold?: string;
@@ -30,6 +30,7 @@ class CreateJrDto {
 class UpdateJrDto {
   @IsString() partyId: string;
   @IsDateString() docDate: string;
+  @IsOptional() @IsNumberString() goldRate?: string;
   @IsOptional() @IsBoolean() saleReturn?: boolean;
   @IsOptional() @IsString() orderRef?: string;
   @IsOptional() @IsNumberString() paidGold?: string;

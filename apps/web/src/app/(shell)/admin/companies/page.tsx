@@ -357,9 +357,6 @@ export default function AdminCompaniesPage() {
   return (
     <div>
       <h1 style={{ marginTop: 0 }}>Companies</h1>
-      <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
-        Every jeweller business on GoldVault is a company. Create one here, then grant the modules in its subscription.
-      </p>
 
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)', margin: '0.5rem 0' }}>{notice}</p>}
@@ -400,7 +397,6 @@ export default function AdminCompaniesPage() {
                   <option key={p.id} value={p.id}>{p.name} — {p.duration_months} month(s), Rs {Number(p.price).toLocaleString()}</option>
                 ))}
               </select>
-              <small className="gv-muted">Choosing a plan grants its modules, starts the subscription (trial first, if the plan has one) and raises the first invoice, all in one step.</small>
             </div>
           </div>
           <button className="gv-btn" type="submit" disabled={creating} style={{ width: 'auto' }}>
@@ -411,7 +407,7 @@ export default function AdminCompaniesPage() {
 
       <h3>Existing companies</h3>
       {!companies && <p className="gv-muted">Loading…</p>}
-      {companies && companies.length === 0 && <p className="gv-muted">No companies yet — create the first one above.</p>}
+      {companies && companies.length === 0 && <p className="gv-muted">No companies yet.</p>}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
         {companies?.map((c) => (
           <div key={c.id} className="gv-card" style={{ padding: '1rem' }}>

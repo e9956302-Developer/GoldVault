@@ -107,7 +107,7 @@ export default function ProductsPage() {
     setBusy(true); setError('');
     try {
       await api(`/products/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: deleteReason.trim() }) });
-      setDeletingId(null); setDeleteReason(''); setNotice('Product deleted (it can be restored by an administrator).');
+      setDeletingId(null); setDeleteReason(''); setNotice('Product deleted.');
       load(search, catFilter, showDeleted); loadCategories();
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
@@ -163,7 +163,7 @@ export default function ProductsPage() {
 
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
         <h3 style={{ marginTop: 0 }}>Categories</h3>
-        {categories.length === 0 && <p className="gv-muted">No categories yet. Add your own, or start with the standard jewellery set:</p>}
+        {categories.length === 0 && <p className="gv-muted">No categories yet.</p>}
         <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginBottom: categories.length ? '0.75rem' : 0 }}>
           <input placeholder="New category name" value={newCat} onChange={(e) => setNewCat(e.target.value)} style={{ padding: '0.5rem 0.6rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />
           <button className="gv-btn-secondary" disabled={busy} onClick={() => addCategory(newCat)}>Add category</button>
@@ -244,7 +244,7 @@ export default function ProductsPage() {
           </select>
         </div>
         <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer', paddingBottom: '0.6rem' }}>
-          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted (restore from here)
+          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted
         </label>
       </div>
       {!rows && <p className="gv-muted">Loading…</p>}

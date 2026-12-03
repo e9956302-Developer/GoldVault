@@ -293,11 +293,6 @@ export default function RepairsPage() {
   return (
     <div>
       <h1 style={{ marginTop: 0 }}>Repair Jobs</h1>
-      <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
-        A customer&apos;s own item, taken in for repair. The job number is given at intake — it is the
-        customer&apos;s claim reference, so there is no draft stage. A job runs Received → In workshop →
-        Ready → Delivered; a Return (RPR) cancels it and records the item going back to the customer.
-      </p>
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
@@ -323,8 +318,7 @@ export default function RepairsPage() {
         <form onSubmit={doIntake} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
           <h3 style={{ marginTop: 0 }}>New Repair Intake</h3>
           <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
-            The job number is allocated as soon as this is saved — there is no draft. Check the details
-            before saving; a wrong intake is corrected by cancelling the job (Return) and taking it in again.
+            The job number is allocated on save — there is no draft.
           </p>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field">
@@ -344,12 +338,11 @@ export default function RepairsPage() {
                   </option>
                 ))}
               </select>
-              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>A repair is always booked against a customer record — add a walk-in as a party first if they are new.</span>
+              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>A repair needs a customer record — add a new customer as a party first.</span>
             </div>
             <div className="gv-field">
               <label>Intake date</label>
               <input type="date" required value={fDate} onChange={(e) => setFDate(e.target.value)} />
-              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Job numbers take their year from this date.</span>
             </div>
             <div className="gv-field">
               <label>Item description</label>
@@ -362,7 +355,6 @@ export default function RepairsPage() {
             <div className="gv-field">
               <label>Weight at intake (g)</label>
               <input inputMode="decimal" value={fGrossWeight} onChange={(e) => setFGrossWeight(e.target.value)} placeholder="0.000" />
-              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Weighed in front of the customer — delivery weight is compared against it.</span>
             </div>
             <div className="gv-field">
               <label>Estimated charges (Rs)</label>
@@ -371,7 +363,6 @@ export default function RepairsPage() {
             <div className="gv-field">
               <label>Promised date (optional)</label>
               <input type="date" value={fPromisedDate} onChange={(e) => setFPromisedDate(e.target.value)} />
-              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Jobs still in the shop past this date are flagged overdue.</span>
             </div>
             <div className="gv-field">
               <label>Intake photo reference (optional)</label>
@@ -441,7 +432,6 @@ export default function RepairsPage() {
               </table>
             </div>
           )}
-          <p className="gv-muted" style={{ fontSize: '0.85rem' }}>Showing up to the 100 most recent jobs.</p>
         </>
       )}
 
@@ -469,9 +459,7 @@ export default function RepairsPage() {
             </div>
           )}
           <p className="gv-muted" style={{ fontSize: '0.85rem' }}>
-            Repair jobs cannot be deleted or restored from this screen — a job is cancelled with its Return
-            (RPR), which keeps the record. Deleted rows can only appear here through the platform&apos;s
-            deleted-records handling.
+            Repair jobs cannot be deleted or restored from this screen — a job is cancelled with its Return (RPR).
           </p>
         </>
       )}
@@ -483,8 +471,6 @@ export default function RepairsPage() {
           <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
             Customer: <strong style={{ color: 'var(--gv-ink)' }}>{deliverFor.customer_name}</strong> · Weight at intake:{' '}
             <strong style={{ color: 'var(--gv-ink)' }}>{fmtGold(deliverFor.gross_weight_intake)} g</strong> · Estimated charges: Rs {fmtRs(deliverFor.estimated_charges)}.
-            The part of the final charges not paid now is posted to the customer&apos;s cash balance; the part
-            paid now goes into the chosen counter session.
           </p>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem', marginTop: '0.5rem' }}>
             <div className="gv-field">
@@ -522,8 +508,7 @@ export default function RepairsPage() {
                 <>
                   <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
                   <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
-                    No counter session is open for this branch — if the customer pays now, open one from the
-                    Counters screen first; a delivery paid entirely on account needs no session.
+                    No counter session is open for this branch.
                   </span>
                 </>
               )}
@@ -545,14 +530,13 @@ export default function RepairsPage() {
             Current status: <strong>{STATUS_LABEL[returnFor.status] ?? returnFor.status}</strong>.
           </p>
           <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
-            The Return cancels the job and records the item as handed back to the customer, so it never shows
-            as still in the shop.
+            The Return cancels the job and records the item as handed back to the customer.
             {returnFor.status === 'delivered' && (
-              <> This job was already delivered: the Return also reverses what delivery posted — the
+              <> This job was already delivered: the Return reverses the delivery — the
               receivable of Rs {fmtRs(returnFor.posted_amount_delta ?? '0')} comes off the customer&apos;s
               balance{Number(returnFor.paid_amount ?? '0') !== 0 && <> and the Rs {fmtRs(returnFor.paid_amount ?? '0')} paid at delivery is taken back out of the counter session chosen below</>}.</>
             )}
-            {' '}The job itself stays on record as Cancelled, alongside the Return.
+            {' '}The job stays on record as Cancelled.
           </p>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem', marginTop: '0.5rem' }}>
             <div className="gv-field">
@@ -572,7 +556,7 @@ export default function RepairsPage() {
                 ) : (
                   <>
                     <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
-                    <span className="gv-muted" style={{ fontSize: '0.85rem' }}>No counter session is open for this branch — the Return will post without a counter movement.</span>
+                    <span className="gv-muted" style={{ fontSize: '0.85rem' }}>No counter session is open for this branch.</span>
                   </>
                 )}
               </div>

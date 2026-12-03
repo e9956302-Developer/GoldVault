@@ -116,7 +116,7 @@ export default function CountersPage() {
       </div>
 
       {!rows && <p className="gv-muted">Loading…</p>}
-      {rows && rows.length === 0 && <p className="gv-muted">No counters yet — add the first one above.</p>}
+      {rows && rows.length === 0 && <p className="gv-muted">No counters yet.</p>}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
         {rows?.map((c) => {
           const of = openForm[c.id] ?? { gold: '0', cash: '0' };

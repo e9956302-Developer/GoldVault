@@ -345,7 +345,6 @@ export default function ReportsPage() {
     <div>
       <h1 style={{ marginTop: 0 }}>Reports</h1>
       <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
-        Balances, ledgers, stock, cash and the document registers — plus voucher printing and your print templates.
         Positive balances mean the party owes the shop.
       </p>
       {error && <p className="gv-error">{error}</p>}
@@ -584,7 +583,6 @@ export default function ReportsPage() {
             </table>
           </div>
         )}
-        {daily && <p className="gv-muted" style={{ marginBottom: 0 }}>Expenses and Repairs delivered carry no party-balance deltas, so their amount columns show —.</p>}
       </div>
 
       {/* ---------- 6. Registers ---------- */}
@@ -630,9 +628,9 @@ export default function ReportsPage() {
             </button>
           </div>
         </div>
-        {register === 'transfers' && <p className="gv-muted">Shows the latest 200 transfers across all branches, with shortages on received transfers.</p>}
-        {register === 'melting' && <p className="gv-muted">One row per refiner across all jobs: loss = issued pure − returned pure − gold charges.</p>}
-        {register === 'repairs' && <p className="gv-muted">Shows the latest 200 repair jobs; the status filter applies to the loaded rows.</p>}
+        {register === 'transfers' && <p className="gv-muted">Latest 200 transfers, all branches.</p>}
+        {register === 'melting' && <p className="gv-muted">Loss = issued pure − returned pure − gold charges.</p>}
+        {register === 'repairs' && <p className="gv-muted">Latest 200 repair jobs.</p>}
 
         {regRows && regRows.length === 0 && <p className="gv-muted">No rows for these filters.</p>}
 
@@ -803,11 +801,6 @@ export default function ReportsPage() {
       {/* ---------- 7. Print voucher ---------- */}
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
         <h3 style={{ marginTop: 0 }}>Print Voucher</h3>
-        <p className="gv-muted" style={{ marginTop: '-0.25rem' }}>
-          Paste a document id (from the document's screen) and open its voucher. The voucher uses your company's
-          active template for the type, or the platform default. PDF needs Chromium configured on the server —
-          if it is not, the API says so and the HTML voucher still works.
-        </p>
         <div style={{ ...filterGrid, marginBottom: '0.25rem' }}>
           <div className="gv-field">
             <label>Document type</label>
@@ -817,7 +810,7 @@ export default function ReportsPage() {
           </div>
           <div className="gv-field">
             <label>Document id</label>
-            <input value={vId} onChange={(e) => setVId(e.target.value)} placeholder="e.g. 3f8a… (the document's id)" />
+            <input value={vId} onChange={(e) => setVId(e.target.value)} placeholder="e.g. 3f8a…" />
           </div>
           <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
             <button type="button" className="gv-btn" style={{ width: 'auto' }} disabled={!!vBusy} onClick={() => openVoucher('html')}>
@@ -834,10 +827,7 @@ export default function ReportsPage() {
       <div className="gv-card" style={{ padding: '1rem' }}>
         <h3 style={{ marginTop: 0 }}>Print Templates</h3>
         <p className="gv-muted" style={{ marginTop: '-0.25rem' }}>
-          Vouchers render from the company's own active template for a document type when one exists, otherwise
-          the platform default. Platform defaults cannot be edited — copy one to make it yours. Switching a
-          template off (Active unticked) retires it without deleting; your own templates can also be deleted
-          (with a reason) and restored below. Platform defaults are shared and cannot be deleted.
+          Platform defaults cannot be edited or deleted — copy one to make it yours.
         </p>
         <div style={{ ...filterGrid, marginBottom: '0.75rem' }}>
           <div className="gv-field">
@@ -961,7 +951,6 @@ export default function ReportsPage() {
                 <label>Active</label>
                 <label style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', paddingTop: '0.55rem' }}>
                   <input type="checkbox" checked={tplForm.isActive} onChange={(e) => setTplForm({ ...tplForm, isActive: e.target.checked })} />
-                  Use this template for new vouchers
                 </label>
               </div>
             </div>
@@ -974,9 +963,7 @@ export default function ReportsPage() {
               <textarea value={tplForm.htmlBody} onChange={(e) => setTplForm({ ...tplForm, htmlBody: e.target.value })} rows={14} style={{ width: '100%', fontFamily: 'monospace', fontSize: '0.85rem' }} />
             </div>
             <p className="gv-muted">
-              Placeholders use the printing engine's syntax — e.g. {'{{company_name}}'}, {'{{doc_no}}'}, {'{{party_name}}'} and
-              line loops {'{{#each lines}}…{{/each}}'}. Saving needs the Reports — Templates right; the API's message
-              appears above if it refuses.
+              Placeholders: {'{{company_name}}'}, {'{{doc_no}}'}, {'{{party_name}}'}, {'{{#each lines}}…{{/each}}'}
             </p>
             <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
               <button type="button" className="gv-btn" style={{ width: 'auto' }} disabled={tplSaving || !tplForm.name.trim() || !tplForm.htmlBody.trim()} onClick={saveTemplate}>

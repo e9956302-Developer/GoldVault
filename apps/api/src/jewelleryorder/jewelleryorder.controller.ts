@@ -9,7 +9,6 @@ class JoLineDto {
   @IsNumberString() itemWeight: string;
   @IsOptional() @IsNumberString() polishRate?: string;
   @IsOptional() @IsNumberString() labourRate?: string;
-  @IsOptional() @IsNumberString() goldRate?: string;
   @IsOptional() @IsNumberString() noOfPieces?: string;
   @IsOptional() @IsString() description?: string;
 }
@@ -17,6 +16,7 @@ class CreateJoDto {
   @IsString() branchId: string;
   @IsString() partyId: string;
   @IsDateString() docDate: string;
+  @IsOptional() @IsNumberString() goldRate?: string;
   @IsOptional() @IsNumberString() otherAmount?: string;
   @IsOptional() @IsNumberString() discountPercent?: string;
   @IsOptional() @IsNumberString() receiveAmount?: string;
@@ -27,6 +27,7 @@ class CreateJoDto {
 class UpdateJoDto {
   @IsString() partyId: string;
   @IsDateString() docDate: string;
+  @IsOptional() @IsNumberString() goldRate?: string;
   @IsOptional() @IsNumberString() otherAmount?: string;
   @IsOptional() @IsNumberString() discountPercent?: string;
   @IsOptional() @IsNumberString() receiveAmount?: string;

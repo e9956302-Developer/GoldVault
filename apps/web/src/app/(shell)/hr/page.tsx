@@ -635,22 +635,11 @@ export default function HrPage() {
   return (
     <div>
       <h1 style={{ marginTop: 0 }}>HR &amp; Payroll</h1>
-      <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
-        Salaries, attendance, advances and bonuses — and the monthly payroll that brings them together.
-        Employee accounts (names, logins, roles) live under Company Admin → Staff; this screen never creates
-        employees.
-      </p>
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
       {/* ================= SALARY SETUP ================= */}
       <h2>Salary Setup</h2>
-      <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
-        Each entry is the monthly salary from its effective date until the next entry — increments are new
-        entries, never edits. Payroll uses the salary effective in the month being run, and the employee&apos;s
-        pay method (monthly: salary less unpaid days; daily: salary × payable days ÷ days in month) as set on
-        the employee record.
-      </p>
       <div className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
           <div className="gv-field">
@@ -709,17 +698,11 @@ export default function HrPage() {
           </>
         )}
       </div>
-      <p className="gv-muted" style={{ fontSize: '0.85rem', marginTop: '-0.5rem' }}>
-        The pay method (monthly: salary less unpaid days; daily: salary × payable days ÷ days in month) is set
-        on the employee&apos;s staff record and drives the gross calculation on each payroll line.
-      </p>
 
       {/* ================= ATTENDANCE ================= */}
       <h2 style={{ marginTop: '2rem' }}>Attendance</h2>
       <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
-        Manual entries below; machine/biometric files come in through the CSV import. Saving an entry for a
-        day that already has one replaces it. A locked month refuses all edits — finalising payroll locks its
-        month automatically.
+        A locked month refuses all edits.
       </p>
       <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'end', flexWrap: 'wrap', marginBottom: '1rem' }}>
         <div className="gv-field" style={{ minWidth: 'min(16rem, 100%)' }}>
@@ -739,7 +722,7 @@ export default function HrPage() {
         {attLocked !== null && <span className="gv-muted">{attLocked ? 'This month is LOCKED — entries are refused.' : 'This month is open for entries.'}</span>}
       </div>
       <p className="gv-muted" style={{ fontSize: '0.85rem', marginTop: '-0.5rem' }}>
-        Unlocking requires the HR override right (the server refuses without it and records the unlock in the audit log).
+        Unlocking requires the HR override right.
       </p>
 
       {attSummary === null && <p className="gv-muted">Loading…</p>}
@@ -766,11 +749,6 @@ export default function HrPage() {
           </table>
         </div>
       )}
-      <p className="gv-muted" style={{ fontSize: '0.85rem' }}>
-        Monthly counts for {monthLabel(attMonth)} — the same summary payroll is computed from (payable days:
-        present and paid leave count 1, half day 0.5, absent and unpaid leave 0). Individual days are corrected
-        by saving a new entry for that employee and date — check the day-by-day list first so you never correct blind.
-      </p>
       <p>
         <button className="gv-btn-secondary" onClick={() => setShowDaily((v) => !v)}>{showDaily ? 'Hide day-by-day entries' : 'Show day-by-day entries'}</button>
       </p>
@@ -840,11 +818,9 @@ export default function HrPage() {
       <div className="gv-card" style={{ padding: '1.25rem', marginTop: '1rem' }}>
         <h4 style={{ marginTop: 0 }}>Import attendance (CSV paste)</h4>
         <p className="gv-muted" style={{ marginTop: '-0.25rem' }}>
-          One row per employee per day, matched by <strong>employee code</strong> (the code on the employee
-          record, as printed by biometric machines):<br />
-          <code>employeeCode,date,status,inTime,outTime,note</code> — in/out times and note are optional;
-          status is one of present, absent, leave_paid, leave_unpaid, half_day. A header row is skipped.
-          Imported rows are marked as source “import”; rows for a locked month are refused by the server.
+          One row per employee per day, matched by <strong>employee code</strong>:<br />
+          <code>employeeCode,date,status,inTime,outTime,note</code> — status is one of present, absent,
+          leave_paid, leave_unpaid, half_day. Rows for a locked month are refused.
         </p>
         <textarea value={importText} onChange={(e) => setImportText(e.target.value)} rows={6}
           style={{ ...inputStyle, fontFamily: 'monospace', fontSize: '0.85rem' }}
@@ -858,9 +834,8 @@ export default function HrPage() {
       {/* ================= ADVANCES ================= */}
       <h2 style={{ marginTop: '2rem' }}>Salary Advances (ADV)</h2>
       <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
-        An advance is paid out when posted (from the chosen counter session) and recovered manually: the
-        payroll operator types how much to deduct each month — there is no automatic instalment schedule. A
-        posted advance has no Return document; deductions are its settlement.
+        Recovered manually — the payroll operator types how much to deduct each month; there is no automatic
+        instalment schedule. A posted advance has no Return document.
       </p>
       {outstanding !== null && outstanding.length > 0 && (
         <div style={{ overflowX: 'auto', marginBottom: '1rem' }}>
@@ -874,7 +849,7 @@ export default function HrPage() {
           </table>
         </div>
       )}
-      {outstanding !== null && outstanding.length === 0 && <p className="gv-muted">No outstanding advances — posted advances minus payroll deductions is zero for everyone.</p>}
+      {outstanding !== null && outstanding.length === 0 && <p className="gv-muted">No outstanding advances.</p>}
 
       <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
         <select value={advStatusFilter} onChange={(e) => setAdvStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
@@ -883,7 +858,7 @@ export default function HrPage() {
           <option value="posted">Posted</option>
         </select>
         <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
-          <input type="checkbox" checked={advShowDeleted} onChange={(e) => setAdvShowDeleted(e.target.checked)} /> Show deleted (restore from here)
+          <input type="checkbox" checked={advShowDeleted} onChange={(e) => setAdvShowDeleted(e.target.checked)} /> Show deleted
         </label>
         {!advShowDeleted && (
           <button className="gv-btn" style={{ width: 'auto', marginLeft: 'auto' }} onClick={openAdvCreate}>New advance</button>
@@ -926,7 +901,7 @@ export default function HrPage() {
             </div>
             <div className="gv-field">
               <label>Paid from counter session</label>
-              {sessionPicker(advBranchId, advSessionId, setAdvSessionId, 'The money leaves this counter when the advance is posted. Without a session the advance posts with no counter movement.')}
+              {sessionPicker(advBranchId, advSessionId, setAdvSessionId, 'Without a session the advance posts with no counter movement.')}
             </div>
             <div className="gv-field">
               <label>Reason</label>
@@ -1013,9 +988,7 @@ export default function HrPage() {
             {advPostConfirm.counter_session_id ? ' · paid out of the chosen counter session' : ' · no counter session — no counter movement'}.
           </p>
           <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
-            Posting assigns the permanent ADV numbers and puts the amount on the employee&apos;s outstanding
-            balance. A posted advance cannot be edited or returned — it is settled by the deductions typed at
-            payroll, month by month.
+            A posted advance cannot be edited or returned — it is settled by payroll deductions.
           </p>
           <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
             <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doAdvPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
@@ -1027,14 +1000,12 @@ export default function HrPage() {
       {/* ================= BONUSES ================= */}
       <h2 style={{ marginTop: '2rem' }}>Bonuses</h2>
       <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
-        <strong>Immediate</strong> bonuses pay out of a counter session at entry — choosing a session pays and
-        locks the bonus. <strong>With salary</strong> bonuses wait and are added to the payroll of their month.
-        Once a bonus has been paid (counter payment made, or consumed by a finalised payroll) it can no longer
-        be edited or deleted.
+        <strong>Immediate</strong> bonuses pay from a counter session at entry. <strong>With salary</strong>
+        bonuses are added to the payroll of their month. A paid bonus cannot be edited or deleted.
       </p>
       <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
         <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
-          <input type="checkbox" checked={bonusShowDeleted} onChange={(e) => setBonusShowDeleted(e.target.checked)} /> Show deleted (restore from here)
+          <input type="checkbox" checked={bonusShowDeleted} onChange={(e) => setBonusShowDeleted(e.target.checked)} /> Show deleted
         </label>
         {!bonusShowDeleted && (
           <button className="gv-btn" style={{ width: 'auto', marginLeft: 'auto' }} onClick={openBonusCreate}>New bonus</button>
@@ -1072,7 +1043,6 @@ export default function HrPage() {
             <div className="gv-field">
               <label>Bonus date</label>
               <input type="date" value={bonusDate} onChange={(e) => setBonusDate(e.target.value)} />
-              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>A with-salary bonus joins the payroll of this date&apos;s month.</span>
             </div>
             <div className="gv-field">
               <label>Occasion</label>
@@ -1092,7 +1062,7 @@ export default function HrPage() {
             {bonusMode === 'immediate' && (
               <div className="gv-field">
                 <label>Pay from counter session</label>
-                {sessionPicker(bonusBranchId, bonusSessionId, setBonusSessionId, 'Choosing a session pays the bonus out immediately and locks it. Leave it unchosen to record the bonus without paying yet.')}
+                {sessionPicker(bonusBranchId, bonusSessionId, setBonusSessionId, 'Choosing a session pays the bonus immediately and locks it.')}
               </div>
             )}
           </div>
@@ -1170,13 +1140,6 @@ export default function HrPage() {
 
       {/* ================= PAYROLL ================= */}
       <h2 style={{ marginTop: '2rem' }}>Payroll (PAY)</h2>
-      <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
-        One payroll per branch per month. Prepare computes each line from the month&apos;s salary and
-        attendance — monthly staff: salary less unpaid days; daily staff: salary × payable days ÷ days in
-        month. With-salary bonuses are added automatically. The advance deduction is <strong>typed by the
-        operator</strong> for each employee (never automatic), plus any noted other deductions. Finalising
-        pays the total net out of a counter session and locks the month.
-      </p>
       <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'end', flexWrap: 'wrap', marginBottom: '1rem' }}>
         <div className="gv-field" style={{ minWidth: 'min(16rem, 100%)' }}>
           <label>Branch</label>
@@ -1196,7 +1159,7 @@ export default function HrPage() {
           <option value="finalised">Finalised</option>
         </select>
         <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
-          <input type="checkbox" checked={payShowDeleted} onChange={(e) => setPayShowDeleted(e.target.checked)} /> Show deleted (restore from here)
+          <input type="checkbox" checked={payShowDeleted} onChange={(e) => setPayShowDeleted(e.target.checked)} /> Show deleted
         </label>
       </div>
 
@@ -1276,7 +1239,7 @@ export default function HrPage() {
           <p className="gv-muted" style={{ margin: '0.35rem 0' }}>
             {payDetail.status === 'finalised'
               ? <>Company document no. {payDetail.company_doc_no ?? '—'} · Branch serial {payDetail.branch_serial_no ?? '—'} · Paid out of a counter session.</>
-              : 'Draft — numbers are assigned on finalising. Lines stay editable until then.'}
+              : 'Draft — numbers are assigned on finalising.'}
           </p>
           <div style={{ overflowX: 'auto' }}>
             <table className="gv-table">
@@ -1325,7 +1288,7 @@ export default function HrPage() {
                             {edit.others.length > 0 && (
                               <div className="gv-muted" style={{ fontSize: '0.85rem', marginTop: '0.25rem' }}>
                                 Other deductions total: Rs {fmtRs(edit.others.reduce((sum, d) => sum + (parseNum(d.amount) ?? 0), 0))}
-                                {' '}— pending workshop charges (see the Workshop screen) are added here as noted lines.
+
                               </div>
                             )}
                           </>
@@ -1360,9 +1323,7 @@ export default function HrPage() {
           {payDetail.status === 'draft' && (
             <>
               <p className="gv-muted" style={{ fontSize: '0.85rem' }}>
-                The totals row shows the saved figures; the net column previews your unsaved edits. The advance
-                deduction can never exceed the outstanding column — the server refuses it. Save the lines before
-                finalising so the paid total matches what you see.
+                The advance deduction cannot exceed the outstanding column. Save the lines before finalising.
               </p>
               <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.5rem' }}>
                 <button className="gv-btn-secondary" disabled={busy} onClick={saveLines}>{busy ? 'Saving…' : 'Save lines'}</button>
@@ -1370,10 +1331,9 @@ export default function HrPage() {
               <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
                 <h4 style={{ marginTop: 0 }}>Finalise this payroll?</h4>
                 <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
-                  Finalising assigns the PAY numbers, pays the total net out of the chosen counter session,
-                  consumes the month&apos;s with-salary bonuses, applies the advance deductions to outstanding
-                  balances, and locks the month&apos;s attendance. It can be undone only with the HR override
-                  right while the same counter session is still open.
+                  Finalising pays the total net from the chosen counter session and locks the month&apos;s
+                  attendance. It can be undone only with the HR override right while the same counter session
+                  is still open.
                 </p>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem', marginTop: '0.5rem' }}>
                   <div className="gv-field">
@@ -1388,7 +1348,7 @@ export default function HrPage() {
                     ) : (
                       <>
                         <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
-                        <span className="gv-muted" style={{ fontSize: '0.85rem' }}>No counter session is open for this branch — open one from the Counters screen first; a payroll cannot finalise without one.</span>
+                        <span className="gv-muted" style={{ fontSize: '0.85rem' }}>No counter session is open for this branch — a payroll cannot finalise without one.</span>
                       </>
                     )}
                   </div>
@@ -1403,9 +1363,7 @@ export default function HrPage() {
             <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
               <button className="gv-btn-secondary" disabled={busy} onClick={doUnfinalise}>Unfinalise (override)</button>
               <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
-                Reverses the counter payment, releases the bonuses and unlocks the month. Needs the HR override
-                right and the original counter session still open — otherwise the server refuses and the
-                correction is a reversal entry instead.
+                Needs the HR override right and the original counter session still open.
               </span>
             </div>
           )}

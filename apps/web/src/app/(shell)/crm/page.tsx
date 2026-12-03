@@ -61,7 +61,7 @@ function waLink(mobile: string | null, text: string): string | null {
 function SentBox({ result }: { result: SentResult }) {
   return (
     <div style={{ border: '1px solid var(--gv-line)', borderLeft: '0.25rem solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '0.75rem 1rem', marginTop: '0.75rem' }}>
-      <p style={{ margin: '0 0 0.35rem' }}><strong>Queued.</strong> <span className="gv-muted">No WhatsApp/SMS provider is connected yet, so this message is saved on the customer&apos;s record as “queued” — it will go out once a provider is connected, and nothing is lost.</span></p>
+      <p style={{ margin: '0 0 0.35rem' }}><strong>Queued.</strong></p>
       <p style={{ margin: '0 0 0.35rem', whiteSpace: 'pre-wrap' }}>{result.body}</p>
       {result.waLink && (
         <p style={{ margin: 0 }}><a href={result.waLink} target="_blank" rel="noreferrer">Open in WhatsApp to send it yourself now →</a></p>
@@ -238,11 +238,6 @@ export default function CrmPage() {
   return (
     <div>
       <h1 style={{ marginTop: 0 }}>CRM — reminders &amp; messages</h1>
-      <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
-        Customer reminders, greetings and the owner&apos;s daily summary, all written from your own templates.
-        Until a WhatsApp/SMS provider is connected, every message is rendered, saved on the customer&apos;s record
-        and marked <strong>queued</strong> — and WhatsApp messages get a click-to-send link so staff can send them right away.
-      </p>
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
@@ -258,7 +253,6 @@ export default function CrmPage() {
               </select>
             </div>
           </div>
-          <p className="gv-muted" style={{ marginTop: 0 }}>{TEMPLATE_KINDS.find((t) => t.key === tplKind)?.help}</p>
           <div className="gv-field">
             <label>Message text</label>
             <textarea required rows={4} value={tplBody} onChange={(e) => setTplBody(e.target.value)}
@@ -266,15 +260,13 @@ export default function CrmPage() {
               placeholder="Assalam-o-Alaikum {{name}}, your balance with {{company_name}} is Rs {{amount_balance}} and {{gold_balance}} g gold. Please visit or call us. Thank you." />
           </div>
           <p className="gv-muted" style={{ marginTop: 0 }}>
-            Placeholders you can use: <code>{'{{company_name}}'}</code> your shop name · <code>{'{{name}}'}</code> customer name ·{' '}
-            <code>{'{{gold_balance}}'}</code> gold owed (g) · <code>{'{{amount_balance}}'}</code> cash owed (Rs) ·{' '}
-            <code>{'{{doc_no}}'}</code> job/order number (ready messages) · <code>{'{{occasion}}'}</code> (greetings) ·{' '}
-            for the owner summary: <code>{'{{date}}'}</code>, <code>{'{{sales_count}}'}</code>, <code>{'{{sales_amount}}'}</code>,{' '}
-            <code>{'{{purchases_count}}'}</code>, <code>{'{{purchases_amount}}'}</code>, <code>{'{{receipts_amount}}'}</code>,{' '}
-            <code>{'{{payments_amount}}'}</code>, <code>{'{{cash_in_hand}}'}</code>, <code>{'{{gold_in_hand}}'}</code>.
-            Optional parts: <code>{'{{#if amount_balance}} … {{/if}}'}</code> prints only when the value is non-zero.
-            Saving creates a new version — the newest ACTIVE version of each type is the one used.
-            Switch a version off to fall back to the previous active one, or to stop that message type.
+            Placeholders: <code>{'{{company_name}}'}</code> · <code>{'{{name}}'}</code> ·{' '}
+            <code>{'{{gold_balance}}'}</code> · <code>{'{{amount_balance}}'}</code> ·{' '}
+            <code>{'{{doc_no}}'}</code> · <code>{'{{occasion}}'}</code> ·{' '}
+            <code>{'{{date}}'}</code> · <code>{'{{sales_count}}'}</code> · <code>{'{{sales_amount}}'}</code> ·{' '}
+            <code>{'{{purchases_count}}'}</code> · <code>{'{{purchases_amount}}'}</code> · <code>{'{{receipts_amount}}'}</code> ·{' '}
+            <code>{'{{payments_amount}}'}</code> · <code>{'{{cash_in_hand}}'}</code> · <code>{'{{gold_in_hand}}'}</code> ·{' '}
+            <code>{'{{#if field}} … {{/if}}'}</code>
           </p>
           <button className="gv-btn" type="submit" disabled={tplBusy} style={{ width: 'auto' }}>
             {tplBusy ? 'Saving…' : 'Save template'}
@@ -282,7 +274,7 @@ export default function CrmPage() {
         </form>
 
         {!templates && <p className="gv-muted">Loading templates…</p>}
-        {templates && templates.length === 0 && <p className="gv-muted">No templates yet — write the first one above. A message type cannot be sent until it has a template.</p>}
+        {templates && templates.length === 0 && <p className="gv-muted">No templates yet.</p>}
         {templates && templates.length > 0 && (
           <table className="gv-table" style={{ marginTop: '1rem' }}>
             <thead><tr><th>Type</th><th>Text</th><th>Saved</th><th></th></tr></thead>
@@ -310,9 +302,6 @@ export default function CrmPage() {
       {/* ---------- Balance follow-ups ---------- */}
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
         <h3 style={{ marginTop: 0 }}>Balance follow-ups</h3>
-        <p className="gv-muted" style={{ marginTop: 0 }}>
-          Parties whose balance has not moved for a while — the ones worth a polite reminder.
-        </p>
         <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'end', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
           <div className="gv-field" style={{ marginBottom: 0, width: '10rem' }}>
             <label>No movement for (days)</label>
@@ -321,7 +310,7 @@ export default function CrmPage() {
           <button className="gv-btn-secondary" onClick={() => { setFollowups(null); loadFollowups(days); }}>Refresh list</button>
         </div>
         {!followups && <p className="gv-muted">Loading…</p>}
-        {followups && followups.length === 0 && <p className="gv-muted">Nobody to follow up — every balance has moved within {days || 30} days.</p>}
+        {followups && followups.length === 0 && <p className="gv-muted">Nobody to follow up.</p>}
         {followups && followups.length > 0 && (
           <div style={{ overflowX: 'auto' }}>
             <table className="gv-table">
@@ -357,10 +346,6 @@ export default function CrmPage() {
       {/* ---------- Occasions ---------- */}
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
         <h3 style={{ marginTop: 0 }}>Birthdays &amp; anniversaries</h3>
-        <p className="gv-muted" style={{ marginTop: 0 }}>
-          Taken from the birthday and anniversary dates on each party&apos;s record — to add or change one,
-          edit the party in <a href="/parties">Parties</a>.
-        </p>
         <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'end', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
           <div className="gv-field" style={{ marginBottom: 0, width: '12rem' }}>
             <label>Date</label>
@@ -434,10 +419,6 @@ export default function CrmPage() {
             </tbody>
           </table>
         )}
-        <p className="gv-muted" style={{ marginBottom: 0 }}>
-          Order-ready messages are sent from the order&apos;s own screen. Workshop and melting/refining jobs do not
-          have a ready-message in the system yet — only repairs and orders do.
-        </p>
       </div>
 
       {/* ---------- Owner daily summary ---------- */}
@@ -489,7 +470,6 @@ export default function CrmPage() {
                 {sumBusy ? 'Sending…' : 'Queue summary message'}
               </button>
             </div>
-            <p className="gv-muted">Uses your “Owner daily summary” template with the figures above filled in.</p>
             {sumSent && <SentBox result={sumSent} />}
           </>
         )}
@@ -499,7 +479,7 @@ export default function CrmPage() {
       <div className="gv-card" style={{ padding: '1rem' }}>
         <h3 style={{ marginTop: 0 }}>Message log</h3>
         {!log && <p className="gv-muted">Loading…</p>}
-        {log && log.length === 0 && <p className="gv-muted">No messages yet. Everything sent from this page will be recorded here.</p>}
+        {log && log.length === 0 && <p className="gv-muted">No messages yet.</p>}
         {log && log.length > 0 && (
           <div style={{ overflowX: 'auto' }}>
             <table className="gv-table">
@@ -511,7 +491,7 @@ export default function CrmPage() {
                     <td>{m.recipient}</td>
                     <td>{m.channel}</td>
                     <td>{kindLabel(m.template_kind)}</td>
-                    <td>{m.status === 'queued' ? 'Queued (no provider connected)' : m.status}</td>
+                    <td>{m.status === 'queued' ? 'Queued' : m.status}</td>
                     <td style={{ whiteSpace: 'pre-wrap', maxWidth: '26rem' }}>{m.body}</td>
                   </tr>
                 ))}

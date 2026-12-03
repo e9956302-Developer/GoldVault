@@ -133,7 +133,7 @@ export default function CompanyStaffPage() {
     setBusy(true); setError('');
     try {
       await api(`/company/staff/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: deleteReason.trim() }) });
-      setDeletingId(null); setDeleteReason(''); setNotice('Staff account deleted (it can be restored).');
+      setDeletingId(null); setDeleteReason(''); setNotice('Staff account deleted.');
       load(showDeleted);
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
@@ -192,7 +192,7 @@ export default function CompanyStaffPage() {
           </form>
 
           <h4 style={{ marginBottom: '0.4rem' }}>Individual rights overrides (on top of the roles)</h4>
-          <p className="gv-muted" style={{ marginTop: 0 }}>A grant adds a right this person alone holds; a revoke takes one away. Only rights inside the company&apos;s package are accepted.</p>
+          <p className="gv-muted" style={{ marginTop: 0 }}>Only rights inside the company&apos;s package are accepted.</p>
           {overrides.map((o, i) => (
             <div key={i} style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', marginBottom: '0.4rem' }}>
               <input value={o.right_key} onChange={(e) => setOverrides(overrides.map((x, j) => (j === i ? { ...x, right_key: e.target.value } : x)))} style={{ ...inputStyle, flex: '1 1 14rem' }} placeholder="e.g. gold_cash.use" />
@@ -244,7 +244,7 @@ export default function CompanyStaffPage() {
       )}
 
       <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer', marginBottom: '0.75rem' }}>
-        <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted (restore from here)
+        <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted
       </label>
       {!rows && <p className="gv-muted">Loading…</p>}
       {rows && rows.length === 0 && <p className="gv-muted">No staff accounts found.</p>}

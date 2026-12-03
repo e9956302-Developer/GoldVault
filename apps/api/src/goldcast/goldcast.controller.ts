@@ -10,13 +10,13 @@ class GoldCastLineDto {
   @IsOptional() @IsNumberString() wastePerTen?: string;
   @IsOptional() @IsNumberString() purityFactor?: string;
   @IsOptional() @IsNumberString() labourPerGram?: string;
-  @IsOptional() @IsNumberString() goldRate?: string;
   @IsOptional() @IsString() description?: string;
 }
 class CreateGoldCastDto {
   @IsString() branchId: string;
   @IsString() partyId: string;
   @IsDateString() docDate: string;
+  @IsOptional() @IsNumberString() goldRate?: string;
   @IsOptional() @IsNumberString() receiveGold?: string;
   @IsOptional() @IsNumberString() receiveAmount?: string;
   @IsOptional() @IsNumberString() receiveLabour?: string;
@@ -27,6 +27,7 @@ class CreateGoldCastDto {
 class UpdateGoldCastDto {
   @IsString() partyId: string;
   @IsDateString() docDate: string;
+  @IsOptional() @IsNumberString() goldRate?: string;
   @IsOptional() @IsNumberString() receiveGold?: string;
   @IsOptional() @IsNumberString() receiveAmount?: string;
   @IsOptional() @IsNumberString() receiveLabour?: string;

@@ -53,7 +53,7 @@ interface LineRow {
   id: string;
   product_id: string; product_name: string; product_sku: string | null;
   item_weight: string; polish_rate: string; polish: string; total_weight: string;
-  gold_rate: string; gold_price: string; no_of_pieces: string;
+  gold_price: string; no_of_pieces: string;
   labour_rate: string; labour: string; total_amount: string;
   description: string | null;
 }
@@ -66,6 +66,7 @@ interface DocDetail {
   branch_serial_no: string | null;
   doc_date: string;
   status: string;
+  gold_rate: string | null;
   total_bill: string;
   other_amount: string;
   discount_percent: string;
@@ -87,11 +88,10 @@ interface EditLine {
   itemWeight: string;
   polishRate: string;
   labourRate: string;
-  goldRate: string;
   noOfPieces: string;
   description: string;
 }
-const EMPTY_LINE: EditLine = { productId: '', itemWeight: '', polishRate: '', labourRate: '', goldRate: '', noOfPieces: '', description: '' };
+const EMPTY_LINE: EditLine = { productId: '', itemWeight: '', polishRate: '', labourRate: '', noOfPieces: '', description: '' };
 
 const selectStyle: React.CSSProperties = { padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%', background: 'var(--gv-surface)' };
 const badgeStyle: React.CSSProperties = { display: 'inline-block', fontSize: '0.8rem', padding: '0.1rem 0.55rem', border: '1px solid var(--gv-line)', borderRadius: '999px' };
@@ -236,7 +236,7 @@ export default function JewelleryOrderPage() {
     if (itemWt === null || Number.isNaN(itemWt)) return null;
     const polishRate = eff(l.polishRate, prod.waste);
     const labourRate = eff(l.labourRate, prod.impurity);
-    const goldRate = parseNum(l.goldRate) ?? 0;
+    const goldRate = parseNum(fGoldRate) ?? 0;
     if (polishRate === null || labourRate === null || [polishRate, labourRate, goldRate].some(Number.isNaN)) return null;
     // The order chain (decision 8 — divisor 12, NOT the tola):
     const perTwelve = itemWt / 12;
@@ -246,7 +246,7 @@ export default function JewelleryOrderPage() {
     const goldPrice = roundHalfEven(totalWeight * goldRate, 0);
     const totalAmount = goldPrice + labour;
     return { polish, totalWeight, labour, goldPrice, totalAmount };
-  }, [productById, eff]);
+  }, [productById, eff, fGoldRate]);
 
   const previews = useMemo(() => lines.map(previewLine), [lines, previewLine]);
 
@@ -298,18 +298,15 @@ export default function JewelleryOrderPage() {
       setFPartyId(d.party_id); setFDate(String(d.doc_date).slice(0, 10));
       setFOtherAmount(String(d.other_amount)); setFDiscountPercent(String(d.discount_percent)); setFReceiveAmount(String(d.receive_amount));
       setFComments(d.comments ?? ''); setFSessionId(d.counter_session_id ?? '');
-      const editLines = d.lines.length > 0 ? d.lines.map((l) => ({
+      setFGoldRate(d.gold_rate != null ? String(d.gold_rate) : '');
+      setLines(d.lines.length > 0 ? d.lines.map((l) => ({
         productId: l.product_id,
         itemWeight: String(l.item_weight),
         polishRate: String(l.polish_rate),
         labourRate: String(l.labour_rate),
-        goldRate: String(l.gold_rate),
         noOfPieces: String(l.no_of_pieces),
         description: l.description ?? '',
-      })) : [{ ...EMPTY_LINE }];
-      setLines(editLines);
-      const rates = new Set(editLines.map((l) => l.goldRate));
-      setFGoldRate(editLines.length > 0 && rates.size === 1 ? editLines[0].goldRate : '');
+      })) : [{ ...EMPTY_LINE }]);
       setPanelOpen(true); setView(null); setPostConfirm(null); setReturnFor(null);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err: any) { fail(err.message); }
@@ -356,13 +353,6 @@ export default function JewelleryOrderPage() {
     });
   }
 
-  /** The header gold rate is a convenience: it fills every line's rate
-   *  (the API stores the rate per line, as the desktop order did). */
-  function applyGoldRateToAll(rate: string) {
-    setFGoldRate(rate);
-    setLines((cur) => cur.map((l) => ({ ...l, goldRate: rate })));
-  }
-
   function validateForm(): Record<string, unknown> | null {
     if (!editingId && !fBranchId) { fail('Choose the branch.'); return null; }
     if (!fPartyId) { fail('Choose the party.'); return null; }
@@ -371,6 +361,8 @@ export default function JewelleryOrderPage() {
       const v = parseNum(raw);
       if (v !== null && Number.isNaN(v)) { fail(`The ${label} value is not a number.`); return null; }
     }
+    const headerRate = parseNum(fGoldRate);
+    if (headerRate === null || Number.isNaN(headerRate)) { fail('Enter the gold rate (Rs per gram) for the document — every line is priced at this one rate.'); return null; }
     if (lines.length === 0) { fail('Add at least one order line.'); return null; }
     const outLines: Record<string, unknown>[] = [];
     for (let i = 0; i < lines.length; i++) {
@@ -378,14 +370,13 @@ export default function JewelleryOrderPage() {
       if (!l.productId) { fail(`Line ${i + 1}: choose the product.`); return null; }
       const itemWt = parseNum(l.itemWeight);
       if (itemWt === null || Number.isNaN(itemWt)) { fail(`Line ${i + 1}: enter the item weight.`); return null; }
-      for (const [label, raw] of [['polish rate', l.polishRate], ['labour rate', l.labourRate], ['gold rate', l.goldRate], ['number of pieces', l.noOfPieces]] as const) {
+      for (const [label, raw] of [['polish rate', l.polishRate], ['labour rate', l.labourRate], ['number of pieces', l.noOfPieces]] as const) {
         const v = parseNum(raw);
         if (v !== null && Number.isNaN(v)) { fail(`Line ${i + 1}: the ${label} value is not a number.`); return null; }
       }
       const out: Record<string, unknown> = { productId: l.productId, itemWeight: String(itemWt) };
       if (l.polishRate.trim() !== '') out.polishRate = l.polishRate.trim();
       if (l.labourRate.trim() !== '') out.labourRate = l.labourRate.trim();
-      if (l.goldRate.trim() !== '') out.goldRate = l.goldRate.trim();
       if (l.noOfPieces.trim() !== '') out.noOfPieces = l.noOfPieces.trim();
       if (l.description.trim() !== '') out.description = l.description.trim();
       outLines.push(out);
@@ -393,6 +384,7 @@ export default function JewelleryOrderPage() {
     const body: Record<string, unknown> = {
       partyId: fPartyId,
       docDate: fDate,
+      goldRate: fGoldRate.trim(),
       lines: outLines,
     };
     if (fOtherAmount.trim() !== '') body.otherAmount = fOtherAmount.trim();
@@ -484,14 +476,6 @@ export default function JewelleryOrderPage() {
   return (
     <div>
       <h1 style={{ marginTop: 0 }}>Jewellery Order</h1>
-      <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
-        A customer&apos;s made-to-order piece. Order calculations follow their own chain by design (they are
-        deliberately NOT the same as Gold Cast or Receive): polish and labour are worked out per 12 grams of
-        item weight, the bill is gold price plus labour, and posting charges the remaining amount to the
-        customer&apos;s cash balance — the gold balance is never touched by an order. There is no document link
-        between an Order and a Receive; they settle through the balances, exactly as the desktop worked.
-        Posted documents are never edited; a mistake is corrected with the paired Return (JOR).
-      </p>
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
@@ -503,7 +487,7 @@ export default function JewelleryOrderPage() {
           <option value="posted">Posted</option>
         </select>
         <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
-          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted (restore from here)
+          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted
         </label>
         {!showDeleted && (
           <button className="gv-btn" style={{ width: 'auto', marginLeft: 'auto' }} onClick={openCreate}>New Jewellery Order</button>
@@ -527,7 +511,7 @@ export default function JewelleryOrderPage() {
             {editingId && (
               <div className="gv-field">
                 <label>Branch</label>
-                <p style={{ margin: '0.35rem 0' }}>The branch cannot change on a draft; delete it and create a new one if it is wrong.</p>
+                <p style={{ margin: '0.35rem 0' }}>The branch cannot change on a draft.</p>
               </div>
             )}
             <div className="gv-field">
@@ -542,14 +526,13 @@ export default function JewelleryOrderPage() {
               </select>
               {selectedParty && (
                 <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
-                  Current balance — Gold: {fmtGold(selectedParty.gold_balance)} g · Cash: Rs {fmtRs(selectedParty.amount_balance)} (positive = owes the shop).
+                  Current balance — Gold: {fmtGold(selectedParty.gold_balance)} g · Cash: Rs {fmtRs(selectedParty.amount_balance)}.
                 </span>
               )}
             </div>
             <div className="gv-field">
               <label>Date</label>
               <input type="date" required value={fDate} onChange={(e) => setFDate(e.target.value)} />
-              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Document numbers take their year from this date.</span>
             </div>
             <div className="gv-field">
               <label>Counter session (the amount received moves here)</label>
@@ -564,8 +547,7 @@ export default function JewelleryOrderPage() {
                 <>
                   <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
                   <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
-                    No counter session is open for this branch — open one from the Counters screen first if the
-                    amount received should move the counter. The document can still be saved without one.
+                    No counter session is open for this branch.
                   </span>
                 </>
               )}
@@ -574,24 +556,20 @@ export default function JewelleryOrderPage() {
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field">
-              <label>Gold rate (Rs/g — applies to every line)</label>
-              <input inputMode="decimal" value={fGoldRate} onChange={(e) => applyGoldRateToAll(e.target.value)} placeholder="0.00" />
-              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Fills the gold rate on all lines below; a single line can still be adjusted on its own row.</span>
+              <label>Gold rate (Rs per gram)</label>
+              <input inputMode="decimal" value={fGoldRate} onChange={(e) => setFGoldRate(e.target.value)} placeholder="0.00" />
             </div>
             <div className="gv-field">
               <label>Discount (%)</label>
               <input inputMode="decimal" value={fDiscountPercent} onChange={(e) => setFDiscountPercent(e.target.value)} placeholder="0" />
-              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Percentage of the total bill, rounded to whole rupees.</span>
             </div>
             <div className="gv-field">
               <label>Other charges (Rs)</label>
               <input inputMode="decimal" value={fOtherAmount} onChange={(e) => setFOtherAmount(e.target.value)} placeholder="0.00" />
-              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Added to the bill after discount.</span>
             </div>
             <div className="gv-field">
               <label>Amount received (Rs)</label>
               <input inputMode="decimal" value={fReceiveAmount} onChange={(e) => setFReceiveAmount(e.target.value)} placeholder="0.00" />
-              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Advance paid with the order — the remaining amount is what the customer will owe.</span>
             </div>
             <div className="gv-field">
               <label>Comments</label>
@@ -614,7 +592,6 @@ export default function JewelleryOrderPage() {
                         <option key={pr.id} value={pr.id}>{pr.name}{pr.sku ? ` — ${pr.sku}` : ''}</option>
                       ))}
                     </select>
-                    <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Choosing a product fills its polish rate (its waste value) and labour rate (its impurity value) below — adjust them for this line if needed.</span>
                   </div>
                   <div className="gv-field">
                     <label>Item weight (g)</label>
@@ -629,13 +606,8 @@ export default function JewelleryOrderPage() {
                     <input inputMode="decimal" value={l.labourRate} onChange={(e) => setLine(i, { labourRate: e.target.value })} placeholder="Product default" style={inputStyle} />
                   </div>
                   <div className="gv-field">
-                    <label>Gold rate (Rs/g)</label>
-                    <input inputMode="decimal" value={l.goldRate} onChange={(e) => setLine(i, { goldRate: e.target.value })} placeholder="0.00" style={inputStyle} />
-                  </div>
-                  <div className="gv-field">
                     <label>Pieces</label>
                     <input inputMode="decimal" value={l.noOfPieces} onChange={(e) => setLine(i, { noOfPieces: e.target.value })} placeholder="0" style={inputStyle} />
-                    <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Posting takes these pieces and the item weight out of stock.</span>
                   </div>
                   <div className="gv-field">
                     <label>Description</label>
@@ -646,14 +618,14 @@ export default function JewelleryOrderPage() {
                   <span className="gv-muted" style={{ fontSize: '0.9rem' }}>
                     {p
                       ? <>Preview — Polish: {fmtGold(p.polish)} g · Total weight: {fmtGold(p.totalWeight)} g · Gold price: Rs {fmtRs(p.goldPrice)} · Labour: Rs {fmtRs(p.labour)} · Line total: Rs {fmtRs(p.totalAmount)}</>
-                      : 'Preview appears once a product and item weight are entered.'}
+                      : ''}
                   </span>
                   <button type="button" className="gv-btn-secondary" disabled={lines.length <= 1} onClick={() => setLines((cur) => cur.filter((_, idx) => idx !== i))}>Remove line</button>
                 </div>
               </div>
             );
           })}
-          <button type="button" className="gv-btn-secondary" onClick={() => setLines((cur) => [...cur, { ...EMPTY_LINE, goldRate: fGoldRate }])}>Add line</button>
+          <button type="button" className="gv-btn-secondary" onClick={() => setLines((cur) => [...cur, { ...EMPTY_LINE }])}>Add line</button>
 
           <p style={{ borderLeft: '0.25rem solid var(--gv-accent)', padding: '0.5rem 0.75rem', background: 'var(--gv-bg)', marginTop: '1rem' }}>
             {headPreview ? (
@@ -663,13 +635,12 @@ export default function JewelleryOrderPage() {
                 <strong>Remaining: Rs {fmtRs(headPreview.remaining)}</strong>.
                 {balancePreview && selectedParty && (
                   <> Effect on {selectedParty.name}&apos;s cash balance if posted: Rs {fmtRs(balancePreview.oldAmount)} → Rs {fmtRs(balancePreview.newAmount)}
-                  ({balancePreview.dAmount >= 0 ? '+' : ''}Rs {fmtRs(balancePreview.dAmount)}). The gold balance does not change.</>
+                  ({balancePreview.dAmount >= 0 ? '+' : ''}Rs {fmtRs(balancePreview.dAmount)}).</>
                 )}
               </>
             ) : (
-              <><strong>Bill preview</strong> — appears once every line has a product and item weight.</>
+              <><strong>Bill preview</strong></>
             )}
-            {' '}Previews only — the posted figures are computed by the server.
           </p>
 
           <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
@@ -735,7 +706,6 @@ export default function JewelleryOrderPage() {
               </table>
             </div>
           )}
-          <p className="gv-muted" style={{ fontSize: '0.85rem' }}>Showing up to the 100 most recent documents.</p>
         </>
       )}
 
@@ -779,9 +749,7 @@ export default function JewelleryOrderPage() {
             Remaining charged to the customer: <strong>Rs {fmtRs(postConfirm.remaining_amount)}</strong>
           </p>
           <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
-            Posting assigns the permanent document numbers (JO-year-… and JO-branch-year-…), adds the remaining
-            amount to the customer&apos;s cash balance and takes the ordered pieces and item weights out of stock
-            immediately, and cannot be unposted — a mistake is corrected afterwards with the paired Return (JOR).
+            Posting cannot be undone — a mistake is corrected with the paired Return (JOR).
           </p>
           <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
             <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
@@ -795,11 +763,9 @@ export default function JewelleryOrderPage() {
         <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
           <h4 style={{ marginTop: 0 }}>Create the Return for {returnFor.company_doc_no ?? 'this document'}?</h4>
           <p style={{ margin: '0.25rem 0' }}>
-            The Return (JOR) <strong>fully reverses</strong> this Jewellery Order — it posts the exact inverse of the
-            original&apos;s recorded effect
+            The Return (JOR) <strong>fully reverses</strong> this Jewellery Order — recorded effect
             {returnFor.posted_amount_delta !== null && <> (cash Rs {fmtRs(returnFor.posted_amount_delta)})</>}
-            {' '}and puts the ordered pieces and weights back into stock, whatever the customer&apos;s balance has
-            done since. The original stays posted; both documents remain on record.
+            . The original stays posted.
           </p>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem', marginTop: '0.5rem' }}>
             <div className="gv-field">
@@ -819,7 +785,7 @@ export default function JewelleryOrderPage() {
                 <>
                   <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
                   <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
-                    No counter session is open for this branch — the Return will post without a counter movement.
+                    No counter session is open for this branch.
                   </span>
                 </>
               )}
@@ -851,11 +817,12 @@ export default function JewelleryOrderPage() {
               ? <>Company document no. {view.company_doc_no ?? '—'} · Branch serial {view.branch_serial_no ?? '—'}</>
               : 'Draft — numbers are assigned on posting.'}
             {view.is_return && <> · Return of the original document</>}
+            {view.gold_rate != null && <> · Gold rate: <strong style={{ color: 'var(--gv-ink)' }}>Rs {fmtRs(view.gold_rate)} /g</strong></>}
           </p>
           <div style={{ overflowX: 'auto' }}>
             <table className="gv-table">
               <thead>
-                <tr><th>Product</th><th className="gv-num">Item wt (g)</th><th className="gv-num">Polish rate</th><th className="gv-num">Polish (g)</th><th className="gv-num">Total wt (g)</th><th className="gv-num">Pieces</th><th className="gv-num">Labour rate</th><th className="gv-num">Labour (Rs)</th><th className="gv-num">Rate (Rs/g)</th><th className="gv-num">Gold price (Rs)</th><th className="gv-num">Line total (Rs)</th></tr>
+                <tr><th>Product</th><th className="gv-num">Item wt (g)</th><th className="gv-num">Polish rate</th><th className="gv-num">Polish (g)</th><th className="gv-num">Total wt (g)</th><th className="gv-num">Pieces</th><th className="gv-num">Labour rate</th><th className="gv-num">Labour (Rs)</th><th className="gv-num">Gold price (Rs)</th><th className="gv-num">Line total (Rs)</th></tr>
               </thead>
               <tbody>
                 {view.lines.map((l) => (
@@ -868,7 +835,6 @@ export default function JewelleryOrderPage() {
                     <td className="gv-num">{l.no_of_pieces}</td>
                     <td className="gv-num">{fmtGold4(l.labour_rate)}</td>
                     <td className="gv-num">{fmtRs(l.labour)}</td>
-                    <td className="gv-num">{fmtRs(l.gold_rate)}</td>
                     <td className="gv-num">{fmtRs(l.gold_price)}</td>
                     <td className="gv-num">{fmtRs(l.total_amount)}</td>
                   </tr>
@@ -880,7 +846,7 @@ export default function JewelleryOrderPage() {
                   <td className="gv-num"><strong>{fmtGold(view.totals.item_weight)}</strong></td>
                   <td></td><td></td>
                   <td className="gv-num"><strong>{fmtGold(view.totals.total_weight)}</strong></td>
-                  <td></td><td></td><td></td><td></td><td></td>
+                  <td></td><td></td><td></td><td></td>
                   <td className="gv-num"><strong>{fmtRs(view.totals.total_amount)}</strong></td>
                 </tr>
               </tfoot>
@@ -893,7 +859,7 @@ export default function JewelleryOrderPage() {
           </p>
           {view.status === 'posted' && view.posted_amount_delta !== null && (
             <p style={{ margin: '0.5rem 0 0' }}>
-              Posted effect on the party&apos;s balance — Cash: Rs {fmtRs(view.posted_amount_delta)} (positive = owes the shop more). The gold balance is not affected by an order.
+              Posted effect on the party&apos;s balance — Cash: Rs {fmtRs(view.posted_amount_delta)}.
             </p>
           )}
           {view.comments && <p style={{ margin: '0.5rem 0 0' }}>Comments: {view.comments}</p>}

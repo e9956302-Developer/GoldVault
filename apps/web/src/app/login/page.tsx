@@ -50,7 +50,6 @@ export default function LoginPage() {
     <div className="gv-center">
       <form className="gv-card gv-auth-card" onSubmit={submit}>
         <h1 style={{ marginTop: 0 }}>GoldVault</h1>
-        <p className="gv-muted">Sign in to your company account.</p>
         <div className="gv-field">
           <label htmlFor="email">Email</label>
           <input id="email" type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required />
@@ -77,10 +76,6 @@ export default function LoginPage() {
           >
             <div className="gv-card" style={{ width: 'min(24rem, 100%)', padding: '1.5rem' }}>
               <h2 style={{ marginTop: 0, marginBottom: '0.25rem' }}>Authenticator code</h2>
-              <p className="gv-muted" style={{ marginTop: 0 }}>
-                Your password checks out. Enter the 6-digit code from your
-                authenticator app to finish signing in.
-              </p>
               <div className="gv-field">
                 <label htmlFor="totp">Code</label>
                 <input
@@ -96,8 +91,7 @@ export default function LoginPage() {
                 />
               </div>
               <p className="gv-muted" style={{ fontSize: '0.85rem' }}>
-                Lost your phone? A recovery code works here too — type it
-                instead of the 6-digit code.
+                Lost your phone? Use a recovery code instead.
               </p>
               {error && <p className="gv-error">{error}</p>}
               <button className="gv-btn" type="submit" disabled={busy}>{busy ? 'Verifying…' : 'Verify & sign in'}</button>

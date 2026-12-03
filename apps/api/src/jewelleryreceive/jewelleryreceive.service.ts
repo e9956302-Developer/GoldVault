@@ -34,17 +34,17 @@ export class JewelleryReceiveService {
     requireRight(user, 'jewellery_receive.create');
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await client.query(
-        `INSERT INTO jewellery_receive_documents (company_id, branch_id, party_id, doc_date, sale_return, order_ref, paid_gold,
+        `INSERT INTO jewellery_receive_documents (company_id, branch_id, party_id, doc_date, gold_rate, sale_return, order_ref, paid_gold,
                                                   paid_amount, paid_labour, counter_session_id, narration, created_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
         [
-          user.companyId, dto.branchId, dto.partyId, dto.docDate, dto.saleReturn ?? false, dto.orderRef ?? null,
+          user.companyId, dto.branchId, dto.partyId, dto.docDate, dto.goldRate ?? '0', dto.saleReturn ?? false, dto.orderRef ?? null,
           dto.paidGold ?? '0', dto.paidAmount ?? '0', dto.paidLabour ?? '0',
           dto.counterSessionId ?? null, dto.narration ?? null, user.employeeId,
         ],
       );
       const docId: string = doc.rows[0].id;
-      await this.insertLines(client, docId, dto.lines ?? []);
+      await this.insertLines(client, docId, dto.lines ?? [], dto.goldRate ?? '0');
       await this.audit.log(client, { ...this.ctx(user), branchId: dto.branchId, entityId: docId, action: 'create' });
       return { id: docId, status: 'draft' };
     });
@@ -52,7 +52,7 @@ export class JewelleryReceiveService {
 
   /** Create-time line computation + insert (shared by create and draft edit):
    *  computed values always come from computeJrLine, never the client. */
-  private async insertLines(client: any, docId: string, lines: any[]) {
+  private async insertLines(client: any, docId: string, lines: any[], goldRate: string) {
     for (const line of lines) {
       const prod = await client.query('SELECT mul_factor, div_factor FROM products WHERE id = $1', [line.productId]);
       if (!prod.rows[0]) throw new BadRequestException(`Product not found: ${line.productId}`);
@@ -63,26 +63,26 @@ export class JewelleryReceiveService {
         mulFactor: line.mulFactor ?? String(prod.rows[0].mul_factor ?? '0'),
         divFactor: line.divFactor ?? String(prod.rows[0].div_factor ?? '0'),
         labourAmount: line.labourAmount ?? '0',
-        goldRate: line.goldRate ?? '0',
+        goldRate,
         description: line.description,
       });
       await client.query(
         `INSERT INTO jewellery_receive_lines (document_id, product_id, cast_weight, no_of_pieces, mul_factor, div_factor,
-                                              labour_amount, gold_rate, net_weight, description)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+                                              labour_amount, net_weight, description)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
         [
           docId, computed.productId, computed.castWeight, computed.noOfPieces, computed.mulFactor, computed.divFactor,
-          computed.labourAmount, computed.goldRate, computed.netWeight, computed.description ?? null,
+          computed.labourAmount, computed.netWeight, computed.description ?? null,
         ],
       );
     }
   }
 
-  private async loadLines(client: any, docId: string): Promise<JrLineComputed[]> {
+  private async loadLines(client: any, docId: string, goldRate: string): Promise<JrLineComputed[]> {
     const res = await client.query('SELECT * FROM jewellery_receive_lines WHERE document_id = $1 ORDER BY id', [docId]);
     return res.rows.map((r: any) => ({
       productId: r.product_id, castWeight: r.cast_weight, noOfPieces: r.no_of_pieces, mulFactor: r.mul_factor,
-      divFactor: r.div_factor, labourAmount: r.labour_amount, goldRate: r.gold_rate, description: r.description,
+      divFactor: r.div_factor, labourAmount: r.labour_amount, goldRate, description: r.description,
       netWeight: r.net_weight,
     }));
   }
@@ -95,7 +95,7 @@ export class JewelleryReceiveService {
       if (!doc) throw new NotFoundException('Document not found');
       if (doc.status !== 'draft') throw new BadRequestException('Only a draft can be posted');
       if (doc.is_return) throw new BadRequestException('Return documents are posted through the return action');
-      const lines = await this.loadLines(client, id);
+      const lines = await this.loadLines(client, id, doc.gold_rate);
       if (lines.length === 0) throw new BadRequestException('Document has no lines');
       const deltas = jrDeltas(lines, { paidGold: doc.paid_gold, paidLabour: doc.paid_labour });
       const branch = await client.query('SELECT code FROM branches WHERE id = $1', [doc.branch_id]);
@@ -152,13 +152,13 @@ export class JewelleryReceiveService {
         docType: 'JRR', year: new Date(dto.docDate).getFullYear(),
       });
       const ret = await client.query(
-        `INSERT INTO jewellery_receive_documents (company_id, branch_id, party_id, doc_date, status, sale_return, order_ref, paid_gold,
+        `INSERT INTO jewellery_receive_documents (company_id, branch_id, party_id, doc_date, status, gold_rate, sale_return, order_ref, paid_gold,
                                                   paid_amount, paid_labour, counter_session_id, narration, posted_gold_delta,
                                                   posted_amount_delta, is_return, original_document_id, company_doc_no,
                                                   branch_serial_no, created_by)
-         VALUES ($1,$2,$3,$4,'posted',$5,$6,$7,$8,$9,$10,$11,$12,$13,true,$14,$15,$16,$17) RETURNING id`,
+         VALUES ($1,$2,$3,$4,'posted',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,true,$15,$16,$17,$18) RETURNING id`,
         [
-          user.companyId, orig.branch_id, orig.party_id, dto.docDate, orig.sale_return, orig.order_ref, orig.paid_gold,
+          user.companyId, orig.branch_id, orig.party_id, dto.docDate, orig.gold_rate, orig.sale_return, orig.order_ref, orig.paid_gold,
           orig.paid_amount, orig.paid_labour, dto.counterSessionId ?? null,
           dto.narration ?? `Return of ${orig.company_doc_no}`, dGold, dAmount, originalId,
           numbers.companyDocNo, numbers.branchSerialNo, user.employeeId,
@@ -171,12 +171,12 @@ export class JewelleryReceiveService {
         const weightBack = dNeg(l.posted_stock_weight_delta ?? '0', GOLD_SCALE);
         await client.query(
           `INSERT INTO jewellery_receive_lines (document_id, product_id, cast_weight, no_of_pieces, mul_factor, div_factor,
-                                                labour_amount, gold_rate, net_weight, description,
+                                                labour_amount, net_weight, description,
                                                 posted_stock_qty_delta, posted_stock_weight_delta)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
           [
             returnId, l.product_id, l.cast_weight, l.no_of_pieces, l.mul_factor, l.div_factor,
-            l.labour_amount, l.gold_rate, l.net_weight, l.description, qtyBack, weightBack,
+            l.labour_amount, l.net_weight, l.description, qtyBack, weightBack,
           ],
         );
         await this.posting.applyStockDelta(client, user.companyId, orig.branch_id, l.product_id, qtyBack, weightBack);
@@ -255,16 +255,16 @@ export class JewelleryReceiveService {
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await this.loadDraft(client, id);
       await client.query(
-        `UPDATE jewellery_receive_documents SET party_id = $2, doc_date = $3, sale_return = $4, order_ref = $5,
-                paid_gold = $6, paid_amount = $7, paid_labour = $8, counter_session_id = $9, narration = $10 WHERE id = $1`,
+        `UPDATE jewellery_receive_documents SET party_id = $2, doc_date = $3, gold_rate = $4, sale_return = $5, order_ref = $6,
+                paid_gold = $7, paid_amount = $8, paid_labour = $9, counter_session_id = $10, narration = $11 WHERE id = $1`,
         [
-          id, dto.partyId, dto.docDate, dto.saleReturn ?? false, dto.orderRef ?? null,
+          id, dto.partyId, dto.docDate, dto.goldRate ?? doc.gold_rate, dto.saleReturn ?? false, dto.orderRef ?? null,
           dto.paidGold ?? '0', dto.paidAmount ?? '0', dto.paidLabour ?? '0',
           dto.counterSessionId ?? null, dto.narration ?? null,
         ],
       );
       await client.query('DELETE FROM jewellery_receive_lines WHERE document_id = $1', [id]);
-      await this.insertLines(client, id, dto.lines ?? []);
+      await this.insertLines(client, id, dto.lines ?? [], dto.goldRate ?? doc.gold_rate);
       await this.audit.log(client, { ...this.ctx(user), branchId: doc.branch_id, entityId: id, action: 'update', newValue: `${(dto.lines ?? []).length} lines` });
       return { id, status: 'draft' };
     });

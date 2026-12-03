@@ -31,9 +31,7 @@ function RecoveryCodes({ onDone }: { onDone?: () => void }) {
   return (
     <div>
       <p className="gv-muted">
-        Recovery codes sign you in once each if you lose your phone or authenticator app.
-        Generate a set and store it somewhere safe — the codes are shown only once, and
-        generating a new set replaces the old one.
+        Shown only once — generating a new set replaces the old one.
       </p>
       {error && <p className="gv-error">{error}</p>}
       {!codes && (
@@ -115,9 +113,7 @@ export default function TotpPage() {
       <form className="gv-card gv-auth-card" onSubmit={submit}>
         <h1 style={{ marginTop: 0 }}>Set up authenticator</h1>
         <p className="gv-muted">
-          Your role requires two-factor authentication. Open Google Authenticator (or Microsoft
-          Authenticator) on your phone, tap +, choose &quot;Scan a QR code&quot; and scan this code.
-          Then enter the 6-digit code the app shows to confirm.
+          Scan with your authenticator app, then enter the 6-digit code.
         </p>
         {qrDataUrl ? (
           <div style={{ textAlign: 'center', margin: '0.5rem 0 1rem' }}>

@@ -483,12 +483,6 @@ export default function WorkshopPage() {
   return (
     <div>
       <h1 style={{ marginTop: 0 }}>Workshop</h1>
-      <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
-        Gold and products issued to a karigar on a job card (WJ) come back through returns (WR) — partially, in
-        pieces, as the same or a different finished product. What neither comes back nor is settled stays on the
-        karigar&apos;s material balance. Loss is settled only by an authorised decision — waived, charged in
-        gold, or charged in cash — never automatically.
-      </p>
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
@@ -504,7 +498,7 @@ export default function WorkshopPage() {
           <option value="closed">Closed</option>
         </select>
         <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
-          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted (restore from here)
+          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted
         </label>
         {!showDeleted && (
           <button className="gv-btn" style={{ width: 'auto', marginLeft: 'auto' }} onClick={openCreate}>New job card</button>
@@ -527,7 +521,7 @@ export default function WorkshopPage() {
             {editingId && (
               <div className="gv-field">
                 <label>Branch</label>
-                <p style={{ margin: '0.35rem 0' }}>The branch cannot change on a draft; delete it and create a new one if it is wrong.</p>
+                <p style={{ margin: '0.35rem 0' }}>The branch cannot change on a draft.</p>
               </div>
             )}
             <div className="gv-field">
@@ -537,8 +531,7 @@ export default function WorkshopPage() {
                 <option value="party">Outside worker (party)</option>
               </select>
               <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
-                A job goes to exactly one karigar. Cash loss charges land differently: an employee&apos;s charge
-                waits for payroll; a party&apos;s charge posts to his cash balance.
+                Cash loss charges: an employee&apos;s waits for payroll; a party&apos;s posts to his cash balance.
               </span>
             </div>
             <div className="gv-field">
@@ -558,7 +551,6 @@ export default function WorkshopPage() {
             <div className="gv-field">
               <label>Issue date</label>
               <input type="date" required value={fDate} onChange={(e) => setFDate(e.target.value)} />
-              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Document numbers take their year from this date.</span>
             </div>
             <div className="gv-field">
               <label>Expected return date</label>
@@ -609,7 +601,7 @@ export default function WorkshopPage() {
                   <td><button type="button" className="gv-btn-secondary" onClick={() => setLines((ls) => [...ls, newIssueLine()])}>Add line</button></td>
                   <td></td><td></td>
                   <td className="gv-num"><strong>{fmtGold(issuedTotal)}</strong></td>
-                  <td colSpan={2} className="gv-muted">“Branch stock” lines leave stock when the card is issued; “customer material” lines do not touch stock.</td>
+                  <td colSpan={2} className="gv-muted">“Branch stock” lines leave stock on issue; “customer material” lines do not touch stock.</td>
                 </tr>
               </tfoot>
             </table>
@@ -682,7 +674,6 @@ export default function WorkshopPage() {
               </table>
             </div>
           )}
-          <p className="gv-muted" style={{ fontSize: '0.85rem' }}>Showing up to the 100 most recent job cards.</p>
         </>
       )}
 
@@ -721,9 +712,7 @@ export default function WorkshopPage() {
             {postConfirm.work_description && <> · Work: {postConfirm.work_description}</>}
           </p>
           <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
-            Issuing assigns the permanent numbers (WJ-year-… and WJ-branch-year-…), puts the issued weight on the
-            karigar&apos;s material balance, and takes stock-sourced lines out of branch stock. An issued card is
-            never edited — material comes back through Returns (WR) and any loss is settled by decision.
+            Issuing cannot be undone — material comes back through Returns (WR) and any loss is settled by decision.
           </p>
           <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
             <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Issuing…' : 'Confirm issue'}</button>
@@ -740,8 +729,6 @@ export default function WorkshopPage() {
             Karigar: <strong style={{ color: 'var(--gv-ink)' }}>{karigarName(returnFor)}</strong> · Issued {fmtGold(returnFor.total_issued)} g ·
             Returned so far {fmtGold(returnFor.figures.returned)} g · Settled loss {fmtGold(returnFor.figures.settledLoss)} g ·{' '}
             <strong style={{ color: 'var(--gv-ink)' }}>Unaccounted {fmtGold(returnFor.figures.unsettled)} g</strong>.
-            Returned material goes back into branch stock and off the karigar&apos;s balance. Returns can be
-            added any number of times until nothing is unaccounted.
           </p>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem', marginTop: '0.5rem' }}>
             <div className="gv-field">
@@ -799,14 +786,11 @@ export default function WorkshopPage() {
           {retSettleOn && (
             <div style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '0.75rem 1rem', marginTop: '0.5rem' }}>
               <p className="gv-muted" style={{ marginTop: 0 }}>
-                Settling turns unaccounted grams into decided loss. Nothing is charged automatically: the
-                person settling decides how much is waived, how much the karigar owes back in gold, and how
-                much he pays in cash — the three parts must add up to the settled amount. Expected wastage
-                (the company&apos;s setting) is recorded by the server with the settlement; the excess over
-                expectation is what the Loss Entries section below tracks.
+                Nothing is charged automatically — the split below is your decision, and the three parts must
+                add up to the settled amount.
                 {returnFor.karigar_employee_id
                   ? ' A cash charge on an employee karigar becomes a pending charge for payroll.'
-                  : ' A cash charge on an outside worker posts straight onto his party cash balance.'}
+                  : ' A cash charge on an outside worker posts to his party cash balance.'}
               </p>
               {settleInputs(retSettle, setRetSettle)}
             </div>
@@ -837,7 +821,7 @@ export default function WorkshopPage() {
           ) : (
             <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
               Nothing is unaccounted — the job can close without a settlement.
-              {Number(closeFor.figures.chargedGold) > 0 && <> The karigar still owes {fmtGold(closeFor.figures.chargedGold)} g charged back in gold; that stays on his material balance after closing.</>}
+              {Number(closeFor.figures.chargedGold) > 0 && <> The karigar still owes {fmtGold(closeFor.figures.chargedGold)} g charged back in gold.</>}
             </p>
           )}
           <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
@@ -887,7 +871,7 @@ export default function WorkshopPage() {
             <strong>Figures</strong> — Issued: {fmtGold(view.total_issued)} g · Returned: {fmtGold(view.figures.returned)} g ·
             Settled loss: {fmtGold(view.figures.settledLoss)} g (of which charged back in gold: {fmtGold(view.figures.chargedGold)} g ·
             excess over expected wastage recorded: {fmtGold(view.figures.excessRecorded)} g) ·{' '}
-            <strong>Unaccounted: {fmtGold(view.figures.unsettled)} g</strong> (issued − returned − settled).
+            <strong>Unaccounted: {fmtGold(view.figures.unsettled)} g</strong>.
           </p>
 
           <h4 style={{ marginBottom: '0.5rem' }}>Returns (WR)</h4>
@@ -941,10 +925,6 @@ export default function WorkshopPage() {
 
       {/* ================= KARIGAR BALANCES ================= */}
       <h2 style={{ marginTop: '2rem' }}>Karigar Balances</h2>
-      <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
-        Material each karigar currently holds across all jobs (issued − returned − settled + gold charged
-        back). A balance clears as returns and settlements land.
-      </p>
       {balances === null && <p className="gv-muted">Loading…</p>}
       {balances !== null && balances.length === 0 && <p className="gv-muted">No karigar balances yet.</p>}
       {balances !== null && balances.length > 0 && (
@@ -966,11 +946,6 @@ export default function WorkshopPage() {
 
       {/* ================= PENDING CHARGES ================= */}
       <h2 style={{ marginTop: '2rem' }}>Pending Workshop Charges</h2>
-      <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
-        Cash loss charges on employee karigars, waiting to be deducted through payroll (the payroll operator
-        adds them as deduction lines) or paid directly. Charges on outside workers are not listed here — they
-        post straight onto the worker&apos;s party cash balance.
-      </p>
       {charges === null && <p className="gv-muted">Loading…</p>}
       {charges !== null && charges.length === 0 && <p className="gv-muted">No pending charges.</p>}
       {charges !== null && charges.length > 0 && (
@@ -994,10 +969,6 @@ export default function WorkshopPage() {
 
       {/* ================= LOSS ENTRIES ================= */}
       <h2 style={{ marginTop: '2rem' }}>Workshop Loss Entries</h2>
-      <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
-        Every settled gram, written to the workshop loss account per job and karat, with the decision that was
-        made. “Excess” is the part of the loss above the expected wastage for the job.
-      </p>
       {lossEntries === null && <p className="gv-muted">Loading…</p>}
       {lossEntries !== null && lossEntries.length === 0 && <p className="gv-muted">No loss has been settled yet.</p>}
       {lossEntries !== null && lossEntries.length > 0 && (
@@ -1019,11 +990,6 @@ export default function WorkshopPage() {
           </table>
         </div>
       )}
-      <p className="gv-muted" style={{ fontSize: '0.85rem' }}>
-        Note: the company&apos;s expected-wastage setting (method and rate) is applied by the server at
-        settlement; no API endpoint exposes it yet, so this screen shows the expected/excess figures recorded
-        on each settlement rather than a live preview.
-      </p>
     </div>
   );
 }

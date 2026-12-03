@@ -51,22 +51,14 @@ export default function BrandingPage() {
   return (
     <div>
       <h1 style={{ marginTop: 0 }}>Company profile &amp; branding</h1>
-      <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
-        Your company&apos;s identity as staff and customers see it — in the app header and on printed vouchers.
-      </p>
       {error && <p className="gv-error">{error}</p>}
       {!profile && !error && <p className="gv-muted">Loading…</p>}
 
       {c && (
         <>
           <div style={{ border: '1px solid var(--gv-line)', borderLeft: '0.25rem solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '0.75rem 1rem', marginBottom: '1.25rem', background: 'var(--gv-surface)' }}>
-            <strong>Set by the GoldVault operator.</strong>{' '}
-            <span className="gv-muted">
-              Branding and company settings are looked after by the GoldVault operator (the SaaS admin), not from
-              inside the company account. To change the company name, code, software name, tagline, receipt footer
-              or logo — or any setting below — ask the operator and they will update it for you. This page always
-              shows the current values.
-            </span>
+            <strong>Set by the GoldVault operator</strong>{' '}
+            <span className="gv-muted">— ask the operator to change any value on this page.</span>
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(22rem, 100%), 1fr))', gap: '1.25rem', marginBottom: '1.25rem' }}>
@@ -103,7 +95,7 @@ export default function BrandingPage() {
               <h3 style={{ marginTop: 0 }}>Branding</h3>
               <table className="gv-table">
                 <tbody>
-                  <Row label="Software name">{c.software_name?.trim() ? c.software_name : <>GoldVault <span className="gv-muted">(default — none set)</span></>}</Row>
+                  <Row label="Software name">{c.software_name?.trim() ? c.software_name : <>GoldVault <span className="gv-muted">(default)</span></>}</Row>
                   <Row label="Tagline">{c.tagline?.trim() ? c.tagline : <span className="gv-muted">Not set</span>}</Row>
                   <Row label="Receipt footer">
                     {c.receipt_footer?.trim()
@@ -111,7 +103,7 @@ export default function BrandingPage() {
                       : <span className="gv-muted">Not set</span>}
                   </Row>
                   <Row label="Logo">
-                    <span className="gv-muted">Held by the operator — company accounts can&apos;t view or change the logo file.</span>
+                    <span className="gv-muted">Held by the operator.</span>
                   </Row>
                 </tbody>
               </table>
@@ -121,7 +113,6 @@ export default function BrandingPage() {
           {/* Live preview */}
           <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
             <h3 style={{ marginTop: 0 }}>Preview</h3>
-            <p className="gv-muted" style={{ marginTop: 0 }}>How the branding appears to your staff and on a voucher.</p>
             <div style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', overflow: 'hidden' }}>
               <div className="gv-header">
                 <span className="gv-brand">{softwareName}</span>
@@ -137,7 +128,7 @@ export default function BrandingPage() {
               <div style={{ padding: '1rem 1.25rem' }}>
                 <p className="gv-muted" style={{ margin: '0 0 0.5rem' }}>… voucher lines …</p>
                 <p style={{ margin: 0, whiteSpace: 'pre-wrap', borderTop: '1px dashed var(--gv-line)', paddingTop: '0.5rem' }}>
-                  {c.receipt_footer?.trim() ? c.receipt_footer : <span className="gv-muted">No receipt footer set — vouchers print without a footer line.</span>}
+                  {c.receipt_footer?.trim() ? c.receipt_footer : <span className="gv-muted">No receipt footer set.</span>}
                 </p>
               </div>
             </div>
@@ -165,10 +156,6 @@ export default function BrandingPage() {
                 </Row>
               </tbody>
             </table>
-            <p className="gv-muted" style={{ marginBottom: 0 }}>
-              These drive the old-gold purchase counter, the sales counter and workshop loss checks.
-              Like the branding, they are changed by the GoldVault operator.
-            </p>
           </div>
         </>
       )}

@@ -45,6 +45,7 @@ interface DocRow {
   branch_serial_no: string | null;
   doc_date: string;
   status: string;
+  gold_rate: string | null;
   total_amount: string;
   discount_total: string;
   received_amount: string;
@@ -62,7 +63,6 @@ interface SaleLineRow {
   net_weight: string;
   purity: string;
   pure_weight: string;
-  gold_rate: string;
   gold_value: string;
   labour: string;
   stone_charges: string;
@@ -85,7 +85,6 @@ interface EditLine {
   purity: string;
   labour: string;
   stoneCharges: string;
-  goldRate: string;
   discount: string;
 }
 
@@ -175,7 +174,7 @@ export default function SalesPage() {
   const [fReceivedAmount, setFReceivedAmount] = useState('');
   const [fSessionId, setFSessionId] = useState('');
   const [fNarration, setFNarration] = useState('');
-  const [defaultRate, setDefaultRate] = useState('');
+  const [fGoldRate, setFGoldRate] = useState('');
   const [tagInput, setTagInput] = useState('');
   const [tagBusy, setTagBusy] = useState(false);
   const [lines, setLines] = useState<EditLine[]>([]);
@@ -281,7 +280,7 @@ export default function SalesPage() {
   const previewLine = useCallback((l: EditLine): LinePreview | null => {
     const net = parseNum(l.netWeight);
     const purity = parseNum(l.purity);
-    const rate = parseNum(l.goldRate);
+    const rate = parseNum(fGoldRate);
     const labour = parseNum(l.labour);
     const stones = parseNum(l.stoneCharges);
     const discount = parseNum(l.discount);
@@ -295,7 +294,7 @@ export default function SalesPage() {
     const base = goldValue + lab + st;
     const discountPct = base > 0 && disc > 0 ? (disc / base) * 100 : disc > 0 ? 100 : 0;
     return { pure, goldValue, lineTotal, discountPct };
-  }, []);
+  }, [fGoldRate]);
 
   const previews = useMemo(() => lines.map(previewLine), [lines, previewLine]);
   const totals = useMemo(() => {
@@ -350,7 +349,7 @@ export default function SalesPage() {
   function resetForm() {
     setEditingId(null); setEditBranchId('');
     setCustomerMode('party'); setFPartyId(''); setFCustomerName('');
-    setFDate(today()); setFReceivedAmount(''); setFSessionId(''); setFNarration('');
+    setFDate(today()); setFGoldRate(''); setFReceivedAmount(''); setFSessionId(''); setFNarration('');
     setTagInput(''); setLines([]);
   }
 
@@ -368,6 +367,7 @@ export default function SalesPage() {
       if (d.party_id) { setCustomerMode('party'); setFPartyId(d.party_id); setFCustomerName(''); }
       else { setCustomerMode('walkin'); setFPartyId(''); setFCustomerName(d.customer_name ?? ''); }
       setFDate(String(d.doc_date).slice(0, 10));
+      setFGoldRate(d.gold_rate != null ? String(d.gold_rate) : '');
       setFReceivedAmount(String(d.received_amount));
       setFSessionId(d.counter_session_id ?? ''); setFNarration(d.narration ?? '');
       setTagInput('');
@@ -379,7 +379,6 @@ export default function SalesPage() {
         purity: String(l.purity),
         labour: String(l.labour),
         stoneCharges: String(l.stone_charges),
-        goldRate: String(l.gold_rate),
         discount: String(l.discount),
       })));
       setPanelOpen(true); setView(null); setPostConfirm(null); setReturnFor(null);
@@ -434,7 +433,6 @@ export default function SalesPage() {
         purity: String(item.purity),
         labour: String(item.labour),
         stoneCharges: String(item.stone_charges),
-        goldRate: defaultRate,
         discount: '',
       }]);
       setTagInput('');
@@ -452,20 +450,22 @@ export default function SalesPage() {
     if (customerMode === 'walkin' && fCustomerName.trim() === '') { fail('Enter the walk-in customer\u2019s name.'); return null; }
     const received = parseNum(fReceivedAmount);
     if (received !== null && Number.isNaN(received)) { fail('The received amount is not a number.'); return null; }
+    const headerRate = parseNum(fGoldRate);
+    if (headerRate !== null && Number.isNaN(headerRate)) { fail('The gold rate is not a number.'); return null; }
+    if (!editingId && (headerRate === null || headerRate === 0)) { fail('Enter the gold rate (Rs per gram) for the document — every tag is priced at this one rate.'); return null; }
     if (lines.length === 0) { fail('Add at least one tag to the sale.'); return null; }
     const outLines: Record<string, unknown>[] = [];
     for (let i = 0; i < lines.length; i++) {
       const l = lines[i];
-      const rate = parseNum(l.goldRate);
       const discount = parseNum(l.discount);
-      if (rate === null || Number.isNaN(rate)) { fail(`Tag ${l.tagNo}: enter the gold rate per pure gram.`); return null; }
       if (discount !== null && Number.isNaN(discount)) { fail(`Tag ${l.tagNo}: the discount is not a number.`); return null; }
-      const out: Record<string, unknown> = { stockItemId: l.stockItemId, goldRate: String(rate) };
+      const out: Record<string, unknown> = { stockItemId: l.stockItemId };
       if ((discount ?? 0) !== 0) out.discount = String(discount);
       outLines.push(out);
     }
     const body: Record<string, unknown> = {
       docDate: fDate,
+      goldRate: fGoldRate.trim() || undefined,
       receivedAmount: String(received ?? 0),
       counterSessionId: fSessionId || undefined,
       narration: fNarration.trim() || undefined,
@@ -595,11 +595,6 @@ export default function SalesPage() {
   return (
     <div>
       <h1 style={{ marginTop: 0 }}>Ready-made Sales</h1>
-      <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
-        Tagged ready-made pieces: tag an item into stock, then sell it by its tag. The price is built from the
-        tag — pure weight at the day&apos;s rate, plus the tag&apos;s labour and stone charges, less any discount.
-        Posting marks the tags sold; a Return (SLR) brings them back under the same tags.
-      </p>
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
@@ -642,7 +637,6 @@ export default function SalesPage() {
             <div className="gv-field">
               <label>Tag number</label>
               <input value={tTagNo} onChange={(e) => setTTagNo(e.target.value)} placeholder="Blank = assigned automatically" />
-              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Tag numbers are unique across the company — a printed tag can never point at two pieces.</span>
             </div>
             <div className="gv-field">
               <label>Gross weight (g)</label>
@@ -651,7 +645,6 @@ export default function SalesPage() {
             <div className="gv-field">
               <label>Net weight (g)</label>
               <input inputMode="decimal" value={tNet} onChange={(e) => setTNet(e.target.value)} placeholder="0.000" />
-              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>The gold weight the price is built on.</span>
             </div>
             <div className="gv-field">
               <label>Purity (of 96)</label>
@@ -667,8 +660,7 @@ export default function SalesPage() {
             </div>
           </div>
           <p className="gv-muted" style={{ fontSize: '0.85rem' }}>
-            Tagging adds one piece at its gross weight to the branch&apos;s stock of that product immediately —
-            there is no draft for a tag.
+            There is no draft for a tag — tagging adds the piece to stock immediately.
           </p>
           <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? 'Tagging…' : 'Tag item'}</button>
@@ -682,7 +674,6 @@ export default function SalesPage() {
           {items === null && <p className="gv-muted">Loading…</p>}
           {items !== null && items.length === 0 && <p className="gv-muted">No stock items match this filter yet — tag the first one above.</p>}
           {items !== null && items.length > 0 && itemTable(items, 'live')}
-          <p className="gv-muted" style={{ fontSize: '0.85rem' }}>Showing up to the 200 most recent tags.</p>
         </>
       )}
       {showDeletedItems && (
@@ -690,7 +681,7 @@ export default function SalesPage() {
           {deletedItems === null && <p className="gv-muted">Loading…</p>}
           {deletedItems !== null && deletedItems.length === 0 && <p className="gv-muted">No deleted stock items.</p>}
           {deletedItems !== null && deletedItems.length > 0 && itemTable(deletedItems, 'deleted')}
-          <p className="gv-muted" style={{ fontSize: '0.85rem' }}>Restoring a tag puts its stock back in the branch. A sold tag can never be deleted or restored — its correction is the sale's Return.</p>
+          <p className="gv-muted" style={{ fontSize: '0.85rem' }}>A sold tag cannot be deleted or restored — its correction is the sale&apos;s Return.</p>
         </>
       )}
 
@@ -703,7 +694,7 @@ export default function SalesPage() {
           <option value="posted">Posted</option>
         </select>
         <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
-          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted (restore from here)
+          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted
         </label>
         {!showDeleted && (
           <button className="gv-btn" style={{ width: 'auto', marginLeft: 'auto' }} onClick={openCreate}>New Sale</button>
@@ -727,7 +718,7 @@ export default function SalesPage() {
             {editingId && (
               <div className="gv-field">
                 <label>Branch</label>
-                <p style={{ margin: '0.35rem 0' }}>The branch cannot change on a draft; delete it and create a new one if it is wrong.</p>
+                <p style={{ margin: '0.35rem 0' }}>The branch cannot change on a draft.</p>
               </div>
             )}
             <div className="gv-field">
@@ -748,21 +739,20 @@ export default function SalesPage() {
                   </select>
                   {selectedParty && (
                     <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
-                      Current balance — Gold: {fmtGold(selectedParty.gold_balance)} g · Cash: Rs {fmtRs(selectedParty.amount_balance)} (positive = owes the shop). Any unpaid part of this sale is added to it.
+                      Current balance — Gold: {fmtGold(selectedParty.gold_balance)} g · Cash: Rs {fmtRs(selectedParty.amount_balance)}
                     </span>
                   )}
                 </>
               ) : (
                 <>
                   <input value={fCustomerName} onChange={(e) => setFCustomerName(e.target.value)} placeholder="Customer name (printed on the voucher)" />
-                  <span className="gv-muted" style={{ fontSize: '0.85rem' }}>A walk-in has no balance — the sale must be paid in full when it is posted.</span>
+                  <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Walk-in — the sale must be paid in full at posting.</span>
                 </>
               )}
             </div>
             <div className="gv-field">
               <label>Date</label>
               <input type="date" required value={fDate} onChange={(e) => setFDate(e.target.value)} />
-              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Document numbers take their year from this date.</span>
             </div>
             <div className="gv-field">
               <label>Counter session (cash received)</label>
@@ -777,8 +767,7 @@ export default function SalesPage() {
                 <>
                   <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
                   <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
-                    No counter session is open for this branch — open one from the Counters screen first if the cash
-                    received should land in a counter. The document can still be saved without one.
+                    No counter session is open for this branch.
                   </span>
                 </>
               )}
@@ -789,12 +778,10 @@ export default function SalesPage() {
             <div className="gv-field">
               <label>Received from the customer (Rs)</label>
               <input inputMode="decimal" value={fReceivedAmount} onChange={(e) => setFReceivedAmount(e.target.value)} placeholder="0.00" />
-              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>The shortfall becomes a receivable on the customer&apos;s balance (walk-ins must pay in full).</span>
             </div>
             <div className="gv-field">
-              <label>Gold rate for new tags (Rs per pure gram)</label>
-              <input inputMode="decimal" value={defaultRate} onChange={(e) => setDefaultRate(e.target.value)} placeholder="0.00" />
-              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Filled into each tag as it is added — every line keeps its own rate and can be adjusted.</span>
+              <label>Gold rate (Rs per gram)</label>
+              <input inputMode="decimal" value={fGoldRate} onChange={(e) => setFGoldRate(e.target.value)} placeholder="0.00" />
             </div>
             <div className="gv-field">
               <label>Narration</label>
@@ -832,10 +819,6 @@ export default function SalesPage() {
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(13rem, 100%), 1fr))', gap: '0 1rem', marginTop: '0.5rem' }}>
                   <div className="gv-field">
-                    <label>Gold rate (Rs per pure gram)</label>
-                    <input inputMode="decimal" value={l.goldRate} onChange={(e) => setLine(i, { goldRate: e.target.value })} placeholder="0.00" style={inputStyle} />
-                  </div>
-                  <div className="gv-field">
                     <label>Discount (Rs)</label>
                     <input inputMode="decimal" value={l.discount} onChange={(e) => setLine(i, { discount: e.target.value })} placeholder="0.00" style={inputStyle} />
                   </div>
@@ -843,12 +826,12 @@ export default function SalesPage() {
                 <span className="gv-muted" style={{ fontSize: '0.9rem' }}>
                   {p
                     ? <>Preview — Pure: {fmtGold4(p.pure)} g · Gold value: Rs {fmtRs(p.goldValue)} · Line total: Rs {fmtRs(p.lineTotal)}</>
-                    : 'Preview appears once the gold rate is entered.'}
+                    : ''}
                 </span>
                 {p && p.discountPct !== null && p.discountPct > discountLimit && (
                   <p className="gv-error" style={{ margin: '0.35rem 0 0' }}>
                     This discount is {p.discountPct.toFixed(1)}% of the line — above the company limit of {discountLimit}%. Posting
-                    will need the discount-approval right; you can save the draft, and the server will decide at posting.
+                    needs the discount-approval right.
                   </p>
                 )}
               </div>
@@ -869,7 +852,6 @@ export default function SalesPage() {
               </>
             )}
             {anyBigDiscount && <> At least one line&apos;s discount is above the company limit of {discountLimit}% — posting needs discount approval.</>}
-            {' '}Previews only — the posted figures are computed by the server from the tags.
           </p>
 
           <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
@@ -935,7 +917,6 @@ export default function SalesPage() {
               </table>
             </div>
           )}
-          <p className="gv-muted" style={{ fontSize: '0.85rem' }}>Showing up to the 100 most recent sales.</p>
         </>
       )}
 
@@ -980,9 +961,7 @@ export default function SalesPage() {
             )}
           </p>
           <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
-            Posting assigns the permanent document numbers (SL-year-… and SL-branch-year-…), marks every tag on
-            this sale <strong>sold</strong> and takes the pieces out of stock, and cannot be unposted — a mistake
-            is corrected afterwards with the paired Return (SLR), which restores the items under the same tags.
+            Posting cannot be undone — a mistake is corrected with the paired Return (SLR).
           </p>
           <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
             <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
@@ -996,11 +975,10 @@ export default function SalesPage() {
         <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
           <h4 style={{ marginTop: 0 }}>Create the Return for {returnFor.company_doc_no ?? 'this document'}?</h4>
           <p style={{ margin: '0.25rem 0' }}>
-            The Return (SLR) <strong>fully reverses</strong> this sale — it posts the exact inverse of the
-            original&apos;s recorded effect
+            The Return (SLR) <strong>fully reverses</strong> this sale — recorded effect
             {returnFor.posted_amount_delta !== null && <> (cash Rs {fmtRs(returnFor.posted_amount_delta)})</>}
-            {' '}and brings every item back into stock <strong>under its same tag</strong>
-            {' '}({returnFor.lines.map((l) => l.tag_no).join(', ')}). The original stays posted; both documents remain on record.
+            . The items come back <strong>under their same tags</strong>
+            {' '}({returnFor.lines.map((l) => l.tag_no).join(', ')}). The original stays posted.
           </p>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem', marginTop: '0.5rem' }}>
             <div className="gv-field">
@@ -1020,7 +998,7 @@ export default function SalesPage() {
                 <>
                   <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
                   <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
-                    No counter session is open for this branch — the Return will post without a counter movement.
+                    No counter session is open for this branch.
                   </span>
                 </>
               )}
@@ -1052,11 +1030,12 @@ export default function SalesPage() {
               ? <>Company document no. {view.company_doc_no ?? '—'} · Branch serial {view.branch_serial_no ?? '—'}</>
               : 'Draft — numbers are assigned on posting.'}
             {view.is_return && <> · Return of the original document</>}
+            {view.gold_rate != null && <> · Gold rate: <strong style={{ color: 'var(--gv-ink)' }}>Rs {fmtRs(view.gold_rate)} /g</strong></>}
           </p>
           <div style={{ overflowX: 'auto' }}>
             <table className="gv-table">
               <thead>
-                <tr><th>Tag</th><th>Product</th><th className="gv-num">Net (g)</th><th className="gv-num">Purity /96</th><th className="gv-num">Pure (g)</th><th className="gv-num">Rate (Rs/g)</th><th className="gv-num">Gold value (Rs)</th><th className="gv-num">Labour (Rs)</th><th className="gv-num">Stones (Rs)</th><th className="gv-num">Discount (Rs)</th><th className="gv-num">Line total (Rs)</th></tr>
+                <tr><th>Tag</th><th>Product</th><th className="gv-num">Net (g)</th><th className="gv-num">Purity /96</th><th className="gv-num">Pure (g)</th><th className="gv-num">Gold value (Rs)</th><th className="gv-num">Labour (Rs)</th><th className="gv-num">Stones (Rs)</th><th className="gv-num">Discount (Rs)</th><th className="gv-num">Line total (Rs)</th></tr>
               </thead>
               <tbody>
                 {view.lines.map((l) => (
@@ -1066,7 +1045,6 @@ export default function SalesPage() {
                     <td className="gv-num">{fmtGold(l.net_weight)}</td>
                     <td className="gv-num">{fmtGold4(l.purity)}</td>
                     <td className="gv-num">{fmtGold4(l.pure_weight)}</td>
-                    <td className="gv-num">{fmtRs(l.gold_rate)}</td>
                     <td className="gv-num">{fmtRs(l.gold_value)}</td>
                     <td className="gv-num">{fmtRs(l.labour)}</td>
                     <td className="gv-num">{fmtRs(l.stone_charges)}</td>
@@ -1079,7 +1057,6 @@ export default function SalesPage() {
                 <tr>
                   <td colSpan={4}><strong>Totals</strong></td>
                   <td className="gv-num"><strong>{fmtGold4(view.totals.pure_weight)}</strong></td>
-                  <td></td>
                   <td className="gv-num"><strong>{fmtRs(view.totals.gold_value)}</strong></td>
                   <td></td><td></td>
                   <td className="gv-num"><strong>{fmtRs(view.totals.discount)}</strong></td>
@@ -1096,7 +1073,7 @@ export default function SalesPage() {
           </p>
           {view.status === 'posted' && view.posted_amount_delta !== null && (
             <p style={{ margin: '0.5rem 0 0' }}>
-              Posted effect on the customer&apos;s cash balance: Rs {fmtRs(view.posted_amount_delta)} (total − received; positive = owes the shop more).
+              Posted effect on the customer&apos;s cash balance: Rs {fmtRs(view.posted_amount_delta)}.
             </p>
           )}
           {view.narration && <p style={{ margin: '0.5rem 0 0' }}>Narration: {view.narration}</p>}

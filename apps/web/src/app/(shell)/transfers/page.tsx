@@ -459,11 +459,6 @@ export default function TransfersPage() {
   return (
     <div>
       <h1 style={{ marginTop: 0 }}>Transfers</h1>
-      <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
-        Move stock between branches, and cash/gold between counters inside one branch. Posted documents are
-        never edited — inter-branch transfers are corrected with their Return (TRR); counter transfers have no
-        Return and are corrected by a new transfer back.
-      </p>
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
@@ -477,7 +472,7 @@ export default function TransfersPage() {
           <option value="received">Received</option>
         </select>
         <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
-          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted (restore from here)
+          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted
         </label>
         {!showDeleted && (
           <button className="gv-btn" style={{ width: 'auto', marginLeft: 'auto' }} onClick={openCreate}>New transfer</button>
@@ -505,7 +500,6 @@ export default function TransfersPage() {
             <div className="gv-field">
               <label>Date</label>
               <input type="date" required value={fDate} onChange={(e) => setFDate(e.target.value)} />
-              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Document numbers take their year from this date.</span>
             </div>
             <div className="gv-field">
               <label>Narration</label>
@@ -544,9 +538,6 @@ export default function TransfersPage() {
               </tfoot>
             </table>
           </div>
-          <p className="gv-muted" style={{ fontSize: '0.85rem' }}>
-            Stock is checked when the transfer is dispatched, not while it is a draft.
-          </p>
           <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
               {busy ? 'Saving…' : editingId ? 'Save changes' : 'Create draft'}
@@ -612,7 +603,6 @@ export default function TransfersPage() {
               </table>
             </div>
           )}
-          <p className="gv-muted" style={{ fontSize: '0.85rem' }}>Showing up to the 100 most recent transfers.</p>
         </>
       )}
 
@@ -649,10 +639,7 @@ export default function TransfersPage() {
             {Number(dispatchConfirm.line_count)} line(s).
           </p>
           <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
-            Dispatching assigns the permanent numbers (TR-year-… and TR-branch-year-…) and takes the stock out of{' '}
-            {dispatchConfirm.from_branch_name} immediately. Until the destination branch receives it, the goods are{' '}
-            <strong>in transit — in neither branch&apos;s sellable stock</strong>. A dispatched transfer cannot be
-            edited; it is corrected with its Return (TRR).
+            Dispatching cannot be undone — a mistake is corrected with the paired Return (TRR).
           </p>
           <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
             <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doDispatch}>{busy ? 'Dispatching…' : 'Confirm dispatch'}</button>
@@ -666,10 +653,8 @@ export default function TransfersPage() {
         <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
           <h4 style={{ marginTop: 0 }}>Receive {receiveFor.company_doc_no ?? 'transfer'} at {receiveFor.to_branch_name}</h4>
           <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
-            Sent quantities are pre-filled — change a line only if less actually arrived. Receiving less than was
-            sent is a <strong>shortage</strong>: it is recorded against the sending branch and needs the
-            shortage-approval right; without that right the server will refuse a short receipt. Received
-            quantities can never exceed what was sent.
+            Receiving less than was sent is a <strong>shortage</strong> — it needs the shortage-approval right;
+            without it the server refuses a short receipt. Received quantities cannot exceed what was sent.
           </p>
           <div style={{ overflowX: 'auto' }}>
             <table className="gv-table">
@@ -717,7 +702,7 @@ export default function TransfersPage() {
             {returnFor.status === 'received'
               ? ' It moves back exactly what was received — any shortage stays where it was recorded.'
               : ' This transfer is still in transit, so the Return undoes the dispatch: the full sent quantities go back.'}
-            {' '}The original stays on record; both documents remain visible.
+            {' '}The original stays on record.
           </p>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem', marginTop: '0.5rem' }}>
             <div className="gv-field">
@@ -802,11 +787,6 @@ export default function TransfersPage() {
 
       {/* ================= COUNTER TRANSFERS ================= */}
       <h2 style={{ marginTop: '2rem' }}>Counter Transfers (CT)</h2>
-      <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
-        Cash and gold between two counters of the <strong>same branch</strong>. Both counters must have an open
-        session. There is no Return document for a counter transfer — a mistake is corrected with a new
-        transfer back (the “Transfer back” action pre-fills one and links it to the original).
-      </p>
       <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
         <select value={ctStatusFilter} onChange={(e) => setCtStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
           <option value="">All statuses</option>
@@ -814,7 +794,7 @@ export default function TransfersPage() {
           <option value="posted">Posted</option>
         </select>
         <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
-          <input type="checkbox" checked={ctShowDeleted} onChange={(e) => setCtShowDeleted(e.target.checked)} /> Show deleted (restore from here)
+          <input type="checkbox" checked={ctShowDeleted} onChange={(e) => setCtShowDeleted(e.target.checked)} /> Show deleted
         </label>
         {!ctShowDeleted && (
           <button className="gv-btn" style={{ width: 'auto', marginLeft: 'auto' }} onClick={openCtCreate}>New counter transfer</button>
@@ -828,9 +808,8 @@ export default function TransfersPage() {
           </h3>
           {ctCorrectsId && (
             <p style={{ borderLeft: '0.25rem solid var(--gv-accent)', padding: '0.5rem 0.75rem', background: 'var(--gv-bg)' }}>
-              This transfer corrects {ctCorrectsNo || 'the original counter transfer'} — the counters and amounts
-              are pre-filled in reverse. If the original sessions have since closed, pick the counters&apos;
-              current open sessions instead; the link to the original is kept either way.
+              This transfer corrects {ctCorrectsNo || 'the original counter transfer'} — counters and amounts are
+              pre-filled in reverse.
             </p>
           )}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
@@ -857,7 +836,7 @@ export default function TransfersPage() {
               ) : (
                 <>
                   <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
-                  <span className="gv-muted" style={{ fontSize: '0.85rem' }}>No counter session is open for this branch — open sessions from the Counters screen first.</span>
+                  <span className="gv-muted" style={{ fontSize: '0.85rem' }}>No counter session is open for this branch.</span>
                 </>
               )}
             </div>
@@ -950,7 +929,6 @@ export default function TransfersPage() {
               </table>
             </div>
           )}
-          <p className="gv-muted" style={{ fontSize: '0.85rem' }}>Showing up to the 100 most recent counter transfers.</p>
         </>
       )}
 
@@ -989,9 +967,7 @@ export default function TransfersPage() {
             Gold: <strong>{fmtGold(ctPostConfirm.gold_weight)} g</strong> · Cash: <strong>Rs {fmtRs(ctPostConfirm.cash_amount)}</strong>
           </p>
           <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
-            Posting assigns the permanent numbers (CT-year-… and CT-branch-year-…) and moves the expected
-            position between the two open sessions immediately. A posted counter transfer cannot be edited or
-            returned — correct it with a new transfer back.
+            A posted counter transfer cannot be edited or returned — correct it with a new transfer back.
           </p>
           <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
             <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doCtPost}>{busy ? 'Posting…' : 'Confirm post'}</button>

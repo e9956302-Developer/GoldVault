@@ -19,7 +19,6 @@ class DeleteItemDto {
 }
 class SaleLineDto {
   @IsString() stockItemId: string;
-  @IsNumberString() goldRate: string;
   @IsOptional() @IsNumberString() discount?: string;
 }
 class CreateSaleDto {
@@ -27,6 +26,7 @@ class CreateSaleDto {
   @IsOptional() @IsString() partyId?: string;
   @IsOptional() @IsString() customerName?: string;
   @IsDateString() docDate: string;
+  @IsNumberString() goldRate: string;
   @IsOptional() @IsNumberString() receivedAmount?: string;
   @IsOptional() @IsString() counterSessionId?: string;
   @IsOptional() @IsString() narration?: string;
@@ -41,6 +41,7 @@ class UpdateSaleDto {
   @IsOptional() @IsString() partyId?: string;
   @IsOptional() @IsString() customerName?: string;
   @IsDateString() docDate: string;
+  @IsOptional() @IsNumberString() goldRate?: string;
   @IsOptional() @IsNumberString() receivedAmount?: string;
   @IsOptional() @IsString() counterSessionId?: string;
   @IsOptional() @IsString() narration?: string;

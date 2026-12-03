@@ -163,7 +163,7 @@ export default function SharingPage() {
     setBusyCardId(card.id); setError(''); setNotice('');
     try {
       const res = await api<any>('/sharing/import', { method: 'POST', body: JSON.stringify({ productId: card.id }) });
-      setNotice(`Imported “${card.name}” from ${res.source ?? card.source_company_name} — it is now your own product in Products, with the source kept on its record.`);
+      setNotice(`Imported “${card.name}” from ${res.source ?? card.source_company_name}.`);
     } catch (err: any) { setError(err.message); } finally { setBusyCardId(null); }
   }
 
@@ -210,10 +210,6 @@ export default function SharingPage() {
   return (
     <div>
       <h1 style={{ marginTop: 0 }}>Design library</h1>
-      <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
-        Share product designs — photo, category and making details — with your own branches and, when the
-        GoldVault operator has granted it, with other jewellers. Prices and stock are never part of a design card.
-      </p>
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
@@ -233,7 +229,6 @@ export default function SharingPage() {
                   <input type="checkbox" checked={settings[key]}
                     onChange={(e) => setSettings((s) => (s ? { ...s, [key]: e.target.checked } : s))} /> {label}
                 </label>
-                <div className="gv-muted" style={{ fontSize: '0.875rem', marginLeft: '1.4rem' }}>{help}</div>
               </div>
             ))}
             <button className="gv-btn" type="submit" disabled={setBusy} style={{ width: 'auto', marginTop: '0.5rem' }}>
@@ -241,12 +236,6 @@ export default function SharingPage() {
             </button>
           </form>
         )}
-        <p className="gv-muted" style={{ marginBottom: 0 }}>
-          Cross-company sharing also needs two platform grants set by the GoldVault operator — “share-out” for the
-          company sending a design and “receive-in” for the company viewing it. Grant status is held by the operator
-          and is not shown to company accounts; if another company&apos;s designs don&apos;t appear below, ask the
-          operator to check the grants.
-        </p>
       </div>
 
       {/* ---------- Flag a design ---------- */}
@@ -281,10 +270,6 @@ export default function SharingPage() {
             Stop sharing
           </button>
         </div>
-        <p className="gv-muted" style={{ marginBottom: 0 }}>
-          Add the product&apos;s photo in Products (attachments) first if you want the card to carry a picture —
-          a card without a photo still shares its design details.
-        </p>
       </div>
 
       {/* ---------- Library ---------- */}
@@ -301,22 +286,15 @@ export default function SharingPage() {
       <h2>Your company&apos;s shared designs</h2>
       {!cards && <p className="gv-muted">Loading the library…</p>}
       {cards && ownCards.length === 0 && (
-        <p className="gv-muted">No designs are shared within your company yet — flag one above. (Products belong to the
-          whole company, so this one library serves every branch.)</p>
+        <p className="gv-muted">No designs shared yet.</p>
       )}
       {cards && ownCards.length > 0 && cardGrid(ownCards, true)}
 
       <h2 style={{ marginTop: '2rem' }}>Designs from other companies</h2>
       {cards && crossCards.length === 0 && (
-        <p className="gv-muted">Nothing here yet. Another company&apos;s design appears when they flag it for
-          cross-company sharing, their cross-company switch is on, and the operator&apos;s grants line up
-          (their share-out + your receive-in).</p>
+        <p className="gv-muted">Nothing here yet.</p>
       )}
       {cards && crossCards.length > 0 && cardGrid(crossCards, false)}
-      {cards && crossCards.length > 0 && (
-        <p className="gv-muted">Importing copies the design and its photos into your own catalogue as an independent
-          product — later changes to the original don&apos;t affect your copy, and the source company stays recorded on it.</p>
-      )}
     </div>
   );
 }

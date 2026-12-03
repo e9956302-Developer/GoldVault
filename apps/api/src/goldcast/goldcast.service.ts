@@ -34,17 +34,17 @@ export class GoldCastService {
     requireRight(user, 'gold_cast.create');
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await client.query(
-        `INSERT INTO gold_cast_documents (company_id, branch_id, party_id, doc_date, receive_gold, receive_amount, receive_labour,
+        `INSERT INTO gold_cast_documents (company_id, branch_id, party_id, doc_date, gold_rate, receive_gold, receive_amount, receive_labour,
                                           counter_session_id, narration, created_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
         [
-          user.companyId, dto.branchId, dto.partyId, dto.docDate,
+          user.companyId, dto.branchId, dto.partyId, dto.docDate, dto.goldRate ?? '0',
           dto.receiveGold ?? '0', dto.receiveAmount ?? '0', dto.receiveLabour ?? '0',
           dto.counterSessionId ?? null, dto.narration ?? null, user.employeeId,
         ],
       );
       const docId: string = doc.rows[0].id;
-      await this.insertLines(client, docId, dto.lines ?? []);
+      await this.insertLines(client, docId, dto.lines ?? [], dto.goldRate ?? '0');
       await this.audit.log(client, { ...this.ctx(user), branchId: dto.branchId, entityId: docId, action: 'create' });
       return { id: docId, status: 'draft' };
     });
@@ -52,7 +52,7 @@ export class GoldCastService {
 
   /** Create-time line computation + insert (shared by create and draft edit):
    *  computed values always come from computeGoldCastLine, never the client. */
-  private async insertLines(client: any, docId: string, lines: any[]) {
+  private async insertLines(client: any, docId: string, lines: any[], goldRate: string) {
     for (const line of lines) {
       const prod = await client.query('SELECT waste, impurity, per_gram_lab FROM products WHERE id = $1', [line.productId]);
       if (!prod.rows[0]) throw new BadRequestException(`Product not found: ${line.productId}`);
@@ -62,27 +62,27 @@ export class GoldCastService {
         wastePerTen: line.wastePerTen ?? String(prod.rows[0].waste ?? '0'),
         purityFactor: line.purityFactor ?? String(prod.rows[0].impurity ?? '0'),
         labourPerGram: line.labourPerGram ?? String(prod.rows[0].per_gram_lab ?? '0'),
-        goldRate: line.goldRate ?? '0',
+        goldRate,
         description: line.description,
       });
       await client.query(
         `INSERT INTO gold_cast_lines (document_id, product_id, cast_weight, waste_per_ten, waste, tot_weight, purity_factor,
-                                      impurity_weight, net_weight, labour_per_gram, labour_total, gold_rate, description)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+                                      impurity_weight, net_weight, labour_per_gram, labour_total, description)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
         [
           docId, computed.productId, computed.castWeight, computed.wastePerTen, computed.waste, computed.totWeight,
           computed.purityFactor, computed.impurityWeight, computed.netWeight, computed.labourPerGram,
-          computed.labourTotal, computed.goldRate, computed.description ?? null,
+          computed.labourTotal, computed.description ?? null,
         ],
       );
     }
   }
 
-  private async loadLines(client: any, docId: string): Promise<GoldCastLineComputed[]> {
+  private async loadLines(client: any, docId: string, goldRate: string): Promise<GoldCastLineComputed[]> {
     const res = await client.query('SELECT * FROM gold_cast_lines WHERE document_id = $1 ORDER BY id', [docId]);
     return res.rows.map((r: any) => ({
       productId: r.product_id, castWeight: r.cast_weight, wastePerTen: r.waste_per_ten, purityFactor: r.purity_factor,
-      labourPerGram: r.labour_per_gram, goldRate: r.gold_rate, description: r.description,
+      labourPerGram: r.labour_per_gram, goldRate, description: r.description,
       waste: r.waste, totWeight: r.tot_weight, impurityWeight: r.impurity_weight, netWeight: r.net_weight, labourTotal: r.labour_total,
     }));
   }
@@ -96,7 +96,7 @@ export class GoldCastService {
       if (doc.status !== 'draft') throw new BadRequestException('Only a draft can be posted');
       if (doc.is_return) throw new BadRequestException('Return documents are posted through the return action');
 
-      const lines = await this.loadLines(client, id);
+      const lines = await this.loadLines(client, id, doc.gold_rate);
       if (lines.length === 0) throw new BadRequestException('Document has no lines');
       const deltas = goldCastDeltas(lines, { receiveGold: doc.receive_gold, receiveLabour: doc.receive_labour });
       const branch = await client.query('SELECT code FROM branches WHERE id = $1', [doc.branch_id]);
@@ -155,12 +155,12 @@ export class GoldCastService {
         docType: 'GCR', year: new Date(dto.docDate).getFullYear(),
       });
       const ret = await client.query(
-        `INSERT INTO gold_cast_documents (company_id, branch_id, party_id, doc_date, status, receive_gold, receive_amount, receive_labour,
+        `INSERT INTO gold_cast_documents (company_id, branch_id, party_id, doc_date, status, gold_rate, receive_gold, receive_amount, receive_labour,
                                           counter_session_id, narration, posted_gold_delta, posted_amount_delta, is_return,
                                           original_document_id, company_doc_no, branch_serial_no, created_by)
-         VALUES ($1,$2,$3,$4,'posted',$5,$6,$7,$8,$9,$10,$11,true,$12,$13,$14,$15) RETURNING id`,
+         VALUES ($1,$2,$3,$4,'posted',$5,$6,$7,$8,$9,$10,$11,$12,true,$13,$14,$15,$16) RETURNING id`,
         [
-          user.companyId, orig.branch_id, orig.party_id, dto.docDate, orig.receive_gold, orig.receive_amount, orig.receive_labour,
+          user.companyId, orig.branch_id, orig.party_id, dto.docDate, orig.gold_rate, orig.receive_gold, orig.receive_amount, orig.receive_labour,
           dto.counterSessionId ?? null, dto.narration ?? `Return of ${orig.company_doc_no}`,
           dGold, dAmount, originalId, numbers.companyDocNo, numbers.branchSerialNo, user.employeeId,
         ],
@@ -171,11 +171,11 @@ export class GoldCastService {
         const stockBack = dNeg(l.posted_stock_delta ?? '0', GOLD_SCALE);
         await client.query(
           `INSERT INTO gold_cast_lines (document_id, product_id, cast_weight, waste_per_ten, waste, tot_weight, purity_factor,
-                                        impurity_weight, net_weight, labour_per_gram, labour_total, gold_rate, description, posted_stock_delta)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+                                        impurity_weight, net_weight, labour_per_gram, labour_total, description, posted_stock_delta)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
           [
             returnId, l.product_id, l.cast_weight, l.waste_per_ten, l.waste, l.tot_weight, l.purity_factor,
-            l.impurity_weight, l.net_weight, l.labour_per_gram, l.labour_total, l.gold_rate, l.description, stockBack,
+            l.impurity_weight, l.net_weight, l.labour_per_gram, l.labour_total, l.description, stockBack,
           ],
         );
         await this.posting.applyStockDelta(client, user.companyId, orig.branch_id, l.product_id, '0', stockBack);
@@ -257,16 +257,16 @@ export class GoldCastService {
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await this.loadDraft(client, id);
       await client.query(
-        `UPDATE gold_cast_documents SET party_id = $2, doc_date = $3, receive_gold = $4, receive_amount = $5,
-                receive_labour = $6, counter_session_id = $7, narration = $8 WHERE id = $1`,
+        `UPDATE gold_cast_documents SET party_id = $2, doc_date = $3, gold_rate = $4, receive_gold = $5, receive_amount = $6,
+                receive_labour = $7, counter_session_id = $8, narration = $9 WHERE id = $1`,
         [
-          id, dto.partyId, dto.docDate,
+          id, dto.partyId, dto.docDate, dto.goldRate ?? doc.gold_rate,
           dto.receiveGold ?? '0', dto.receiveAmount ?? '0', dto.receiveLabour ?? '0',
           dto.counterSessionId ?? null, dto.narration ?? null,
         ],
       );
       await client.query('DELETE FROM gold_cast_lines WHERE document_id = $1', [id]);
-      await this.insertLines(client, id, dto.lines ?? []);
+      await this.insertLines(client, id, dto.lines ?? [], dto.goldRate ?? doc.gold_rate);
       await this.audit.log(client, { ...this.ctx(user), branchId: doc.branch_id, entityId: id, action: 'update', newValue: `${(dto.lines ?? []).length} lines` });
       return { id, status: 'draft' };
     });

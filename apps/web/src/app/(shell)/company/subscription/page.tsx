@@ -235,10 +235,6 @@ export default function CompanySubscriptionPage() {
   return (
     <div>
       <h1 style={{ marginTop: 0 }}>My Subscription</h1>
-      <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
-        Your plan, each branch's access window, and your invoices. If your subscription has expired, this page stays
-        open so you can pay and get back to work — your data is never deleted.
-      </p>
 
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)', margin: '0.5rem 0' }}>{notice}</p>}
@@ -300,7 +296,7 @@ export default function CompanySubscriptionPage() {
 
       <h3>Invoices</h3>
       {!invoices && <p className="gv-muted">Loading…</p>}
-      {invoices && invoices.length === 0 && <p className="gv-muted">No invoices yet. An invoice is issued when a paid plan period starts.</p>}
+      {invoices && invoices.length === 0 && <p className="gv-muted">No invoices yet.</p>}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
         {invoices?.map((inv) => {
           const due = Number(inv.amount) + Number(inv.adjustment);
@@ -368,8 +364,7 @@ export default function CompanySubscriptionPage() {
                     </div>
                   </div>
                   <p className="gv-muted" style={{ margin: '0 0 0.75rem' }}>
-                    The payment is recorded as <strong>Pending</strong> until the GoldVault operator verifies it. Paying
-                    part of the invoice is fine — the remaining balance stays outstanding.
+                    Recorded as <strong>Pending</strong> until the operator verifies it.
                   </p>
                   <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
                     <button

@@ -313,12 +313,6 @@ export default function GoldConversionsPage() {
   return (
     <div>
       <h1 style={{ marginTop: 0 }}>Gold Conversion</h1>
-      <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
-        Convert part of a party&apos;s balance from gold into cash, or from cash into gold, at an agreed rate.
-        A conversion only reclassifies what the party owes — nothing crosses the counter. (Conversion inside a
-        settlement lives on the Gold / Cash documents; this is the standalone utility.) Posted documents are
-        never edited; a mistake is corrected with the paired Return (CVR).
-      </p>
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
@@ -330,7 +324,7 @@ export default function GoldConversionsPage() {
           <option value="posted">Posted</option>
         </select>
         <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
-          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted (restore from here)
+          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted
         </label>
         {!showDeleted && (
           <button className="gv-btn" style={{ width: 'auto', marginLeft: 'auto' }} onClick={openCreate}>New conversion</button>
@@ -354,7 +348,7 @@ export default function GoldConversionsPage() {
             {editingId && (
               <div className="gv-field">
                 <label>Branch</label>
-                <p style={{ margin: '0.35rem 0' }}>{branchName(editBranchId)} — the branch cannot change on a draft; delete it and create a new one if it is wrong.</p>
+                <p style={{ margin: '0.35rem 0' }}>{branchName(editBranchId)} — the branch cannot change on a draft.</p>
               </div>
             )}
             <div className="gv-field">
@@ -369,14 +363,13 @@ export default function GoldConversionsPage() {
               </select>
               {selectedParty && (
                 <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
-                  Current balance — Gold: {fmtGold(selectedParty.gold_balance)} g · Cash: Rs {fmtRs(selectedParty.amount_balance)} (positive = owes the shop).
+                  Current balance — Gold: {fmtGold(selectedParty.gold_balance)} g · Cash: Rs {fmtRs(selectedParty.amount_balance)}
                 </span>
               )}
             </div>
             <div className="gv-field">
               <label>Date</label>
               <input type="date" required value={fDate} onChange={(e) => setFDate(e.target.value)} />
-              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Document numbers take their year from this date.</span>
             </div>
           </div>
 
@@ -396,11 +389,6 @@ export default function GoldConversionsPage() {
                   </button>
                 ))}
               </div>
-              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
-                {fDirection === 'G'
-                  ? 'The party\'s gold balance falls and their cash balance rises by the converted value.'
-                  : 'The party\'s cash balance falls and their gold balance rises by the converted weight.'}
-              </span>
             </div>
             <div className="gv-field">
               <label>{fDirection === 'G' ? 'Gold to convert (g)' : 'Amount to convert (Rs)'}</label>
@@ -412,8 +400,8 @@ export default function GoldConversionsPage() {
               {preview && (
                 <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
                   {fDirection === 'G'
-                    ? <>Derived amount: <strong style={{ color: 'var(--gv-ink)' }}>Rs {fmtRs(preview.convAmount)}</strong> — Round(gold × rate, 2).</>
-                    : <>Derived gold: <strong style={{ color: 'var(--gv-ink)' }}>{fmtGold(preview.convGold)} g</strong> — Round(amount ÷ rate, 3).</>}
+                    ? <>Derived amount: <strong style={{ color: 'var(--gv-ink)' }}>Rs {fmtRs(preview.convAmount)}</strong>.</>
+                    : <>Derived gold: <strong style={{ color: 'var(--gv-ink)' }}>{fmtGold(preview.convGold)} g</strong>.</>}
                 </span>
               )}
             </div>
@@ -428,7 +416,6 @@ export default function GoldConversionsPage() {
               <strong>Preview — effect on {selectedParty.name}&apos;s balance if posted:</strong>{' '}
               Gold {fmtGold(selectedParty.gold_balance)} g → {fmtGold(Number(selectedParty.gold_balance) + preview.dGold)} g ({preview.dGold >= 0 ? '+' : ''}{fmtGold(preview.dGold)} g) ·{' '}
               Cash Rs {fmtRs(selectedParty.amount_balance)} → Rs {fmtRs(Number(selectedParty.amount_balance) + preview.dAmount)} ({preview.dAmount >= 0 ? '+' : ''}Rs {fmtRs(preview.dAmount)}).
-              A preview only — the posted figures are computed by the server.
             </p>
           )}
 
@@ -495,7 +482,6 @@ export default function GoldConversionsPage() {
               </table>
             </div>
           )}
-          <p className="gv-muted" style={{ fontSize: '0.85rem' }}>Showing up to the 100 most recent documents.</p>
         </>
       )}
 
@@ -536,8 +522,7 @@ export default function GoldConversionsPage() {
             <strong>{DIR_LABEL[postConfirm.direction]}</strong> — {fmtGold(postConfirm.conv_gold)} g for Rs {fmtRs(postConfirm.conv_amount)} @ Rs {fmtRs(postConfirm.gold_rate)}/g
           </p>
           <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
-            Posting assigns the permanent document numbers (CV-year-… and CV-branch-year-…), applies the balance
-            change immediately, and cannot be unposted — a mistake is corrected afterwards with the paired Return (CVR).
+            Posting cannot be undone — a mistake is corrected with the paired Return (CVR).
           </p>
           <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
             <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
@@ -551,10 +536,9 @@ export default function GoldConversionsPage() {
         <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
           <h4 style={{ marginTop: 0 }}>Create the Return for {returnFor.company_doc_no ?? 'this document'}?</h4>
           <p style={{ margin: '0.25rem 0' }}>
-            The Return (CVR) <strong>fully reverses</strong> this conversion — it posts the exact inverse of the
-            original&apos;s recorded effect
-            {returnFor.posted_gold_delta !== null && <> (gold {fmtGold(returnFor.posted_gold_delta)} g · cash Rs {fmtRs(returnFor.posted_amount_delta ?? '0')})</>},
-            whatever the party&apos;s balance has done since. The original stays posted; both documents remain on record.
+            The Return (CVR) <strong>fully reverses</strong> this conversion — recorded effect
+            {returnFor.posted_gold_delta !== null && <> (gold {fmtGold(returnFor.posted_gold_delta)} g · cash Rs {fmtRs(returnFor.posted_amount_delta ?? '0')})</>}.
+            The original stays posted.
           </p>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem', marginTop: '0.5rem' }}>
             <div className="gv-field">
@@ -604,7 +588,7 @@ export default function GoldConversionsPage() {
           {view.status === 'posted' && view.old_gold_balance !== null && (
             <p style={{ margin: '0.5rem 0 0' }}>
               Balance at posting — Gold: {fmtGold(view.old_gold_balance)} g → {fmtGold(view.new_gold_balance ?? '0')} g ·{' '}
-              Cash: Rs {fmtRs(view.old_amount_balance ?? '0')} → Rs {fmtRs(view.new_amount_balance ?? '0')} (positive = owes the shop).
+              Cash: Rs {fmtRs(view.old_amount_balance ?? '0')} → Rs {fmtRs(view.new_amount_balance ?? '0')}.
             </p>
           )}
           {view.narration && <p style={{ margin: '0.5rem 0 0' }}>Narration: {view.narration}</p>}

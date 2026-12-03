@@ -121,7 +121,7 @@ export class ReadyMadeSalesService {
   // ---------------- Sales ----------------
   /** Create-time line computation, shared by create and draft edit (DC.2):
    *  each line is priced off its tagged stock item by the sale formula. */
-  private async computeLines(client: any, branchId: string, rawLines: any[]): Promise<SaleLineComputed[]> {
+  private async computeLines(client: any, branchId: string, rawLines: any[], goldRate: string): Promise<SaleLineComputed[]> {
     if (!rawLines || rawLines.length === 0) throw new BadRequestException('A sale needs at least one tag');
     const computed: SaleLineComputed[] = [];
     for (const line of rawLines) {
@@ -131,7 +131,7 @@ export class ReadyMadeSalesService {
       computed.push(computeSaleLine({
         stockItemId: item.rows[0].id, tagNo: item.rows[0].tag_no,
         netWeight: item.rows[0].net_weight, purity: item.rows[0].purity,
-        goldRate: line.goldRate, labour: item.rows[0].labour, stoneCharges: item.rows[0].stone_charges,
+        goldRate, labour: item.rows[0].labour, stoneCharges: item.rows[0].stone_charges,
         discount: line.discount ?? '0',
       }));
     }
@@ -142,10 +142,10 @@ export class ReadyMadeSalesService {
     for (const l of computed) {
       await client.query(
         `INSERT INTO sales_lines (document_id, stock_item_id, tag_no, net_weight, purity, pure_weight,
-                                  gold_rate, gold_value, labour, stone_charges, discount, line_total)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+                                  gold_value, labour, stone_charges, discount, line_total)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
         [docId, l.stockItemId, l.tagNo, l.netWeight, l.purity, l.pureWeight,
-         l.goldRate, l.goldValue, l.labour, l.stoneCharges, l.discount, l.lineTotal],
+         l.goldValue, l.labour, l.stoneCharges, l.discount, l.lineTotal],
       );
     }
   }
@@ -153,13 +153,13 @@ export class ReadyMadeSalesService {
   async create(user: AuthedUser, dto: any) {
     requireRight(user, 'ready_made_sales.create');
     return this.db.withTenant(user.companyId, async (client) => {
-      const computed = await this.computeLines(client, dto.branchId, dto.lines);
+      const computed = await this.computeLines(client, dto.branchId, dto.lines, dto.goldRate ?? '0');
       const totals = saleTotals(computed, dto.receivedAmount ?? '0');
       const doc = await client.query(
-        `INSERT INTO sales_documents (company_id, branch_id, party_id, customer_name, doc_date, total_amount,
+        `INSERT INTO sales_documents (company_id, branch_id, party_id, customer_name, doc_date, gold_rate, total_amount,
                                       discount_total, received_amount, counter_session_id, narration, created_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
-        [user.companyId, dto.branchId, dto.partyId ?? null, dto.customerName ?? null, dto.docDate,
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
+        [user.companyId, dto.branchId, dto.partyId ?? null, dto.customerName ?? null, dto.docDate, dto.goldRate ?? '0',
          totals.totalAmount, totals.discountTotal, dto.receivedAmount ?? '0',
          dto.counterSessionId ?? null, dto.narration ?? null, user.employeeId],
       );
@@ -198,7 +198,7 @@ export class ReadyMadeSalesService {
       const dAmount = saleTotals(
         lineRes.rows.map((r: any) => ({
           stockItemId: r.stock_item_id, tagNo: r.tag_no, netWeight: r.net_weight, purity: r.purity,
-          goldRate: r.gold_rate, labour: r.labour, stoneCharges: r.stone_charges, discount: r.discount,
+          goldRate: doc.gold_rate, labour: r.labour, stoneCharges: r.stone_charges, discount: r.discount,
           pureWeight: r.pure_weight, goldValue: r.gold_value, lineTotal: r.line_total,
         })),
         doc.received_amount,
@@ -258,11 +258,11 @@ export class ReadyMadeSalesService {
         docType: 'SLR', year: new Date(dto.docDate).getFullYear(),
       });
       const ret = await client.query(
-        `INSERT INTO sales_documents (company_id, branch_id, party_id, customer_name, doc_date, status, total_amount,
+        `INSERT INTO sales_documents (company_id, branch_id, party_id, customer_name, doc_date, status, gold_rate, total_amount,
                                       discount_total, received_amount, counter_session_id, narration, posted_amount_delta,
                                       is_return, original_document_id, company_doc_no, branch_serial_no, created_by)
-         VALUES ($1,$2,$3,$4,$5,'posted',$6,$7,$8,$9,$10,$11,true,$12,$13,$14,$15) RETURNING id`,
-        [user.companyId, orig.branch_id, orig.party_id, orig.customer_name, dto.docDate, orig.total_amount,
+         VALUES ($1,$2,$3,$4,$5,'posted',$6,$7,$8,$9,$10,$11,$12,true,$13,$14,$15,$16) RETURNING id`,
+        [user.companyId, orig.branch_id, orig.party_id, orig.customer_name, dto.docDate, orig.gold_rate, orig.total_amount,
          orig.discount_total, orig.received_amount, dto.counterSessionId ?? null,
          dto.narration ?? `Return of ${orig.company_doc_no}`, dAmount, originalId,
          numbers.companyDocNo, numbers.branchSerialNo, user.employeeId],
@@ -272,10 +272,10 @@ export class ReadyMadeSalesService {
       for (const l of lineRes.rows) {
         await client.query(
           `INSERT INTO sales_lines (document_id, stock_item_id, tag_no, net_weight, purity, pure_weight,
-                                    gold_rate, gold_value, labour, stone_charges, discount, line_total)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+                                    gold_value, labour, stone_charges, discount, line_total)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
           [returnId, l.stock_item_id, l.tag_no, l.net_weight, l.purity, l.pure_weight,
-           l.gold_rate, l.gold_value, l.labour, l.stone_charges, l.discount, l.line_total],
+           l.gold_value, l.labour, l.stone_charges, l.discount, l.line_total],
         );
         // The item returns to stock under its SAME tag (spec 9.2).
         const item = await client.query('SELECT * FROM stock_items WHERE id = $1 FOR UPDATE', [l.stock_item_id]);
@@ -351,14 +351,14 @@ export class ReadyMadeSalesService {
     requireRight(user, 'ready_made_sales.create');
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await this.loadDraft(client, id);
-      const computed = await this.computeLines(client, doc.branch_id, dto.lines);
+      const computed = await this.computeLines(client, doc.branch_id, dto.lines, dto.goldRate ?? doc.gold_rate);
       const totals = saleTotals(computed, dto.receivedAmount ?? '0');
       await client.query(
         `UPDATE sales_documents
-            SET party_id = $1, customer_name = $2, doc_date = $3, total_amount = $4, discount_total = $5,
-                received_amount = $6, counter_session_id = $7, narration = $8
-          WHERE id = $9`,
-        [dto.partyId ?? null, dto.customerName ?? null, dto.docDate, totals.totalAmount, totals.discountTotal,
+            SET party_id = $1, customer_name = $2, doc_date = $3, gold_rate = $4, total_amount = $5, discount_total = $6,
+                received_amount = $7, counter_session_id = $8, narration = $9
+          WHERE id = $10`,
+        [dto.partyId ?? null, dto.customerName ?? null, dto.docDate, dto.goldRate ?? doc.gold_rate, totals.totalAmount, totals.discountTotal,
          dto.receivedAmount ?? '0', dto.counterSessionId ?? null, dto.narration ?? null, id]);
       await client.query('DELETE FROM sales_lines WHERE document_id = $1', [id]);
       await this.insertLines(client, id, computed);

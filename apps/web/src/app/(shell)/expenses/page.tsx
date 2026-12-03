@@ -372,13 +372,6 @@ export default function ExpensesPage() {
   return (
     <div>
       <h1 style={{ marginTop: 0 }}>Expenses</h1>
-      <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
-        Shop costs, paid out of a counter. Cash expenses (EXP) pay rupees — with an optional gold leg when gold
-        also leaves the counter; gold expenses (GE) pay gold, valued at a rate. Posting moves the money out of
-        the counter session on the document; no party balance is touched. Posted documents are never edited —
-        a mistake is corrected with the paired Return ({RETURN_LABEL.cash} / {RETURN_LABEL.gold}), which refunds
-        the expense into a counter session.
-      </p>
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
@@ -402,7 +395,7 @@ export default function ExpensesPage() {
           <option value="posted">Posted</option>
         </select>
         <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
-          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted (restore from here)
+          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted
         </label>
         {!showDeleted && (
           <button className="gv-btn" style={{ width: 'auto', marginLeft: 'auto' }} onClick={openCreate}>New {kind === 'cash' ? 'cash' : 'gold'} expense</button>
@@ -426,13 +419,12 @@ export default function ExpensesPage() {
             {editingId && (
               <div className="gv-field">
                 <label>Branch</label>
-                <p style={{ margin: '0.35rem 0' }}>{branchName(editBranchId)} — the branch cannot change on a draft; delete it and create a new one if it is wrong.</p>
+                <p style={{ margin: '0.35rem 0' }}>{branchName(editBranchId)} — the branch cannot change on a draft.</p>
               </div>
             )}
             <div className="gv-field">
               <label>Date</label>
               <input type="date" required value={fDate} onChange={(e) => setFDate(e.target.value)} />
-              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Document numbers take their year from this date.</span>
             </div>
             <div className="gv-field">
               <label>Expense type</label>
@@ -440,7 +432,6 @@ export default function ExpensesPage() {
                 <option value="">No type (uncategorised)</option>
                 {types.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
               </select>
-              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>New types can be added from the Expense types card below.</span>
             </div>
             <div className="gv-field">
               <label>Paid from — counter session</label>
@@ -455,8 +446,7 @@ export default function ExpensesPage() {
                 <>
                   <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
                   <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
-                    No counter session is open for this branch — open one from the Counters screen first if this
-                    expense should come out of the counter. The document can still be saved without one.
+                    No counter session is open for this branch.
                   </span>
                 </>
               )}
@@ -473,7 +463,6 @@ export default function ExpensesPage() {
                 <div className="gv-field">
                   <label>Gold paid out (g, optional)</label>
                   <input inputMode="decimal" value={fGoldWeight} onChange={(e) => setFGoldWeight(e.target.value)} placeholder="0.000" />
-                  <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Only when gold also left the counter for this expense — it is taken out of the same session.</span>
                 </div>
               </>
             )}
@@ -488,7 +477,7 @@ export default function ExpensesPage() {
                   <input inputMode="decimal" value={fGoldRate} onChange={(e) => setFGoldRate(e.target.value)} placeholder="0.00" />
                   {equivalentPreview !== null && (
                     <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
-                      Amount equivalent: <strong style={{ color: 'var(--gv-ink)' }}>Rs {fmtRs(equivalentPreview)}</strong> — Round(weight × rate, 2), exactly as the server computes it.
+                      Amount equivalent: <strong style={{ color: 'var(--gv-ink)' }}>Rs {fmtRs(equivalentPreview)}</strong>.
                     </span>
                   )}
                 </div>
@@ -562,7 +551,6 @@ export default function ExpensesPage() {
               </table>
             </div>
           )}
-          <p className="gv-muted" style={{ fontSize: '0.85rem' }}>Showing up to the 100 most recent documents.</p>
         </>
       )}
 
@@ -602,9 +590,7 @@ export default function ExpensesPage() {
             Value: <strong>{docFigure(postConfirm)}</strong> · Paid from: <strong>{sessionLabel(postConfirm.counter_session_id)}</strong>
           </p>
           <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
-            Posting assigns the permanent document numbers ({PREFIX[kind]}-year-… and {PREFIX[kind]}-branch-year-…),
-            takes the money out of the counter session immediately, and cannot be unposted — a mistake is
-            corrected afterwards with the paired Return ({RETURN_LABEL[kind]}).
+            Posting cannot be undone — a mistake is corrected with the paired Return ({RETURN_LABEL[kind]}).
           </p>
           <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
             <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
@@ -618,9 +604,8 @@ export default function ExpensesPage() {
         <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
           <h4 style={{ marginTop: 0 }}>Create the Return for {returnFor.company_doc_no ?? 'this document'}?</h4>
           <p style={{ margin: '0.25rem 0' }}>
-            The Return ({RETURN_LABEL[kind]}) <strong>fully refunds</strong> this expense — the same value
-            ({docFigure(returnFor)}) goes back into the counter session you choose below. The original stays
-            posted; both documents remain on record.
+            The Return ({RETURN_LABEL[kind]}) <strong>fully refunds</strong> this expense — value
+            ({docFigure(returnFor)}) back into the counter session chosen below. The original stays posted.
           </p>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem', marginTop: '0.5rem' }}>
             <div className="gv-field">
@@ -640,7 +625,7 @@ export default function ExpensesPage() {
                 <>
                   <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
                   <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
-                    No counter session is open for this branch — the Return will post without a counter movement.
+                    No counter session is open for this branch.
                   </span>
                 </>
               )}
@@ -712,7 +697,7 @@ export default function ExpensesPage() {
       {/* ---------- expense types manager ---------- */}
       <div className="gv-card" style={{ padding: '1.25rem', marginTop: '1.25rem' }}>
         <h3 style={{ marginTop: 0 }}>Expense types</h3>
-        {types.length === 0 && <p className="gv-muted">No expense types yet — add the first one below (for example: Rent, Utilities, Salaries, Tea &amp; refreshments).</p>}
+        {types.length === 0 && <p className="gv-muted">No expense types yet.</p>}
         {types.length > 0 && (
           <p style={{ margin: '0 0 0.75rem' }}>
             {types.map((t) => <span key={t.id} style={{ ...badgeStyle, marginRight: '0.4rem', marginBottom: '0.4rem' }}>{t.name}</span>)}
@@ -726,8 +711,7 @@ export default function ExpensesPage() {
           <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? 'Adding…' : 'Add type'}</button>
         </form>
         <p className="gv-muted" style={{ fontSize: '0.85rem', marginBottom: 0 }}>
-          Types can be added here. Renaming or removing a type is not yet available — a type that is no longer
-          used can simply be left unpicked; documents already recorded keep their type name.
+          Renaming or removing a type is not yet available.
         </p>
       </div>
     </div>

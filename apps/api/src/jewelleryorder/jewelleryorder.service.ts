@@ -32,7 +32,7 @@ export class JewelleryOrderService {
 
   /** Create-time line computation (shared by create and draft edit): line
    *  values always come from computeJoLine, never the client. */
-  private async computeLines(client: any, lines: any[]): Promise<JoLineComputed[]> {
+  private async computeLines(client: any, lines: any[], goldRate: string): Promise<JoLineComputed[]> {
     const computedLines: JoLineComputed[] = [];
     for (const line of lines) {
       const prod = await client.query('SELECT waste, impurity FROM products WHERE id = $1', [line.productId]);
@@ -42,7 +42,7 @@ export class JewelleryOrderService {
         itemWeight: line.itemWeight,
         polishRate: line.polishRate ?? String(prod.rows[0].waste ?? '0'),
         labourRate: line.labourRate ?? String(prod.rows[0].impurity ?? '0'),
-        goldRate: line.goldRate ?? '0',
+        goldRate,
         noOfPieces: line.noOfPieces ?? '0',
         description: line.description,
       }));
@@ -54,11 +54,11 @@ export class JewelleryOrderService {
     for (const l of computedLines) {
       await client.query(
         `INSERT INTO jewellery_order_lines (document_id, product_id, item_weight, polish_rate, polish, total_weight,
-                                            gold_rate, gold_price, no_of_pieces, labour_rate, labour, total_amount, description)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+                                            gold_price, no_of_pieces, labour_rate, labour, total_amount, description)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
         [
           docId, l.productId, l.itemWeight, l.polishRate, l.polish, l.totalWeight,
-          l.goldRate, l.goldPrice, l.noOfPieces, l.labourRate, l.labour, l.totalAmount, l.description ?? null,
+          l.goldPrice, l.noOfPieces, l.labourRate, l.labour, l.totalAmount, l.description ?? null,
         ],
       );
     }
@@ -67,7 +67,7 @@ export class JewelleryOrderService {
   async create(user: AuthedUser, dto: any) {
     requireRight(user, 'jewellery_order.create');
     return this.db.withTenant(user.companyId, async (client) => {
-      const computedLines = await this.computeLines(client, dto.lines ?? []);
+      const computedLines = await this.computeLines(client, dto.lines ?? [], dto.goldRate ?? '0');
       if (computedLines.length === 0) throw new BadRequestException('An order needs at least one line');
       const head = joHeadTotals(computedLines, {
         otherAmount: dto.otherAmount ?? '0',
@@ -75,12 +75,12 @@ export class JewelleryOrderService {
         receiveAmount: dto.receiveAmount ?? '0',
       });
       const doc = await client.query(
-        `INSERT INTO jewellery_order_documents (company_id, branch_id, party_id, doc_date, total_bill, other_amount, discount_percent,
+        `INSERT INTO jewellery_order_documents (company_id, branch_id, party_id, doc_date, gold_rate, total_bill, other_amount, discount_percent,
                                                 discount_amount, payable_amount, receive_amount, remaining_amount, comments,
                                                 counter_session_id, created_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id`,
         [
-          user.companyId, dto.branchId, dto.partyId, dto.docDate, head.totalBill, dto.otherAmount ?? '0',
+          user.companyId, dto.branchId, dto.partyId, dto.docDate, dto.goldRate ?? '0', head.totalBill, dto.otherAmount ?? '0',
           dto.discountPercent ?? '0', head.discountAmount, head.payableAmount, dto.receiveAmount ?? '0',
           head.remainingAmount, dto.comments ?? null, dto.counterSessionId ?? null, user.employeeId,
         ],
@@ -92,11 +92,11 @@ export class JewelleryOrderService {
     });
   }
 
-  private async loadLines(client: any, docId: string): Promise<JoLineComputed[]> {
+  private async loadLines(client: any, docId: string, goldRate: string): Promise<JoLineComputed[]> {
     const res = await client.query('SELECT * FROM jewellery_order_lines WHERE document_id = $1 ORDER BY id', [docId]);
     return res.rows.map((r: any) => ({
       productId: r.product_id, itemWeight: r.item_weight, polishRate: r.polish_rate, labourRate: r.labour_rate,
-      goldRate: r.gold_rate, noOfPieces: r.no_of_pieces, description: r.description,
+      goldRate, noOfPieces: r.no_of_pieces, description: r.description,
       polish: r.polish, totalWeight: r.total_weight, labour: r.labour, goldPrice: r.gold_price, totalAmount: r.total_amount,
     }));
   }
@@ -109,7 +109,7 @@ export class JewelleryOrderService {
       if (!doc) throw new NotFoundException('Document not found');
       if (doc.status !== 'draft') throw new BadRequestException('Only a draft can be posted');
       if (doc.is_return) throw new BadRequestException('Return documents are posted through the return action');
-      const lines = await this.loadLines(client, id);
+      const lines = await this.loadLines(client, id, doc.gold_rate);
       const deltas = joDeltas(lines, {
         totalBill: doc.total_bill, discountAmount: doc.discount_amount,
         payableAmount: doc.payable_amount, remainingAmount: doc.remaining_amount,
@@ -165,13 +165,13 @@ export class JewelleryOrderService {
         docType: 'JOR', year: new Date(dto.docDate).getFullYear(),
       });
       const ret = await client.query(
-        `INSERT INTO jewellery_order_documents (company_id, branch_id, party_id, doc_date, status, total_bill, other_amount, discount_percent,
+        `INSERT INTO jewellery_order_documents (company_id, branch_id, party_id, doc_date, status, gold_rate, total_bill, other_amount, discount_percent,
                                                 discount_amount, payable_amount, receive_amount, remaining_amount, comments,
                                                 counter_session_id, posted_amount_delta, is_return, original_document_id,
                                                 company_doc_no, branch_serial_no, created_by)
-         VALUES ($1,$2,$3,$4,'posted',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,true,$15,$16,$17,$18) RETURNING id`,
+         VALUES ($1,$2,$3,$4,'posted',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,true,$16,$17,$18,$19) RETURNING id`,
         [
-          user.companyId, orig.branch_id, orig.party_id, dto.docDate, orig.total_bill, orig.other_amount, orig.discount_percent,
+          user.companyId, orig.branch_id, orig.party_id, dto.docDate, orig.gold_rate, orig.total_bill, orig.other_amount, orig.discount_percent,
           orig.discount_amount, orig.payable_amount, orig.receive_amount, orig.remaining_amount,
           dto.narration ?? `Return of ${orig.company_doc_no}`, dto.counterSessionId ?? null,
           dAmount, originalId, numbers.companyDocNo, numbers.branchSerialNo, user.employeeId,
@@ -184,12 +184,12 @@ export class JewelleryOrderService {
         const weightBack = dNeg(l.posted_stock_weight_delta ?? '0', 3);
         await client.query(
           `INSERT INTO jewellery_order_lines (document_id, product_id, item_weight, polish_rate, polish, total_weight,
-                                              gold_rate, gold_price, no_of_pieces, labour_rate, labour, total_amount, description,
+                                              gold_price, no_of_pieces, labour_rate, labour, total_amount, description,
                                               posted_stock_qty_delta, posted_stock_weight_delta)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
           [
             returnId, l.product_id, l.item_weight, l.polish_rate, l.polish, l.total_weight,
-            l.gold_rate, l.gold_price, l.no_of_pieces, l.labour_rate, l.labour, l.total_amount, l.description,
+            l.gold_price, l.no_of_pieces, l.labour_rate, l.labour, l.total_amount, l.description,
             qtyBack, weightBack,
           ],
         );
@@ -266,7 +266,7 @@ export class JewelleryOrderService {
     requireRight(user, 'jewellery_order.create');
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await this.loadDraft(client, id);
-      const computedLines = await this.computeLines(client, dto.lines ?? []);
+      const computedLines = await this.computeLines(client, dto.lines ?? [], dto.goldRate ?? doc.gold_rate);
       if (computedLines.length === 0) throw new BadRequestException('An order needs at least one line');
       // Header totals are derived from the lines at create time; a draft
       // edit recomputes them the same way (posted totals are never touched —
@@ -277,11 +277,11 @@ export class JewelleryOrderService {
         receiveAmount: dto.receiveAmount ?? '0',
       });
       await client.query(
-        `UPDATE jewellery_order_documents SET party_id = $2, doc_date = $3, total_bill = $4, other_amount = $5,
-                discount_percent = $6, discount_amount = $7, payable_amount = $8, receive_amount = $9,
-                remaining_amount = $10, comments = $11, counter_session_id = $12 WHERE id = $1`,
+        `UPDATE jewellery_order_documents SET party_id = $2, doc_date = $3, gold_rate = $4, total_bill = $5, other_amount = $6,
+                discount_percent = $7, discount_amount = $8, payable_amount = $9, receive_amount = $10,
+                remaining_amount = $11, comments = $12, counter_session_id = $13 WHERE id = $1`,
         [
-          id, dto.partyId, dto.docDate, head.totalBill, dto.otherAmount ?? '0',
+          id, dto.partyId, dto.docDate, dto.goldRate ?? doc.gold_rate, head.totalBill, dto.otherAmount ?? '0',
           dto.discountPercent ?? '0', head.discountAmount, head.payableAmount, dto.receiveAmount ?? '0',
           head.remainingAmount, dto.comments ?? null, dto.counterSessionId ?? null,
         ],

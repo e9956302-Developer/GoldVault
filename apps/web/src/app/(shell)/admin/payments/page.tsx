@@ -334,8 +334,7 @@ export default function AdminPaymentsPage() {
     <div>
       <h1 style={{ marginTop: 0 }}>Subscription Payments</h1>
       <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
-        Verify the payments companies submit against their invoices. Approving settles the invoice; the subscription
-        period extends only when an invoice is paid in full, preserving any days already paid for.
+        The subscription period extends only when an invoice is paid in full.
       </p>
 
       {error && <p className="gv-error">{error}</p>}
@@ -415,8 +414,7 @@ export default function AdminPaymentsPage() {
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.5rem' }}>
         <h3 style={{ marginTop: 0 }}>Record a verified payment</h3>
         <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
-          For payments received directly (cash in hand, confirmed bank credit). These are recorded as verified and
-          settle the invoice immediately.
+          Recorded as verified; settles the invoice immediately.
         </p>
         <form onSubmit={recordPayment}>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
@@ -558,9 +556,7 @@ export default function AdminPaymentsPage() {
         <div key={`rev-${p.id}`} className="gv-card" style={{ padding: '1rem', marginTop: '0.75rem' }}>
           <strong>Reverse payment of {fmtMoney(p.amount)} from {p.company_name} (invoice {p.invoice_no})</strong>
           <p className="gv-muted" style={{ margin: '0.35rem 0 0.75rem' }}>
-            This records a correcting reversal entry — the original payment stays in the ledger. If the invoice drops
-            out of fully-paid, the subscription period is rolled back by the invoice term unless that would cut into
-            time already used.
+            If the invoice drops out of fully-paid, the subscription period is rolled back by the invoice term.
           </p>
           <div className="gv-field" style={{ marginBottom: '0.75rem' }}>
             <label>Reason for reversing (required)</label>

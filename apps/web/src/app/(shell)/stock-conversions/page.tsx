@@ -409,13 +409,6 @@ export default function StockConversionsPage() {
   return (
     <div>
       <h1 style={{ marginTop: 0 }}>Stock Conversion</h1>
-      <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
-        Turn stock of one product into stock of another inside a branch — old gold melted into a new item, one
-        design split into several, several pieces combined into one. OUT lines are what leaves, IN lines are
-        what arrives; the two sides <strong>do not have to balance</strong> — melting loss and wastage are real,
-        and the document records what actually happened. Posted documents are never edited; a mistake is
-        corrected with the paired Return (SCR).
-      </p>
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
@@ -427,7 +420,7 @@ export default function StockConversionsPage() {
           <option value="posted">Posted</option>
         </select>
         <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
-          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted (restore from here)
+          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted
         </label>
         {!showDeleted && (
           <button className="gv-btn" style={{ width: 'auto', marginLeft: 'auto' }} onClick={openCreate}>New conversion</button>
@@ -451,13 +444,12 @@ export default function StockConversionsPage() {
             {editingId && (
               <div className="gv-field">
                 <label>Branch</label>
-                <p style={{ margin: '0.35rem 0' }}>{branchName(editBranchId)} — the branch cannot change on a draft; delete it and create a new one if it is wrong.</p>
+                <p style={{ margin: '0.35rem 0' }}>{branchName(editBranchId)} — the branch cannot change on a draft.</p>
               </div>
             )}
             <div className="gv-field">
               <label>Date</label>
               <input type="date" required value={fDate} onChange={(e) => setFDate(e.target.value)} />
-              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Document numbers take their year from this date.</span>
             </div>
             <div className="gv-field">
               <label>Narration</label>
@@ -469,8 +461,7 @@ export default function StockConversionsPage() {
           {lineEditor('IN — stock entering', inLines, setInLines, inTotals)}
           <p className="gv-muted" style={{ fontSize: '0.85rem' }}>
             OUT total {fmtGold(outTotals.weight)} g → IN total {fmtGold(inTotals.weight)} g. The difference is
-            expected whenever metal is lost in melting or making — it is not an error. The same product may
-            appear on several lines or on both sides; posting adds its lines together.
+            expected whenever metal is lost in melting or making — it is not an error.
           </p>
 
           <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
@@ -535,10 +526,6 @@ export default function StockConversionsPage() {
               </table>
             </div>
           )}
-          <p className="gv-muted" style={{ fontSize: '0.85rem' }}>
-            Showing up to the 100 most recent documents. The Out/In weight totals are not part of the list
-            response, so they are shown as — here; open View (or Post) to see both line sets with their totals.
-          </p>
         </>
       )}
 
@@ -578,8 +565,7 @@ export default function StockConversionsPage() {
             In: <strong>{fmtQty(postConfirm.totals.in_qty)} pcs · {fmtGold(postConfirm.totals.in_weight)} g</strong>
           </p>
           <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
-            Posting assigns the permanent document numbers (SC-year-… and SC-branch-year-…), moves the stock
-            immediately, and cannot be unposted — a mistake is corrected afterwards with the paired Return (SCR).
+            Posting cannot be undone — a mistake is corrected with the paired Return (SCR).
           </p>
           <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
             <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
@@ -593,9 +579,8 @@ export default function StockConversionsPage() {
         <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
           <h4 style={{ marginTop: 0 }}>Create the Return for {returnFor.company_doc_no ?? 'this document'}?</h4>
           <p style={{ margin: '0.25rem 0' }}>
-            The Return (SCR) <strong>fully reverses</strong> this conversion — it copies both line sets
-            (out {fmtGold(returnFor.totals.out_weight)} g · in {fmtGold(returnFor.totals.in_weight)} g) and posts
-            them negated, restoring the stock exactly. The original stays posted; both documents remain on record.
+            The Return (SCR) <strong>fully reverses</strong> this conversion — both line sets
+            (out {fmtGold(returnFor.totals.out_weight)} g · in {fmtGold(returnFor.totals.in_weight)} g). The original stays posted.
           </p>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem', marginTop: '0.5rem' }}>
             <div className="gv-field">
@@ -634,7 +619,7 @@ export default function StockConversionsPage() {
           {lineSetTable('IN — stock entering', view.inLines, view.totals.in_qty, view.totals.in_weight)}
           <p style={{ margin: '0.5rem 0 0' }}>
             Net weight change: {fmtGold(Number(view.totals.in_weight) - Number(view.totals.out_weight))} g
-            <span className="gv-muted"> — a negative figure is the metal lost in the conversion, which is expected and recorded, not an error.</span>
+            <span className="gv-muted"> — a negative figure is metal lost in the conversion; expected, not an error.</span>
           </p>
           {view.narration && <p style={{ margin: '0.5rem 0 0' }}>Narration: {view.narration}</p>}
           {view.status === 'draft' && !view.is_return && (

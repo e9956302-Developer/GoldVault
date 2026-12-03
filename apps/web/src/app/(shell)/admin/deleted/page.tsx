@@ -81,11 +81,6 @@ export default function DeletedRecordsPage() {
   return (
     <div>
       <h2 style={{ marginTop: 0 }}>Deleted Records</h2>
-      <p className="gv-muted" style={{ marginTop: 0 }}>
-        Soft-deleted companies, plans and master records across all companies. Restoring a record makes it
-        live again and writes an audit entry. Transaction documents are corrected through their Return
-        documents, so they are not listed here.
-      </p>
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 

@@ -11,13 +11,13 @@ class GcjLineDto {
   @IsOptional() @IsNumberString() mulFactor?: string;
   @IsOptional() @IsNumberString() divFactor?: string;
   @IsOptional() @IsNumberString() labourPerGram?: string;
-  @IsOptional() @IsNumberString() goldRate?: string;
   @IsOptional() @IsString() description?: string;
 }
 class CreateGcjDto {
   @IsString() branchId: string;
   @IsString() partyId: string;
   @IsDateString() docDate: string;
+  @IsOptional() @IsNumberString() goldRate?: string;
   @IsOptional() @IsNumberString() receiveGold?: string;
   @IsOptional() @IsNumberString() receiveAmount?: string;
   @IsOptional() @IsNumberString() receiveLabour?: string;
@@ -28,6 +28,7 @@ class CreateGcjDto {
 class UpdateGcjDto {
   @IsString() partyId: string;
   @IsDateString() docDate: string;
+  @IsOptional() @IsNumberString() goldRate?: string;
   @IsOptional() @IsNumberString() receiveGold?: string;
   @IsOptional() @IsNumberString() receiveAmount?: string;
   @IsOptional() @IsNumberString() receiveLabour?: string;

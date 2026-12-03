@@ -364,11 +364,6 @@ export default function GoldCashPage() {
   return (
     <div>
       <h1 style={{ marginTop: 0 }}>Gold / Cash</h1>
-      <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
-        Receive gold and cash from a party, or pay it out. Positive balance = the party owes the shop — a receive
-        reduces it, a payment increases it. Conversion between gold and cash lives only on these documents.
-        Posted documents are never edited; a mistake is corrected with the paired Return (GRR / GPR).
-      </p>
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
@@ -392,7 +387,7 @@ export default function GoldCashPage() {
           <option value="posted">Posted</option>
         </select>
         <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
-          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted (restore from here)
+          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted
         </label>
         {!showDeleted && (
           <button className="gv-btn" style={{ width: 'auto', marginLeft: 'auto' }} onClick={openCreate}>New document</button>
@@ -425,7 +420,7 @@ export default function GoldCashPage() {
             {editingId && (
               <div className="gv-field">
                 <label>Kind &amp; branch</label>
-                <p style={{ margin: '0.35rem 0' }}>{KIND_LABEL[fKind]} — branch and kind cannot change on a draft; delete it and create a new one if they are wrong.</p>
+                <p style={{ margin: '0.35rem 0' }}>{KIND_LABEL[fKind]} — branch and kind cannot change on a draft.</p>
               </div>
             )}
             <div className="gv-field">
@@ -440,14 +435,13 @@ export default function GoldCashPage() {
               </select>
               {selectedParty && (
                 <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
-                  Current balance — Gold: {fmtGold(selectedParty.gold_balance)} g · Cash: Rs {fmtRs(selectedParty.amount_balance)} (positive = owes the shop).
+                  Current balance — Gold: {fmtGold(selectedParty.gold_balance)} g · Cash: Rs {fmtRs(selectedParty.amount_balance)}
                 </span>
               )}
             </div>
             <div className="gv-field">
               <label>Date</label>
               <input type="date" required value={fDate} onChange={(e) => setFDate(e.target.value)} />
-              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Document numbers take their year from this date.</span>
             </div>
             <div className="gv-field">
               <label>Counter session (physical settlement)</label>
@@ -462,8 +456,7 @@ export default function GoldCashPage() {
                 <>
                   <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
                   <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
-                    No counter session is open for this branch — open one from the Counters screen first if this
-                    settlement should move the counter&apos;s cash/gold. The document can still be saved without one.
+                    No counter session is open for this branch.
                   </span>
                 </>
               )}
@@ -488,9 +481,6 @@ export default function GoldCashPage() {
               <input inputMode="decimal" value={fAmount2} onChange={(e) => setFAmount2(e.target.value)} placeholder="0.00" />
             </div>
           </div>
-          <p className="gv-muted" style={{ marginTop: '-0.25rem', fontSize: '0.85rem' }}>
-            The two legs are added together — use leg 2 only when the settlement arrives in two parts. Leave a leg at zero when nothing moves on it.
-          </p>
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field">
@@ -512,7 +502,7 @@ export default function GoldCashPage() {
                   <input inputMode="decimal" value={fAmountConvert} onChange={(e) => setFAmountConvert(e.target.value)} placeholder="0.00" />
                   {(parseNum(fGoldConvert) ?? 0) > 0 && (parseNum(fAmountConvert) ?? 0) > 0 && (
                     <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
-                      Implied rate: Rs {fmtRs((parseNum(fAmountConvert) ?? 0) / (parseNum(fGoldConvert) ?? 1))} per gram. The two figures together are the conversion — nothing crosses the counter for it.
+                      Implied rate: Rs {fmtRs((parseNum(fAmountConvert) ?? 0) / (parseNum(fGoldConvert) ?? 1))} per gram.
                     </span>
                   )}
                 </div>
@@ -529,7 +519,6 @@ export default function GoldCashPage() {
               <strong>Preview — effect on {selectedParty.name}&apos;s balance if posted:</strong>{' '}
               Gold {fmtGold(preview.oldGold)} g → {fmtGold(preview.newGold)} g ({preview.dGold >= 0 ? '+' : ''}{fmtGold(preview.dGold)} g) ·{' '}
               Cash Rs {fmtRs(preview.oldAmount)} → Rs {fmtRs(preview.newAmount)} ({preview.dAmount >= 0 ? '+' : ''}Rs {fmtRs(preview.dAmount)}).
-              A preview only — the posted figures are computed by the server.
             </p>
           )}
 
@@ -599,7 +588,6 @@ export default function GoldCashPage() {
               </table>
             </div>
           )}
-          <p className="gv-muted" style={{ fontSize: '0.85rem' }}>Showing up to the 100 most recent documents.</p>
         </>
       )}
 
@@ -641,8 +629,7 @@ export default function GoldCashPage() {
             {postConfirm.conv_type !== 1 && <> · Conversion: <strong>{postConfirm.conv_type === 2 ? 'Gold → Amount' : 'Amount → Gold'} — {fmtGold(postConfirm.gold_convert)} g / Rs {fmtRs(postConfirm.amount_convert)}</strong></>}
           </p>
           <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
-            Posting assigns the permanent document numbers ({postConfirm.kind === 'receive' ? 'GR' : 'GP'}-year-… and {postConfirm.kind === 'receive' ? 'GR' : 'GP'}-branch-year-…),
-            applies the balance change immediately, and cannot be unposted — a mistake is corrected afterwards with the paired Return.
+            Posting cannot be undone — a mistake is corrected with the paired Return.
           </p>
           <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
             <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
@@ -656,10 +643,9 @@ export default function GoldCashPage() {
         <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
           <h4 style={{ marginTop: 0 }}>Create the Return for {returnFor.company_doc_no ?? 'this document'}?</h4>
           <p style={{ margin: '0.25rem 0' }}>
-            The Return ({returnFor.kind === 'receive' ? 'GRR' : 'GPR'}) <strong>fully reverses</strong> this {returnFor.kind === 'receive' ? 'Receive' : 'Payment'} —
-            it posts the exact inverse of the original&apos;s recorded effect
-            {returnFor.posted_gold_delta !== null && <> (gold {fmtGold(returnFor.posted_gold_delta)} g · cash Rs {fmtRs(returnFor.posted_amount_delta ?? '0')})</>},
-            whatever the party&apos;s balance has done since. The original stays posted; both documents remain on record.
+            The Return ({returnFor.kind === 'receive' ? 'GRR' : 'GPR'}) <strong>fully reverses</strong> this {returnFor.kind === 'receive' ? 'Receive' : 'Payment'} — recorded effect
+            {returnFor.posted_gold_delta !== null && <> (gold {fmtGold(returnFor.posted_gold_delta)} g · cash Rs {fmtRs(returnFor.posted_amount_delta ?? '0')})</>}.
+            The original stays posted.
           </p>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem', marginTop: '0.5rem' }}>
             <div className="gv-field">
@@ -679,7 +665,7 @@ export default function GoldCashPage() {
                 <>
                   <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
                   <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
-                    No counter session is open for this branch — the Return will post without a counter movement.
+                    No counter session is open for this branch.
                   </span>
                 </>
               )}
@@ -731,7 +717,7 @@ export default function GoldCashPage() {
           )}
           {view.status === 'posted' && view.posted_gold_delta !== null && (
             <p style={{ margin: '0.5rem 0 0' }}>
-              Posted effect on the party&apos;s balance — Gold: {fmtGold(view.posted_gold_delta)} g · Cash: Rs {fmtRs(view.posted_amount_delta ?? '0')} (positive = owes the shop more).
+              Posted effect on the party&apos;s balance — Gold: {fmtGold(view.posted_gold_delta)} g · Cash: Rs {fmtRs(view.posted_amount_delta ?? '0')}.
             </p>
           )}
           {view.narration && <p style={{ margin: '0.5rem 0 0' }}>Narration: {view.narration}</p>}

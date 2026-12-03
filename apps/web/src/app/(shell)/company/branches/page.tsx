@@ -63,7 +63,7 @@ export default function CompanyBranchesPage() {
     setBusy(true); setError('');
     try {
       await api(`/company/branches/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: deleteReason.trim() }) });
-      setDeletingId(null); setDeleteReason(''); setNotice('Branch deleted (it can be restored).');
+      setDeletingId(null); setDeleteReason(''); setNotice('Branch deleted.');
       load(showDeleted);
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
@@ -100,7 +100,7 @@ export default function CompanyBranchesPage() {
       </div>
 
       <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer', marginBottom: '0.75rem' }}>
-        <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted (restore from here)
+        <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted
       </label>
       {!rows && <p className="gv-muted">Loading…</p>}
       {rows && rows.length === 0 && <p className="gv-muted">No branches found.</p>}

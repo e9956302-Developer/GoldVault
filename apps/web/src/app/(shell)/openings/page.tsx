@@ -146,15 +146,11 @@ export default function OpeningsPage() {
   return (
     <div>
       <h1 style={{ marginTop: 0 }}>Openings</h1>
-      <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
-        Load each branch&apos;s starting party balances and stock. A branch opens when one Opening Balance and one
-        Opening Stock document are posted for it — posted openings are never edited; later corrections are adjustment documents.
-      </p>
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
       {!branches && <p className="gv-muted">Loading…</p>}
-      {branches && branches.length === 0 && <p className="gv-muted">No branches yet — add the first branch from Branches &amp; Outlets.</p>}
+      {branches && branches.length === 0 && <p className="gv-muted">No branches yet.</p>}
 
       {branch && shared && (
         <>
@@ -169,7 +165,7 @@ export default function OpeningsPage() {
 
           <div className="gv-card" style={{ padding: '1rem 1.25rem', marginBottom: '1.25rem', borderLeft: '0.25rem solid var(--gv-accent)' }}>
             {!opened && !hasPostedBal && !hasPostedStock && (
-              <p style={{ margin: 0 }}><strong>Not opened.</strong> This branch has not been opened yet. Post one Opening Balance and one Opening Stock document to open it.</p>
+              <p style={{ margin: 0 }}><strong>Not opened.</strong> Opening Balance and Opening Stock documents still needed.</p>
             )}
             {!opened && (hasPostedBal || hasPostedStock) && (
               <p style={{ margin: 0 }}>
@@ -179,8 +175,7 @@ export default function OpeningsPage() {
             )}
             {opened && (
               <p style={{ margin: 0 }}>
-                <span style={{ ...badgeStyle, borderColor: 'var(--gv-accent)', color: 'var(--gv-accent)' }}>Opened</span>{' '}
-                Corrections are made with dated adjustment documents below — posted openings are never edited.
+                <span style={{ ...badgeStyle, borderColor: 'var(--gv-accent)', color: 'var(--gv-accent)' }}>Opened</span>
               </p>
             )}
           </div>
@@ -339,7 +334,7 @@ function BalanceSection(props: SectionShared & {
   function validate(): { partyId: string; gold: string; amount: string }[] | null {
     if (!asOfDate) { props.fail('Choose the as-of date.'); return null; }
     if (effectiveAdjustment && adjustmentReason.trim().length < 3) {
-      props.fail('An adjustment document needs a correction reason (at least 3 characters) — it is the only link to what you are fixing.');
+      props.fail('An adjustment document needs a correction reason (at least 3 characters).');
       return null;
     }
     const out: { partyId: string; gold: string; amount: string }[] = [];
@@ -375,7 +370,7 @@ function BalanceSection(props: SectionShared & {
         props.notify('Opening Balance draft updated.');
       } else {
         await api('/openings/balance', { method: 'POST', body: JSON.stringify({ branchId: branch.id, ...payload }) });
-        props.notify('Draft created. It has no document number yet — numbers are assigned when it is posted.');
+        props.notify('Draft created.');
       }
       setPanelOpen(false); setEditingId(null);
       await props.reload();
@@ -407,7 +402,7 @@ function BalanceSection(props: SectionShared & {
     try {
       await api(`/openings/balance/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: deleteReason.trim() }) });
       setDeletingId(null); setDeleteReason('');
-      props.notify('Draft deleted (it can be restored from the deleted view).');
+      props.notify('Draft deleted.');
       if (editingId === id) { setPanelOpen(false); setEditingId(null); }
       await props.reload();
     } catch (err: any) { props.fail(err.message); } finally { setBusy(false); }
@@ -427,10 +422,10 @@ function BalanceSection(props: SectionShared & {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
         <h3 style={{ margin: 0 }}>Opening Balances (OB)</h3>
         <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
-          <input type="checkbox" checked={props.showDeleted} onChange={(e) => props.onToggleDeleted(e.target.checked)} /> Show deleted (restore from here)
+          <input type="checkbox" checked={props.showDeleted} onChange={(e) => props.onToggleDeleted(e.target.checked)} /> Show deleted
         </label>
       </div>
-      <p className="gv-muted" style={{ marginTop: '0.35rem' }}>Each party&apos;s opening gold and cash position at this branch. Positive = the party owes the shop.</p>
+      <p className="gv-muted" style={{ marginTop: '0.35rem' }}>Positive = the party owes the shop.</p>
 
       {!props.showDeleted && (
         <>
@@ -447,7 +442,7 @@ function BalanceSection(props: SectionShared & {
               {editingId === null && existingDrafts.length > 0 && (
                 <p style={{ borderLeft: '0.25rem solid var(--gv-warn)', padding: '0.5rem 0.75rem', background: 'var(--gv-bg)', margin: '0 0 1rem' }}>
                   A draft Opening Balance document already exists for this branch (as of {fmtDate(existingDrafts[0].as_of_date)}).
-                  Duplicate drafts are allowed, but check you are not entering the same figures twice.
+                  Check you are not entering the same figures twice.
                 </p>
               )}
               {editingId === null && !branchOpened && hasPosted && (
@@ -460,24 +455,22 @@ function BalanceSection(props: SectionShared & {
                 <div className="gv-field">
                   <label>As-of date</label>
                   <input type="date" required value={asOfDate} onChange={(e) => setAsOfDate(e.target.value)} />
-                  <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Document numbers take their year from this date.</span>
                 </div>
                 <div className="gv-field">
                   <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: branchOpened ? 'default' : 'pointer', color: 'var(--gv-ink)', fontSize: '1rem' }}>
                     <input type="checkbox" checked={effectiveAdjustment} disabled={branchOpened} onChange={(e) => setIsAdjustment(e.target.checked)} />
                     This is an adjustment (correction) document
                   </label>
-                  {branchOpened && <span className="gv-muted" style={{ fontSize: '0.85rem' }}>This branch is opened, so every new document is an adjustment.</span>}
                 </div>
               </div>
               {effectiveAdjustment && (
                 <>
                   <p style={{ borderLeft: '0.25rem solid var(--gv-accent)', padding: '0.5rem 0.75rem', background: 'var(--gv-bg)' }}>
-                    <strong>Enter the correction DIFFERENCE (+/−), not the final balance</strong> — posting applies the change on top of the current balance.
+                    <strong>Enter the correction DIFFERENCE (+/−), not the final balance.</strong>
                   </p>
                   <div className="gv-field">
                     <label>Correction reason (required)</label>
-                    <input value={adjustmentReason} onChange={(e) => setAdjustmentReason(e.target.value)} placeholder="Be specific — it is the only link to what you are fixing" />
+                    <input value={adjustmentReason} onChange={(e) => setAdjustmentReason(e.target.value)} placeholder="What is being corrected" />
                   </div>
                 </>
               )}
@@ -531,11 +524,10 @@ function BalanceSection(props: SectionShared & {
                 </button>
                 <button type="button" className="gv-btn-secondary" onClick={() => { setPanelOpen(false); setEditingId(null); }}>Cancel</button>
               </div>
-              {complete.length === 0 && <p className="gv-muted" style={{ marginBottom: 0 }}>Add at least one line with a party chosen to create the draft.</p>}
             </form>
           )}
 
-          {docs.length === 0 && <p className="gv-muted">No opening balance documents for this branch yet — create the first one above.</p>}
+          {docs.length === 0 && <p className="gv-muted">No opening balance documents for this branch yet.</p>}
           {docs.length > 0 && (
             <div style={{ overflowX: 'auto' }}>
               <table className="gv-table">
@@ -544,7 +536,7 @@ function BalanceSection(props: SectionShared & {
                   {docs.map((d) => (
                     <tr key={d.id}>
                       <td>{fmtDate(d.as_of_date)}</td>
-                      <td><StatusBadge doc={d} />{Number(d.line_count) === 0 && <div className="gv-muted" style={{ fontSize: '0.85rem' }}>Empty draft — posting it assigns numbers but loads nothing.</div>}</td>
+                      <td><StatusBadge doc={d} /></td>
                       <td className="gv-num">{Number(d.line_count)}</td>
                       <td><DocNumbers doc={d} /></td>
                       <td style={{ whiteSpace: 'nowrap' }}>
@@ -579,14 +571,13 @@ function BalanceSection(props: SectionShared & {
                 {confirm.doc.is_adjustment ? <> · <strong>Adjustment</strong>{confirm.detail.adjustment_reason ? ` — ${confirm.detail.adjustment_reason}` : ''}</> : ''}</p>
               <p style={{ margin: '0.25rem 0', fontSize: '1.15rem' }}>As-of date: <strong>{fmtDate(confirm.doc.as_of_date)}</strong></p>
               <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
-                Totals — Gold: {fmtGold(confirm.detail.totals.gold)} g · Amount: Rs {fmtRs(confirm.detail.totals.amount)}.
-                Posting assigns the permanent numbers (OB-year-… and OB-{branch.code}-year-…), applies these balances immediately, and cannot be unposted.
+                Totals — Gold: {fmtGold(confirm.detail.totals.gold)} g · Amount: Rs {fmtRs(confirm.detail.totals.amount)}. Cannot be unposted.
               </p>
               {!confirm.doc.is_adjustment && branchOpened && (
-                <p className="gv-error">This draft was created as a normal opening document, but the branch has since been opened. It can still be posted — check it does not double-count; corrections after opening should normally be adjustment documents.</p>
+                <p className="gv-error">This draft was created as a normal opening document, but the branch has since been opened. Check it does not double-count before posting.</p>
               )}
               {confirm.detail.lines.length === 0 && (
-                <p className="gv-error">This draft has no lines — the server will refuse to post it. Edit it and add lines first.</p>
+                <p className="gv-error">This draft has no lines — add lines before posting.</p>
               )}
               <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
                 <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
@@ -602,7 +593,7 @@ function BalanceSection(props: SectionShared & {
                 <button className="gv-btn-secondary" onClick={() => setView(null)}>Close</button>
               </div>
               <p className="gv-muted" style={{ margin: '0.35rem 0' }}>
-                {view.status === 'posted' ? <>Company document no. {view.company_doc_no ?? '—'} · Branch serial {view.branch_serial_no ?? '—'}</> : 'Draft — numbers are assigned on posting.'}
+                {view.status === 'posted' ? <>Company document no. {view.company_doc_no ?? '—'} · Branch serial {view.branch_serial_no ?? '—'}</> : ''}
                 {view.is_adjustment ? <> · Adjustment{view.adjustment_reason ? ` — ${view.adjustment_reason}` : ''}</> : ''}
               </p>
               <div style={{ overflowX: 'auto' }}>
@@ -744,7 +735,7 @@ function StockSection(props: SectionShared & {
   function validate(): { productId: string; qty: string; weight: string }[] | null {
     if (!asOfDate) { props.fail('Choose the as-of date.'); return null; }
     if (effectiveAdjustment && adjustmentReason.trim().length < 3) {
-      props.fail('An adjustment document needs a correction reason (at least 3 characters) — it is the only link to what you are fixing.');
+      props.fail('An adjustment document needs a correction reason (at least 3 characters).');
       return null;
     }
     const out: { productId: string; qty: string; weight: string }[] = [];
@@ -780,7 +771,7 @@ function StockSection(props: SectionShared & {
         props.notify('Opening Stock draft updated.');
       } else {
         await api('/openings/stock', { method: 'POST', body: JSON.stringify({ branchId: branch.id, ...payload }) });
-        props.notify('Draft created. It has no document number yet — numbers are assigned when it is posted.');
+        props.notify('Draft created.');
       }
       setPanelOpen(false); setEditingId(null);
       await props.reload();
@@ -812,7 +803,7 @@ function StockSection(props: SectionShared & {
     try {
       await api(`/openings/stock/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: deleteReason.trim() }) });
       setDeletingId(null); setDeleteReason('');
-      props.notify('Draft deleted (it can be restored from the deleted view).');
+      props.notify('Draft deleted.');
       if (editingId === id) { setPanelOpen(false); setEditingId(null); }
       await props.reload();
     } catch (err: any) { props.fail(err.message); } finally { setBusy(false); }
@@ -832,11 +823,10 @@ function StockSection(props: SectionShared & {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
         <h3 style={{ margin: 0 }}>Opening Stock (OS)</h3>
         <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
-          <input type="checkbox" checked={props.showDeleted} onChange={(e) => props.onToggleDeleted(e.target.checked)} /> Show deleted (restore from here)
+          <input type="checkbox" checked={props.showDeleted} onChange={(e) => props.onToggleDeleted(e.target.checked)} /> Show deleted
         </label>
       </div>
-      <p className="gv-muted" style={{ marginTop: '0.35rem' }}>Each product&apos;s opening quantity and weight held at this branch.</p>
-
+      
       {!props.showDeleted && (
         <>
           {!panelOpen && (
@@ -852,7 +842,7 @@ function StockSection(props: SectionShared & {
               {editingId === null && existingDrafts.length > 0 && (
                 <p style={{ borderLeft: '0.25rem solid var(--gv-warn)', padding: '0.5rem 0.75rem', background: 'var(--gv-bg)', margin: '0 0 1rem' }}>
                   A draft Opening Stock document already exists for this branch (as of {fmtDate(existingDrafts[0].as_of_date)}).
-                  Duplicate drafts are allowed, but check you are not entering the same figures twice.
+                  Check you are not entering the same figures twice.
                 </p>
               )}
               {editingId === null && !branchOpened && hasPosted && (
@@ -865,24 +855,22 @@ function StockSection(props: SectionShared & {
                 <div className="gv-field">
                   <label>As-of date</label>
                   <input type="date" required value={asOfDate} onChange={(e) => setAsOfDate(e.target.value)} />
-                  <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Document numbers take their year from this date.</span>
                 </div>
                 <div className="gv-field">
                   <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: branchOpened ? 'default' : 'pointer', color: 'var(--gv-ink)', fontSize: '1rem' }}>
                     <input type="checkbox" checked={effectiveAdjustment} disabled={branchOpened} onChange={(e) => setIsAdjustment(e.target.checked)} />
                     This is an adjustment (correction) document
                   </label>
-                  {branchOpened && <span className="gv-muted" style={{ fontSize: '0.85rem' }}>This branch is opened, so every new document is an adjustment.</span>}
                 </div>
               </div>
               {effectiveAdjustment && (
                 <>
                   <p style={{ borderLeft: '0.25rem solid var(--gv-accent)', padding: '0.5rem 0.75rem', background: 'var(--gv-bg)' }}>
-                    <strong>Enter the correction DIFFERENCE (+/−), not the final stock</strong> — posting applies the change on top of the current stock.
+                    <strong>Enter the correction DIFFERENCE (+/−), not the final stock.</strong>
                   </p>
                   <div className="gv-field">
                     <label>Correction reason (required)</label>
-                    <input value={adjustmentReason} onChange={(e) => setAdjustmentReason(e.target.value)} placeholder="Be specific — it is the only link to what you are fixing" />
+                    <input value={adjustmentReason} onChange={(e) => setAdjustmentReason(e.target.value)} placeholder="What is being corrected" />
                   </div>
                 </>
               )}
@@ -936,11 +924,10 @@ function StockSection(props: SectionShared & {
                 </button>
                 <button type="button" className="gv-btn-secondary" onClick={() => { setPanelOpen(false); setEditingId(null); }}>Cancel</button>
               </div>
-              {complete.length === 0 && <p className="gv-muted" style={{ marginBottom: 0 }}>Add at least one line with a product chosen to create the draft.</p>}
             </form>
           )}
 
-          {docs.length === 0 && <p className="gv-muted">No opening stock documents for this branch yet — create the first one above.</p>}
+          {docs.length === 0 && <p className="gv-muted">No opening stock documents for this branch yet.</p>}
           {docs.length > 0 && (
             <div style={{ overflowX: 'auto' }}>
               <table className="gv-table">
@@ -949,7 +936,7 @@ function StockSection(props: SectionShared & {
                   {docs.map((d) => (
                     <tr key={d.id}>
                       <td>{fmtDate(d.as_of_date)}</td>
-                      <td><StatusBadge doc={d} />{Number(d.line_count) === 0 && <div className="gv-muted" style={{ fontSize: '0.85rem' }}>Empty draft — posting it assigns numbers but loads nothing.</div>}</td>
+                      <td><StatusBadge doc={d} /></td>
                       <td className="gv-num">{Number(d.line_count)}</td>
                       <td><DocNumbers doc={d} /></td>
                       <td style={{ whiteSpace: 'nowrap' }}>
@@ -984,14 +971,13 @@ function StockSection(props: SectionShared & {
                 {confirm.doc.is_adjustment ? <> · <strong>Adjustment</strong>{confirm.detail.adjustment_reason ? ` — ${confirm.detail.adjustment_reason}` : ''}</> : ''}</p>
               <p style={{ margin: '0.25rem 0', fontSize: '1.15rem' }}>As-of date: <strong>{fmtDate(confirm.doc.as_of_date)}</strong></p>
               <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
-                Totals — Qty: {fmtQty(confirm.detail.totals.qty)} · Weight: {fmtGold(confirm.detail.totals.weight)} g.
-                Posting assigns the permanent numbers (OS-year-… and OS-{branch.code}-year-…), applies this stock immediately, and cannot be unposted.
+                Totals — Qty: {fmtQty(confirm.detail.totals.qty)} · Weight: {fmtGold(confirm.detail.totals.weight)} g. Cannot be unposted.
               </p>
               {!confirm.doc.is_adjustment && branchOpened && (
-                <p className="gv-error">This draft was created as a normal opening document, but the branch has since been opened. It can still be posted — check it does not double-count; corrections after opening should normally be adjustment documents.</p>
+                <p className="gv-error">This draft was created as a normal opening document, but the branch has since been opened. Check it does not double-count before posting.</p>
               )}
               {confirm.detail.lines.length === 0 && (
-                <p className="gv-error">This draft has no lines — the server will refuse to post it. Edit it and add lines first.</p>
+                <p className="gv-error">This draft has no lines — add lines before posting.</p>
               )}
               <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
                 <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
@@ -1007,7 +993,7 @@ function StockSection(props: SectionShared & {
                 <button className="gv-btn-secondary" onClick={() => setView(null)}>Close</button>
               </div>
               <p className="gv-muted" style={{ margin: '0.35rem 0' }}>
-                {view.status === 'posted' ? <>Company document no. {view.company_doc_no ?? '—'} · Branch serial {view.branch_serial_no ?? '—'}</> : 'Draft — numbers are assigned on posting.'}
+                {view.status === 'posted' ? <>Company document no. {view.company_doc_no ?? '—'} · Branch serial {view.branch_serial_no ?? '—'}</> : ''}
                 {view.is_adjustment ? <> · Adjustment{view.adjustment_reason ? ` — ${view.adjustment_reason}` : ''}</> : ''}
               </p>
               <div style={{ overflowX: 'auto' }}>

@@ -407,12 +407,6 @@ export default function MeltingPage() {
   return (
     <div>
       <h1 style={{ marginTop: 0 }}>Melting &amp; Refining</h1>
-      <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
-        Gold issued to a refiner, tracked by its pure content until it comes back. Loss = issued pure −
-        returned − charges taken in gold. Closing a job with a loss needs a decision — it is never written
-        off automatically. Posted jobs are never edited; correction is the Return (MLR), available only
-        before any receipt.
-      </p>
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
@@ -429,7 +423,7 @@ export default function MeltingPage() {
           <option value="closed">Closed</option>
         </select>
         <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
-          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted (restore from here)
+          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted
         </label>
         {!showDeleted && (
           <button className="gv-btn" style={{ width: 'auto', marginLeft: 'auto' }} onClick={openCreate}>New melting job</button>
@@ -452,7 +446,7 @@ export default function MeltingPage() {
             ) : (
               <div className="gv-field">
                 <label>Branch</label>
-                <p style={{ margin: '0.35rem 0' }}>{branches.find((b) => b.id === editBranchId)?.name ?? '—'} — the branch cannot change on a draft; delete it and create a new one if it is wrong.</p>
+                <p style={{ margin: '0.35rem 0' }}>{branches.find((b) => b.id === editBranchId)?.name ?? '—'} — the branch cannot change on a draft.</p>
               </div>
             )}
             <div className="gv-field">
@@ -469,7 +463,6 @@ export default function MeltingPage() {
             <div className="gv-field">
               <label>Issue date</label>
               <input type="date" required value={fDate} onChange={(e) => setFDate(e.target.value)} />
-              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Document numbers take their year from this date.</span>
             </div>
             <div className="gv-field">
               <label>Expected return date (optional)</label>
@@ -527,10 +520,6 @@ export default function MeltingPage() {
               </tfoot>
             </table>
           </div>
-          <p className="gv-muted" style={{ fontSize: '0.85rem' }}>
-            Pure content preview = gross × purity ÷ 96, rounded to 4 places — the refiner is accountable for
-            the pure total, not the gross. The server computes the posted figures.
-          </p>
           <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
               {busy ? 'Saving…' : editingId ? 'Save changes' : 'Create draft'}
@@ -598,7 +587,6 @@ export default function MeltingPage() {
               </table>
             </div>
           )}
-          <p className="gv-muted" style={{ fontSize: '0.85rem' }}>Showing up to the 100 most recent jobs.</p>
         </>
       )}
 
@@ -637,9 +625,7 @@ export default function MeltingPage() {
             Pure content: <strong>{fmtGold4(issueConfirm.total_issued_pure)} g</strong>
           </p>
           <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
-            Issuing assigns the permanent numbers (ML-year-… and ML-branch-year-…), takes the material out of
-            branch stock, and puts the pure content on the refiner&apos;s gold balance. An issued job cannot be
-            edited — it runs its course through receipts and a closing decision.
+            Issuing cannot be undone — the job then runs through receipts and a closing decision.
           </p>
           <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
             <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doIssue}>{busy ? 'Issuing…' : 'Confirm issue'}</button>
@@ -653,15 +639,12 @@ export default function MeltingPage() {
         <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
           <h4 style={{ marginTop: 0 }}>Create the Return for {returnFor.company_doc_no ?? 'this job'}?</h4>
           <p style={{ margin: '0.25rem 0' }}>
-            The Return (MLR) <strong>fully reverses</strong> the issue: the material goes back into branch
-            stock and the refiner&apos;s gold balance is reduced by the issued pure content (
-            {fmtGold4(returnFor.total_issued_pure)} g). The original job is closed as returned; both documents
-            stay on record.
+            The Return (MLR) <strong>fully reverses</strong> the issue — issued pure content:{' '}
+            {fmtGold4(returnFor.total_issued_pure)} g. The original job is closed as returned.
           </p>
           <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
-            A Return is only possible while the job has <strong>no receipts</strong>. Once a receipt has
-            posted, the job can no longer be inverted exactly and must be closed with a loss decision instead —
-            the server refuses the Return in that case.
+            A Return is only possible while the job has <strong>no receipts</strong> — after a receipt, the job
+            must be closed with a loss decision instead.
           </p>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem', marginTop: '0.5rem' }}>
             <div className="gv-field">
@@ -776,10 +759,7 @@ export default function MeltingPage() {
             <form onSubmit={doReceipt} style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
               <h5 style={{ marginTop: 0 }}>Record a receipt</h5>
               <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
-                A receipt <strong>posts immediately</strong> as its own ML document with its own numbers — it
-                cannot be saved as a draft or edited afterwards. The pure gold enters branch stock and the
-                refiner&apos;s balance falls by what came back plus any charges taken in gold; cash charges
-                become payable to the refiner.
+                A receipt <strong>posts immediately</strong> — it cannot be saved as a draft or edited afterwards.
               </p>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem', marginTop: '0.5rem' }}>
                 <div className="gv-field">
@@ -796,7 +776,7 @@ export default function MeltingPage() {
                 <div className="gv-field">
                   <label>Pure weight received (g)</label>
                   <input inputMode="decimal" value={rPureWeight} onChange={(e) => setRPureWeight(e.target.value)} placeholder="0.0000" />
-                  <span className="gv-muted" style={{ fontSize: '0.85rem' }}>The refined gold is already pure — enter the pure weight as weighed, no purity conversion.</span>
+                  <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Enter the pure weight as weighed — no purity conversion.</span>
                 </div>
                 <div className="gv-field">
                   <label>Charges taken in gold (g)</label>
@@ -838,21 +818,20 @@ export default function MeltingPage() {
                     <>
                       <p style={{ margin: '0.25rem 0' }}>
                         The job still has a loss of <strong>{fmtGold4(view.current_loss)} g</strong> of pure gold
-                        unaccounted for. Closing needs a decision about that loss — it is never written off
-                        silently:
+                        unaccounted for. Closing needs a decision about that loss:
                       </p>
                       <div style={{ display: 'grid', gap: '0.5rem', margin: '0.75rem 0' }}>
                         <label style={{ display: 'flex', gap: '0.5rem', alignItems: 'start', cursor: 'pointer' }}>
                           <input type="radio" name="close-decision" checked={closeDecision === 'waive'} onChange={() => setCloseDecision('waive')} style={{ marginTop: '0.25rem' }} />
-                          <span><strong>Waive the loss</strong> — the refiner&apos;s gold balance is reduced by {fmtGold4(view.current_loss)} g and nothing more is owed. The shop absorbs the loss.</span>
+                          <span><strong>Waive the loss</strong> — the refiner&apos;s gold balance is reduced by {fmtGold4(view.current_loss)} g and nothing more is owed.</span>
                         </label>
                         <label style={{ display: 'flex', gap: '0.5rem', alignItems: 'start', cursor: 'pointer' }}>
                           <input type="radio" name="close-decision" checked={closeDecision === 'leave_owed'} onChange={() => setCloseDecision('leave_owed')} style={{ marginTop: '0.25rem' }} />
-                          <span><strong>Leave it owed</strong> — the {fmtGold4(view.current_loss)} g stays on the refiner&apos;s gold balance as gold still owed to the shop, to settle later.</span>
+                          <span><strong>Leave it owed</strong> — the {fmtGold4(view.current_loss)} g stays on the refiner&apos;s gold balance.</span>
                         </label>
                         <label style={{ display: 'flex', gap: '0.5rem', alignItems: 'start', cursor: 'pointer' }}>
                           <input type="radio" name="close-decision" checked={closeDecision === 'charge_cash'} onChange={() => setCloseDecision('charge_cash')} style={{ marginTop: '0.25rem' }} />
-                          <span><strong>Charge it in cash</strong> — the gold balance is cleared and the refiner instead owes the loss in rupees, at the gold rate below.</span>
+                          <span><strong>Charge it in cash</strong> — the gold balance is cleared and the refiner owes the loss in rupees, at the gold rate below.</span>
                         </label>
                       </div>
                       {closeDecision === 'charge_cash' && (
@@ -869,8 +848,7 @@ export default function MeltingPage() {
                     </>
                   ) : (
                     <p style={{ margin: '0.25rem 0' }}>
-                      Everything issued has come back or been charged — the loss is <strong>{fmtGold4(view.current_loss)} g</strong>,
-                      so the job closes cleanly with no decision needed.
+                      The loss is <strong>{fmtGold4(view.current_loss)} g</strong> — the job closes with no decision needed.
                     </p>
                   )}
                   <p className="gv-muted" style={{ margin: '0.25rem 0' }}>

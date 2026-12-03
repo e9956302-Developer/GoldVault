@@ -32,14 +32,14 @@ export class OldGoldPurchaseService {
 
   /** Create-time line computation, shared by create and draft edit (DC.2):
    *  a draft edit re-runs the exact OP formula over the replacement lines. */
-  private computeLines(rawLines: any[]): OpLineComputed[] {
+  private computeLines(rawLines: any[], goldRate: string): OpLineComputed[] {
     const lines: OpLineComputed[] = (rawLines ?? []).map((l: any) => computeOpLine({
       description: l.description,
       grossWeight: l.grossWeight,
       purity: l.purity,
       deductionMode: l.deductionMode ?? 'weight',
       deductionValue: l.deductionValue ?? '0',
-      goldRate: l.goldRate,
+      goldRate,
     }));
     if (lines.length === 0) throw new BadRequestException('A purchase needs at least one line');
     return lines;
@@ -83,25 +83,25 @@ export class OldGoldPurchaseService {
   async create(user: AuthedUser, dto: any) {
     requireRight(user, 'old_gold_purchase.create');
     return this.db.withTenant(user.companyId, async (client) => {
-      const lines = this.computeLines(dto.lines);
+      const lines = this.computeLines(dto.lines, dto.goldRate ?? '0');
       const total = this.linesTotal(lines);
       // (exact total is recomputed by opDeltas at posting; this is for the CNIC threshold check)
       const { partyId, sellerName, sellerCnic, sellerPhone } = await this.resolveSeller(client, user, dto, total);
       const doc = await client.query(
         `INSERT INTO old_gold_purchase_documents (company_id, branch_id, party_id, seller_name, seller_cnic, seller_phone,
-                                                  doc_date, total_amount, paid_amount, counter_session_id, narration, created_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
+                                                  doc_date, gold_rate, total_amount, paid_amount, counter_session_id, narration, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
         [user.companyId, dto.branchId, partyId, sellerName, sellerCnic, sellerPhone,
-         dto.docDate, total, dto.paidAmount ?? '0', dto.counterSessionId ?? null, dto.narration ?? null, user.employeeId],
+         dto.docDate, dto.goldRate ?? '0', total, dto.paidAmount ?? '0', dto.counterSessionId ?? null, dto.narration ?? null, user.employeeId],
       );
       const docId: string = doc.rows[0].id;
       for (const l of lines) {
         await client.query(
           `INSERT INTO old_gold_purchase_lines (document_id, description, gross_weight, purity, deduction_mode,
-                                                deduction_value, net_weight, pure_weight, gold_rate, amount)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+                                                deduction_value, net_weight, pure_weight, amount)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
           [docId, l.description ?? null, l.grossWeight, l.purity, l.deductionMode, l.deductionValue,
-           l.netWeight, l.pureWeight, l.goldRate, l.amount],
+           l.netWeight, l.pureWeight, l.amount],
         );
       }
       await this.audit.log(client, { ...this.ctx(user), branchId: dto.branchId, entityId: docId, action: 'create' });
@@ -128,7 +128,7 @@ export class OldGoldPurchaseService {
       const lineRes = await client.query('SELECT * FROM old_gold_purchase_lines WHERE document_id = $1 ORDER BY id', [id]);
       const lines: OpLineComputed[] = lineRes.rows.map((r: any) => ({
         description: r.description, grossWeight: r.gross_weight, purity: r.purity, deductionMode: r.deduction_mode,
-        deductionValue: r.deduction_value, goldRate: r.gold_rate,
+        deductionValue: r.deduction_value, goldRate: doc.gold_rate,
         netWeight: r.net_weight, pureWeight: r.pure_weight, amount: r.amount,
       }));
       const scrapId = await this.scrapProductId(client);
@@ -183,12 +183,12 @@ export class OldGoldPurchaseService {
       });
       const ret = await client.query(
         `INSERT INTO old_gold_purchase_documents (company_id, branch_id, party_id, seller_name, seller_cnic, seller_phone,
-                                                  doc_date, status, total_amount, paid_amount, counter_session_id, narration,
+                                                  doc_date, status, gold_rate, total_amount, paid_amount, counter_session_id, narration,
                                                   posted_amount_delta, is_return, original_document_id, company_doc_no,
                                                   branch_serial_no, created_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,'posted',$8,$9,$10,$11,$12,true,$13,$14,$15,$16) RETURNING id`,
+         VALUES ($1,$2,$3,$4,$5,$6,$7,'posted',$8,$9,$10,$11,$12,$13,true,$14,$15,$16,$17) RETURNING id`,
         [user.companyId, orig.branch_id, orig.party_id, orig.seller_name, orig.seller_cnic, orig.seller_phone,
-         dto.docDate, orig.total_amount, orig.paid_amount, dto.counterSessionId ?? null,
+         dto.docDate, orig.gold_rate, orig.total_amount, orig.paid_amount, dto.counterSessionId ?? null,
          dto.narration ?? `Return of ${orig.company_doc_no}`, dAmount, originalId,
          numbers.companyDocNo, numbers.branchSerialNo, user.employeeId],
       );
@@ -196,10 +196,10 @@ export class OldGoldPurchaseService {
       for (const r of lineRes.rows) {
         await client.query(
           `INSERT INTO old_gold_purchase_lines (document_id, description, gross_weight, purity, deduction_mode,
-                                                deduction_value, net_weight, pure_weight, gold_rate, amount, posted_stock_weight_delta)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+                                                deduction_value, net_weight, pure_weight, amount, posted_stock_weight_delta)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
           [returnId, r.description, r.gross_weight, r.purity, r.deduction_mode, r.deduction_value,
-           r.net_weight, r.pure_weight, r.gold_rate, r.amount, dNeg(r.gross_weight, GOLD_SCALE)],
+           r.net_weight, r.pure_weight, r.amount, dNeg(r.gross_weight, GOLD_SCALE)],
         );
       }
       await this.posting.applyPartyDelta(client, user.companyId, orig.party_id, '0', dAmount, { entityTable: 'old_gold_purchase_documents', entityId: returnId, documentNo: numbers.companyDocNo, docDate: dto.docDate });
@@ -270,7 +270,7 @@ export class OldGoldPurchaseService {
     requireRight(user, 'old_gold_purchase.create');
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await this.loadDraft(client, id);
-      const lines = this.computeLines(dto.lines);
+      const lines = this.computeLines(dto.lines, dto.goldRate ?? doc.gold_rate);
       const total = this.linesTotal(lines);
       // Seller: re-resolve only when the edit supplies a party / walk-in;
       // otherwise the draft keeps the seller captured at creation.
@@ -282,18 +282,18 @@ export class OldGoldPurchaseService {
       await client.query(
         `UPDATE old_gold_purchase_documents
             SET party_id = $1, seller_name = $2, seller_cnic = $3, seller_phone = $4, doc_date = $5,
-                total_amount = $6, paid_amount = $7, counter_session_id = $8, narration = $9
-          WHERE id = $10`,
+                gold_rate = $6, total_amount = $7, paid_amount = $8, counter_session_id = $9, narration = $10
+          WHERE id = $11`,
         [seller.partyId, seller.sellerName, seller.sellerCnic, seller.sellerPhone, dto.docDate,
-         total, dto.paidAmount ?? '0', dto.counterSessionId ?? null, dto.narration ?? null, id]);
+         dto.goldRate ?? doc.gold_rate, total, dto.paidAmount ?? '0', dto.counterSessionId ?? null, dto.narration ?? null, id]);
       await client.query('DELETE FROM old_gold_purchase_lines WHERE document_id = $1', [id]);
       for (const l of lines) {
         await client.query(
           `INSERT INTO old_gold_purchase_lines (document_id, description, gross_weight, purity, deduction_mode,
-                                                deduction_value, net_weight, pure_weight, gold_rate, amount)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+                                                deduction_value, net_weight, pure_weight, amount)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
           [id, l.description ?? null, l.grossWeight, l.purity, l.deductionMode, l.deductionValue,
-           l.netWeight, l.pureWeight, l.goldRate, l.amount]);
+           l.netWeight, l.pureWeight, l.amount]);
       }
       await this.audit.log(client, {
         ...this.ctx(user), branchId: doc.branch_id, entityId: id, action: 'update',

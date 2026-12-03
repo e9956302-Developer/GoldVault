@@ -56,8 +56,7 @@ export default function SessionsPage() {
     <div>
       <h2 style={{ marginTop: 0 }}>My sign-in sessions</h2>
       <p className="gv-muted">
-        Every device currently signed in to your account. If you see a session you don&apos;t
-        recognise, revoke it and change your password.
+        If you see a session you don&apos;t recognise, revoke it and change your password.
       </p>
       {error && <p className="gv-error">{error}</p>}
       {notice && <p className="gv-muted">{notice}</p>}
