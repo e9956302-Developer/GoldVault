@@ -27,7 +27,7 @@ export default function LoginPage() {
     try {
       const result = await login(email, password, needsTotp ? totpCode : undefined);
       setToken(result.accessToken);
-      router.replace(result.totpPending ? '/totp' : '/');
+      router.replace(result.totpPending ? '/totp' : '/home');
     } catch (err: any) {
       if (!needsTotp && /TOTP code required/i.test(err.message)) {
         setNeedsTotp(true);
@@ -60,6 +60,9 @@ export default function LoginPage() {
         </div>
         {!needsTotp && error && <p className="gv-error">{error}</p>}
         <button className="gv-btn" type="submit" disabled={busy || needsTotp}>{busy && !needsTotp ? 'Signing in…' : 'Sign in'}</button>
+        <p style={{ textAlign: 'center', margin: '0.75rem 0 0' }}>
+          <a href="/forgot-password">Forgot password?</a>
+        </p>
 
         {needsTotp && (
           <div

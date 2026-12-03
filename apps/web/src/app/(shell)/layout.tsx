@@ -20,6 +20,9 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
   const [error, setError] = useState('');
 
   useEffect(() => {
+    // Public mode: the landing page at / is served with no auth redirect
+    // and no profile fetch — signed-out visitors must be able to read it.
+    if (pathname === '/') return;
     if (!getToken()) {
       router.replace('/login');
       return;
@@ -38,7 +41,7 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
         router.replace('/login');
       }
     })();
-  }, [router]);
+  }, [router, pathname]);
 
   // Keyboard scheme (DM360 adoption): F2 posts/saves the open document,
   // F8 focuses the scan/search field, F9 the discount field, F10 the amount
@@ -60,6 +63,12 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+
+  // Public mode: render the landing page bare — no header, sidebar or
+  // loading gate. All other routes keep the full shell below.
+  if (pathname === '/') {
+    return <>{children}</>;
+  }
 
   async function saveLabel() {
     if (!profile?.device || !label.trim()) return;
@@ -92,7 +101,7 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
     {
       title: 'Overview',
       links: [
-        ...(isAdmin ? [] : [['/', 'Modules']] as [string, string][]),
+        ...(isAdmin ? [] : [['/home', 'Modules']] as [string, string][]),
         ['/company', 'Dashboard'],
       ],
     },
