@@ -116,15 +116,33 @@ export class WorkshopService {
   }
 
   // ---------------- Job cards ----------------
-  async create(user: AuthedUser, dto: any) {
-    requireRight(user, 'workshop.create');
+  /** Create-time input rules, shared by create and draft edit (DC.2). */
+  private assertJobInput(dto: any) {
     if (!!dto.karigarEmployeeId === !!dto.karigarPartyId) {
       throw new BadRequestException('A job goes to exactly one karigar: an employee or an outside worker (party)');
     }
     if (!dto.lines || dto.lines.length === 0) throw new BadRequestException('A job card needs at least one issued line');
+  }
+
+  private jobTotal(lines: any[]): string {
+    let total = '0';
+    for (const l of lines) total = dAdd(total, l.weight, GOLD_SCALE);
+    return total;
+  }
+
+  private async insertIssueLines(client: any, docId: string, lines: any[]) {
+    for (const l of lines) {
+      await client.query(
+        'INSERT INTO workshop_issue_lines (document_id, product_id, purity, qty, weight, source) VALUES ($1,$2,$3,$4,$5,$6)',
+        [docId, l.productId, l.purity ?? '96', l.qty ?? '0', l.weight, l.source ?? 'stock']);
+    }
+  }
+
+  async create(user: AuthedUser, dto: any) {
+    requireRight(user, 'workshop.create');
+    this.assertJobInput(dto);
     return this.db.withTenant(user.companyId, async (client) => {
-      let total = '0';
-      for (const l of dto.lines) total = dAdd(total, l.weight, GOLD_SCALE);
+      const total = this.jobTotal(dto.lines);
       const doc = await client.query(
         `INSERT INTO workshop_documents (company_id, branch_id, karigar_employee_id, karigar_party_id, doc_date,
                                          work_description, expected_return_date, linked_order_ref, total_issued,
@@ -134,11 +152,7 @@ export class WorkshopService {
          dto.workDescription ?? null, dto.expectedReturnDate ?? null, dto.linkedOrderRef ?? null, total,
          dto.narration ?? null, user.employeeId]);
       const docId: string = doc.rows[0].id;
-      for (const l of dto.lines) {
-        await client.query(
-          'INSERT INTO workshop_issue_lines (document_id, product_id, purity, qty, weight, source) VALUES ($1,$2,$3,$4,$5,$6)',
-          [docId, l.productId, l.purity ?? '96', l.qty ?? '0', l.weight, l.source ?? 'stock']);
-      }
+      await this.insertIssueLines(client, docId, dto.lines);
       await this.audit.log(client, { ...this.ctx(user, 'workshop_documents'), branchId: dto.branchId, entityId: docId, action: 'create' });
       return { id: docId, status: 'draft', totalIssued: total };
     });
@@ -294,7 +308,7 @@ export class WorkshopService {
   }
 
   // ---------------- Views ----------------
-  async list(user: AuthedUser, status?: string) {
+  async list(user: AuthedUser, filter: { status?: string; deleted?: boolean } = {}) {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT d.*, e.full_name AS karigar_employee_name, p.name AS karigar_party_name,
@@ -305,9 +319,106 @@ export class WorkshopService {
            FROM workshop_documents d
            LEFT JOIN employees e ON e.id = d.karigar_employee_id
            LEFT JOIN parties p ON p.id = d.karigar_party_id
-          WHERE d.deleted_at IS NULL AND ($1::text IS NULL OR d.status = $1)
-          ORDER BY d.created_at DESC LIMIT 100`, [status ?? null]);
+          WHERE ($2::boolean AND d.deleted_at IS NOT NULL OR NOT $2::boolean AND d.deleted_at IS NULL)
+            AND ($1::text IS NULL OR d.status = $1)
+          ORDER BY d.created_at DESC LIMIT 100`, [filter.status ?? null, !!filter.deleted]);
       return res.rows;
+    });
+  }
+
+  // ---- DC.2: view-one with lines + returns, draft edit, draft delete/restore ----
+  // An issued job is never edited or deleted: material comes back through
+  // Returns (WR) and the closing loss settlement (spec 7).
+
+  async get(user: AuthedUser, id: string) {
+    return this.db.withTenant(user.companyId, async (client) => {
+      const doc = await client.query(
+        `SELECT d.*, e.full_name AS karigar_employee_name, p.name AS karigar_party_name
+           FROM workshop_documents d
+           LEFT JOIN employees e ON e.id = d.karigar_employee_id
+           LEFT JOIN parties p ON p.id = d.karigar_party_id
+          WHERE d.id = $1 AND d.deleted_at IS NULL`, [id]);
+      if (!doc.rows[0]) throw new NotFoundException('Document not found');
+      const job = doc.rows[0];
+      const lines = await client.query(
+        `SELECT l.*, pr.name AS product_name, pr.sku AS product_sku
+           FROM workshop_issue_lines l JOIN products pr ON pr.id = l.product_id
+          WHERE l.document_id = $1 ORDER BY l.id`, [id]);
+      const returnsRes = await client.query(
+        `SELECT * FROM workshop_returns WHERE job_id = $1 AND deleted_at IS NULL ORDER BY created_at, id`, [id]);
+      const returnLines = returnsRes.rows.length === 0 ? [] : (await client.query(
+        `SELECT rl.*, pr.name AS product_name FROM workshop_return_lines rl
+           JOIN products pr ON pr.id = rl.product_id
+          WHERE rl.return_id = ANY($1::uuid[]) ORDER BY rl.id`,
+        [returnsRes.rows.map((r: any) => r.id)])).rows;
+      const returns = returnsRes.rows.map((r: any) => ({
+        ...r,
+        lines: returnLines.filter((rl: any) => rl.return_id === r.id),
+      }));
+      const figures = await this.jobFigures(client, job);
+      return { ...job, lines: lines.rows, returns, figures };
+    });
+  }
+
+  private async loadDraft(client: any, id: string) {
+    const doc = await client.query('SELECT * FROM workshop_documents WHERE id = $1 FOR UPDATE', [id]);
+    if (!doc.rows[0] || doc.rows[0].deleted_at) throw new NotFoundException('Document not found');
+    if (doc.rows[0].status !== 'draft') {
+      throw new BadRequestException('Only a draft can be changed — an issued job card is corrected through its Returns (WR) and the closing settlement');
+    }
+    return doc.rows[0];
+  }
+
+  async update(user: AuthedUser, id: string, dto: any) {
+    requireRight(user, 'workshop.create');
+    this.assertJobInput(dto);
+    return this.db.withTenant(user.companyId, async (client) => {
+      const doc = await this.loadDraft(client, id);
+      const total = this.jobTotal(dto.lines);
+      await client.query(
+        `UPDATE workshop_documents
+            SET karigar_employee_id = $1, karigar_party_id = $2, doc_date = $3, work_description = $4,
+                expected_return_date = $5, linked_order_ref = $6, total_issued = $7, narration = $8
+          WHERE id = $9`,
+        [dto.karigarEmployeeId ?? null, dto.karigarPartyId ?? null, dto.docDate, dto.workDescription ?? null,
+         dto.expectedReturnDate ?? null, dto.linkedOrderRef ?? null, total, dto.narration ?? null, id]);
+      await client.query('DELETE FROM workshop_issue_lines WHERE document_id = $1', [id]);
+      await this.insertIssueLines(client, id, dto.lines);
+      await this.audit.log(client, {
+        ...this.ctx(user, 'workshop_documents'), branchId: doc.branch_id, entityId: id, action: 'update',
+        newValue: `draft edited: ${dto.lines.length} lines, issued ${total} g`,
+      });
+      return { id, status: 'draft', totalIssued: total };
+    });
+  }
+
+  async delete(user: AuthedUser, id: string, reason: string) {
+    requireRight(user, 'workshop.create');
+    if (!reason?.trim()) throw new BadRequestException('A reason is required to delete a document');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const doc = await this.loadDraft(client, id);
+      await client.query(
+        'UPDATE workshop_documents SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1',
+        [id, user.employeeId, reason]);
+      await this.audit.log(client, {
+        ...this.ctx(user, 'workshop_documents'), branchId: doc.branch_id, entityId: id, action: 'delete', newValue: reason,
+      });
+      return { id, deleted: true };
+    });
+  }
+
+  async restore(user: AuthedUser, id: string) {
+    requireRight(user, 'workshop.create');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const doc = await client.query('SELECT * FROM workshop_documents WHERE id = $1 FOR UPDATE', [id]);
+      if (!doc.rows[0] || !doc.rows[0].deleted_at) throw new NotFoundException('Deleted document not found');
+      await client.query(
+        'UPDATE workshop_documents SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1',
+        [id]);
+      await this.audit.log(client, {
+        ...this.ctx(user, 'workshop_documents'), branchId: doc.rows[0].branch_id, entityId: id, action: 'restore',
+      });
+      return { id, restored: true };
     });
   }
 

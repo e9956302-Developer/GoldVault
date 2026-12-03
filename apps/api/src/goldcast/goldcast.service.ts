@@ -44,32 +44,38 @@ export class GoldCastService {
         ],
       );
       const docId: string = doc.rows[0].id;
-      for (const line of dto.lines ?? []) {
-        const prod = await client.query('SELECT waste, impurity, per_gram_lab FROM products WHERE id = $1', [line.productId]);
-        if (!prod.rows[0]) throw new BadRequestException(`Product not found: ${line.productId}`);
-        const computed = computeGoldCastLine({
-          productId: line.productId,
-          castWeight: line.castWeight,
-          wastePerTen: line.wastePerTen ?? String(prod.rows[0].waste ?? '0'),
-          purityFactor: line.purityFactor ?? String(prod.rows[0].impurity ?? '0'),
-          labourPerGram: line.labourPerGram ?? String(prod.rows[0].per_gram_lab ?? '0'),
-          goldRate: line.goldRate ?? '0',
-          description: line.description,
-        });
-        await client.query(
-          `INSERT INTO gold_cast_lines (document_id, product_id, cast_weight, waste_per_ten, waste, tot_weight, purity_factor,
-                                        impurity_weight, net_weight, labour_per_gram, labour_total, gold_rate, description)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
-          [
-            docId, computed.productId, computed.castWeight, computed.wastePerTen, computed.waste, computed.totWeight,
-            computed.purityFactor, computed.impurityWeight, computed.netWeight, computed.labourPerGram,
-            computed.labourTotal, computed.goldRate, computed.description ?? null,
-          ],
-        );
-      }
+      await this.insertLines(client, docId, dto.lines ?? []);
       await this.audit.log(client, { ...this.ctx(user), branchId: dto.branchId, entityId: docId, action: 'create' });
       return { id: docId, status: 'draft' };
     });
+  }
+
+  /** Create-time line computation + insert (shared by create and draft edit):
+   *  computed values always come from computeGoldCastLine, never the client. */
+  private async insertLines(client: any, docId: string, lines: any[]) {
+    for (const line of lines) {
+      const prod = await client.query('SELECT waste, impurity, per_gram_lab FROM products WHERE id = $1', [line.productId]);
+      if (!prod.rows[0]) throw new BadRequestException(`Product not found: ${line.productId}`);
+      const computed = computeGoldCastLine({
+        productId: line.productId,
+        castWeight: line.castWeight,
+        wastePerTen: line.wastePerTen ?? String(prod.rows[0].waste ?? '0'),
+        purityFactor: line.purityFactor ?? String(prod.rows[0].impurity ?? '0'),
+        labourPerGram: line.labourPerGram ?? String(prod.rows[0].per_gram_lab ?? '0'),
+        goldRate: line.goldRate ?? '0',
+        description: line.description,
+      });
+      await client.query(
+        `INSERT INTO gold_cast_lines (document_id, product_id, cast_weight, waste_per_ten, waste, tot_weight, purity_factor,
+                                      impurity_weight, net_weight, labour_per_gram, labour_total, gold_rate, description)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+        [
+          docId, computed.productId, computed.castWeight, computed.wastePerTen, computed.waste, computed.totWeight,
+          computed.purityFactor, computed.impurityWeight, computed.netWeight, computed.labourPerGram,
+          computed.labourTotal, computed.goldRate, computed.description ?? null,
+        ],
+      );
+    }
   }
 
   private async loadLines(client: any, docId: string): Promise<GoldCastLineComputed[]> {
@@ -191,17 +197,104 @@ export class GoldCastService {
     });
   }
 
-  async list(user: AuthedUser) {
+  async list(user: AuthedUser, filter: { status?: string; deleted?: boolean } = {}) {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT d.id, d.party_id, p.name AS party_name, d.company_doc_no, d.branch_serial_no, d.doc_date, d.status,
                 d.receive_gold, d.receive_amount, d.receive_labour, d.is_return, d.original_document_id,
+                d.deleted_at, d.delete_reason,
                 (SELECT COUNT(*) FROM gold_cast_lines l WHERE l.document_id = d.id) AS line_count,
                 (SELECT COALESCE(SUM(net_weight),0) FROM gold_cast_lines l WHERE l.document_id = d.id) AS total_net_weight
            FROM gold_cast_documents d JOIN parties p ON p.id = d.party_id
-          WHERE d.deleted_at IS NULL ORDER BY d.created_at DESC LIMIT 100`,
+          WHERE ($2::boolean AND d.deleted_at IS NOT NULL OR NOT $2::boolean AND d.deleted_at IS NULL)
+            AND ($1::text IS NULL OR d.status = $1)
+          ORDER BY d.created_at DESC LIMIT 100`,
+        [filter.status ?? null, !!filter.deleted],
       );
       return res.rows;
+    });
+  }
+
+  // ---- DC.2: view-one with lines, draft edit, draft delete/restore ----
+
+  async getOne(user: AuthedUser, id: string) {
+    return this.db.withTenant(user.companyId, async (client) => {
+      const doc = await client.query(
+        `SELECT d.*, p.name AS party_name FROM gold_cast_documents d JOIN parties p ON p.id = d.party_id
+          WHERE d.id = $1 AND d.deleted_at IS NULL`,
+        [id],
+      );
+      if (!doc.rows[0]) throw new NotFoundException('Document not found');
+      const lines = await client.query(
+        `SELECT l.*, p.name AS product_name, p.sku AS product_sku
+           FROM gold_cast_lines l JOIN products p ON p.id = l.product_id
+          WHERE l.document_id = $1 ORDER BY l.id`,
+        [id],
+      );
+      const totals = await client.query(
+        `SELECT COALESCE(SUM(cast_weight),0) AS cast_weight, COALESCE(SUM(net_weight),0) AS net_weight,
+                COALESCE(SUM(labour_total),0) AS labour_total
+           FROM gold_cast_lines WHERE document_id = $1`,
+        [id],
+      );
+      return { ...doc.rows[0], lines: lines.rows, totals: totals.rows[0] };
+    });
+  }
+
+  private async loadDraft(client: any, id: string) {
+    const res = await client.query('SELECT * FROM gold_cast_documents WHERE id = $1 FOR UPDATE', [id]);
+    if (!res.rows[0] || res.rows[0].deleted_at) throw new NotFoundException('Document not found');
+    if (res.rows[0].status !== 'draft') {
+      throw new BadRequestException('Only a draft can be changed — a posted Gold Cast document is corrected with its paired Return document (GCR)');
+    }
+    return res.rows[0];
+  }
+
+  async update(user: AuthedUser, id: string, dto: any) {
+    requireRight(user, 'gold_cast.create');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const doc = await this.loadDraft(client, id);
+      await client.query(
+        `UPDATE gold_cast_documents SET party_id = $2, doc_date = $3, receive_gold = $4, receive_amount = $5,
+                receive_labour = $6, counter_session_id = $7, narration = $8 WHERE id = $1`,
+        [
+          id, dto.partyId, dto.docDate,
+          dto.receiveGold ?? '0', dto.receiveAmount ?? '0', dto.receiveLabour ?? '0',
+          dto.counterSessionId ?? null, dto.narration ?? null,
+        ],
+      );
+      await client.query('DELETE FROM gold_cast_lines WHERE document_id = $1', [id]);
+      await this.insertLines(client, id, dto.lines ?? []);
+      await this.audit.log(client, { ...this.ctx(user), branchId: doc.branch_id, entityId: id, action: 'update', newValue: `${(dto.lines ?? []).length} lines` });
+      return { id, status: 'draft' };
+    });
+  }
+
+  async delete(user: AuthedUser, id: string, reason: string) {
+    requireRight(user, 'gold_cast.create');
+    if (!reason?.trim()) throw new BadRequestException('A reason is required to delete a document');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const doc = await this.loadDraft(client, id);
+      await client.query(
+        'UPDATE gold_cast_documents SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1',
+        [id, user.employeeId, reason],
+      );
+      await this.audit.log(client, { ...this.ctx(user), branchId: doc.branch_id, entityId: id, action: 'delete', newValue: reason });
+      return { id, deleted: true };
+    });
+  }
+
+  async restore(user: AuthedUser, id: string) {
+    requireRight(user, 'gold_cast.create');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query('SELECT * FROM gold_cast_documents WHERE id = $1 FOR UPDATE', [id]);
+      if (!res.rows[0] || !res.rows[0].deleted_at) throw new NotFoundException('Deleted document not found');
+      await client.query(
+        'UPDATE gold_cast_documents SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1',
+        [id],
+      );
+      await this.audit.log(client, { ...this.ctx(user), branchId: res.rows[0].branch_id, entityId: id, action: 'restore' });
+      return { id, restored: true };
     });
   }
 }

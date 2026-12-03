@@ -153,18 +153,93 @@ export class GoldCashService {
     });
   }
 
-  async list(user: AuthedUser, kind?: string) {
+  async list(user: AuthedUser, filter: { kind?: string; status?: string; deleted?: boolean } = {}) {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT d.id, d.kind, d.party_id, p.name AS party_name, d.company_doc_no, d.branch_serial_no, d.doc_date, d.status,
                 d.gold_1, d.amount_1, d.gold_2, d.amount_2, d.conv_type, d.gold_convert, d.amount_convert,
-                d.is_return, d.original_document_id
+                d.is_return, d.original_document_id, d.deleted_at, d.delete_reason
            FROM gold_cash_documents d JOIN parties p ON p.id = d.party_id
-          WHERE d.deleted_at IS NULL AND ($1::text IS NULL OR d.kind = $1)
+          WHERE ($3::boolean AND d.deleted_at IS NOT NULL OR NOT $3::boolean AND d.deleted_at IS NULL)
+            AND ($1::text IS NULL OR d.kind = $1) AND ($2::text IS NULL OR d.status = $2)
           ORDER BY d.created_at DESC LIMIT 100`,
-        [kind ?? null],
+        [filter.kind ?? null, filter.status ?? null, !!filter.deleted],
       );
       return res.rows;
+    });
+  }
+
+  // ---- DC.2: view-one, draft edit, draft delete/restore ----
+  // Gold/Cash documents carry their legs on the header (no line table), so
+  // view-one is the header with the party name; the legs ARE the content.
+
+  async getOne(user: AuthedUser, id: string) {
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query(
+        `SELECT d.*, p.name AS party_name
+           FROM gold_cash_documents d JOIN parties p ON p.id = d.party_id
+          WHERE d.id = $1 AND d.deleted_at IS NULL`,
+        [id],
+      );
+      if (!res.rows[0]) throw new NotFoundException('Document not found');
+      return res.rows[0];
+    });
+  }
+
+  private async loadDraft(client: any, id: string) {
+    const res = await client.query('SELECT * FROM gold_cash_documents WHERE id = $1 FOR UPDATE', [id]);
+    if (!res.rows[0] || res.rows[0].deleted_at) throw new NotFoundException('Document not found');
+    if (res.rows[0].status !== 'draft') {
+      throw new BadRequestException('Only a draft can be changed — a posted Gold/Cash document is corrected with its paired Return document (GRR/GPR)');
+    }
+    return res.rows[0];
+  }
+
+  async update(user: AuthedUser, id: string, dto: any) {
+    requireRight(user, 'gold_cash.create');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const doc = await this.loadDraft(client, id);
+      await client.query(
+        `UPDATE gold_cash_documents SET party_id = $2, doc_date = $3, gold_1 = $4, amount_1 = $5, gold_2 = $6, amount_2 = $7,
+                conv_type = $8, gold_convert = $9, amount_convert = $10, counter_session_id = $11, narration = $12
+          WHERE id = $1`,
+        [
+          id, dto.partyId, dto.docDate,
+          dto.gold1 ?? '0', dto.amount1 ?? '0', dto.gold2 ?? '0', dto.amount2 ?? '0',
+          dto.convType ?? 1, dto.goldConvert ?? '0', dto.amountConvert ?? '0',
+          dto.counterSessionId ?? null, dto.narration ?? null,
+        ],
+      );
+      await this.audit.log(client, { ...this.ctx(user), branchId: doc.branch_id, entityId: id, action: 'update', newValue: doc.kind });
+      return { id, status: 'draft' };
+    });
+  }
+
+  async delete(user: AuthedUser, id: string, reason: string) {
+    requireRight(user, 'gold_cash.create');
+    if (!reason?.trim()) throw new BadRequestException('A reason is required to delete a document');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const doc = await this.loadDraft(client, id);
+      await client.query(
+        'UPDATE gold_cash_documents SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1',
+        [id, user.employeeId, reason],
+      );
+      await this.audit.log(client, { ...this.ctx(user), branchId: doc.branch_id, entityId: id, action: 'delete', newValue: reason });
+      return { id, deleted: true };
+    });
+  }
+
+  async restore(user: AuthedUser, id: string) {
+    requireRight(user, 'gold_cash.create');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query('SELECT * FROM gold_cash_documents WHERE id = $1 FOR UPDATE', [id]);
+      if (!res.rows[0] || !res.rows[0].deleted_at) throw new NotFoundException('Deleted document not found');
+      await client.query(
+        'UPDATE gold_cash_documents SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1',
+        [id],
+      );
+      await this.audit.log(client, { ...this.ctx(user), branchId: res.rows[0].branch_id, entityId: id, action: 'restore' });
+      return { id, restored: true };
     });
   }
 }

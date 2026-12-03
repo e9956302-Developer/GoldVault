@@ -166,16 +166,52 @@ export class RepairsService {
     });
   }
 
-  async list(user: AuthedUser, status?: string) {
+  async list(user: AuthedUser, status?: string, deleted = false) {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT d.*, p.name AS customer_name,
                 (d.promised_date IS NOT NULL AND d.promised_date < CURRENT_DATE
                  AND d.status IN ('received','in_workshop')) AS is_overdue
            FROM repair_documents d JOIN parties p ON p.id = d.party_id
-          WHERE d.deleted_at IS NULL AND ($1::text IS NULL OR d.status = $1)
-          ORDER BY d.created_at DESC LIMIT 100`, [status ?? null]);
+          WHERE ($2::boolean AND d.deleted_at IS NOT NULL OR NOT $2::boolean AND d.deleted_at IS NULL)
+            AND ($1::text IS NULL OR d.status = $1)
+          ORDER BY d.created_at DESC LIMIT 100`, [status ?? null, deleted]);
       return res.rows;
+    });
+  }
+
+  // ---- DC.2: view-one ----
+  // Repair jobs have NO draft state (the job number is allocated at intake
+  // and the job is driven by its lifecycle), so there is no draft edit or
+  // draft delete here by design — corrections run through the status flow
+  // and the paired Return/cancellation (RPR). The view carries the stored
+  // lifecycle facts plus the linked Return document (and, for a Return,
+  // its original). No separate status-history table exists; transitions
+  // are in the audit log.
+
+  async get(user: AuthedUser, id: string) {
+    return this.db.withTenant(user.companyId, async (client) => {
+      const doc = await client.query(
+        `SELECT d.*, p.name AS customer_name,
+                (d.promised_date IS NOT NULL AND d.promised_date < CURRENT_DATE
+                 AND d.status IN ('received','in_workshop')) AS is_overdue
+           FROM repair_documents d JOIN parties p ON p.id = d.party_id
+          WHERE d.id = $1 AND d.deleted_at IS NULL`, [id]);
+      if (!doc.rows[0]) throw new NotFoundException('Job not found');
+      const job = doc.rows[0];
+      const returns = await client.query(
+        `SELECT id, company_doc_no, branch_serial_no, doc_date, status, narration, created_at
+           FROM repair_documents
+          WHERE original_document_id = $1 AND is_return = true AND deleted_at IS NULL
+          ORDER BY created_at`, [id]);
+      let original: any = null;
+      if (job.is_return && job.original_document_id) {
+        const orig = await client.query(
+          `SELECT id, company_doc_no, branch_serial_no, doc_date, status
+             FROM repair_documents WHERE id = $1 AND deleted_at IS NULL`, [job.original_document_id]);
+        original = orig.rows[0] ?? null;
+      }
+      return { ...job, returns: returns.rows, original };
     });
   }
 }

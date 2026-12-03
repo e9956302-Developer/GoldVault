@@ -37,7 +37,11 @@ export class RepairsController {
   constructor(private readonly svc: RepairsService) {}
 
   @Get()
-  list(@CurrentUser() user: AuthedUser, @Query('status') status?: string) { return this.svc.list(user, status); }
+  list(@CurrentUser() user: AuthedUser, @Query('status') status?: string, @Query('deleted') deleted?: string) {
+    return this.svc.list(user, status, deleted === '1');
+  }
+  @Get(':id')
+  get(@CurrentUser() user: AuthedUser, @Param('id') id: string) { return this.svc.get(user, id); }
   @Post()
   create(@CurrentUser() user: AuthedUser, @Body() dto: CreateRepairDto) { return this.svc.create(user, dto); }
   @Post(':id/status')

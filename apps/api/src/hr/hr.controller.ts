@@ -1,5 +1,5 @@
-import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
-import { IsArray, IsBoolean, IsDateString, IsIn, IsNumberString, IsOptional, IsString } from 'class-validator';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { IsArray, IsBoolean, IsDateString, IsIn, IsNumberString, IsOptional, IsString, MinLength } from 'class-validator';
 import { HrService } from './hr.service';
 import { CurrentUser } from '../auth/decorators';
 import { AuthedUser } from '../auth/auth.types';
@@ -55,6 +55,23 @@ class CreateBonusDto {
   @IsIn(['immediate', 'with_salary']) payMode: string;
   @IsOptional() @IsString() counterSessionId?: string;
 }
+class UpdateAdvanceDto {
+  @IsString() employeeId: string;
+  @IsDateString() docDate: string;
+  @IsNumberString() amount: string;
+  @IsOptional() @IsString() counterSessionId?: string;
+  @IsOptional() @IsString() reason?: string;
+}
+class UpdateBonusDto {
+  @IsDateString() bonusDate: string;
+  @IsOptional() @IsString() occasion?: string;
+  @IsNumberString() amount: string;
+  @IsIn(['immediate', 'with_salary']) payMode: string;
+  @IsOptional() @IsString() counterSessionId?: string;
+}
+class DeleteDocDto {
+  @IsString() @MinLength(1) reason: string;
+}
 
 @Controller('hr')
 export class HrController {
@@ -84,7 +101,31 @@ export class HrController {
   outstandingAdvances(@CurrentUser() user: AuthedUser, @Query('branchId') branchId?: string) {
     return this.svc.outstandingAdvances(user, branchId);
   }
+  @Get('advances')
+  listAdvances(@CurrentUser() user: AuthedUser, @Query('branchId') branchId?: string, @Query('employeeId') employeeId?: string, @Query('status') status?: string, @Query('deleted') deleted?: string) {
+    return this.svc.listAdvances(user, { branchId, employeeId, status, deleted: deleted === '1' });
+  }
+  @Get('advances/:id')
+  getAdvance(@CurrentUser() user: AuthedUser, @Param('id') id: string) { return this.svc.getAdvance(user, id); }
+  @Patch('advances/:id')
+  updateAdvance(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: UpdateAdvanceDto) { return this.svc.updateAdvance(user, id, dto); }
+  @Delete('advances/:id')
+  deleteAdvance(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: DeleteDocDto) { return this.svc.deleteAdvance(user, id, dto.reason); }
+  @Post('advances/:id/restore')
+  restoreAdvance(@CurrentUser() user: AuthedUser, @Param('id') id: string) { return this.svc.restoreAdvance(user, id); }
 
   @Post('bonuses')
   createBonus(@CurrentUser() user: AuthedUser, @Body() dto: CreateBonusDto) { return this.svc.createBonus(user, dto); }
+  @Get('bonuses')
+  listBonuses(@CurrentUser() user: AuthedUser, @Query('branchId') branchId?: string, @Query('employeeId') employeeId?: string, @Query('deleted') deleted?: string) {
+    return this.svc.listBonuses(user, { branchId, employeeId, deleted: deleted === '1' });
+  }
+  @Get('bonuses/:id')
+  getBonus(@CurrentUser() user: AuthedUser, @Param('id') id: string) { return this.svc.getBonus(user, id); }
+  @Patch('bonuses/:id')
+  updateBonus(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: UpdateBonusDto) { return this.svc.updateBonus(user, id, dto); }
+  @Delete('bonuses/:id')
+  deleteBonus(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: DeleteDocDto) { return this.svc.deleteBonus(user, id, dto.reason); }
+  @Post('bonuses/:id/restore')
+  restoreBonus(@CurrentUser() user: AuthedUser, @Param('id') id: string) { return this.svc.restoreBonus(user, id); }
 }

@@ -30,23 +30,44 @@ export class JewelleryOrderService {
     };
   }
 
+  /** Create-time line computation (shared by create and draft edit): line
+   *  values always come from computeJoLine, never the client. */
+  private async computeLines(client: any, lines: any[]): Promise<JoLineComputed[]> {
+    const computedLines: JoLineComputed[] = [];
+    for (const line of lines) {
+      const prod = await client.query('SELECT waste, impurity FROM products WHERE id = $1', [line.productId]);
+      if (!prod.rows[0]) throw new BadRequestException(`Product not found: ${line.productId}`);
+      computedLines.push(computeJoLine({
+        productId: line.productId,
+        itemWeight: line.itemWeight,
+        polishRate: line.polishRate ?? String(prod.rows[0].waste ?? '0'),
+        labourRate: line.labourRate ?? String(prod.rows[0].impurity ?? '0'),
+        goldRate: line.goldRate ?? '0',
+        noOfPieces: line.noOfPieces ?? '0',
+        description: line.description,
+      }));
+    }
+    return computedLines;
+  }
+
+  private async insertLines(client: any, docId: string, computedLines: JoLineComputed[]) {
+    for (const l of computedLines) {
+      await client.query(
+        `INSERT INTO jewellery_order_lines (document_id, product_id, item_weight, polish_rate, polish, total_weight,
+                                            gold_rate, gold_price, no_of_pieces, labour_rate, labour, total_amount, description)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+        [
+          docId, l.productId, l.itemWeight, l.polishRate, l.polish, l.totalWeight,
+          l.goldRate, l.goldPrice, l.noOfPieces, l.labourRate, l.labour, l.totalAmount, l.description ?? null,
+        ],
+      );
+    }
+  }
+
   async create(user: AuthedUser, dto: any) {
     requireRight(user, 'jewellery_order.create');
     return this.db.withTenant(user.companyId, async (client) => {
-      const computedLines: JoLineComputed[] = [];
-      for (const line of dto.lines ?? []) {
-        const prod = await client.query('SELECT waste, impurity FROM products WHERE id = $1', [line.productId]);
-        if (!prod.rows[0]) throw new BadRequestException(`Product not found: ${line.productId}`);
-        computedLines.push(computeJoLine({
-          productId: line.productId,
-          itemWeight: line.itemWeight,
-          polishRate: line.polishRate ?? String(prod.rows[0].waste ?? '0'),
-          labourRate: line.labourRate ?? String(prod.rows[0].impurity ?? '0'),
-          goldRate: line.goldRate ?? '0',
-          noOfPieces: line.noOfPieces ?? '0',
-          description: line.description,
-        }));
-      }
+      const computedLines = await this.computeLines(client, dto.lines ?? []);
       if (computedLines.length === 0) throw new BadRequestException('An order needs at least one line');
       const head = joHeadTotals(computedLines, {
         otherAmount: dto.otherAmount ?? '0',
@@ -65,17 +86,7 @@ export class JewelleryOrderService {
         ],
       );
       const docId: string = doc.rows[0].id;
-      for (const l of computedLines) {
-        await client.query(
-          `INSERT INTO jewellery_order_lines (document_id, product_id, item_weight, polish_rate, polish, total_weight,
-                                              gold_rate, gold_price, no_of_pieces, labour_rate, labour, total_amount, description)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
-          [
-            docId, l.productId, l.itemWeight, l.polishRate, l.polish, l.totalWeight,
-            l.goldRate, l.goldPrice, l.noOfPieces, l.labourRate, l.labour, l.totalAmount, l.description ?? null,
-          ],
-        );
-      }
+      await this.insertLines(client, docId, computedLines);
       await this.audit.log(client, { ...this.ctx(user), branchId: dto.branchId, entityId: docId, action: 'create' });
       return { id: docId, status: 'draft', head };
     });
@@ -199,16 +210,114 @@ export class JewelleryOrderService {
     });
   }
 
-  async list(user: AuthedUser) {
+  async list(user: AuthedUser, filter: { status?: string; deleted?: boolean } = {}) {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT d.id, d.party_id, p.name AS party_name, d.company_doc_no, d.branch_serial_no, d.doc_date, d.status,
                 d.total_bill, d.payable_amount, d.receive_amount, d.remaining_amount, d.is_return, d.original_document_id,
+                d.deleted_at, d.delete_reason,
                 (SELECT COUNT(*) FROM jewellery_order_lines l WHERE l.document_id = d.id) AS line_count
            FROM jewellery_order_documents d JOIN parties p ON p.id = d.party_id
-          WHERE d.deleted_at IS NULL ORDER BY d.created_at DESC LIMIT 100`,
+          WHERE ($2::boolean AND d.deleted_at IS NOT NULL OR NOT $2::boolean AND d.deleted_at IS NULL)
+            AND ($1::text IS NULL OR d.status = $1)
+          ORDER BY d.created_at DESC LIMIT 100`,
+        [filter.status ?? null, !!filter.deleted],
       );
       return res.rows;
+    });
+  }
+
+  // ---- DC.2: view-one with lines, draft edit, draft delete/restore ----
+
+  async getOne(user: AuthedUser, id: string) {
+    return this.db.withTenant(user.companyId, async (client) => {
+      const doc = await client.query(
+        `SELECT d.*, p.name AS party_name FROM jewellery_order_documents d JOIN parties p ON p.id = d.party_id
+          WHERE d.id = $1 AND d.deleted_at IS NULL`,
+        [id],
+      );
+      if (!doc.rows[0]) throw new NotFoundException('Document not found');
+      const lines = await client.query(
+        `SELECT l.*, p.name AS product_name, p.sku AS product_sku
+           FROM jewellery_order_lines l JOIN products p ON p.id = l.product_id
+          WHERE l.document_id = $1 ORDER BY l.id`,
+        [id],
+      );
+      const totals = await client.query(
+        `SELECT COALESCE(SUM(item_weight),0) AS item_weight, COALESCE(SUM(total_weight),0) AS total_weight,
+                COALESCE(SUM(total_amount),0) AS total_amount
+           FROM jewellery_order_lines WHERE document_id = $1`,
+        [id],
+      );
+      return { ...doc.rows[0], lines: lines.rows, totals: totals.rows[0] };
+    });
+  }
+
+  private async loadDraft(client: any, id: string) {
+    const res = await client.query('SELECT * FROM jewellery_order_documents WHERE id = $1 FOR UPDATE', [id]);
+    if (!res.rows[0] || res.rows[0].deleted_at) throw new NotFoundException('Document not found');
+    if (res.rows[0].status !== 'draft') {
+      throw new BadRequestException('Only a draft can be changed — a posted Jewellery Order is corrected with its paired Return document (JOR)');
+    }
+    return res.rows[0];
+  }
+
+  async update(user: AuthedUser, id: string, dto: any) {
+    requireRight(user, 'jewellery_order.create');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const doc = await this.loadDraft(client, id);
+      const computedLines = await this.computeLines(client, dto.lines ?? []);
+      if (computedLines.length === 0) throw new BadRequestException('An order needs at least one line');
+      // Header totals are derived from the lines at create time; a draft
+      // edit recomputes them the same way (posted totals are never touched —
+      // this path is draft-only).
+      const head = joHeadTotals(computedLines, {
+        otherAmount: dto.otherAmount ?? '0',
+        discountPercent: dto.discountPercent ?? '0',
+        receiveAmount: dto.receiveAmount ?? '0',
+      });
+      await client.query(
+        `UPDATE jewellery_order_documents SET party_id = $2, doc_date = $3, total_bill = $4, other_amount = $5,
+                discount_percent = $6, discount_amount = $7, payable_amount = $8, receive_amount = $9,
+                remaining_amount = $10, comments = $11, counter_session_id = $12 WHERE id = $1`,
+        [
+          id, dto.partyId, dto.docDate, head.totalBill, dto.otherAmount ?? '0',
+          dto.discountPercent ?? '0', head.discountAmount, head.payableAmount, dto.receiveAmount ?? '0',
+          head.remainingAmount, dto.comments ?? null, dto.counterSessionId ?? null,
+        ],
+      );
+      await client.query('DELETE FROM jewellery_order_lines WHERE document_id = $1', [id]);
+      await this.insertLines(client, id, computedLines);
+      await this.audit.log(client, { ...this.ctx(user), branchId: doc.branch_id, entityId: id, action: 'update', newValue: `${computedLines.length} lines` });
+      return { id, status: 'draft', head };
+    });
+  }
+
+  async delete(user: AuthedUser, id: string, reason: string) {
+    requireRight(user, 'jewellery_order.create');
+    if (!reason?.trim()) throw new BadRequestException('A reason is required to delete a document');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const doc = await this.loadDraft(client, id);
+      await client.query(
+        'UPDATE jewellery_order_documents SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1',
+        [id, user.employeeId, reason],
+      );
+      await this.audit.log(client, { ...this.ctx(user), branchId: doc.branch_id, entityId: id, action: 'delete', newValue: reason });
+      return { id, deleted: true };
+    });
+  }
+
+  async restore(user: AuthedUser, id: string) {
+    requireRight(user, 'jewellery_order.create');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query('SELECT * FROM jewellery_order_documents WHERE id = $1 FOR UPDATE', [id]);
+      if (!res.rows[0] || !res.rows[0].deleted_at) throw new NotFoundException('Deleted document not found');
+      await client.query(
+        'UPDATE jewellery_order_documents SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1',
+        [id],
+      );
+      await this.audit.log(client, { ...this.ctx(user), branchId: res.rows[0].branch_id, entityId: id, action: 'restore' });
+      return { id, restored: true };
     });
   }
 }

@@ -118,40 +118,50 @@ export class ConversionsService {
   }
 
   // ---------------- Stock Conversion (one <-> many, decision 24) ----------------
+  /** Create-time line normalization (shared by create and draft edit).
+   *  Generalized shape: outLines (stock leaves) + inLines (stock enters).
+   *  Legacy single-target shape (targetProductId + lines) is still accepted. */
+  private normalizeScLines(dto: any): { outLines: ScLine[]; inLines: ScLine[] } {
+    const outLines: ScLine[] = (dto.outLines ?? dto.lines ?? []).map((l: any) => ({
+      productId: l.productId, qty: l.qty ?? '0', weight: l.weight ?? '0',
+    }));
+    const inLines: ScLine[] = (dto.inLines ?? []).map((l: any) => ({
+      productId: l.productId, qty: l.qty ?? '0', weight: l.weight ?? '0',
+    }));
+    if (dto.targetProductId) {
+      inLines.push({ productId: dto.targetProductId, qty: dto.qtyUp ?? '0', weight: dto.weightIn ?? '0' });
+    }
+    if (outLines.length === 0) throw new BadRequestException('A stock conversion needs at least one OUT line (stock leaving)');
+    if (inLines.length === 0) throw new BadRequestException('A stock conversion needs at least one IN line (stock entering)');
+    return { outLines, inLines };
+  }
+
+  private async insertScLines(client: any, docId: string, outLines: ScLine[], inLines: ScLine[]) {
+    for (const line of outLines) {
+      await client.query(
+        'INSERT INTO stock_conversion_lines (document_id, product_id, qty, weight) VALUES ($1,$2,$3,$4)',
+        [docId, line.productId, line.qty, line.weight],
+      );
+    }
+    for (const line of inLines) {
+      await client.query(
+        'INSERT INTO stock_conversion_in_lines (document_id, product_id, qty, weight) VALUES ($1,$2,$3,$4)',
+        [docId, line.productId, line.qty, line.weight],
+      );
+    }
+  }
+
   async createStockConversion(user: AuthedUser, dto: any) {
     requireRight(user, 'stock_conversion.create');
     return this.db.withTenant(user.companyId, async (client) => {
-      // Generalized shape: outLines (stock leaves) + inLines (stock enters).
-      // Legacy single-target shape (targetProductId + lines) is still accepted.
-      const outLines: ScLine[] = (dto.outLines ?? dto.lines ?? []).map((l: any) => ({
-        productId: l.productId, qty: l.qty ?? '0', weight: l.weight ?? '0',
-      }));
-      const inLines: ScLine[] = (dto.inLines ?? []).map((l: any) => ({
-        productId: l.productId, qty: l.qty ?? '0', weight: l.weight ?? '0',
-      }));
-      if (dto.targetProductId) {
-        inLines.push({ productId: dto.targetProductId, qty: dto.qtyUp ?? '0', weight: dto.weightIn ?? '0' });
-      }
-      if (outLines.length === 0) throw new BadRequestException('A stock conversion needs at least one OUT line (stock leaving)');
-      if (inLines.length === 0) throw new BadRequestException('A stock conversion needs at least one IN line (stock entering)');
+      const { outLines, inLines } = this.normalizeScLines(dto);
       const res = await client.query(
         `INSERT INTO stock_conversion_documents (company_id, branch_id, doc_date, target_product_id, qty_up, weight_in, narration, created_by)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
         [user.companyId, dto.branchId, dto.docDate, dto.targetProductId ?? null, dto.qtyUp ?? '0', dto.weightIn ?? '0', dto.narration ?? null, user.employeeId],
       );
       const id: string = res.rows[0].id;
-      for (const line of outLines) {
-        await client.query(
-          'INSERT INTO stock_conversion_lines (document_id, product_id, qty, weight) VALUES ($1,$2,$3,$4)',
-          [id, line.productId, line.qty, line.weight],
-        );
-      }
-      for (const line of inLines) {
-        await client.query(
-          'INSERT INTO stock_conversion_in_lines (document_id, product_id, qty, weight) VALUES ($1,$2,$3,$4)',
-          [id, line.productId, line.qty, line.weight],
-        );
-      }
+      await this.insertScLines(client, id, outLines, inLines);
       await this.audit.log(client, {
         companyId: user.companyId, employeeId: user.employeeId, sessionId: user.sessionId, deviceId: user.deviceId,
         entityTable: 'stock_conversion_documents', branchId: dto.branchId, entityId: id, action: 'create',
@@ -248,11 +258,165 @@ export class ConversionsService {
     });
   }
 
-  async list(user: AuthedUser, table: 'conversion_documents' | 'stock_conversion_documents') {
+  async list(user: AuthedUser, table: 'conversion_documents' | 'stock_conversion_documents', filter: { status?: string; deleted?: boolean } = {}) {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
-        `SELECT * FROM ${table} WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT 100`);
+        `SELECT * FROM ${table}
+          WHERE ($2::boolean AND deleted_at IS NOT NULL OR NOT $2::boolean AND deleted_at IS NULL)
+            AND ($1::text IS NULL OR status = $1)
+          ORDER BY created_at DESC LIMIT 100`,
+        [filter.status ?? null, !!filter.deleted],
+      );
       return res.rows;
     });
+  }
+
+  // ---- DC.2: view-one, draft edit, draft delete/restore ----
+  // Gold Conversion is header-only (its values are completed by cvComplete
+  // at create time); Stock Conversion carries OUT + IN line sets.
+
+  private async loadDraft(client: any, table: 'conversion_documents' | 'stock_conversion_documents', returnPrefix: string, id: string) {
+    const res = await client.query(`SELECT * FROM ${table} WHERE id = $1 FOR UPDATE`, [id]);
+    if (!res.rows[0] || res.rows[0].deleted_at) throw new NotFoundException('Document not found');
+    if (res.rows[0].status !== 'draft') {
+      throw new BadRequestException(`Only a draft can be changed — a posted conversion document is corrected with its paired Return document (${returnPrefix})`);
+    }
+    return res.rows[0];
+  }
+
+  private async deleteDoc(user: AuthedUser, table: 'conversion_documents' | 'stock_conversion_documents', returnPrefix: string, right: string, id: string, reason: string) {
+    requireRight(user, right);
+    if (!reason?.trim()) throw new BadRequestException('A reason is required to delete a document');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const doc = await this.loadDraft(client, table, returnPrefix, id);
+      await client.query(
+        `UPDATE ${table} SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1`,
+        [id, user.employeeId, reason],
+      );
+      await this.audit.log(client, {
+        companyId: user.companyId, employeeId: user.employeeId, sessionId: user.sessionId, deviceId: user.deviceId,
+        entityTable: table, branchId: doc.branch_id, entityId: id, action: 'delete', newValue: reason,
+      });
+      return { id, deleted: true };
+    });
+  }
+
+  private async restoreDoc(user: AuthedUser, table: 'conversion_documents' | 'stock_conversion_documents', right: string, id: string) {
+    requireRight(user, right);
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query(`SELECT * FROM ${table} WHERE id = $1 FOR UPDATE`, [id]);
+      if (!res.rows[0] || !res.rows[0].deleted_at) throw new NotFoundException('Deleted document not found');
+      await client.query(
+        `UPDATE ${table} SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1`,
+        [id],
+      );
+      await this.audit.log(client, {
+        companyId: user.companyId, employeeId: user.employeeId, sessionId: user.sessionId, deviceId: user.deviceId,
+        entityTable: table, branchId: res.rows[0].branch_id, entityId: id, action: 'restore',
+      });
+      return { id, restored: true };
+    });
+  }
+
+  // ---- Gold Conversion DC.2 ----
+
+  async getConversion(user: AuthedUser, id: string) {
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query(
+        `SELECT d.*, p.name AS party_name FROM conversion_documents d JOIN parties p ON p.id = d.party_id
+          WHERE d.id = $1 AND d.deleted_at IS NULL`,
+        [id],
+      );
+      if (!res.rows[0]) throw new NotFoundException('Document not found');
+      return res.rows[0];
+    });
+  }
+
+  async updateConversion(user: AuthedUser, id: string, dto: any) {
+    requireRight(user, 'gold_conversion.create');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const doc = await this.loadDraft(client, 'conversion_documents', 'CVR', id);
+      // Same completion rule as create: the missing side of the conversion
+      // is derived from the gold rate by cvComplete.
+      const { convGold, convAmount } = cvComplete({ convGold: dto.convGold, convAmount: dto.convAmount, goldRate: dto.goldRate });
+      await client.query(
+        `UPDATE conversion_documents SET party_id = $2, doc_date = $3, direction = $4, conv_gold = $5,
+                conv_amount = $6, gold_rate = $7, narration = $8 WHERE id = $1`,
+        [id, dto.partyId, dto.docDate, dto.direction, convGold, convAmount, dto.goldRate, dto.narration ?? null],
+      );
+      await this.audit.log(client, {
+        companyId: user.companyId, employeeId: user.employeeId, sessionId: user.sessionId, deviceId: user.deviceId,
+        entityTable: 'conversion_documents', branchId: doc.branch_id, entityId: id, action: 'update',
+      });
+      return { id, status: 'draft', convGold, convAmount };
+    });
+  }
+
+  deleteConversion(user: AuthedUser, id: string, reason: string) {
+    return this.deleteDoc(user, 'conversion_documents', 'CVR', 'gold_conversion.create', id, reason);
+  }
+  restoreConversion(user: AuthedUser, id: string) {
+    return this.restoreDoc(user, 'conversion_documents', 'gold_conversion.create', id);
+  }
+
+  // ---- Stock Conversion DC.2 ----
+
+  async getStockConversion(user: AuthedUser, id: string) {
+    return this.db.withTenant(user.companyId, async (client) => {
+      const doc = await client.query(
+        'SELECT * FROM stock_conversion_documents WHERE id = $1 AND deleted_at IS NULL',
+        [id],
+      );
+      if (!doc.rows[0]) throw new NotFoundException('Document not found');
+      const outLines = await client.query(
+        `SELECT l.*, p.name AS product_name, p.sku AS product_sku
+           FROM stock_conversion_lines l JOIN products p ON p.id = l.product_id
+          WHERE l.document_id = $1 ORDER BY l.id`,
+        [id],
+      );
+      const inLines = await client.query(
+        `SELECT l.*, p.name AS product_name, p.sku AS product_sku
+           FROM stock_conversion_in_lines l JOIN products p ON p.id = l.product_id
+          WHERE l.document_id = $1 ORDER BY l.id`,
+        [id],
+      );
+      const totals = await client.query(
+        `SELECT (SELECT COALESCE(SUM(qty),0) FROM stock_conversion_lines WHERE document_id = $1) AS out_qty,
+                (SELECT COALESCE(SUM(weight),0) FROM stock_conversion_lines WHERE document_id = $1) AS out_weight,
+                (SELECT COALESCE(SUM(qty),0) FROM stock_conversion_in_lines WHERE document_id = $1) AS in_qty,
+                (SELECT COALESCE(SUM(weight),0) FROM stock_conversion_in_lines WHERE document_id = $1) AS in_weight`,
+        [id],
+      );
+      return { ...doc.rows[0], outLines: outLines.rows, inLines: inLines.rows, totals: totals.rows[0] };
+    });
+  }
+
+  async updateStockConversion(user: AuthedUser, id: string, dto: any) {
+    requireRight(user, 'stock_conversion.create');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const doc = await this.loadDraft(client, 'stock_conversion_documents', 'SCR', id);
+      const { outLines, inLines } = this.normalizeScLines(dto);
+      await client.query(
+        `UPDATE stock_conversion_documents SET doc_date = $2, target_product_id = $3, qty_up = $4,
+                weight_in = $5, narration = $6 WHERE id = $1`,
+        [id, dto.docDate, dto.targetProductId ?? null, dto.qtyUp ?? '0', dto.weightIn ?? '0', dto.narration ?? null],
+      );
+      await client.query('DELETE FROM stock_conversion_lines WHERE document_id = $1', [id]);
+      await client.query('DELETE FROM stock_conversion_in_lines WHERE document_id = $1', [id]);
+      await this.insertScLines(client, id, outLines, inLines);
+      await this.audit.log(client, {
+        companyId: user.companyId, employeeId: user.employeeId, sessionId: user.sessionId, deviceId: user.deviceId,
+        entityTable: 'stock_conversion_documents', branchId: doc.branch_id, entityId: id, action: 'update',
+        newValue: `${outLines.length} out lines, ${inLines.length} in lines`,
+      });
+      return { id, status: 'draft', outLines: outLines.length, inLines: inLines.length };
+    });
+  }
+
+  deleteStockConversion(user: AuthedUser, id: string, reason: string) {
+    return this.deleteDoc(user, 'stock_conversion_documents', 'SCR', 'stock_conversion.create', id, reason);
+  }
+  restoreStockConversion(user: AuthedUser, id: string) {
+    return this.restoreDoc(user, 'stock_conversion_documents', 'stock_conversion.create', id);
   }
 }

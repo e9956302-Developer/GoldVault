@@ -1,5 +1,5 @@
-import { Body, Controller, Get, Param, Post } from '@nestjs/common';
-import { IsArray, IsDateString, IsIn, IsNumberString, IsOptional, IsString } from 'class-validator';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { IsArray, IsDateString, IsIn, IsNumberString, IsOptional, IsString, MinLength } from 'class-validator';
 import { MeltingService } from './melting.service';
 import { CurrentUser } from '../auth/decorators';
 import { AuthedUser } from '../auth/auth.types';
@@ -36,15 +36,37 @@ class ReturnDto {
   @IsDateString() docDate: string;
   @IsOptional() @IsString() narration?: string;
 }
+class UpdateJobDto {
+  @IsString() partyId: string;
+  @IsOptional() @IsString() returnProductId?: string;
+  @IsDateString() docDate: string;
+  @IsOptional() @IsDateString() expectedReturnDate?: string;
+  @IsOptional() @IsString() chargeBasis?: string;
+  @IsOptional() @IsString() narration?: string;
+  @IsArray() lines: IssueLineDto[];
+}
+class DeleteDocDto {
+  @IsString() @MinLength(1) reason: string;
+}
 
 @Controller('melting')
 export class MeltingController {
   constructor(private readonly svc: MeltingService) {}
 
   @Get()
-  list(@CurrentUser() user: AuthedUser) { return this.svc.list(user); }
+  list(@CurrentUser() user: AuthedUser, @Query('branchId') branchId?: string, @Query('status') status?: string, @Query('deleted') deleted?: string) {
+    return this.svc.list(user, { branchId, status, deleted: deleted === '1' });
+  }
   @Post()
   create(@CurrentUser() user: AuthedUser, @Body() dto: CreateJobDto) { return this.svc.create(user, dto); }
+  @Get(':id')
+  get(@CurrentUser() user: AuthedUser, @Param('id') id: string) { return this.svc.get(user, id); }
+  @Patch(':id')
+  update(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: UpdateJobDto) { return this.svc.update(user, id, dto); }
+  @Delete(':id')
+  delete(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: DeleteDocDto) { return this.svc.delete(user, id, dto.reason); }
+  @Post(':id/restore')
+  restore(@CurrentUser() user: AuthedUser, @Param('id') id: string) { return this.svc.restore(user, id); }
   @Post(':id/post')
   post(@CurrentUser() user: AuthedUser, @Param('id') id: string) { return this.svc.post(user, id); }
   @Post(':id/receipts')

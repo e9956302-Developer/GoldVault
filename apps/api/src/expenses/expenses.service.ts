@@ -160,22 +160,123 @@ export class ExpensesService {
     });
   }
 
+  // ---- DC.2: view-one, draft edit, draft delete/restore (generic engine) ----
+  // Expense documents are header-only (no line table): view-one is the
+  // header with its expense type name joined.
+
+  private async getDoc(user: AuthedUser, table: 'expense_documents' | 'gold_expense_documents', id: string) {
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query(
+        `SELECT d.*, t.name AS expense_type_name FROM ${table} d
+           LEFT JOIN expense_types t ON t.id = d.expense_type_id
+          WHERE d.id = $1 AND d.deleted_at IS NULL`,
+        [id],
+      );
+      if (!res.rows[0]) throw new NotFoundException('Document not found');
+      return res.rows[0];
+    });
+  }
+
+  private async loadDraftDoc(client: any, table: 'expense_documents' | 'gold_expense_documents', returnPrefix: string, id: string) {
+    const res = await client.query(`SELECT * FROM ${table} WHERE id = $1 FOR UPDATE`, [id]);
+    if (!res.rows[0] || res.rows[0].deleted_at) throw new NotFoundException('Document not found');
+    if (res.rows[0].status !== 'draft') {
+      throw new BadRequestException(`Only a draft can be changed — a posted expense document is corrected with its paired Return document (${returnPrefix})`);
+    }
+    return res.rows[0];
+  }
+
+  private async updateDoc(user: AuthedUser, table: 'expense_documents' | 'gold_expense_documents', returnPrefix: string, right: string, id: string, dto: any) {
+    requireRight(user, right);
+    return this.db.withTenant(user.companyId, async (client) => {
+      const doc = await this.loadDraftDoc(client, table, returnPrefix, id);
+      if (table === 'expense_documents') {
+        await client.query(
+          `UPDATE expense_documents SET expense_type_id = $2, doc_date = $3, description = $4, amount = $5,
+                  gold_weight = $6, counter_session_id = $7 WHERE id = $1`,
+          [id, dto.expenseTypeId ?? null, dto.docDate, dto.description ?? null,
+           dto.amount ?? '0', dto.goldWeight ?? '0', dto.counterSessionId ?? null],
+        );
+      } else {
+        // amount_equivalent is recomputed with the create-time formula.
+        const amountEquivalent = dRound(dMul(dto.goldWeight ?? '0', dto.goldRate ?? '0', 10), 2);
+        await client.query(
+          `UPDATE gold_expense_documents SET expense_type_id = $2, doc_date = $3, description = $4, gold_weight = $5,
+                  gold_rate = $6, amount_equivalent = $7, counter_session_id = $8 WHERE id = $1`,
+          [id, dto.expenseTypeId ?? null, dto.docDate, dto.description ?? null,
+           dto.goldWeight ?? '0', dto.goldRate ?? '0', amountEquivalent, dto.counterSessionId ?? null],
+        );
+      }
+      await this.audit.log(client, {
+        companyId: user.companyId, employeeId: user.employeeId, sessionId: user.sessionId, deviceId: user.deviceId,
+        entityTable: table, branchId: doc.branch_id, entityId: id, action: 'update',
+      });
+      return { id, status: 'draft' };
+    });
+  }
+
+  private async deleteDoc(user: AuthedUser, table: 'expense_documents' | 'gold_expense_documents', returnPrefix: string, right: string, id: string, reason: string) {
+    requireRight(user, right);
+    if (!reason?.trim()) throw new BadRequestException('A reason is required to delete a document');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const doc = await this.loadDraftDoc(client, table, returnPrefix, id);
+      await client.query(
+        `UPDATE ${table} SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1`,
+        [id, user.employeeId, reason],
+      );
+      await this.audit.log(client, {
+        companyId: user.companyId, employeeId: user.employeeId, sessionId: user.sessionId, deviceId: user.deviceId,
+        entityTable: table, branchId: doc.branch_id, entityId: id, action: 'delete', newValue: reason,
+      });
+      return { id, deleted: true };
+    });
+  }
+
+  private async restoreDoc(user: AuthedUser, table: 'expense_documents' | 'gold_expense_documents', right: string, id: string) {
+    requireRight(user, right);
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query(`SELECT * FROM ${table} WHERE id = $1 FOR UPDATE`, [id]);
+      if (!res.rows[0] || !res.rows[0].deleted_at) throw new NotFoundException('Deleted document not found');
+      await client.query(
+        `UPDATE ${table} SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1`,
+        [id],
+      );
+      await this.audit.log(client, {
+        companyId: user.companyId, employeeId: user.employeeId, sessionId: user.sessionId, deviceId: user.deviceId,
+        entityTable: table, branchId: res.rows[0].branch_id, entityId: id, action: 'restore',
+      });
+      return { id, restored: true };
+    });
+  }
+
   // ---- Expenses (EXP / EXPR) ----
   createExpense(user: AuthedUser, dto: any) { return this.createDoc(user, 'expense_documents', 'expenses.create', dto); }
   postExpense(user: AuthedUser, id: string) { return this.postDoc(user, 'expense_documents', 'EXP', 'expenses.post', id); }
   returnExpense(user: AuthedUser, id: string, dto: any) { return this.returnDoc(user, 'expense_documents', 'EXPR', 'expenses.return', id, dto); }
+  getExpense(user: AuthedUser, id: string) { return this.getDoc(user, 'expense_documents', id); }
+  updateExpense(user: AuthedUser, id: string, dto: any) { return this.updateDoc(user, 'expense_documents', 'EXPR', 'expenses.create', id, dto); }
+  deleteExpense(user: AuthedUser, id: string, reason: string) { return this.deleteDoc(user, 'expense_documents', 'EXPR', 'expenses.create', id, reason); }
+  restoreExpense(user: AuthedUser, id: string) { return this.restoreDoc(user, 'expense_documents', 'expenses.create', id); }
 
   // ---- Gold Expense (GE / GER) ----
   createGoldExpense(user: AuthedUser, dto: any) { return this.createDoc(user, 'gold_expense_documents', 'gold_expense.create', dto); }
   postGoldExpense(user: AuthedUser, id: string) { return this.postDoc(user, 'gold_expense_documents', 'GE', 'gold_expense.post', id); }
   returnGoldExpense(user: AuthedUser, id: string, dto: any) { return this.returnDoc(user, 'gold_expense_documents', 'GER', 'gold_expense.return', id, dto); }
+  getGoldExpense(user: AuthedUser, id: string) { return this.getDoc(user, 'gold_expense_documents', id); }
+  updateGoldExpense(user: AuthedUser, id: string, dto: any) { return this.updateDoc(user, 'gold_expense_documents', 'GER', 'gold_expense.create', id, dto); }
+  deleteGoldExpense(user: AuthedUser, id: string, reason: string) { return this.deleteDoc(user, 'gold_expense_documents', 'GER', 'gold_expense.create', id, reason); }
+  restoreGoldExpense(user: AuthedUser, id: string) { return this.restoreDoc(user, 'gold_expense_documents', 'gold_expense.create', id); }
 
-  async list(user: AuthedUser, table: 'expense_documents' | 'gold_expense_documents') {
+  async list(user: AuthedUser, table: 'expense_documents' | 'gold_expense_documents', filter: { status?: string; deleted?: boolean } = {}) {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT d.*, t.name AS expense_type_name FROM ${table} d
            LEFT JOIN expense_types t ON t.id = d.expense_type_id
-          WHERE d.deleted_at IS NULL ORDER BY d.created_at DESC LIMIT 100`);
+          WHERE ($2::boolean AND d.deleted_at IS NOT NULL OR NOT $2::boolean AND d.deleted_at IS NULL)
+            AND ($1::text IS NULL OR d.status = $1)
+          ORDER BY d.created_at DESC LIMIT 100`,
+        [filter.status ?? null, !!filter.deleted],
+      );
       return res.rows;
     });
   }

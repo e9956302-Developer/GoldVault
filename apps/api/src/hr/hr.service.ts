@@ -244,6 +244,92 @@ export class HrService {
     });
   }
 
+  // ---- DC.2: advances list / view-one / draft edit / draft delete / restore ----
+  // Advances are documents with a draft state; a posted advance has no
+  // Return (spec: ADV has none) and is corrected through payroll deductions.
+
+  async listAdvances(user: AuthedUser, filter: { branchId?: string; employeeId?: string; status?: string; deleted?: boolean } = {}) {
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query(
+        `SELECT d.*, e.full_name AS employee_name
+           FROM advance_documents d JOIN employees e ON e.id = d.employee_id
+          WHERE ($4::boolean AND d.deleted_at IS NOT NULL OR NOT $4::boolean AND d.deleted_at IS NULL)
+            AND ($1::uuid IS NULL OR d.branch_id = $1)
+            AND ($2::uuid IS NULL OR d.employee_id = $2)
+            AND ($3::text IS NULL OR d.status = $3)
+          ORDER BY d.created_at DESC LIMIT 100`,
+        [filter.branchId ?? null, filter.employeeId ?? null, filter.status ?? null, !!filter.deleted]);
+      return res.rows;
+    });
+  }
+
+  async getAdvance(user: AuthedUser, id: string) {
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query(
+        `SELECT d.*, e.full_name AS employee_name
+           FROM advance_documents d JOIN employees e ON e.id = d.employee_id
+          WHERE d.id = $1 AND d.deleted_at IS NULL`, [id]);
+      if (!res.rows[0]) throw new NotFoundException('Document not found');
+      return res.rows[0];
+    });
+  }
+
+  private async loadDraftAdvance(client: any, id: string) {
+    const doc = await client.query('SELECT * FROM advance_documents WHERE id = $1 FOR UPDATE', [id]);
+    if (!doc.rows[0] || doc.rows[0].deleted_at) throw new NotFoundException('Document not found');
+    if (doc.rows[0].status !== 'draft') {
+      throw new BadRequestException('Only a draft can be changed — a posted advance has no Return document; it is settled through payroll deductions');
+    }
+    return doc.rows[0];
+  }
+
+  async updateAdvance(user: AuthedUser, id: string, dto: any) {
+    requireRight(user, 'hr_payroll.advance');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const doc = await this.loadDraftAdvance(client, id);
+      await client.query(
+        `UPDATE advance_documents SET employee_id = $1, doc_date = $2, amount = $3,
+                counter_session_id = $4, reason = $5
+          WHERE id = $6`,
+        [dto.employeeId, dto.docDate, dto.amount, dto.counterSessionId ?? null, dto.reason ?? null, id]);
+      await this.audit.log(client, {
+        ...this.ctx(user, 'advance_documents'), branchId: doc.branch_id, entityId: id, action: 'update',
+        newValue: `draft edited: advance ${dto.amount} on ${dto.docDate}`,
+      });
+      return { id, status: 'draft' };
+    });
+  }
+
+  async deleteAdvance(user: AuthedUser, id: string, reason: string) {
+    requireRight(user, 'hr_payroll.advance');
+    if (!reason?.trim()) throw new BadRequestException('A reason is required to delete a document');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const doc = await this.loadDraftAdvance(client, id);
+      await client.query(
+        'UPDATE advance_documents SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1',
+        [id, user.employeeId, reason]);
+      await this.audit.log(client, {
+        ...this.ctx(user, 'advance_documents'), branchId: doc.branch_id, entityId: id, action: 'delete', newValue: reason,
+      });
+      return { id, deleted: true };
+    });
+  }
+
+  async restoreAdvance(user: AuthedUser, id: string) {
+    requireRight(user, 'hr_payroll.advance');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const doc = await client.query('SELECT * FROM advance_documents WHERE id = $1 FOR UPDATE', [id]);
+      if (!doc.rows[0] || !doc.rows[0].deleted_at) throw new NotFoundException('Deleted document not found');
+      await client.query(
+        'UPDATE advance_documents SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1',
+        [id]);
+      await this.audit.log(client, {
+        ...this.ctx(user, 'advance_documents'), branchId: doc.rows[0].branch_id, entityId: id, action: 'restore',
+      });
+      return { id, restored: true };
+    });
+  }
+
   // ---------------- Bonuses (6.4) ----------------
   async createBonus(user: AuthedUser, dto: any) {
     requireRight(user, 'hr_payroll.bonus');
@@ -265,6 +351,113 @@ export class HrService {
         newValue: `bonus ${dto.amount} (${dto.payMode})`,
       });
       return { id };
+    });
+  }
+
+  // ---- DC.2: bonus list / view-one / edit of UNPOSTED bonuses ----
+  // A bonus is posted once money has moved for it: a with-salary bonus
+  // consumed by a payroll, or an immediate bonus paid out of a counter
+  // session at creation. Posted bonuses are locked — the money trail must
+  // not be rewritten; unposted ones can be edited, deleted and restored.
+
+  private bonusPosted(bonus: any): boolean {
+    return bonus.consumed_by_payroll_id !== null
+      || (bonus.pay_mode === 'immediate' && bonus.counter_session_id !== null);
+  }
+
+  async listBonuses(user: AuthedUser, filter: { branchId?: string; employeeId?: string; deleted?: boolean } = {}) {
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query(
+        `SELECT b.*, e.full_name AS employee_name,
+                (b.consumed_by_payroll_id IS NOT NULL
+                 OR (b.pay_mode = 'immediate' AND b.counter_session_id IS NOT NULL)) AS is_posted
+           FROM bonus_entries b JOIN employees e ON e.id = b.employee_id
+          WHERE ($3::boolean AND b.deleted_at IS NOT NULL OR NOT $3::boolean AND b.deleted_at IS NULL)
+            AND ($1::uuid IS NULL OR b.branch_id = $1)
+            AND ($2::uuid IS NULL OR b.employee_id = $2)
+          ORDER BY b.bonus_date DESC, b.created_at DESC LIMIT 100`,
+        [filter.branchId ?? null, filter.employeeId ?? null, !!filter.deleted]);
+      return res.rows;
+    });
+  }
+
+  async getBonus(user: AuthedUser, id: string) {
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query(
+        `SELECT b.*, e.full_name AS employee_name,
+                (b.consumed_by_payroll_id IS NOT NULL
+                 OR (b.pay_mode = 'immediate' AND b.counter_session_id IS NOT NULL)) AS is_posted
+           FROM bonus_entries b JOIN employees e ON e.id = b.employee_id
+          WHERE b.id = $1 AND b.deleted_at IS NULL`, [id]);
+      if (!res.rows[0]) throw new NotFoundException('Bonus not found');
+      return res.rows[0];
+    });
+  }
+
+  private async loadUnpostedBonus(client: any, id: string) {
+    const res = await client.query('SELECT * FROM bonus_entries WHERE id = $1 FOR UPDATE', [id]);
+    if (!res.rows[0] || res.rows[0].deleted_at) throw new NotFoundException('Bonus not found');
+    if (this.bonusPosted(res.rows[0])) {
+      throw new BadRequestException('This bonus has already been paid (counter payment made or consumed by a payroll) and cannot be changed');
+    }
+    return res.rows[0];
+  }
+
+  async updateBonus(user: AuthedUser, id: string, dto: any) {
+    requireRight(user, 'hr_payroll.bonus');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const bonus = await this.loadUnpostedBonus(client, id);
+      // Mirror create semantics exactly: the counter session is kept only
+      // for immediate bonuses, and choosing one pays the (new) amount out
+      // of that counter at edit time — after which the bonus is posted.
+      const counterSessionId = dto.payMode === 'immediate' ? (dto.counterSessionId ?? null) : null;
+      await client.query(
+        `UPDATE bonus_entries SET bonus_date = $1, occasion = $2, amount = $3, pay_mode = $4,
+                counter_session_id = $5
+          WHERE id = $6`,
+        [dto.bonusDate, dto.occasion ?? null, dto.amount, dto.payMode, counterSessionId, id]);
+      if (dto.payMode === 'immediate' && counterSessionId) {
+        await this.posting.applyCounterMovement(client, {
+          companyId: user.companyId, sessionId: counterSessionId, entityTable: 'bonus_entries',
+          entityId: id, documentNo: null, dGold: '0', dAmount: dNeg(dto.amount, MONEY_SCALE),
+        });
+      }
+      await this.audit.log(client, {
+        ...this.ctx(user, 'bonus_entries'), branchId: bonus.branch_id, entityId: id, action: 'update',
+        oldValue: `bonus ${bonus.amount} (${bonus.pay_mode})`,
+        newValue: `bonus ${dto.amount} (${dto.payMode})`,
+      });
+      return { id };
+    });
+  }
+
+  async deleteBonus(user: AuthedUser, id: string, reason: string) {
+    requireRight(user, 'hr_payroll.bonus');
+    if (!reason?.trim()) throw new BadRequestException('A reason is required to delete a bonus');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const bonus = await this.loadUnpostedBonus(client, id);
+      await client.query(
+        'UPDATE bonus_entries SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1',
+        [id, user.employeeId, reason]);
+      await this.audit.log(client, {
+        ...this.ctx(user, 'bonus_entries'), branchId: bonus.branch_id, entityId: id, action: 'delete', newValue: reason,
+      });
+      return { id, deleted: true };
+    });
+  }
+
+  async restoreBonus(user: AuthedUser, id: string) {
+    requireRight(user, 'hr_payroll.bonus');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query('SELECT * FROM bonus_entries WHERE id = $1 FOR UPDATE', [id]);
+      if (!res.rows[0] || !res.rows[0].deleted_at) throw new NotFoundException('Deleted bonus not found');
+      await client.query(
+        'UPDATE bonus_entries SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1',
+        [id]);
+      await this.audit.log(client, {
+        ...this.ctx(user, 'bonus_entries'), branchId: res.rows[0].branch_id, entityId: id, action: 'restore',
+      });
+      return { id, restored: true };
     });
   }
 }

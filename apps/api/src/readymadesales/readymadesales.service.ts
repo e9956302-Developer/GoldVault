@@ -58,15 +58,15 @@ export class ReadyMadeSalesService {
     });
   }
 
-  async listItems(user: AuthedUser, branchId?: string, status?: string) {
+  async listItems(user: AuthedUser, branchId?: string, status?: string, deleted = false) {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT i.*, p.name AS product_name FROM stock_items i JOIN products p ON p.id = i.product_id
-          WHERE i.deleted_at IS NULL
+          WHERE ($3::boolean AND i.deleted_at IS NOT NULL OR NOT $3::boolean AND i.deleted_at IS NULL)
             AND ($1::uuid IS NULL OR i.branch_id = $1)
             AND ($2::text IS NULL OR i.status = $2)
           ORDER BY i.created_at DESC LIMIT 200`,
-        [branchId ?? null, status ?? null],
+        [branchId ?? null, status ?? null, deleted],
       );
       return res.rows;
     });
@@ -83,22 +83,41 @@ export class ReadyMadeSalesService {
   }
 
   // ---------------- Sales ----------------
+  /** Create-time line computation, shared by create and draft edit (DC.2):
+   *  each line is priced off its tagged stock item by the sale formula. */
+  private async computeLines(client: any, branchId: string, rawLines: any[]): Promise<SaleLineComputed[]> {
+    if (!rawLines || rawLines.length === 0) throw new BadRequestException('A sale needs at least one tag');
+    const computed: SaleLineComputed[] = [];
+    for (const line of rawLines) {
+      const item = await client.query('SELECT * FROM stock_items WHERE id = $1 AND deleted_at IS NULL', [line.stockItemId]);
+      if (!item.rows[0]) throw new BadRequestException(`Tag not found: ${line.stockItemId}`);
+      if (item.rows[0].branch_id !== branchId) throw new BadRequestException(`Tag ${item.rows[0].tag_no} belongs to another branch`);
+      computed.push(computeSaleLine({
+        stockItemId: item.rows[0].id, tagNo: item.rows[0].tag_no,
+        netWeight: item.rows[0].net_weight, purity: item.rows[0].purity,
+        goldRate: line.goldRate, labour: item.rows[0].labour, stoneCharges: item.rows[0].stone_charges,
+        discount: line.discount ?? '0',
+      }));
+    }
+    return computed;
+  }
+
+  private async insertLines(client: any, docId: string, computed: SaleLineComputed[]) {
+    for (const l of computed) {
+      await client.query(
+        `INSERT INTO sales_lines (document_id, stock_item_id, tag_no, net_weight, purity, pure_weight,
+                                  gold_rate, gold_value, labour, stone_charges, discount, line_total)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+        [docId, l.stockItemId, l.tagNo, l.netWeight, l.purity, l.pureWeight,
+         l.goldRate, l.goldValue, l.labour, l.stoneCharges, l.discount, l.lineTotal],
+      );
+    }
+  }
+
   async create(user: AuthedUser, dto: any) {
     requireRight(user, 'ready_made_sales.create');
     return this.db.withTenant(user.companyId, async (client) => {
-      if (!dto.lines || dto.lines.length === 0) throw new BadRequestException('A sale needs at least one tag');
-      const computed: SaleLineComputed[] = [];
-      for (const line of dto.lines) {
-        const item = await client.query('SELECT * FROM stock_items WHERE id = $1 AND deleted_at IS NULL', [line.stockItemId]);
-        if (!item.rows[0]) throw new BadRequestException(`Tag not found: ${line.stockItemId}`);
-        if (item.rows[0].branch_id !== dto.branchId) throw new BadRequestException(`Tag ${item.rows[0].tag_no} belongs to another branch`);
-        computed.push(computeSaleLine({
-          stockItemId: item.rows[0].id, tagNo: item.rows[0].tag_no,
-          netWeight: item.rows[0].net_weight, purity: item.rows[0].purity,
-          goldRate: line.goldRate, labour: item.rows[0].labour, stoneCharges: item.rows[0].stone_charges,
-          discount: line.discount ?? '0',
-        }));
-      }
+      const computed = await this.computeLines(client, dto.branchId, dto.lines);
       const totals = saleTotals(computed, dto.receivedAmount ?? '0');
       const doc = await client.query(
         `INSERT INTO sales_documents (company_id, branch_id, party_id, customer_name, doc_date, total_amount,
@@ -109,15 +128,7 @@ export class ReadyMadeSalesService {
          dto.counterSessionId ?? null, dto.narration ?? null, user.employeeId],
       );
       const docId: string = doc.rows[0].id;
-      for (const l of computed) {
-        await client.query(
-          `INSERT INTO sales_lines (document_id, stock_item_id, tag_no, net_weight, purity, pure_weight,
-                                    gold_rate, gold_value, labour, stone_charges, discount, line_total)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
-          [docId, l.stockItemId, l.tagNo, l.netWeight, l.purity, l.pureWeight,
-           l.goldRate, l.goldValue, l.labour, l.stoneCharges, l.discount, l.lineTotal],
-        );
-      }
+      await this.insertLines(client, docId, computed);
       await this.audit.log(client, { ...this.ctx(user, 'sales_documents'), branchId: dto.branchId, entityId: docId, action: 'create' });
       return { id: docId, status: 'draft', totals };
     });
@@ -252,14 +263,104 @@ export class ReadyMadeSalesService {
     });
   }
 
-  async list(user: AuthedUser) {
+  async list(user: AuthedUser, filter: { branchId?: string; status?: string; deleted?: boolean } = {}) {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT d.*, p.name AS party_name,
                 (SELECT COUNT(*) FROM sales_lines l WHERE l.document_id = d.id) AS line_count
            FROM sales_documents d LEFT JOIN parties p ON p.id = d.party_id
-          WHERE d.deleted_at IS NULL ORDER BY d.created_at DESC LIMIT 100`);
+          WHERE ($3::boolean AND d.deleted_at IS NOT NULL OR NOT $3::boolean AND d.deleted_at IS NULL)
+            AND ($1::uuid IS NULL OR d.branch_id = $1) AND ($2::text IS NULL OR d.status = $2)
+          ORDER BY d.created_at DESC LIMIT 100`,
+        [filter.branchId ?? null, filter.status ?? null, !!filter.deleted]);
       return res.rows;
+    });
+  }
+
+  // ---- DC.2: view-one with lines, draft edit, draft delete/restore ----
+  // Posted sales are never edited or deleted: the paired Return (SLR) is
+  // the correction path (spec 5A).
+
+  async get(user: AuthedUser, id: string) {
+    return this.db.withTenant(user.companyId, async (client) => {
+      const doc = await client.query(
+        `SELECT d.*, p.name AS party_name FROM sales_documents d
+           LEFT JOIN parties p ON p.id = d.party_id
+          WHERE d.id = $1 AND d.deleted_at IS NULL`, [id]);
+      if (!doc.rows[0]) throw new NotFoundException('Document not found');
+      const lines = await client.query(
+        `SELECT l.*, i.product_id, pr.name AS product_name FROM sales_lines l
+           JOIN stock_items i ON i.id = l.stock_item_id
+           JOIN products pr ON pr.id = i.product_id
+          WHERE l.document_id = $1 ORDER BY l.id`, [id]);
+      const totals = await client.query(
+        `SELECT COALESCE(SUM(line_total),0) AS line_total, COALESCE(SUM(discount),0) AS discount,
+                COALESCE(SUM(pure_weight),0) AS pure_weight, COALESCE(SUM(gold_value),0) AS gold_value
+           FROM sales_lines WHERE document_id = $1`, [id]);
+      return { ...doc.rows[0], lines: lines.rows, totals: totals.rows[0] };
+    });
+  }
+
+  private async loadDraft(client: any, id: string) {
+    const doc = await client.query('SELECT * FROM sales_documents WHERE id = $1 FOR UPDATE', [id]);
+    if (!doc.rows[0] || doc.rows[0].deleted_at) throw new NotFoundException('Document not found');
+    if (doc.rows[0].status !== 'draft') {
+      throw new BadRequestException('Only a draft can be changed — a posted sale is corrected with its paired Return (SLR)');
+    }
+    if (doc.rows[0].is_return) throw new BadRequestException('Return documents cannot be edited');
+    return doc.rows[0];
+  }
+
+  async update(user: AuthedUser, id: string, dto: any) {
+    requireRight(user, 'ready_made_sales.create');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const doc = await this.loadDraft(client, id);
+      const computed = await this.computeLines(client, doc.branch_id, dto.lines);
+      const totals = saleTotals(computed, dto.receivedAmount ?? '0');
+      await client.query(
+        `UPDATE sales_documents
+            SET party_id = $1, customer_name = $2, doc_date = $3, total_amount = $4, discount_total = $5,
+                received_amount = $6, counter_session_id = $7, narration = $8
+          WHERE id = $9`,
+        [dto.partyId ?? null, dto.customerName ?? null, dto.docDate, totals.totalAmount, totals.discountTotal,
+         dto.receivedAmount ?? '0', dto.counterSessionId ?? null, dto.narration ?? null, id]);
+      await client.query('DELETE FROM sales_lines WHERE document_id = $1', [id]);
+      await this.insertLines(client, id, computed);
+      await this.audit.log(client, {
+        ...this.ctx(user, 'sales_documents'), branchId: doc.branch_id, entityId: id, action: 'update',
+        newValue: `draft edited: ${computed.length} lines, total ${totals.totalAmount}`,
+      });
+      return { id, status: 'draft', totals };
+    });
+  }
+
+  async delete(user: AuthedUser, id: string, reason: string) {
+    requireRight(user, 'ready_made_sales.create');
+    if (!reason?.trim()) throw new BadRequestException('A reason is required to delete a document');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const doc = await this.loadDraft(client, id);
+      await client.query(
+        'UPDATE sales_documents SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1',
+        [id, user.employeeId, reason]);
+      await this.audit.log(client, {
+        ...this.ctx(user, 'sales_documents'), branchId: doc.branch_id, entityId: id, action: 'delete', newValue: reason,
+      });
+      return { id, deleted: true };
+    });
+  }
+
+  async restore(user: AuthedUser, id: string) {
+    requireRight(user, 'ready_made_sales.create');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const doc = await client.query('SELECT * FROM sales_documents WHERE id = $1 FOR UPDATE', [id]);
+      if (!doc.rows[0] || !doc.rows[0].deleted_at) throw new NotFoundException('Deleted document not found');
+      await client.query(
+        'UPDATE sales_documents SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1',
+        [id]);
+      await this.audit.log(client, {
+        ...this.ctx(user, 'sales_documents'), branchId: doc.rows[0].branch_id, entityId: id, action: 'restore',
+      });
+      return { id, restored: true };
     });
   }
 }

@@ -235,12 +235,58 @@ export class PayrollService {
     });
   }
 
-  async list(user: AuthedUser) {
+  async list(user: AuthedUser, filter: { status?: string; deleted?: boolean } = {}) {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT d.*, b.name AS branch_name FROM payroll_documents d JOIN branches b ON b.id = d.branch_id
-          WHERE d.deleted_at IS NULL ORDER BY d.month DESC LIMIT 100`);
+          WHERE ($2::boolean AND d.deleted_at IS NOT NULL OR NOT $2::boolean AND d.deleted_at IS NULL)
+            AND ($1::text IS NULL OR d.status = $1)
+          ORDER BY d.month DESC LIMIT 100`,
+        [filter.status ?? null, !!filter.deleted]);
       return res.rows;
+    });
+  }
+
+  // ---- DC.2: draft delete / restore ----
+  // Payroll lines are editable by design (updateLines), and the view-one
+  // with lines already exists above; the missing piece was removing a
+  // never-finalised draft. A finalised payroll is never deleted — it is
+  // unfinalised first (HR override, original counter session still open).
+  // Deleting a draft frees the branch+month for a fresh prepare.
+
+  async deleteDraft(user: AuthedUser, id: string, reason: string) {
+    requireRight(user, 'hr_payroll.prepare');
+    if (!reason?.trim()) throw new BadRequestException('A reason is required to delete a document');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const docRes = await client.query('SELECT * FROM payroll_documents WHERE id = $1 FOR UPDATE', [id]);
+      const doc = docRes.rows[0];
+      if (!doc || doc.deleted_at) throw new NotFoundException('Payroll not found');
+      if (doc.status !== 'draft') {
+        throw new BadRequestException('Only a draft payroll can be deleted — a finalised payroll must be unfinalised first (HR override)');
+      }
+      await client.query(
+        'UPDATE payroll_documents SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1',
+        [id, user.employeeId, reason]);
+      await this.audit.log(client, {
+        ...this.ctx(user), branchId: doc.branch_id, entityId: id, action: 'delete', newValue: reason,
+      });
+      return { id, deleted: true };
+    });
+  }
+
+  async restore(user: AuthedUser, id: string) {
+    requireRight(user, 'hr_payroll.prepare');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const docRes = await client.query('SELECT * FROM payroll_documents WHERE id = $1 FOR UPDATE', [id]);
+      const doc = docRes.rows[0];
+      if (!doc || !doc.deleted_at) throw new NotFoundException('Deleted payroll not found');
+      await client.query(
+        'UPDATE payroll_documents SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1',
+        [id]);
+      await this.audit.log(client, {
+        ...this.ctx(user), branchId: doc.branch_id, entityId: id, action: 'restore',
+      });
+      return { id, restored: true };
     });
   }
 }

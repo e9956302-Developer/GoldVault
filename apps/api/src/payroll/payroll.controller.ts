@@ -1,5 +1,5 @@
-import { Body, Controller, Get, Param, Post } from '@nestjs/common';
-import { IsArray, IsNumberString, IsOptional, IsString } from 'class-validator';
+import { Body, Controller, Delete, Get, Param, Post, Query } from '@nestjs/common';
+import { IsArray, IsNumberString, IsOptional, IsString, MinLength } from 'class-validator';
 import { PayrollService } from './payroll.service';
 import { CurrentUser } from '../auth/decorators';
 import { AuthedUser } from '../auth/auth.types';
@@ -19,15 +19,24 @@ class UpdateLineDto {
 }
 class UpdateLinesDto { @IsArray() lines: UpdateLineDto[]; }
 class FinaliseDto { @IsString() counterSessionId: string; }
+class DeleteDocDto {
+  @IsString() @MinLength(1) reason: string;
+}
 
 @Controller('payroll')
 export class PayrollController {
   constructor(private readonly svc: PayrollService) {}
 
   @Get()
-  list(@CurrentUser() user: AuthedUser) { return this.svc.list(user); }
+  list(@CurrentUser() user: AuthedUser, @Query('status') status?: string, @Query('deleted') deleted?: string) {
+    return this.svc.list(user, { status, deleted: deleted === '1' });
+  }
   @Get(':id')
   get(@CurrentUser() user: AuthedUser, @Param('id') id: string) { return this.svc.get(user, id); }
+  @Delete(':id')
+  deleteDraft(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: DeleteDocDto) { return this.svc.deleteDraft(user, id, dto.reason); }
+  @Post(':id/restore')
+  restore(@CurrentUser() user: AuthedUser, @Param('id') id: string) { return this.svc.restore(user, id); }
   @Post('prepare')
   prepare(@CurrentUser() user: AuthedUser, @Body() dto: PrepareDto) { return this.svc.prepare(user, dto); }
   @Post(':id/lines')

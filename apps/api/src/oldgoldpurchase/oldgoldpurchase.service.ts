@@ -30,44 +30,63 @@ export class OldGoldPurchaseService {
     };
   }
 
+  /** Create-time line computation, shared by create and draft edit (DC.2):
+   *  a draft edit re-runs the exact OP formula over the replacement lines. */
+  private computeLines(rawLines: any[]): OpLineComputed[] {
+    const lines: OpLineComputed[] = (rawLines ?? []).map((l: any) => computeOpLine({
+      description: l.description,
+      grossWeight: l.grossWeight,
+      purity: l.purity,
+      deductionMode: l.deductionMode ?? 'weight',
+      deductionValue: l.deductionValue ?? '0',
+      goldRate: l.goldRate,
+    }));
+    if (lines.length === 0) throw new BadRequestException('A purchase needs at least one line');
+    return lines;
+  }
+
+  private linesTotal(lines: OpLineComputed[]): string {
+    let total = '0';
+    for (const l of lines) total = (Number(total) + Number(l.amount)).toFixed(2);
+    return total;
+  }
+
+  /** Seller resolution shared by create and draft edit: an existing party,
+   *  or a quick walk-in record (spec 9.1) with the CNIC threshold rule. */
+  private async resolveSeller(client: any, user: AuthedUser, dto: any, total: string) {
+    let partyId: string | undefined = dto.partyId;
+    let sellerName = dto.sellerName ?? null;
+    let sellerCnic = dto.sellerCnic ?? null;
+    let sellerPhone = dto.sellerPhone ?? null;
+    if (!partyId) {
+      // Quick walk-in record (spec 9.1): name/phone captured; CNIC mandatory
+      // at or above the company's threshold.
+      if (!dto.walkIn?.name) throw new BadRequestException('Select a seller or provide walk-in details');
+      const company = await client.query('SELECT cnic_threshold FROM companies WHERE id = $1', [user.companyId]);
+      const threshold = company.rows[0].cnic_threshold;
+      if (Number(total) >= Number(threshold) && !dto.walkIn.cnic) {
+        throw new BadRequestException(`CNIC is mandatory for purchases of ${threshold} or more`);
+      }
+      const party = await client.query(
+        `INSERT INTO parties (company_id, name, mobile, cnic, is_customer, is_vendor)
+         VALUES ($1,$2,$3,$4,true,true) RETURNING id`,
+        [user.companyId, dto.walkIn.name, dto.walkIn.phone ?? null, dto.walkIn.cnic ?? null],
+      );
+      partyId = party.rows[0].id;
+      sellerName = dto.walkIn.name;
+      sellerCnic = dto.walkIn.cnic ?? null;
+      sellerPhone = dto.walkIn.phone ?? null;
+    }
+    return { partyId, sellerName, sellerCnic, sellerPhone };
+  }
+
   async create(user: AuthedUser, dto: any) {
     requireRight(user, 'old_gold_purchase.create');
     return this.db.withTenant(user.companyId, async (client) => {
-      const lines: OpLineComputed[] = (dto.lines ?? []).map((l: any) => computeOpLine({
-        description: l.description,
-        grossWeight: l.grossWeight,
-        purity: l.purity,
-        deductionMode: l.deductionMode ?? 'weight',
-        deductionValue: l.deductionValue ?? '0',
-        goldRate: l.goldRate,
-      }));
-      if (lines.length === 0) throw new BadRequestException('A purchase needs at least one line');
-      let total = '0';
-      for (const l of lines) total = (Number(total) + Number(l.amount)).toFixed(2);
+      const lines = this.computeLines(dto.lines);
+      const total = this.linesTotal(lines);
       // (exact total is recomputed by opDeltas at posting; this is for the CNIC threshold check)
-      let partyId: string | undefined = dto.partyId;
-      let sellerName = dto.sellerName ?? null;
-      let sellerCnic = dto.sellerCnic ?? null;
-      let sellerPhone = dto.sellerPhone ?? null;
-      if (!partyId) {
-        // Quick walk-in record (spec 9.1): name/phone captured; CNIC mandatory
-        // at or above the company's threshold.
-        if (!dto.walkIn?.name) throw new BadRequestException('Select a seller or provide walk-in details');
-        const company = await client.query('SELECT cnic_threshold FROM companies WHERE id = $1', [user.companyId]);
-        const threshold = company.rows[0].cnic_threshold;
-        if (Number(total) >= Number(threshold) && !dto.walkIn.cnic) {
-          throw new BadRequestException(`CNIC is mandatory for purchases of ${threshold} or more`);
-        }
-        const party = await client.query(
-          `INSERT INTO parties (company_id, name, mobile, cnic, is_customer, is_vendor)
-           VALUES ($1,$2,$3,$4,true,true) RETURNING id`,
-          [user.companyId, dto.walkIn.name, dto.walkIn.phone ?? null, dto.walkIn.cnic ?? null],
-        );
-        partyId = party.rows[0].id;
-        sellerName = dto.walkIn.name;
-        sellerCnic = dto.walkIn.cnic ?? null;
-        sellerPhone = dto.walkIn.phone ?? null;
-      }
+      const { partyId, sellerName, sellerCnic, sellerPhone } = await this.resolveSeller(client, user, dto, total);
       const doc = await client.query(
         `INSERT INTO old_gold_purchase_documents (company_id, branch_id, party_id, seller_name, seller_cnic, seller_phone,
                                                   doc_date, total_amount, paid_amount, counter_session_id, narration, created_by)
@@ -200,15 +219,116 @@ export class OldGoldPurchaseService {
     });
   }
 
-  async list(user: AuthedUser) {
+  async list(user: AuthedUser, filter: { branchId?: string; status?: string; deleted?: boolean } = {}) {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT d.*, p.name AS party_name,
                 (SELECT COUNT(*) FROM old_gold_purchase_lines l WHERE l.document_id = d.id) AS line_count,
                 (SELECT COALESCE(SUM(pure_weight),0) FROM old_gold_purchase_lines l WHERE l.document_id = d.id) AS total_pure_weight
            FROM old_gold_purchase_documents d JOIN parties p ON p.id = d.party_id
-          WHERE d.deleted_at IS NULL ORDER BY d.created_at DESC LIMIT 100`);
+          WHERE ($3::boolean AND d.deleted_at IS NOT NULL OR NOT $3::boolean AND d.deleted_at IS NULL)
+            AND ($1::uuid IS NULL OR d.branch_id = $1) AND ($2::text IS NULL OR d.status = $2)
+          ORDER BY d.created_at DESC LIMIT 100`,
+        [filter.branchId ?? null, filter.status ?? null, !!filter.deleted]);
       return res.rows;
+    });
+  }
+
+  // ---- DC.2: view-one with lines, draft edit, draft delete/restore ----
+  // Posted documents are never edited or deleted: the paired Return (OPR)
+  // is the correction path (spec 5A).
+
+  async get(user: AuthedUser, id: string) {
+    return this.db.withTenant(user.companyId, async (client) => {
+      const doc = await client.query(
+        `SELECT d.*, p.name AS party_name FROM old_gold_purchase_documents d
+           JOIN parties p ON p.id = d.party_id
+          WHERE d.id = $1 AND d.deleted_at IS NULL`, [id]);
+      if (!doc.rows[0]) throw new NotFoundException('Document not found');
+      const lines = await client.query(
+        'SELECT * FROM old_gold_purchase_lines WHERE document_id = $1 ORDER BY id', [id]);
+      const totals = await client.query(
+        `SELECT COALESCE(SUM(gross_weight),0) AS gross_weight, COALESCE(SUM(net_weight),0) AS net_weight,
+                COALESCE(SUM(pure_weight),0) AS pure_weight, COALESCE(SUM(amount),0) AS amount
+           FROM old_gold_purchase_lines WHERE document_id = $1`, [id]);
+      return { ...doc.rows[0], lines: lines.rows, totals: totals.rows[0] };
+    });
+  }
+
+  private async loadDraft(client: any, id: string) {
+    const doc = await client.query('SELECT * FROM old_gold_purchase_documents WHERE id = $1 FOR UPDATE', [id]);
+    if (!doc.rows[0] || doc.rows[0].deleted_at) throw new NotFoundException('Document not found');
+    if (doc.rows[0].status !== 'draft') {
+      throw new BadRequestException('Only a draft can be changed — a posted purchase is corrected with its paired Return (OPR)');
+    }
+    if (doc.rows[0].is_return) throw new BadRequestException('Return documents cannot be edited');
+    return doc.rows[0];
+  }
+
+  async update(user: AuthedUser, id: string, dto: any) {
+    requireRight(user, 'old_gold_purchase.create');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const doc = await this.loadDraft(client, id);
+      const lines = this.computeLines(dto.lines);
+      const total = this.linesTotal(lines);
+      // Seller: re-resolve only when the edit supplies a party / walk-in;
+      // otherwise the draft keeps the seller captured at creation.
+      const seller = (dto.partyId || dto.walkIn)
+        ? await this.resolveSeller(client, user, dto, total)
+        : { partyId: doc.party_id, sellerName: dto.sellerName !== undefined ? dto.sellerName : doc.seller_name,
+            sellerCnic: dto.sellerCnic !== undefined ? dto.sellerCnic : doc.seller_cnic,
+            sellerPhone: dto.sellerPhone !== undefined ? dto.sellerPhone : doc.seller_phone };
+      await client.query(
+        `UPDATE old_gold_purchase_documents
+            SET party_id = $1, seller_name = $2, seller_cnic = $3, seller_phone = $4, doc_date = $5,
+                total_amount = $6, paid_amount = $7, counter_session_id = $8, narration = $9
+          WHERE id = $10`,
+        [seller.partyId, seller.sellerName, seller.sellerCnic, seller.sellerPhone, dto.docDate,
+         total, dto.paidAmount ?? '0', dto.counterSessionId ?? null, dto.narration ?? null, id]);
+      await client.query('DELETE FROM old_gold_purchase_lines WHERE document_id = $1', [id]);
+      for (const l of lines) {
+        await client.query(
+          `INSERT INTO old_gold_purchase_lines (document_id, description, gross_weight, purity, deduction_mode,
+                                                deduction_value, net_weight, pure_weight, gold_rate, amount)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+          [id, l.description ?? null, l.grossWeight, l.purity, l.deductionMode, l.deductionValue,
+           l.netWeight, l.pureWeight, l.goldRate, l.amount]);
+      }
+      await this.audit.log(client, {
+        ...this.ctx(user), branchId: doc.branch_id, entityId: id, action: 'update',
+        newValue: `draft edited: ${lines.length} lines, total ${total}`,
+      });
+      return { id, status: 'draft', totalAmount: total };
+    });
+  }
+
+  async delete(user: AuthedUser, id: string, reason: string) {
+    requireRight(user, 'old_gold_purchase.create');
+    if (!reason?.trim()) throw new BadRequestException('A reason is required to delete a document');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const doc = await this.loadDraft(client, id);
+      await client.query(
+        'UPDATE old_gold_purchase_documents SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1',
+        [id, user.employeeId, reason]);
+      await this.audit.log(client, {
+        ...this.ctx(user), branchId: doc.branch_id, entityId: id, action: 'delete', newValue: reason,
+      });
+      return { id, deleted: true };
+    });
+  }
+
+  async restore(user: AuthedUser, id: string) {
+    requireRight(user, 'old_gold_purchase.create');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const doc = await client.query('SELECT * FROM old_gold_purchase_documents WHERE id = $1 FOR UPDATE', [id]);
+      if (!doc.rows[0] || !doc.rows[0].deleted_at) throw new NotFoundException('Deleted document not found');
+      await client.query(
+        'UPDATE old_gold_purchase_documents SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1',
+        [id]);
+      await this.audit.log(client, {
+        ...this.ctx(user), branchId: doc.rows[0].branch_id, entityId: id, action: 'restore',
+      });
+      return { id, restored: true };
     });
   }
 }

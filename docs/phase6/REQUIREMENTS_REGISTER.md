@@ -114,8 +114,8 @@ The single register of every requirement the owner has given or updated. If a re
 | REQ-072 | Employees / roles / rights management API (list, view, create, edit, delete, restore for staff accounts and permissions) | CRUD audit gap 1 (blocking) | Planned | Admin batch SB3 (Company Admin portal) |
 | REQ-073 | Branches management API (create beyond the first branch, view, edit, delete, restore; branch limit enforced with the reason shown) | CRUD audit gap 2 (blocking) | Planned | Admin batch SB3 |
 | REQ-074 | Companies lifecycle in the SaaS portal: view-one, edit name/status, suspend/reactivate, delete/restore | CRUD audit gap 3 (blocking) | Planned | Admin batch SB1–SB2 |
-| REQ-075 | Draft edit and draft delete for every transaction family (a mistaken draft must be fixable/removable; Returns remain the delete path for posted documents) | CRUD audit gap 4 (blocking) | Planned | Document-completeness batch (after admin batch) |
-| REQ-076 | View-one with lines for every document family (Payroll already has it) | CRUD audit gap 5 (blocking) | Planned | Document-completeness batch |
+| REQ-075 | Draft edit and draft delete for every transaction family (a mistaken draft must be fixable/removable; Returns remain the delete path for posted documents) | CRUD audit gap 4 (blocking) | Built-not-deployed | DC batch (DC.1 + DC.2) — built + integrated, deploying |
+| REQ-076 | View-one with lines for every document family (Payroll already has it) | CRUD audit gap 5 (blocking) | Built-not-deployed | DC batch (DC.1 + DC.2) — built + integrated, deploying |
 | REQ-077 | Opening Balance/Stock lines retrievable (detail endpoint) — required for migration cutover review | CRUD audit gap 5 + Openings spec | Planned | Openings API + screens batch (REQ-088) |
 | REQ-078 | Product categories: restore + deleted-records list (parties/products already have them) | CRUD audit (nice-to-have) | Planned | Products/Categories API + screen |
 | REQ-079 | Counters: restore for deleted counters + view-one | CRUD audit (nice-to-have) | Planned | Counters API + screen |
