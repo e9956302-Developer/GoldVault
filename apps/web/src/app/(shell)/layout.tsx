@@ -18,6 +18,11 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
   const [label, setLabel] = useState('');
   const [labelSaved, setLabelSaved] = useState(false);
   const [error, setError] = useState('');
+  // Sidebar open-section state. ALL hooks must sit above the public-mode
+  // early return below — a hook after that return changes the hook count
+  // when navigating from / into the app and crashes the shell.
+  const [openGroup, setOpenGroup] = useState<string | null>(null);
+  useEffect(() => { setOpenGroup(null); }, [pathname]);
 
   useEffect(() => {
     // Public mode: the landing page at / is served with no auth redirect
@@ -178,8 +183,6 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
   // keyboard-toggling) a heading slides its pages open. The section holding
   // the current page is the resting state and its heading is tinted.
   const activeGroup = navGroups.find((g) => g.links.some(([href]) => isActive(href)))?.title ?? navGroups[0].title;
-  const [openGroup, setOpenGroup] = useState<string | null>(null);
-  useEffect(() => { setOpenGroup(null); }, [pathname]);
   const shownGroup = openGroup === null ? activeGroup : openGroup;
   return (
     <div>
