@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useState, type ReactNode } from 'react';
-import { useRouter } from 'next/navigation';
+import { useRouter, usePathname } from 'next/navigation';
 import { api, getToken, setToken } from '@/lib/api';
 
 interface Profile {
@@ -12,6 +12,7 @@ interface Me { employeeId: string; roles: string[]; totpPending: boolean }
 
 export default function ShellLayout({ children }: { children: ReactNode }) {
   const router = useRouter();
+  const pathname = usePathname();
   const [profile, setProfile] = useState<Profile | null>(null);
   const [me, setMe] = useState<Me | null>(null);
   const [label, setLabel] = useState('');
@@ -65,6 +66,83 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
   }
 
   const homeBranch = profile.branches[0];
+  const isAdmin = me.roles.includes('SaaS Admin');
+  const navGroups: { title: string; links: [string, string][] }[] = [
+    {
+      title: 'Overview',
+      links: [
+        ...(isAdmin ? [] : [['/', 'Modules']] as [string, string][]),
+        ['/company', 'Dashboard'],
+      ],
+    },
+    {
+      title: 'Masters',
+      links: [
+        ['/parties', 'Parties'],
+        ['/products', 'Products'],
+        ['/counters', 'Counters'],
+        ['/openings', 'Openings'],
+      ],
+    },
+    {
+      title: 'Transactions',
+      links: [
+        ['/gold-cash', 'Gold / Cash'],
+        ['/gold-cast', 'Gold Cast'],
+        ['/gold-cast-jewellery', 'Gold Cast Jewellery'],
+        ['/jewellery-order', 'Jewellery Order'],
+        ['/jewellery-receive', 'Jewellery Receive'],
+        ['/old-gold-purchase', 'Old Gold Purchase'],
+        ['/sales', 'Sales'],
+        ['/expenses', 'Expenses'],
+        ['/gold-conversions', 'Gold Conversion'],
+        ['/stock-conversions', 'Stock Conversion'],
+        ['/transfers', 'Transfers'],
+      ],
+    },
+    {
+      title: 'Workshop & Services',
+      links: [
+        ['/melting', 'Melting & Refining'],
+        ['/repairs', 'Repair Jobs'],
+        ['/workshop', 'Workshop'],
+        ['/hr', 'HR & Payroll'],
+      ],
+    },
+    {
+      title: 'Insights',
+      links: [
+        ['/reports', 'Reports'],
+        ['/crm', 'CRM'],
+        ['/sharing', 'Design Library'],
+      ],
+    },
+    {
+      title: 'Company',
+      links: [
+        ['/company/branches', 'Branches'],
+        ['/company/staff', 'Staff'],
+        ['/company/roles', 'Roles & Permissions'],
+        ['/company/subscription', 'Subscription'],
+        ['/company/sessions', 'Sessions'],
+        ['/company/branding', 'Profile & Branding'],
+      ],
+    },
+    ...(isAdmin
+      ? [{
+          title: 'Admin',
+          links: [
+            ['/admin', 'Dashboard (Admin)'],
+            ['/admin/companies', 'Companies (Admin)'],
+            ['/admin/plans', 'Plans (Admin)'],
+            ['/admin/payments', 'Payments (Admin)'],
+            ['/admin/deleted', 'Deleted Records (Admin)'],
+          ] as [string, string][],
+        }]
+      : []),
+  ];
+  const isActive = (href: string) =>
+    pathname === href || (href !== '/' && href !== '/company' && pathname.startsWith(`${href}/`));
   return (
     <div>
       <header className="gv-header">
@@ -78,65 +156,38 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
         <span className="gv-muted">{me.roles.join(', ')}</span>
         <button className="gv-btn-secondary" onClick={signOut}>Sign out</button>
       </header>
-      <nav className="gv-nav">
-        {!me.roles.includes('SaaS Admin') && <a href="/">Modules</a>}
-        <a href="/parties">Parties</a>
-        <a href="/products">Products</a>
-        <a href="/counters">Counters</a>
-        <a href="/openings">Openings</a>
-        <a href="/gold-cash">Gold / Cash</a>
-        <a href="/gold-cast">Gold Cast</a>
-        <a href="/gold-cast-jewellery">Gold Cast Jewellery</a>
-        <a href="/jewellery-order">Jewellery Order</a>
-        <a href="/jewellery-receive">Jewellery Receive</a>
-        <a href="/expenses">Expenses</a>
-        <a href="/gold-conversions">Gold Conversion</a>
-        <a href="/stock-conversions">Stock Conversion</a>
-        <a href="/old-gold-purchase">Old Gold Purchase</a>
-        <a href="/sales">Sales</a>
-        <a href="/transfers">Transfers</a>
-        <a href="/melting">Melting & Refining</a>
-        <a href="/repairs">Repair Jobs</a>
-        <a href="/workshop">Workshop</a>
-        <a href="/hr">HR & Payroll</a>
-        <a href="/reports">Reports</a>
-        <a href="/crm">CRM</a>
-        <a href="/sharing">Design Library</a>
-        <a href="/company/branding">Profile & Branding</a>
-        <a href="/company">Dashboard</a>
-        <a href="/company/branches">Branches</a>
-        <a href="/company/staff">Staff</a>
-        <a href="/company/roles">Roles &amp; Permissions</a>
-        <a href="/company/subscription">Subscription</a>
-        <a href="/company/sessions">Sessions</a>
-        {me.roles.includes('SaaS Admin') && <a href="/admin">Dashboard (Admin)</a>}
-        {me.roles.includes('SaaS Admin') && <a href="/admin/companies">Companies (Admin)</a>}
-        {me.roles.includes('SaaS Admin') && <a href="/admin/deleted">Deleted Records (Admin)</a>}
-        {me.roles.includes('SaaS Admin') && <a href="/admin/plans">Plans (Admin)</a>}
-        {me.roles.includes('SaaS Admin') && <a href="/admin/payments">Payments (Admin)</a>}
-      </nav>
-      {profile.device && !profile.device.label && !labelSaved && (
-        <div className="gv-main" style={{ paddingBottom: 0 }}>
-          <div className="gv-card">
-            <strong>Name this machine</strong>
-            <p className="gv-muted" style={{ margin: '0.35rem 0 0.75rem' }}>
-              Audit records show which system made each change. Give this computer a name the whole shop
-              recognises — for example “Main Branch — Counter 1 PC”.
-            </p>
-            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-              <input
-                style={{ flex: '1 1 16rem', padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }}
-                placeholder="e.g. Main Branch — Counter 1 PC"
-                value={label}
-                onChange={(e) => setLabel(e.target.value)}
-              />
-              <button className="gv-btn-secondary" onClick={saveLabel}>Save name</button>
+      <div className="gv-shell">
+        <aside className="gv-sidebar">
+          {navGroups.map((g) => (
+            <nav className="gv-nav-group" key={g.title} aria-label={g.title}>
+              <h4>{g.title}</h4>
+              {g.links.map(([href, text]) => (
+                <a key={href} href={href} className={isActive(href) ? 'active' : undefined}>{text}</a>
+              ))}
+            </nav>
+          ))}
+        </aside>
+        <div className="gv-content">
+          {profile.device && !profile.device.label && !labelSaved && (
+            <div className="gv-main" style={{ paddingBottom: 0 }}>
+              <div className="gv-card">
+                <strong>Name this machine</strong>
+                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.6rem' }}>
+                  <input
+                    style={{ flex: '1 1 16rem', padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }}
+                    placeholder="e.g. Main Branch — Counter 1 PC"
+                    value={label}
+                    onChange={(e) => setLabel(e.target.value)}
+                  />
+                  <button className="gv-btn-secondary" onClick={saveLabel}>Save name</button>
+                </div>
+                {error && <p className="gv-error">{error}</p>}
+              </div>
             </div>
-            {error && <p className="gv-error">{error}</p>}
-          </div>
+          )}
+          <main className="gv-main">{children}</main>
         </div>
-      )}
-      <main className="gv-main">{children}</main>
+      </div>
     </div>
   );
 }

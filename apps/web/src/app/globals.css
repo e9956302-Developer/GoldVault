@@ -1,70 +1,125 @@
-/* GoldVault design tokens — professional, light, relative sizing only. */
+/* GoldVault design tokens v2 — UI UX Pro Max synthesis (design-system/goldvault/MASTER.md):
+   light warm theme, gold brand, Fira Sans / Fira Code, density 9, motion 2, relative sizing only. */
 :root {
-  --gv-bg: #f6f7f9;
+  --gv-bg: #f8f7f4;
   --gv-surface: #ffffff;
-  --gv-ink: #1c2430;
-  --gv-muted: #5b6675;
-  --gv-line: #dde2e9;
+  --gv-surface-2: #f1eee6;
+  --gv-ink: #1f2430;
+  --gv-muted: #5f6b7a;
+  --gv-line: #e3e0d8;
   --gv-accent: #8a6d1f;
+  --gv-accent-strong: #6f5610;
+  --gv-accent-soft: #f5edd7;
   --gv-accent-ink: #ffffff;
   --gv-danger: #b3261e;
   --gv-warn: #b45309;
-  --gv-radius: 0.5rem;
+  --gv-ok: #1e7d46;
+  --gv-radius: 0.375rem;
+  --gv-font-sans: "Fira Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --gv-font-mono: "Fira Code", ui-monospace, "SF Mono", Consolas, monospace;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
 body {
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-family: var(--gv-font-sans);
   background: var(--gv-bg);
   color: var(--gv-ink);
   font-size: 1rem;
   line-height: 1.45;
 }
-a { color: var(--gv-accent); }
+a { color: var(--gv-accent-strong); }
+button, input, select, textarea { font-family: inherit; }
+:focus-visible { outline: 2px solid var(--gv-accent); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}
 .gv-card {
   background: var(--gv-surface);
   border: 1px solid var(--gv-line);
   border-radius: var(--gv-radius);
-  padding: 1.25rem;
+  padding: 1rem;
+  box-shadow: 0 1px 2px rgba(31, 36, 48, 0.05);
 }
-.gv-field { display: flex; flex-direction: column; gap: 0.35rem; margin-bottom: 1rem; }
-.gv-field label { font-size: 0.875rem; color: var(--gv-muted); }
-.gv-field input {
-  padding: 0.55rem 0.7rem; border: 1px solid var(--gv-line); border-radius: var(--gv-radius);
-  font-size: 1rem; width: 100%;
+.gv-field { display: flex; flex-direction: column; gap: 0.3rem; margin-bottom: 0.85rem; }
+.gv-field label { font-size: 0.85rem; color: var(--gv-muted); font-weight: 500; }
+.gv-field input, .gv-field select, .gv-field textarea {
+  padding: 0.5rem 0.65rem; border: 1px solid var(--gv-line); border-radius: var(--gv-radius);
+  font-size: 1rem; width: 100%; background: var(--gv-surface); color: var(--gv-ink);
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+.gv-field input:focus, .gv-field select:focus, .gv-field textarea:focus {
+  border-color: var(--gv-accent); box-shadow: 0 0 0 3px var(--gv-accent-soft); outline: none;
 }
 .gv-btn {
   background: var(--gv-accent); color: var(--gv-accent-ink); border: 0; cursor: pointer;
-  padding: 0.6rem 1.1rem; border-radius: var(--gv-radius); font-size: 1rem; width: 100%;
+  padding: 0.55rem 1.05rem; border-radius: var(--gv-radius); font-size: 1rem; width: 100%;
+  font-weight: 600; transition: background 150ms ease;
 }
+.gv-btn:hover:not(:disabled) { background: var(--gv-accent-strong); }
 .gv-btn:disabled { opacity: 0.6; cursor: default; }
 .gv-btn-secondary {
   background: var(--gv-surface); color: var(--gv-ink); border: 1px solid var(--gv-line);
-  padding: 0.45rem 0.9rem; border-radius: var(--gv-radius); cursor: pointer; width: auto;
+  padding: 0.42rem 0.85rem; border-radius: var(--gv-radius); cursor: pointer; width: auto;
+  transition: background 150ms ease, border-color 150ms ease;
 }
+.gv-btn-secondary:hover:not(:disabled) { background: var(--gv-surface-2); border-color: var(--gv-accent); }
+.gv-btn-secondary:disabled { opacity: 0.6; cursor: default; }
 .gv-error { color: var(--gv-danger); font-size: 0.9rem; margin: 0.5rem 0; }
 .gv-muted { color: var(--gv-muted); }
+.gv-ok { color: var(--gv-ok); }
+.gv-badge {
+  display: inline-block; padding: 0.1rem 0.5rem; border-radius: 999px; font-size: 0.78rem;
+  font-weight: 600; background: var(--gv-surface-2); color: var(--gv-ink); border: 1px solid var(--gv-line);
+  white-space: nowrap;
+}
+.gv-badge-gold { background: var(--gv-accent-soft); border-color: var(--gv-accent); color: var(--gv-accent-strong); }
+.gv-badge-ok { background: #e2f2e7; border-color: var(--gv-ok); color: var(--gv-ok); }
+.gv-badge-danger { background: #fae7e5; border-color: var(--gv-danger); color: var(--gv-danger); }
+.gv-badge-warn { background: #fdf0e0; border-color: var(--gv-warn); color: var(--gv-warn); }
 .gv-header {
   display: flex; align-items: center; gap: 1rem; flex-wrap: wrap;
   background: var(--gv-surface); border-bottom: 1px solid var(--gv-line);
-  padding: 0.7rem 1.25rem;
+  padding: 0.6rem 1.25rem; position: sticky; top: 0; z-index: 20;
 }
-.gv-header .gv-brand { font-weight: 700; font-size: 1.1rem; }
+.gv-header .gv-brand { font-weight: 700; font-size: 1.15rem; color: var(--gv-accent-strong); letter-spacing: 0.01em; }
 .gv-header .gv-company { color: var(--gv-muted); }
 .gv-header .spacer { flex: 1; }
-.gv-main { max-width: 72rem; margin: 0 auto; padding: 1.25rem; }
-.gv-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(14rem, 100%), 1fr)); gap: 1rem; }
-.gv-module { padding: 1rem; }
-.gv-module h3 { margin: 0 0 0.35rem; font-size: 1rem; }
-.gv-nav {
-  display: flex; gap: 1rem; flex-wrap: wrap; align-items: center;
-  background: var(--gv-surface); border-bottom: 1px solid var(--gv-line);
-  padding: 0.5rem 1.25rem;
+.gv-shell { display: flex; align-items: stretch; min-height: calc(100vh - 3.2rem); }
+.gv-sidebar {
+  flex: 0 0 13.5rem; background: var(--gv-surface); border-right: 1px solid var(--gv-line);
+  padding: 0.85rem 0.6rem 1.5rem; display: flex; flex-direction: column; gap: 1rem;
 }
-.gv-nav a { text-decoration: none; font-size: 0.95rem; }
-.gv-table { width: 100%; border-collapse: collapse; font-size: 0.95rem; }
-.gv-table th, .gv-table td { text-align: left; padding: 0.5rem 0.6rem; border-bottom: 1px solid var(--gv-line); vertical-align: top; }
-.gv-table th { color: var(--gv-muted); font-weight: 600; }
-.gv-num { text-align: right !important; font-variant-numeric: tabular-nums; }
+.gv-nav-group h4 {
+  margin: 0 0.5rem 0.35rem; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.08em;
+  text-transform: uppercase; color: var(--gv-muted);
+}
+.gv-nav-group a {
+  display: block; padding: 0.38rem 0.6rem; border-radius: var(--gv-radius);
+  color: var(--gv-ink); text-decoration: none; font-size: 0.93rem; line-height: 1.3;
+  transition: background 150ms ease;
+}
+.gv-nav-group a:hover { background: var(--gv-surface-2); }
+.gv-nav-group a.active { background: var(--gv-accent-soft); color: var(--gv-accent-strong); font-weight: 600; }
+.gv-content { flex: 1 1 auto; min-width: 0; }
+.gv-main { max-width: 76rem; margin: 0 auto; padding: 1.1rem 1.25rem 2rem; }
+@media (max-width: 64rem) {
+  .gv-shell { flex-direction: column; }
+  .gv-sidebar {
+    flex: none; flex-direction: row; flex-wrap: nowrap; overflow-x: auto; gap: 1.25rem;
+    border-right: 0; border-bottom: 1px solid var(--gv-line); padding: 0.6rem 0.8rem;
+  }
+  .gv-nav-group { flex: 0 0 auto; }
+  .gv-nav-group a { white-space: nowrap; }
+}
+.gv-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(14rem, 100%), 1fr)); gap: 1rem; }
+.gv-module { padding: 1rem; transition: border-color 150ms ease, box-shadow 150ms ease; }
+.gv-module:hover { border-color: var(--gv-accent); box-shadow: 0 2px 8px rgba(31, 36, 48, 0.08); }
+.gv-module h3 { margin: 0 0 0.35rem; font-size: 1rem; }
+.gv-table { width: 100%; border-collapse: collapse; font-size: 0.94rem; }
+.gv-table th, .gv-table td { text-align: left; padding: 0.45rem 0.6rem; border-bottom: 1px solid var(--gv-line); vertical-align: top; }
+.gv-table th { color: var(--gv-muted); font-weight: 600; font-size: 0.82rem; text-transform: uppercase; letter-spacing: 0.04em; background: var(--gv-surface-2); }
+.gv-table tbody tr { transition: background 150ms ease; }
+.gv-table tbody tr:hover { background: var(--gv-accent-soft); }
+.gv-num { text-align: right !important; font-family: var(--gv-font-mono); font-variant-numeric: tabular-nums; font-size: 0.92em; }
 .gv-center { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 1rem; }
 .gv-auth-card { width: min(24rem, 100%); }
