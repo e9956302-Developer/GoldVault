@@ -12,6 +12,7 @@ export default function LoginPage() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const codeRef = useRef<HTMLInputElement>(null);
+  const verifyRef = useRef<HTMLButtonElement>(null);
 
   // The authenticator step is a pop-up (owner request, 3 Dec 2026): when it
   // opens, focus lands straight in the code box so the code can be typed or
@@ -59,7 +60,12 @@ export default function LoginPage() {
           <input id="password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
         </div>
         {!needsTotp && error && <p className="gv-error">{error}</p>}
-        <button className="gv-btn" type="submit" disabled={busy || needsTotp}>{busy && !needsTotp ? 'Signing in…' : 'Sign in'}</button>
+        {/* While the authenticator pop-up is open this button is not rendered
+            at all: a disabled first submit button blocks the form's implicit
+            submission, which is what made Enter in the code box a no-op. */}
+        {!needsTotp && (
+          <button className="gv-btn" type="submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
+        )}
         <p style={{ textAlign: 'center', margin: '0.75rem 0 0' }}>
           <a href="/forgot-password">Forgot password?</a>
         </p>
@@ -89,6 +95,15 @@ export default function LoginPage() {
                   placeholder="123456"
                   value={totpCode}
                   onChange={(e) => setTotpCode(e.target.value)}
+                  onKeyDown={(e) => {
+                    // Enter in the code box = clicking "Verify & sign in"
+                    // (owner rule). Explicit, so it works regardless of the
+                    // form's implicit-submission state.
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      verifyRef.current?.click();
+                    }
+                  }}
                   required={needsTotp}
                   style={{ fontSize: '1.35rem', letterSpacing: '0.35em', textAlign: 'center' }}
                 />
@@ -97,7 +112,7 @@ export default function LoginPage() {
                 Lost your phone? Use a recovery code instead.
               </p>
               {error && <p className="gv-error">{error}</p>}
-              <button className="gv-btn" type="submit" disabled={busy}>{busy ? 'Verifying…' : 'Verify & sign in'}</button>
+              <button ref={verifyRef} className="gv-btn" type="submit" disabled={busy}>{busy ? 'Verifying…' : 'Verify & sign in'}</button>
               <button
                 className="gv-btn-secondary"
                 type="button"
