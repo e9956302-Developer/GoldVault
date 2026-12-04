@@ -28,6 +28,14 @@ export class GoldCastService {
     private readonly posting: PostingService,
   ) {}
 
+  /** REQ-136: the document's branch is the signed-in account's branch —
+   *  never a client-supplied value. An account with no branch cannot use
+   *  this page at all. */
+  private accountBranch(user: AuthedUser): string {
+    if (!user.branchId) throw new BadRequestException('Your account is not linked to a branch');
+    return user.branchId;
+  }
+
   private ctx(user: AuthedUser) {
     return {
       companyId: user.companyId, employeeId: user.employeeId, sessionId: user.sessionId,
@@ -70,6 +78,7 @@ export class GoldCastService {
   async create(user: AuthedUser, dto: any) {
     requireRight(user, 'gold_cast.create');
     this.validateHeader(dto);
+    const branchId = this.accountBranch(user);
     return this.db.withTenant(user.companyId, async (client) => {
       const convertedGold = this.resolveConvertedGold(dto);
       const doc = await client.query(
@@ -77,14 +86,14 @@ export class GoldCastService {
                                           counter_session_id, narration, created_by)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
         [
-          user.companyId, dto.branchId, dto.partyId, dto.docDate, dto.goldRate ?? '0',
+          user.companyId, branchId, dto.partyId, dto.docDate, dto.goldRate ?? '0',
           dto.receiveGold ?? '0', dto.receiveAmount ?? '0', convertedGold,
           dto.counterSessionId ?? null, dto.narration ?? null, user.employeeId,
         ],
       );
       const docId: string = doc.rows[0].id;
       await this.insertLines(client, docId, dto.lines ?? [], dto.goldRate ?? '0');
-      await this.audit.log(client, { ...this.ctx(user), branchId: dto.branchId, entityId: docId, action: 'create' });
+      await this.audit.log(client, { ...this.ctx(user), branchId, entityId: docId, action: 'create' });
       return { id: docId, status: 'draft' };
     });
   }
@@ -251,6 +260,7 @@ export class GoldCastService {
   }
 
   async list(user: AuthedUser, filter: { status?: string; deleted?: boolean } = {}) {
+    const branchId = this.accountBranch(user);
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT d.id, d.party_id, p.name AS party_name, d.company_doc_no, d.branch_serial_no, d.doc_date, d.status,
@@ -262,8 +272,9 @@ export class GoldCastService {
            FROM gold_cast_documents d JOIN parties p ON p.id = d.party_id
           WHERE ($2::boolean AND d.deleted_at IS NOT NULL OR NOT $2::boolean AND d.deleted_at IS NULL)
             AND ($1::text IS NULL OR d.status = $1)
+            AND d.branch_id = $3
           ORDER BY d.created_at DESC LIMIT 100`,
-        [filter.status ?? null, !!filter.deleted],
+        [filter.status ?? null, !!filter.deleted, branchId],
       );
       return res.rows;
     });

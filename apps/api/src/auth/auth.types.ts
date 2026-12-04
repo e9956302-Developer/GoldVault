@@ -1,6 +1,7 @@
 export interface AuthedUser {
   employeeId: string;
   companyId: string;
+  branchId: string | null; // the account's own branch (employees.branch_id); every account belongs to exactly one branch
   sessionId: string;
   deviceId: string | null;
   isPlatform: boolean; // holds a platform role (roles.company_id IS NULL), e.g. SaaS Admin

@@ -69,6 +69,12 @@ interface DocDetail {
   totals: { cast_weight: string; net_weight: string };
 }
 
+interface MeInfo { employeeId: string; companyId: string; branchId: string | null; rights: string[]; roles: string[] }
+interface RateEntry {
+  id: string; rate: string; effective_at: string; source: string;
+  set_by_name: string | null; change?: string | null;
+}
+
 interface CartLine {
   productId: string;
   castWeight: string;
@@ -94,6 +100,13 @@ function fmtGold4(v: string | number): string {
 }
 function fmtRs(v: string | number): string {
   return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+function fmtSetAt(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const date = d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
+  const time = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
+  return `${date}, ${time}`;
 }
 function fmtRs0(v: number): string {
   return Math.round(v).toLocaleString('en-PK', { maximumFractionDigits: 0 });
@@ -126,7 +139,7 @@ function roundHalfEven(v: number, dp: number): number {
 interface LinePreview { waste: number; tot: number; net: number; impurity: number }
 
 export default function GoldCastPage() {
-  const [branches, setBranches] = useState<Branch[]>([]);
+  const [me, setMe] = useState<MeInfo | null>(null);
   const [parties, setParties] = useState<PartyOpt[]>([]);
   const [products, setProducts] = useState<ProductOpt[]>([]);
   const [counters, setCounters] = useState<CounterRow[]>([]);
@@ -141,8 +154,6 @@ export default function GoldCastPage() {
 
   // create-form state (preserved across mode switches)
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [editBranchId, setEditBranchId] = useState('');
-  const [fBranchId, setFBranchId] = useState('');
   const [fPartyId, setFPartyId] = useState('');
   const [fDate, setFDate] = useState(today());
   const [fGoldRate, setFGoldRate] = useState('');
@@ -154,6 +165,12 @@ export default function GoldCastPage() {
   const [goldEditing, setGoldEditing] = useState(false);
   const [fSessionId, setFSessionId] = useState('');
   const [fNarration, setFNarration] = useState('');
+  // branch gold rate register (REQ-136)
+  const [rateEntry, setRateEntry] = useState<RateEntry | null>(null);
+  const [currentRate, setCurrentRate] = useState<RateEntry | null>(null);
+  const [ratePristine, setRatePristine] = useState(true);
+  const [rateHistoryOpen, setRateHistoryOpen] = useState(false);
+  const [rateHistory, setRateHistory] = useState<RateEntry[] | null>(null);
 
   // view / confirm state (History)
   const [view, setView] = useState<DocDetail | null>(null);
@@ -198,11 +215,7 @@ export default function GoldCastPage() {
 
   useEffect(() => {
     (async () => {
-      try {
-        const profile = await api<{ branches: Branch[] }>('/company/profile');
-        setBranches(profile.branches);
-        if (profile.branches[0]) setFBranchId((cur) => cur || profile.branches[0].id);
-      } catch (err: any) { fail(err.message); }
+      try { setMe(await api<MeInfo>('/auth/me')); } catch (err: any) { fail(err.message); }
       try { setParties(await api<PartyOpt[]>('/parties?limit=200')); } catch (err: any) { fail(err.message); }
       try { setProducts(await api<ProductOpt[]>('/products?limit=200')); } catch (err: any) { fail(err.message); }
       try { setCounters(await api<CounterRow[]>('/counters')); } catch (err: any) { fail(err.message); }
@@ -222,8 +235,7 @@ export default function GoldCastPage() {
 
   const openSessionsFor = useCallback((branchId: string) =>
     counters.filter((c) => c.branch_id === branchId && c.open_session_id), [counters]);
-  const effectiveBranchId = editingId ? editBranchId : fBranchId;
-  const effectiveSessions = openSessionsFor(effectiveBranchId);
+  const effectiveSessions = me?.branchId ? openSessionsFor(me.branchId) : [];
 
   // ---------- line previews (mirror the server chain) ----------
   const eff = useCallback((raw: string, fallback: string | null | undefined): number | null => {
@@ -312,6 +324,72 @@ export default function GoldCastPage() {
     if (v < 0) return { text: 'in credit', color: 'var(--gv-ok)' };
     return { text: 'clear', color: 'var(--gv-ink)' };
   }
+  function balanceColor(v: number): string {
+    if (v > 0) return 'var(--gv-danger)';
+    if (v < 0) return 'var(--gv-ok)';
+    return 'var(--gv-ink)';
+  }
+
+  // ---------- branch gold rate register ----------
+  const canSetRate = !!me && (me.rights.includes('*') || me.rights.includes('gold_rate.set'));
+  const resolveRateForDate = useCallback(async (dateStr: string, applyPrefill: boolean) => {
+    try {
+      const entry = await api<RateEntry | null>(`/gold-rates/current?date=${encodeURIComponent(dateStr)}`);
+      setRateEntry(entry);
+      if (applyPrefill) setFGoldRate(entry ? String(entry.rate) : '');
+    } catch { /* register read is best-effort; the field stays editable */ }
+  }, []);
+  const resolveCurrentRate = useCallback(async () => {
+    try {
+      setCurrentRate(await api<RateEntry | null>('/gold-rates/current'));
+    } catch { /* same */ }
+  }, []);
+  useEffect(() => {
+    if (me?.branchId) { void resolveCurrentRate(); void resolveRateForDate(today(), true); }
+  }, [me, resolveCurrentRate, resolveRateForDate]);
+
+  function onDateChange(v: string) {
+    setFDate(v);
+    if (ratePristine && !editingId && v) void resolveRateForDate(v, true);
+  }
+
+  async function setAsBranchRate() {
+    const v = parseNum(fGoldRate);
+    if (v === null || Number.isNaN(v) || v <= 0) { fail('Gold rate must be greater than 0 to set it as the branch rate.'); rateRef.current?.focus(); return; }
+    setBusy(true);
+    try {
+      const entry = await api<RateEntry>('/gold-rates', { method: 'POST', body: JSON.stringify({ rate: String(v), source: 'form' }) });
+      setCurrentRate(entry);
+      setRateEntry(entry);
+      notify('Branch rate updated');
+      void resolveCurrentRate();
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+
+  useEffect(() => {
+    if (!rateHistoryOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setRateHistoryOpen(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [rateHistoryOpen]);
+
+  async function toggleRateHistory() {
+    if (rateHistoryOpen) { setRateHistoryOpen(false); return; }
+    try {
+      setRateHistory(await api<RateEntry[]>('/gold-rates?limit=5'));
+    } catch { setRateHistory([]); }
+    setRateHistoryOpen(true);
+  }
+
+  const rateStaleDays = rateEntry
+    ? Math.floor((Date.now() - new Date(rateEntry.effective_at).getTime()) / 86400000)
+    : 0;
+  const typedRateDiffers = (() => {
+    const v = parseNum(fGoldRate);
+    if (v === null || Number.isNaN(v)) return false;
+    if (!currentRate) return v > 0;
+    return Math.abs(v - Number(currentRate.rate)) > 0.0001;
+  })();
 
   // ---------- cart ----------
   function chooseEntryProduct(productId: string) {
@@ -360,20 +438,23 @@ export default function GoldCastPage() {
   }
 
   // ---------- form lifecycle ----------
-  function resetForm(keepBranchSession = true) {
-    setEditingId(null); setEditBranchId('');
-    setFPartyId(''); setFDate(today()); setFGoldRate('');
+  function resetForm() {
+    setEditingId(null);
+    setFPartyId(''); setFDate(today());
     setEntry({ ...EMPTY_ENTRY }); setCart([]);
     setFAmount(''); setPhysical(0); setGoldText(''); setGoldEditing(false);
     setFNarration('');
-    if (!keepBranchSession) { setFBranchId(''); setFSessionId(''); }
+    setRatePristine(true);
+    void resolveRateForDate(today(), true);
+    void resolveCurrentRate();
   }
 
   async function openEdit(doc: DocRow) {
     fail(''); setNotice('');
     try {
       const d = await api<DocDetail>(`/gold-cast/${doc.id}`);
-      setEditingId(d.id); setEditBranchId(d.branch_id);
+      setEditingId(d.id);
+      setRatePristine(false);
       setFPartyId(d.party_id); setFDate(String(d.doc_date).slice(0, 10));
       setFGoldRate(d.gold_rate != null ? String(d.gold_rate) : '');
       setCart(d.lines.map((l) => ({
@@ -401,7 +482,6 @@ export default function GoldCastPage() {
       if (focus && el) el.focus();
       return null;
     };
-    if (!editingId && !fBranchId) return bad('Branch: choose the branch.');
     if (!fPartyId) return bad('Party: choose the party.', partyRef.current);
     if (!fDate) return bad('Order date: choose the date.', dateRef.current);
     if (fDate > today()) return bad('Order date cannot be in the future.', dateRef.current);
@@ -431,7 +511,6 @@ export default function GoldCastPage() {
       narration: fNarration.trim() || undefined,
       lines: outLines,
     };
-    if (!editingId) body.branchId = fBranchId;
     return body;
   }
 
@@ -452,9 +531,7 @@ export default function GoldCastPage() {
       const r = await api<any>(`/gold-cast/${createdId}/post`, { method: 'POST', body: '{}' });
       const companyNo = r.companyDocNo ?? r.company_doc_no ?? '';
       const serialNo = r.branchSerialNo ?? r.branch_serial_no ?? '';
-      const keptBranch = fBranchId; const keptSession = fSessionId;
-      resetForm(true);
-      setFBranchId(keptBranch); setFSessionId(keptSession);
+      resetForm();
       setMode('create');
       notify(`Posted — Company document no. ${companyNo} · Branch serial ${serialNo}`);
       await reload();
@@ -486,8 +563,7 @@ export default function GoldCastPage() {
   }
 
   function cancelEdit() {
-    setEditingId(null);
-    resetForm(true);
+    resetForm();
     setMode('history');
   }
 
@@ -563,7 +639,7 @@ export default function GoldCastPage() {
       await api(`/gold-cast/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: deleteReason.trim() }) });
       setDeletingId(null); setDeleteReason('');
       notify('Draft deleted (it can be restored from the deleted view).');
-      if (editingId === id) { setEditingId(null); resetForm(true); }
+      if (editingId === id) { resetForm(); }
       await reload();
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
   }
@@ -603,58 +679,33 @@ export default function GoldCastPage() {
 
   const updGoldTag = balanceView ? balanceTag(balanceView.updGold) : null;
   const updAmtTag = balanceView ? balanceTag(balanceView.updAmount) : null;
-  const editingBranch = editingId ? branches.find((b) => b.id === editBranchId) : undefined;
+  const noBranch = me !== null && !me.branchId;
 
   return (
     <div>
-      <h1 style={{ marginTop: 0 }}>Gold Cast</h1>
+      <div className="gv-gc-title-row">
+        <h1 style={{ margin: 0 }}>Gold Cast</h1>
+        <div className="gv-gc-modes" role="group" aria-label="Gold Cast mode">
+          <button type="button" aria-pressed={mode === 'create'} onClick={() => { setMode('create'); setTimeout(() => partyRef.current?.focus(), 60); }}>Create Gold Cast Order</button>
+          <button type="button" aria-pressed={mode === 'history'} onClick={() => setMode('history')}>History</button>
+        </div>
+      </div>
+      {mode === 'create' && !noBranch && (
+        <p className="gv-gc-strip">
+          <kbd>Enter</kbd> Next field · on the last line field, adds the line — <kbd>F2</kbd> Save Transaction — <kbd>F8</kbd> Product field — <kbd>Esc</kbd> Clear line
+        </p>
+      )}
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
-
-      {/* ---------- mode switch ---------- */}
-      <div className="gv-gc-modes" role="group" aria-label="Gold Cast mode">
-        <button type="button" aria-pressed={mode === 'create'} onClick={() => { setMode('create'); setTimeout(() => partyRef.current?.focus(), 60); }}>Create Gold Cast Order</button>
-        <button type="button" aria-pressed={mode === 'history'} onClick={() => setMode('history')}>History</button>
-      </div>
+      {noBranch && <p className="gv-error">Your account is not linked to a branch</p>}
 
       {/* ================= CREATE MODE ================= */}
+      {!noBranch && (
       <div style={{ display: mode === 'create' ? undefined : 'none' }}>
-        <div className="gv-gc-headrow">
-          <h2 style={{ margin: 0, fontSize: '1.25rem' }}>
-            {editingId ? 'Edit Gold Cast Order' : 'New Gold Cast Order'}
-            {editingId && <span className="gv-muted" style={{ fontSize: '0.9rem', fontWeight: 400 }}> — draft</span>}
-          </h2>
-          <div className="gv-gc-selects">
-            <div className="gv-field">
-              <label>Branch</label>
-              {editingId ? (
-                <p style={{ margin: '0.35rem 0' }}>{editingBranch ? `${editingBranch.name} (${editingBranch.code})` : '—'}</p>
-              ) : (
-                <select value={fBranchId} onChange={(e) => { setFBranchId(e.target.value); setFSessionId(''); }} style={selectStyle}>
-                  <option value="">Select branch…</option>
-                  {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
-                </select>
-              )}
-            </div>
-            <div className="gv-field">
-              <label>Counter session</label>
-              {effectiveSessions.length > 0 ? (
-                <select value={fSessionId} onChange={(e) => setFSessionId(e.target.value)} style={selectStyle}>
-                  <option value="">No counter movement</option>
-                  {effectiveSessions.map((c) => (
-                    <option key={c.open_session_id!} value={c.open_session_id!}>{c.name} — open since {c.opened_at ? fmtDate(c.opened_at) : ''}</option>
-                  ))}
-                </select>
-              ) : (
-                <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
-              )}
-            </div>
-          </div>
-        </div>
-
         <div className="gv-gc-wrap">
-          {/* ---------- left panel ---------- */}
+          {/* ---------- left panel: two separate divs ---------- */}
           <div className="gv-gc-left">
+            <div className="gv-gc-card">
             <div className="gv-gc-hrow">
               <div className="gv-field">
                 <label>Party</label>
@@ -667,26 +718,66 @@ export default function GoldCastPage() {
                     </option>
                   ))}
                 </select>
+                {selectedParty && (
+                  <div className="gv-gc-prevline">
+                    Previous — Gold: <span style={{ color: balanceColor(Number(selectedParty.gold_balance)), fontWeight: 600 }}>{fmtGold(selectedParty.gold_balance)} g</span>
+                    {' · '}Amount: <span style={{ color: balanceColor(Number(selectedParty.amount_balance)), fontWeight: 600 }}>Rs {fmtRs(selectedParty.amount_balance)}</span>
+                  </div>
+                )}
               </div>
               <div className="gv-field">
                 <label>Order date</label>
-                <input ref={dateRef} type="date" value={fDate} onChange={(e) => setFDate(e.target.value)}
+                <input ref={dateRef} type="date" value={fDate} onChange={(e) => onDateChange(e.target.value)}
                   onKeyDown={enterTo(rateRef)} />
               </div>
               <div className="gv-field">
                 <label>Gold rate (Rs per gram)</label>
-                <input ref={rateRef} inputMode="decimal" value={fGoldRate} onChange={(e) => setFGoldRate(e.target.value)}
+                <input ref={rateRef} inputMode="decimal" value={fGoldRate}
+                  onChange={(e) => { setFGoldRate(e.target.value); setRatePristine(false); }}
                   onKeyDown={enterTo(productRef)} placeholder="0.00" />
+                {!currentRate && !rateEntry ? (
+                  <div className="gv-gc-since">No gold rate set for your branch yet.</div>
+                ) : rateEntry ? (
+                  <div className="gv-gc-popwrap">
+                    <div className={rateStaleDays >= 1 ? 'gv-gc-since warn' : 'gv-gc-since'}>
+                      <span>
+                        Branch rate · set {fmtSetAt(rateEntry.effective_at)}
+                        {rateEntry.source === 'seeded-from-document' ? ' · from a saved document' : rateEntry.set_by_name ? ` · by ${rateEntry.set_by_name}` : ''}
+                        {rateStaleDays >= 1 ? ` · unchanged for ${rateStaleDays} day${rateStaleDays === 1 ? '' : 's'}` : ''}
+                      </span>
+                      <button type="button" className="gv-gc-textbtn" onClick={() => void toggleRateHistory()}>History</button>
+                      {canSetRate && typedRateDiffers && (
+                        <button type="button" className="gv-gc-textbtn" disabled={busy} onClick={() => void setAsBranchRate()}>Set as branch rate</button>
+                      )}
+                    </div>
+                    {rateHistoryOpen && (
+                      <>
+                        <div style={{ position: 'fixed', inset: 0, zIndex: 29 }} onClick={() => setRateHistoryOpen(false)} />
+                        <div className="gv-gc-popover" role="dialog" aria-label="Branch rate history">
+                          {(rateHistory ?? []).length === 0 && <p className="gv-muted" style={{ margin: 0 }}>No rates recorded yet.</p>}
+                          {(rateHistory ?? []).map((h) => (
+                            <div key={h.id} style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', padding: '0.25rem 0', fontVariantNumeric: 'tabular-nums' }}>
+                              <span style={{ fontFamily: 'var(--gv-font-mono)' }}>Rs {fmtRs(h.rate)}</span>
+                              <span className="gv-muted">{fmtSetAt(h.effective_at)} · {h.source === 'seeded-from-document' ? 'Saved document' : (h.set_by_name ?? '')}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                ) : null}
               </div>
             </div>
+            </div>
+            <div className="gv-gc-card">
 
-            {/* ---------- line entry row ---------- */}
-            <h3 style={{ margin: '0.5rem 0' }}>Cast lines</h3>
-            <div className="gv-gc-entry"
+            {/* ---------- line entry row: five fields, one row ---------- */}
+            <div className="gv-gc-entry-scroll">
+            <div className="gv-gc-entry2"
               onKeyDown={(e) => {
                 if (e.key === 'Escape') { e.preventDefault(); setEntry({ ...EMPTY_ENTRY }); productRef.current?.focus(); }
               }}>
-              <div className="gv-field gv-gc-prod">
+              <div className="gv-field gv-gc-f-prod">
                 <label>Product</label>
                 <select ref={productRef} data-hotkey="search" value={entry.productId} onChange={(e) => chooseEntryProduct(e.target.value)}
                   onKeyDown={enterTo(castRef)} style={selectStyle}>
@@ -696,35 +787,35 @@ export default function GoldCastPage() {
                   ))}
                 </select>
               </div>
-              <div className="gv-field">
+              <div className="gv-field gv-gc-f-narrow">
                 <label>Cast weight (g)</label>
                 <input ref={castRef} inputMode="decimal" value={entry.castWeight}
                   onChange={(e) => setEntry((cur) => ({ ...cur, castWeight: e.target.value }))}
                   onKeyDown={enterTo(wasteRef)} placeholder="0.000" />
               </div>
-              <div className="gv-field">
+              <div className="gv-field gv-gc-f-narrow">
                 <label>Waste (per 10 g)</label>
                 <input ref={wasteRef} inputMode="decimal" value={entry.wastePerTen}
                   onChange={(e) => setEntry((cur) => ({ ...cur, wastePerTen: e.target.value }))}
                   onKeyDown={enterTo(purityRef)} placeholder="Product default" />
               </div>
-              <div className="gv-field">
-                <label>Purity factor (of 96)</label>
+              <div className="gv-field gv-gc-f-narrow">
+                <label>Impurity</label>
                 <input ref={purityRef} inputMode="decimal" value={entry.purityFactor}
                   onChange={(e) => setEntry((cur) => ({ ...cur, purityFactor: e.target.value }))}
                   onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addToCart(); } }}
                   placeholder="Product default" />
+              </div>
+              <div className="gv-field gv-gc-f-narrow">
+                <label>Net weight (g)</label>
+                <div className="gv-gc-netfield" aria-label="Net weight">{entryPreview ? fmtGold4(entryPreview.net) : '—'}</div>
               </div>
               <div className="gv-field" style={{ flex: '0 0 auto', minWidth: 'auto' }}>
                 <label>&nbsp;</label>
                 <button type="button" className="gv-btn-secondary" style={{ width: 'auto' }} onClick={() => addToCart()}>Add to cart</button>
               </div>
             </div>
-            {entryPreview && entry.productId && entry.castWeight.trim() !== '' && (
-              <p className="gv-muted" style={{ fontSize: '0.9rem', margin: '0.25rem 0 0' }}>
-                Waste: {fmtGold4(entryPreview.waste)} g · Total weight: {fmtGold4(entryPreview.tot)} g · Net pure: {fmtGold4(entryPreview.net)} g · Impurity: {fmtGold4(entryPreview.impurity)} g
-              </p>
-            )}
+            </div>
 
             {/* ---------- cart ---------- */}
             {cart.length === 0 ? (
@@ -733,7 +824,7 @@ export default function GoldCastPage() {
               <div className="gv-table-wrap" style={{ marginTop: '0.75rem' }}>
                 <table className="gv-table">
                   <thead>
-                    <tr><th>Product</th><th className="gv-num">Cast (g)</th><th className="gv-num">Waste /10 g</th><th className="gv-num">Purity /96</th><th className="gv-num">Waste (g)</th><th className="gv-num">Total (g)</th><th className="gv-num">Net pure (g)</th><th className="gv-num">Impurity (g)</th><th></th></tr>
+                    <tr><th>Product</th><th className="gv-num">Cast weight (g)</th><th className="gv-num">Waste (per 10 g)</th><th className="gv-num">Impurity</th><th className="gv-num">Net weight (g)</th><th></th></tr>
                   </thead>
                   <tbody>
                     {cart.map((l, i) => {
@@ -745,10 +836,7 @@ export default function GoldCastPage() {
                           <td className="gv-num">{fmtGold(l.castWeight)}</td>
                           <td className="gv-num">{l.wastePerTen !== '' ? l.wastePerTen : (prod?.waste ?? '0')}</td>
                           <td className="gv-num">{l.purityFactor !== '' ? l.purityFactor : (prod?.impurity ?? '0')}</td>
-                          <td className="gv-num">{p ? fmtGold4(p.waste) : '—'}</td>
-                          <td className="gv-num">{p ? fmtGold4(p.tot) : '—'}</td>
                           <td className="gv-num">{p ? fmtGold4(p.net) : '—'}</td>
-                          <td className="gv-num">{p ? fmtGold4(p.impurity) : '—'}</td>
                           <td style={{ whiteSpace: 'nowrap' }}>
                             <button type="button" className="gv-btn-secondary" onClick={() => editCartLine(i)}>Edit</button>{' '}
                             <button type="button" className="gv-btn-secondary" onClick={() => removeCartLine(i)}>Remove</button>
@@ -765,6 +853,7 @@ export default function GoldCastPage() {
               <span>Total cast weight: {fmtGold(totals.cast)} g</span>
               <span>Total net pure weight: {fmtGold4(totals.net)} g</span>
             </div>
+            </div>
           </div>
 
           {/* ---------- right panel ---------- */}
@@ -778,8 +867,9 @@ export default function GoldCastPage() {
                   <div className="gv-gc-bal-row">
                     <span className="gv-gc-bal-label">Gold</span>
                     <span>
-                      <span className="gv-gc-bal-cur">Current {fmtGold(balanceView.curGold)} g</span>
+                      <span className="gv-gc-bal-cur">Previous {fmtGold(balanceView.curGold)} g</span>
                       {' → '}
+                      <span className="gv-gc-bal-cur">After this order</span>{' '}
                       <span className="gv-gc-bal-fig" style={{ color: updGoldTag!.color }}>{fmtGold(balanceView.updGold)} g</span>
                       <span className="gv-gc-bal-tag" style={{ color: updGoldTag!.color }}>{updGoldTag!.text}</span>
                     </span>
@@ -787,8 +877,9 @@ export default function GoldCastPage() {
                   <div className="gv-gc-bal-row">
                     <span className="gv-gc-bal-label">Amount</span>
                     <span>
-                      <span className="gv-gc-bal-cur">Current Rs {fmtRs(balanceView.curAmount)}</span>
+                      <span className="gv-gc-bal-cur">Previous Rs {fmtRs(balanceView.curAmount)}</span>
                       {' → '}
+                      <span className="gv-gc-bal-cur">After this order</span>{' '}
                       <span className="gv-gc-bal-fig" style={{ color: updAmtTag!.color }}>Rs {fmtRs(balanceView.updAmount)}</span>
                       <span className="gv-gc-bal-tag" style={{ color: updAmtTag!.color }}>{updAmtTag!.text}</span>
                     </span>
@@ -818,11 +909,27 @@ export default function GoldCastPage() {
                   </span>
                 ) : null}
               </div>
-              <div className="gv-field" style={{ marginBottom: 0 }}>
+              <div className="gv-field">
                 <label>Description</label>
                 <input ref={descRef} value={fNarration} onChange={(e) => setFNarration(e.target.value)}
                   onKeyDown={enterTo(saveRef)} />
               </div>
+              {effectiveSessions.length > 0 ? (
+                <div className="gv-field" style={{ marginBottom: 0 }}>
+                  <label>Counter session</label>
+                  <select value={fSessionId} onChange={(e) => setFSessionId(e.target.value)} style={selectStyle}>
+                    <option value="">No counter movement</option>
+                    {effectiveSessions.map((c) => (
+                      <option key={c.open_session_id!} value={c.open_session_id!}>{c.name} — open since {c.opened_at ? fmtDate(c.opened_at) : ''}</option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <p className="gv-gc-warnline" style={{ marginBottom: 0 }}>
+                  <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" style={{ flex: '0 0 auto' }}><path d="M8 1.5 15 14H1Z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round"/><path d="M8 6v3.4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/><circle cx="8" cy="11.8" r="0.9" fill="currentColor"/></svg>
+                  No counter session is open for your branch.
+                </p>
+              )}
             </div>
 
             <div className="gv-gc-savebox">
@@ -843,9 +950,10 @@ export default function GoldCastPage() {
           </div>
         </div>
       </div>
+      )}
 
       {/* ================= HISTORY MODE ================= */}
-      <div style={{ display: mode === 'history' ? undefined : 'none' }}>
+      <div style={{ display: mode === 'history' && !noBranch ? undefined : 'none' }}>
         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
           <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
             <option value="">All statuses</option>

@@ -18,7 +18,7 @@ SELECT r.id, k FROM roles r, unnest(ARRAY[
   'parties.manage','products.manage','counters.manage','counters.verify','openings.manage','openings.post',
   'company_admin.manage','attachments.upload','crm.manage','crm.send','sharing.share',
   'gold_cash.create','gold_cash.post','gold_cash.return',
-  'gold_cast.create','gold_cast.post','gold_cast.return',
+  'gold_cast.create','gold_cast.post','gold_cast.return','gold_rate.set','gold_rate.view',
   'gold_cast_jewellery.create','gold_cast_jewellery.post','gold_cast_jewellery.return',
   'jewellery_order.create','jewellery_order.post','jewellery_order.return',
   'jewellery_receive.create','jewellery_receive.post','jewellery_receive.return',
@@ -40,7 +40,7 @@ ON CONFLICT DO NOTHING;
 -- Cashier: counter work only — no returns, no masters beyond parties lookup.
 INSERT INTO role_rights (role_id, right_key)
 SELECT r.id, k FROM roles r, unnest(ARRAY[
-  'parties.manage','attachments.upload',
+  'parties.manage','attachments.upload','gold_rate.view',
   'gold_cash.create','gold_cash.post',
   'ready_made_sales.create','ready_made_sales.post','ready_made_sales.tag',
   'expenses.create',
@@ -53,7 +53,7 @@ ON CONFLICT DO NOTHING;
 -- Technician: bench work — repairs and workshop jobs.
 INSERT INTO role_rights (role_id, right_key)
 SELECT r.id, k FROM roles r, unnest(ARRAY[
-  'attachments.upload',
+  'attachments.upload','gold_rate.view',
   'repair_jobs.create','repair_jobs.status',
   'workshop.create','workshop.post','workshop.return'
 ]) AS k

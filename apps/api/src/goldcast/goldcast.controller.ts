@@ -11,7 +11,9 @@ class GoldCastLineDto {
   @IsOptional() @IsNumberString() purityFactor?: string;
 }
 class CreateGoldCastDto {
-  @IsString() branchId: string;
+  // Branch comes from the signed-in account (REQ-136); branchId is accepted
+  // for compatibility but ignored by the service.
+  @IsOptional() @IsString() branchId?: string;
   @IsString() partyId: string;
   @IsDateString() docDate: string;
   @IsOptional() @IsNumberString() goldRate?: string;

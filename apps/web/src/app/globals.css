@@ -429,3 +429,28 @@ html { scroll-behavior: smooth; }
   .gv-gc-settle { order: 1; }
   .gv-gc-savebox { order: 2; }
 }
+
+/* ---- Gold Cast refinements (REQ-136) ---- */
+.gv-gc-title-row { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; }
+.gv-gc-title-row .gv-gc-modes { margin-bottom: 0; }
+.gv-gc-strip { font-size: 0.8rem; color: var(--gv-muted); margin: 0.4rem 0 0.9rem; line-height: 1.9; }
+.gv-gc-strip kbd { font-family: var(--gv-font-mono); background: var(--gv-surface-2); border: 1px solid var(--gv-line); border-radius: var(--gv-radius); padding: 0.05rem 0.35rem; font-size: 0.78rem; color: var(--gv-ink); }
+.gv-gc-left { background: none; border: 0; padding: 0; display: flex; flex-direction: column; gap: 0.75rem; }
+.gv-gc-card { background: var(--gv-surface); border: 1px solid var(--gv-line); border-radius: var(--gv-radius); padding: 0.75rem 1rem; }
+.gv-gc-hrow .gv-field { flex: 1 1 min(12rem, 100%); min-width: min(12rem, 100%); }
+.gv-gc-entry2 { display: flex; flex-wrap: nowrap; gap: 0 0.75rem; align-items: end; }
+.gv-gc-entry2 .gv-field { margin-bottom: 0; }
+.gv-gc-f-prod { flex: 1 1 auto; min-width: min(14rem, 100%); }
+.gv-gc-f-narrow { flex: 0 1 6.5rem; min-width: 4.75rem; }
+.gv-gc-netfield { padding: 0.5rem 0.65rem; border: 1px solid var(--gv-line); border-radius: var(--gv-radius); background: var(--gv-surface-2); font-family: var(--gv-font-mono); font-variant-numeric: tabular-nums; text-align: right; min-height: 2.55rem; display: flex; align-items: center; justify-content: flex-end; }
+@media (max-width: 36rem) {
+  .gv-gc-entry-scroll { overflow-x: auto; }
+  .gv-gc-entry2 { min-width: 34rem; }
+}
+.gv-gc-prevline { font-size: 0.9rem; margin-top: 0.3rem; font-variant-numeric: tabular-nums; }
+.gv-gc-since { font-size: 0.85rem; color: var(--gv-muted); margin-top: 0.3rem; display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+.gv-gc-since.warn { color: var(--gv-warn); }
+.gv-gc-textbtn { background: none; border: 0; padding: 0; color: var(--gv-accent-strong); font: inherit; font-size: 0.85rem; font-weight: 600; cursor: pointer; text-decoration: underline; }
+.gv-gc-popwrap { position: relative; }
+.gv-gc-popover { position: absolute; z-index: 30; top: 100%; left: 0; margin-top: 0.35rem; min-width: min(22rem, 90vw); background: var(--gv-surface); border: 1px solid var(--gv-line); border-radius: var(--gv-radius); box-shadow: 0 0.5rem 1.5rem rgba(0,0,0,0.12); padding: 0.75rem 1rem; }
+.gv-gc-warnline { display: flex; gap: 0.45rem; align-items: center; color: var(--gv-warn); font-size: 0.92rem; margin: 0.25rem 0 0.75rem; }

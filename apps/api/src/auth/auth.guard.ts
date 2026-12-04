@@ -78,9 +78,14 @@ export class AuthGuard implements CanActivate {
       // employee_rights table not present yet (pre-0025 database): role rights only.
     }
 
+    const empRows = await this.db.platformQuery<{ branch_id: string | null }>(
+      'SELECT branch_id FROM employees WHERE id = $1',
+      [payload.sub],
+    );
     const user: AuthedUser = {
       employeeId: payload.sub,
       companyId: payload.companyId,
+      branchId: empRows[0]?.branch_id ?? null,
       sessionId: payload.sid,
       deviceId: payload.deviceId ?? null,
       isPlatform: roleRows.some((r) => r.company_id === null),
