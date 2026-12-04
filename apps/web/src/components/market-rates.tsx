@@ -408,6 +408,10 @@ export function MarketRatesCard() {
         )}
         {rates && (
           <>
+            <p style={{ ...mutedSmall, margin: '0 0 0.6rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+              <span className="gv-live-dot pulsing" aria-hidden="true" />
+              Live
+            </p>
             <CompactRow
               name="Gold"
               price={`${symbol} ${fmtPrice(convert(rates.goldUsdOz))}`}
@@ -459,7 +463,10 @@ export function MarketRatesDetails() {
         <div ref={selfRef}>
           <div className="gv-card">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
-              <h2 style={{ margin: 0, fontSize: '1.05rem' }}>Live international rates</h2>
+              <h2 style={{ margin: 0, fontSize: '1.05rem', display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                <span className={rates && !ratesFailed ? 'gv-live-dot pulsing' : 'gv-live-dot'} style={rates ? undefined : { background: 'var(--gv-muted)' }} aria-hidden="true" />
+                Live international rates
+              </h2>
               <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
                 <Seg<Currency>
                   label="Currency"
