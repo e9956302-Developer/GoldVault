@@ -188,7 +188,7 @@ export default function CompanyStaffPage() {
             <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
               {branches.map((b) => <span key={b.id}>{checkRow(editBranches.includes(b.id), () => toggleIn(editBranches, b.id, setEditBranches), b.name)}</span>)}
             </div>
-            <div style={{ display: 'flex', gap: '0.5rem' }}>
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
               <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? 'Saving…' : 'Save changes'}</button>
               <button type="button" className="gv-btn-secondary" onClick={() => setEditing(null)}>Cancel</button>
             </div>
@@ -197,7 +197,7 @@ export default function CompanyStaffPage() {
           <h4 style={{ marginBottom: '0.4rem' }}>Individual rights overrides (on top of the roles)</h4>
           <p className="gv-muted" style={{ marginTop: 0 }}>Only rights inside the company&apos;s package are accepted.</p>
           {overrides.map((o, i) => (
-            <div key={i} style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', marginBottom: '0.4rem' }}>
+            <div key={i} style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', marginBottom: '0.4rem', flexWrap: 'wrap' }}>
               <input value={o.right_key} onChange={(e) => setOverrides(overrides.map((x, j) => (j === i ? { ...x, right_key: e.target.value } : x)))} style={{ ...inputStyle, flex: '1 1 14rem' }} placeholder="e.g. gold_cash.use" />
               <select value={o.effect} onChange={(e) => setOverrides(overrides.map((x, j) => (j === i ? { ...x, effect: e.target.value } : x)))} style={inputStyle}>
                 <option value="grant">grant</option>
@@ -252,6 +252,7 @@ export default function CompanyStaffPage() {
       {!rows && <p className="gv-muted">Loading…</p>}
       {rows && rows.length === 0 && <p className="gv-muted">No staff accounts found.</p>}
       {rows && rows.length > 0 && (
+        <div className="gv-table-wrap">
         <table className="gv-table">
           <thead><tr><th>Name</th><th>Login email</th><th>Roles</th><th>Home branch</th><th>Status</th><th></th></tr></thead>
           <tbody>
@@ -296,6 +297,7 @@ export default function CompanyStaffPage() {
             ))}
           </tbody>
         </table>
+        </div>
       )}
     </div>
   );

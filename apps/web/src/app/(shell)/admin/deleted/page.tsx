@@ -103,6 +103,7 @@ export default function DeletedRecordsPage() {
       ) : records.length === 0 ? (
         <p className="gv-muted">No deleted records of this type.</p>
       ) : (
+        <div className="gv-table-wrap">
         <table className="gv-table">
           <thead>
             <tr>
@@ -142,6 +143,7 @@ export default function DeletedRecordsPage() {
             ))}
           </tbody>
         </table>
+        </div>
       )}
     </div>
   );

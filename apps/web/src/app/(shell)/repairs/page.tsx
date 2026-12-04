@@ -396,7 +396,7 @@ export default function RepairsPage() {
               <input value={fNarration} onChange={(e) => setFNarration(e.target.value)} placeholder="Optional note on this job" />
             </div>
           </div>
-          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.5rem' }}>
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
               {busy ? 'Saving…' : 'Take in — allocate job number'}
             </button>
@@ -412,6 +412,7 @@ export default function RepairsPage() {
           {jobs !== null && jobs.length === 0 && <p className="gv-muted">No repair jobs match this filter yet — take the first one in above.</p>}
           {jobs !== null && jobs.length > 0 && (
             <div style={{ overflowX: 'auto' }}>
+              <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead>
                   <tr><th>Job no.</th><th>Date</th><th>Customer</th><th>Item</th><th>Promised</th><th>Status</th><th></th></tr>
@@ -453,6 +454,7 @@ export default function RepairsPage() {
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           )}
         </>
@@ -465,6 +467,7 @@ export default function RepairsPage() {
           {deletedJobs !== null && deletedJobs.length === 0 && <p className="gv-muted">No deleted repair jobs.</p>}
           {deletedJobs !== null && deletedJobs.length > 0 && (
             <div style={{ overflowX: 'auto' }}>
+              <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead><tr><th>Job no.</th><th>Date</th><th>Customer</th><th>Item</th><th>Delete reason</th></tr></thead>
                 <tbody>
@@ -479,6 +482,7 @@ export default function RepairsPage() {
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           )}
           <p className="gv-muted" style={{ fontSize: '0.85rem' }}>
@@ -537,7 +541,7 @@ export default function RepairsPage() {
               )}
             </div>
           </div>
-          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
             <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doDeliver}>{busy ? 'Delivering…' : 'Confirm delivery'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setDeliverFor(null)}>Cancel</button>
           </div>
@@ -589,7 +593,7 @@ export default function RepairsPage() {
               <input value={returnNarration} onChange={(e) => setReturnNarration(e.target.value)} placeholder={`Blank = "Return/cancellation of ${returnFor.company_doc_no ?? ''} — item handed back"`} />
             </div>
           </div>
-          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
             <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doReturn}>{busy ? 'Posting return…' : 'Confirm — cancel the job'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setReturnFor(null)}>Cancel</button>
           </div>
@@ -612,6 +616,7 @@ export default function RepairsPage() {
             {view.is_overdue && <> · <strong style={{ color: 'var(--gv-danger)' }}>Overdue</strong></>}
           </p>
           <div style={{ overflowX: 'auto' }}>
+            <div className="gv-table-wrap">
             <table className="gv-table">
               <tbody>
                 <tr><td style={{ width: '30%' }}>Item</td><td>{view.item_description}</td></tr>
@@ -634,6 +639,7 @@ export default function RepairsPage() {
                 {view.narration && <tr><td>Narration</td><td>{view.narration}</td></tr>}
               </tbody>
             </table>
+            </div>
           </div>
 
           <AttachmentsSection entityTable="repair_jobs" entityId={view.id} uploadKind="photo" heading="Photos" />
@@ -647,6 +653,7 @@ export default function RepairsPage() {
             <>
               <h5 style={{ marginBottom: '0.5rem' }}>Linked Return</h5>
               <div style={{ overflowX: 'auto' }}>
+                <div className="gv-table-wrap">
                 <table className="gv-table">
                   <thead><tr><th>Return no.</th><th>Date</th><th>Status</th><th>Narration</th></tr></thead>
                   <tbody>
@@ -660,6 +667,7 @@ export default function RepairsPage() {
                     ))}
                   </tbody>
                 </table>
+                </div>
               </div>
             </>
           )}

@@ -373,7 +373,7 @@ export default function GoldCashPage() {
 
       {/* ---------- filter row ---------- */}
       <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
-        <div style={{ display: 'flex', gap: '0.35rem' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem' }}>
           {(['all', 'receive', 'payment'] as const).map((k) => (
             <button
               key={k}
@@ -526,7 +526,7 @@ export default function GoldCashPage() {
             </p>
           )}
 
-          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.5rem' }}>
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
               {busy ? 'Saving…' : editingId ? 'Save changes' : 'Create draft'}
             </button>
@@ -541,7 +541,7 @@ export default function GoldCashPage() {
           {docs === null && <p className="gv-muted">Loading…</p>}
           {docs !== null && docs.length === 0 && <p className="gv-muted">No documents match these filters yet — create the first one above.</p>}
           {docs !== null && docs.length > 0 && (
-            <div style={{ overflowX: 'auto' }}>
+            <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead>
                   <tr><th>Number</th><th>Date</th><th>Party</th><th className="gv-num">Gold (g)</th><th className="gv-num">Cash (Rs)</th><th>Conversion</th><th>Status</th><th></th></tr>
@@ -601,7 +601,7 @@ export default function GoldCashPage() {
           {deletedDocs === null && <p className="gv-muted">Loading…</p>}
           {deletedDocs !== null && deletedDocs.length === 0 && <p className="gv-muted">No deleted Gold / Cash documents.</p>}
           {deletedDocs !== null && deletedDocs.length > 0 && (
-            <div style={{ overflowX: 'auto' }}>
+            <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead><tr><th>Date</th><th>Kind</th><th>Party</th><th className="gv-num">Gold (g)</th><th className="gv-num">Cash (Rs)</th><th>Delete reason</th><th></th></tr></thead>
                 <tbody>
@@ -635,7 +635,7 @@ export default function GoldCashPage() {
           <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
             Posting cannot be undone — a mistake is corrected with the paired Return.
           </p>
-          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
             <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setPostConfirm(null)}>Cancel</button>
           </div>
@@ -679,7 +679,7 @@ export default function GoldCashPage() {
               <input value={returnNarration} onChange={(e) => setReturnNarration(e.target.value)} placeholder={`Blank = "Return of ${returnFor.company_doc_no ?? ''}"`} />
             </div>
           </div>
-          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
             <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doReturn}>{busy ? 'Posting return…' : 'Confirm — post the Return'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setReturnFor(null)}>Cancel</button>
           </div>
@@ -702,7 +702,7 @@ export default function GoldCashPage() {
               : 'Draft — numbers are assigned on posting.'}
             {view.is_return && <> · Return of the original document</>}
           </p>
-          <div style={{ overflowX: 'auto' }}>
+          <div className="gv-table-wrap">
             <table className="gv-table">
               <thead><tr><th>Leg</th><th className="gv-num">Gold (g)</th><th className="gv-num">Cash (Rs)</th></tr></thead>
               <tbody>
@@ -726,13 +726,13 @@ export default function GoldCashPage() {
           )}
           {view.narration && <p style={{ margin: '0.5rem 0 0' }}>Narration: {view.narration}</p>}
           {view.status === 'draft' && !view.is_return && (
-            <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
               <button className="gv-btn-secondary" onClick={() => openEdit(view)}>Edit draft</button>
               <button className="gv-btn-secondary" disabled={busy} onClick={() => { setPostConfirm(view); setView(null); }}>Post</button>
             </div>
           )}
           {view.status === 'posted' && !view.is_return && (
-            <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
               <button className="gv-btn-secondary" onClick={() => openReturn(view)}>Create Return</button>
             </div>
           )}

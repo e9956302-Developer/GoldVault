@@ -146,6 +146,7 @@ export default function AdminDashboardPage() {
           {data.recentActivity.length === 0 ? (
             <p className="gv-muted">No activity recorded yet.</p>
           ) : (
+            <div className="gv-table-wrap">
             <table className="gv-table">
               <thead>
                 <tr>
@@ -166,6 +167,7 @@ export default function AdminDashboardPage() {
                 ))}
               </tbody>
             </table>
+            </div>
           )}
         </>
       )}

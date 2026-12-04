@@ -119,7 +119,7 @@ export default function PartiesPage() {
               </label>
             ))}
           </div>
-          <div style={{ display: 'flex', gap: '0.5rem' }}>
+          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? 'Saving…' : editingId ? 'Save changes' : 'Add party'}</button>
             {editingId && <button type="button" className="gv-btn-secondary" onClick={() => { setEditingId(null); setForm({ ...EMPTY }); }}>Cancel edit</button>}
           </div>
@@ -138,6 +138,7 @@ export default function PartiesPage() {
       {!rows && <p className="gv-muted">Loading…</p>}
       {rows && rows.length === 0 && <p className="gv-muted">No parties found.</p>}
       {rows && rows.length > 0 && (
+        <div className="gv-table-wrap">
         <table className="gv-table">
           <thead><tr><th>Name</th><th>Mobile</th><th>Roles</th><th className="gv-num">Gold (g)</th><th className="gv-num">Cash (Rs)</th><th></th></tr></thead>
           <tbody>
@@ -169,6 +170,7 @@ export default function PartiesPage() {
             ))}
           </tbody>
         </table>
+        </div>
       )}
     </div>
   );

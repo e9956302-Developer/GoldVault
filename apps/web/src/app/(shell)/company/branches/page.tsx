@@ -107,6 +107,7 @@ export default function CompanyBranchesPage() {
       {!rows && <p className="gv-muted">Loading…</p>}
       {rows && rows.length === 0 && <p className="gv-muted">No branches found.</p>}
       {rows && rows.length > 0 && (
+        <div className="gv-table-wrap">
         <table className="gv-table">
           <thead><tr><th>Name</th><th>Code</th><th>Opened</th><th>Status</th><th></th></tr></thead>
           <tbody>
@@ -142,6 +143,7 @@ export default function CompanyBranchesPage() {
             ))}
           </tbody>
         </table>
+        </div>
       )}
     </div>
   );

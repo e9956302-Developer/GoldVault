@@ -513,6 +513,7 @@ export default function AdminPaymentsPage() {
       {ledger && ledger.length === 0 && <p className="gv-muted">No payments match these filters.</p>}
       {ledger && ledger.length > 0 && (
         <div style={{ overflowX: 'auto' }}>
+          <div className="gv-table-wrap">
           <table className="gv-table" style={{ width: '100%' }}>
             <thead>
               <tr>
@@ -555,6 +556,7 @@ export default function AdminPaymentsPage() {
               ))}
             </tbody>
           </table>
+          </div>
         </div>
       )}
       {ledger?.filter((p) => reversingId === p.id).map((p) => (

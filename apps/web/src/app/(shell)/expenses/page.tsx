@@ -426,7 +426,7 @@ export default function ExpensesPage() {
 
       {/* ---------- kind toggle + filters ---------- */}
       <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
-        <div style={{ display: 'flex', gap: '0.35rem' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem' }}>
           {(Object.keys(KIND_LABEL) as Kind[]).map((k) => (
             <button
               key={k}
@@ -538,7 +538,7 @@ export default function ExpensesPage() {
             </div>
           </div>
 
-          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.5rem' }}>
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
               {busy ? 'Saving…' : editingId ? 'Save changes' : 'Create draft'}
             </button>
@@ -553,7 +553,7 @@ export default function ExpensesPage() {
           {docs === null && <p className="gv-muted">Loading…</p>}
           {docs !== null && docs.length === 0 && <p className="gv-muted">No {kind} expenses match this filter yet — create the first one above.</p>}
           {docs !== null && docs.length > 0 && (
-            <div style={{ overflowX: 'auto' }}>
+            <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead>
                   <tr><th>Number</th><th>Date</th><th>Branch</th><th>Type</th><th>Description</th><th className="gv-num">{kind === 'cash' ? 'Amount' : 'Gold / Equivalent'}</th><th>Status</th><th></th></tr>
@@ -609,7 +609,7 @@ export default function ExpensesPage() {
           {deletedDocs === null && <p className="gv-muted">Loading…</p>}
           {deletedDocs !== null && deletedDocs.length === 0 && <p className="gv-muted">No deleted {kind} expenses.</p>}
           {deletedDocs !== null && deletedDocs.length > 0 && (
-            <div style={{ overflowX: 'auto' }}>
+            <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead><tr><th>Date</th><th>Type</th><th>Description</th><th className="gv-num">{kind === 'cash' ? 'Amount' : 'Gold / Equivalent'}</th><th>Delete reason</th><th></th></tr></thead>
                 <tbody>
@@ -641,7 +641,7 @@ export default function ExpensesPage() {
           <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
             Posting cannot be undone — a mistake is corrected with the paired Return ({RETURN_LABEL[kind]}).
           </p>
-          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
             <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setPostConfirm(null)}>Cancel</button>
           </div>
@@ -684,7 +684,7 @@ export default function ExpensesPage() {
               <input value={returnNarration} onChange={(e) => setReturnNarration(e.target.value)} placeholder={`Blank = "Return of ${returnFor.company_doc_no ?? ''}"`} />
             </div>
           </div>
-          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
             <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doReturn}>{busy ? 'Posting return…' : 'Confirm — post the Return'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setReturnFor(null)}>Cancel</button>
           </div>
@@ -708,7 +708,7 @@ export default function ExpensesPage() {
               : 'Draft — numbers are assigned on posting.'}
             {view.is_return && <> · Return of the original document</>}
           </p>
-          <div style={{ overflowX: 'auto' }}>
+          <div className="gv-table-wrap">
             <table className="gv-table">
               <thead><tr><th>Item</th><th className="gv-num">Value</th></tr></thead>
               <tbody>
@@ -730,13 +730,13 @@ export default function ExpensesPage() {
           </div>
           {view.description && <p style={{ margin: '0.5rem 0 0' }}>Description: {view.description}</p>}
           {view.status === 'draft' && !view.is_return && (
-            <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
               <button className="gv-btn-secondary" onClick={() => openEdit(view)}>Edit draft</button>
               <button className="gv-btn-secondary" disabled={busy} onClick={() => { setPostConfirm(view); setView(null); }}>Post</button>
             </div>
           )}
           {view.status === 'posted' && !view.is_return && (
-            <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
               <button className="gv-btn-secondary" onClick={() => openReturn(view)}>Create Return</button>
             </div>
           )}
@@ -748,6 +748,7 @@ export default function ExpensesPage() {
         <h3 style={{ marginTop: 0 }}>Expense types</h3>
         {types.length === 0 && <p className="gv-muted">No expense types yet.</p>}
         {types.length > 0 && (
+          <div className="gv-table-wrap">
           <table className="gv-table" style={{ marginBottom: '0.75rem' }}>
             <tbody>
               {types.map((t) => (
@@ -774,6 +775,7 @@ export default function ExpensesPage() {
               ))}
             </tbody>
           </table>
+          </div>
         )}
         <form onSubmit={addType} style={{ display: 'flex', gap: '0.5rem', alignItems: 'end', flexWrap: 'wrap' }}>
           <div className="gv-field" style={{ flex: '1 1 14rem', marginBottom: 0 }}>
@@ -789,6 +791,7 @@ export default function ExpensesPage() {
           deletedTypes.length === 0
             ? <p className="gv-muted" style={{ marginBottom: 0 }}>No deleted expense types.</p>
             : (
+              <div className="gv-table-wrap">
               <table className="gv-table" style={{ marginTop: '0.5rem' }}>
                 <tbody>
                   {deletedTypes.map((t) => (
@@ -802,6 +805,7 @@ export default function ExpensesPage() {
                   ))}
                 </tbody>
               </table>
+              </div>
             )
         )}
       </div>

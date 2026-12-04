@@ -314,6 +314,7 @@ export default function CompanySubscriptionPage() {
 
           {view.branches.length > 0 && (
             <div style={{ overflowX: 'auto', marginTop: '0.75rem' }}>
+              <div className="gv-table-wrap">
               <table className="gv-table" style={{ width: '100%' }}>
                 <thead>
                   <tr>
@@ -341,6 +342,7 @@ export default function CompanySubscriptionPage() {
                   })}
                 </tbody>
               </table>
+              </div>
             </div>
           )}
         </div>

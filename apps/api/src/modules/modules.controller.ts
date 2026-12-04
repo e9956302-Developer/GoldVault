@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post } from '@nestjs/common';
 import { IsArray, IsDateString, IsEmail, IsOptional, IsString, IsUUID, MinLength } from 'class-validator';
 import { ModulesService } from './modules.service';
 import { CurrentUser } from '../auth/decorators';
@@ -18,6 +18,9 @@ class CreateCompanyDto {
 class SetModulesDto {
   @IsArray() modules: string[];
 }
+class SetThemeDto {
+  @IsString() @MinLength(1) themeKey: string;
+}
 
 @Controller()
 export class ModulesController {
@@ -26,6 +29,11 @@ export class ModulesController {
   @Get('company/profile')
   myCompanyProfile(@CurrentUser() user: AuthedUser) {
     return this.modules.myCompanyProfile(user);
+  }
+
+  @Patch('company/theme')
+  setTheme(@CurrentUser() user: AuthedUser, @Body() dto: SetThemeDto) {
+    return this.modules.setTheme(user, dto.themeKey);
   }
 
   @Get('modules')

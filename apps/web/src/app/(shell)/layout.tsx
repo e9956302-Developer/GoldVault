@@ -2,11 +2,13 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import { api, getToken, setToken } from '@/lib/api';
+import { applyGvTheme } from '@/lib/theme';
 
 interface Profile {
-  company: { id: string; name: string; status: string; code?: string | null; software_name?: string | null; tagline?: string | null } | null;
+  company: { id: string; name: string; status: string; code?: string | null; software_name?: string | null; tagline?: string | null; theme_key?: string | null } | null;
   branches: { id: string; name: string; code: string; is_opened: boolean }[];
   device: { id: string; label: string | null } | null;
+  canSetTheme?: boolean;
 }
 interface Me { employeeId: string; roles: string[]; totpPending: boolean }
 
@@ -27,7 +29,14 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
   useEffect(() => {
     // Public mode: the landing page at / is served with no auth redirect
     // and no profile fetch — signed-out visitors must be able to read it.
-    if (pathname === '/') return;
+    // The public page always wears the default Classic Gold theme.
+    if (pathname === '/') {
+      document.documentElement.removeAttribute('data-gv-theme');
+      return;
+    }
+    // Paint the cached company theme at once; the profile fetch below
+    // confirms (or corrects) it from the server.
+    try { applyGvTheme(localStorage.getItem('gv-theme')); } catch { /* ignore */ }
     if (!getToken()) {
       router.replace('/login');
       return;
@@ -40,7 +49,9 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
           return;
         }
         setMe(meRes);
-        setProfile(await api<Profile>('/company/profile'));
+        const prof = await api<Profile>('/company/profile');
+        setProfile(prof);
+        applyGvTheme(prof.company?.theme_key);
       } catch {
         setToken(null);
         router.replace('/login');

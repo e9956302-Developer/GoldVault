@@ -126,6 +126,7 @@ export default function CompanyRolesPage() {
       {!roles && <p className="gv-muted">Loading…</p>}
       {roles && roles.length === 0 && <p className="gv-muted">No roles yet.</p>}
       {roles && roles.length > 0 && (
+        <div className="gv-table-wrap">
         <table className="gv-table">
           <thead><tr><th>Role</th><th className="gv-num">Staff</th><th>Permissions</th><th></th></tr></thead>
           <tbody>
@@ -162,6 +163,7 @@ export default function CompanyRolesPage() {
             ))}
           </tbody>
         </table>
+        </div>
       )}
       <p className="gv-muted">A role can only be deleted once no staff member holds it.</p>
       <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
@@ -171,6 +173,7 @@ export default function CompanyRolesPage() {
         deletedRoles.length === 0
           ? <p className="gv-muted">No deleted roles.</p>
           : (
+            <div className="gv-table-wrap">
             <table className="gv-table" style={{ marginTop: '0.5rem' }}>
               <thead><tr><th>Role</th><th>Reason</th><th></th></tr></thead>
               <tbody>
@@ -185,6 +188,7 @@ export default function CompanyRolesPage() {
                 ))}
               </tbody>
             </table>
+            </div>
           )
       )}
 
@@ -224,7 +228,7 @@ export default function CompanyRolesPage() {
             <input placeholder="Add a specific right, e.g. payroll.finalise" value={customRight} onChange={(e) => setCustomRight(e.target.value)} style={{ ...inputStyle, flex: '1 1 16rem' }} />
             <button className="gv-btn-secondary" onClick={() => { const k = customRight.trim(); if (k) { if (!rights.includes(k)) setRights([...rights, k]); setCustomRight(''); } }}>Add right</button>
           </div>
-          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
+          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem', flexWrap: 'wrap' }}>
             <button className="gv-btn" disabled={busy} onClick={saveRights} style={{ width: 'auto' }}>{busy ? 'Saving…' : 'Save permissions'}</button>
             <button className="gv-btn-secondary" onClick={() => setRightsRole(null)}>Close</button>
           </div>

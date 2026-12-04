@@ -230,12 +230,69 @@ export class ModulesService {
       return { ok: true, modules: moduleKeys };
     });
   }
+  /** The five website colour themes a Company Admin may choose (0032). */
+  static readonly THEMES = ['gold', 'emerald', 'royal', 'burgundy', 'midnight'];
+
+  /** Effective-rights check mirroring the AuthGuard pipeline (role rights
+   *  union per-user grants minus revokes; '*' passes everything). */
+  private async hasRight(client: any, user: AuthedUser, right: string): Promise<boolean> {
+    const r = await client.query(
+      `SELECT 1 WHERE
+         EXISTS (
+           SELECT 1 FROM employee_roles er JOIN role_rights rr ON rr.role_id = er.role_id
+             JOIN roles ro ON ro.id = er.role_id AND ro.deleted_at IS NULL
+            WHERE er.employee_id = $1 AND rr.right_key = '*'
+         )
+         OR (
+           (
+             EXISTS (
+               SELECT 1 FROM employee_roles er JOIN role_rights rr ON rr.role_id = er.role_id
+                 JOIN roles ro ON ro.id = er.role_id AND ro.deleted_at IS NULL
+                WHERE er.employee_id = $1 AND rr.right_key = $2
+             )
+             OR EXISTS (
+               SELECT 1 FROM employee_rights WHERE employee_id = $1 AND right_key = $2 AND effect = 'grant'
+             )
+           )
+           AND NOT EXISTS (
+             SELECT 1 FROM employee_rights WHERE employee_id = $1 AND right_key = $2 AND effect = 'revoke'
+           )
+         )
+       LIMIT 1`,
+      [user.employeeId, right],
+    );
+    return r.rows.length > 0;
+  }
+
+  /** Company Admin sets the company's website theme (0032). Stored on the
+   *  company; every user of the company gets it at sign-in until changed. */
+  async setTheme(user: AuthedUser, themeKey: string) {
+    if (!ModulesService.THEMES.includes(themeKey)) {
+      throw new BadRequestException(`Unknown theme "${themeKey}". Valid themes: ${ModulesService.THEMES.join(', ')}`);
+    }
+    return this.db.withTenant(user.companyId, async (client) => {
+      if (!(await this.hasRight(client, user, 'company_admin.manage'))) {
+        throw new ForbiddenException('Only a company admin can change the website theme.');
+      }
+      const cur = await client.query('SELECT theme_key FROM companies WHERE id = $1', [user.companyId]);
+      const old = cur.rows[0]?.theme_key ?? 'gold';
+      if (old !== themeKey) {
+        await client.query('UPDATE companies SET theme_key = $2 WHERE id = $1', [user.companyId, themeKey]);
+        await this.audit.log(client, {
+          companyId: user.companyId, employeeId: user.employeeId, entityTable: 'companies', entityId: user.companyId,
+          action: 'edit', fieldName: 'theme_key', oldValue: old, newValue: themeKey,
+        });
+      }
+      return { ok: true, themeKey };
+    });
+  }
+
   /** Company profile for the web app shell: company + branch names and the
    *  caller's current device (for the first-login labelling prompt, spec 11.2). */
   async myCompanyProfile(user: AuthedUser) {
     return this.db.withTenant(user.companyId, async (client) => {
       const comp = await client.query(
-        'SELECT id, name, status, code, software_name, tagline, receipt_footer, cnic_threshold, sales_discount_limit_percent, workshop_wastage_method, workshop_wastage_rate FROM companies WHERE id = $1',
+        'SELECT id, name, status, code, software_name, tagline, receipt_footer, theme_key, cnic_threshold, sales_discount_limit_percent, workshop_wastage_method, workshop_wastage_rate FROM companies WHERE id = $1',
         [user.companyId],
       );
       const branches = await client.query(
@@ -247,7 +304,8 @@ export class ModulesService {
         const dev = await client.query('SELECT id, label FROM devices WHERE id = $1', [user.deviceId]);
         device = dev.rows[0] ?? null;
       }
-      return { company: comp.rows[0] ?? null, branches: branches.rows, device };
+      const canSetTheme = await this.hasRight(client, user, 'company_admin.manage');
+      return { company: comp.rows[0] ?? null, branches: branches.rows, device, canSetTheme };
     });
   }
 }

@@ -212,7 +212,7 @@ export default function TrialRequestsPage() {
                   Owner password for {r.email} (min 8 characters — share it with the customer)
                   <input type="password" value={adminPassword} onChange={(e) => setAdminPassword(e.target.value)} style={input} autoComplete="new-password" />
                 </label>
-                <div style={{ display: 'flex', gap: '0.5rem' }}>
+                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
                   <button type="button" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={() => convert(r)}>
                     {busy ? 'Creating…' : 'Create trial company'}
                   </button>

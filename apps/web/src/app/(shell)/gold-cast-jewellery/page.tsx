@@ -646,7 +646,7 @@ export default function GoldCastJewelleryPage() {
             )}
           </p>
 
-          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.5rem' }}>
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
               {busy ? 'Saving…' : editingId ? 'Save changes' : 'Create draft'}
             </button>
@@ -661,7 +661,7 @@ export default function GoldCastJewelleryPage() {
           {docs === null && <p className="gv-muted">Loading…</p>}
           {docs !== null && docs.length === 0 && <p className="gv-muted">No Gold Cast Jewellery documents match this filter yet — create the first one above.</p>}
           {docs !== null && docs.length > 0 && (
-            <div style={{ overflowX: 'auto' }}>
+            <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead>
                   <tr><th>Number</th><th>Date</th><th>Party</th><th className="gv-num">Lines</th><th className="gv-num">Cast (g)</th><th className="gv-num">Net (g)</th><th className="gv-num">Labour (Rs)</th><th>Status</th><th></th></tr>
@@ -718,7 +718,7 @@ export default function GoldCastJewelleryPage() {
           {deletedDocs === null && <p className="gv-muted">Loading…</p>}
           {deletedDocs !== null && deletedDocs.length === 0 && <p className="gv-muted">No deleted Gold Cast Jewellery documents.</p>}
           {deletedDocs !== null && deletedDocs.length > 0 && (
-            <div style={{ overflowX: 'auto' }}>
+            <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead><tr><th>Date</th><th>Party</th><th className="gv-num">Lines</th><th className="gv-num">Net (g)</th><th>Delete reason</th><th></th></tr></thead>
                 <tbody>
@@ -753,7 +753,7 @@ export default function GoldCastJewelleryPage() {
           <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
             Posting cannot be undone — a mistake is corrected with the paired Return (GCJR).
           </p>
-          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
             <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setPostConfirm(null)}>Cancel</button>
           </div>
@@ -797,7 +797,7 @@ export default function GoldCastJewelleryPage() {
               <input value={returnNarration} onChange={(e) => setReturnNarration(e.target.value)} placeholder={`Blank = "Return of ${returnFor.company_doc_no ?? ''}"`} />
             </div>
           </div>
-          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
             <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doReturn}>{busy ? 'Posting return…' : 'Confirm — post the Return'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setReturnFor(null)}>Cancel</button>
           </div>
@@ -821,7 +821,7 @@ export default function GoldCastJewelleryPage() {
             {view.is_return && <> · Return of the original document</>}
             {view.gold_rate != null && <> · Gold rate: <strong style={{ color: 'var(--gv-ink)' }}>Rs {fmtRs(view.gold_rate)} /g</strong></>}
           </p>
-          <div style={{ overflowX: 'auto' }}>
+          <div className="gv-table-wrap">
             <table className="gv-table">
               <thead>
                 <tr><th>Product</th><th className="gv-num">Pieces</th><th className="gv-num">Cast (g)</th><th className="gv-num">Mul</th><th className="gv-num">Div</th><th className="gv-num">Net (g)</th><th className="gv-num">Labour /g (Rs)</th><th className="gv-num">Labour (Rs)</th></tr>
@@ -863,13 +863,13 @@ export default function GoldCastJewelleryPage() {
           )}
           {view.narration && <p style={{ margin: '0.5rem 0 0' }}>Narration: {view.narration}</p>}
           {view.status === 'draft' && !view.is_return && (
-            <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
               <button className="gv-btn-secondary" onClick={() => openEdit(view as unknown as DocRow)}>Edit draft</button>
               <button className="gv-btn-secondary" disabled={busy} onClick={() => openPostConfirm(view as unknown as DocRow)}>Post</button>
             </div>
           )}
           {view.status === 'posted' && !view.is_return && (
-            <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
               <button className="gv-btn-secondary" onClick={() => openReturn(view as unknown as DocRow)}>Create Return</button>
             </div>
           )}

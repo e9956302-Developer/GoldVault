@@ -670,6 +670,7 @@ export default function HrPage() {
             {salHistory !== null && salHistory.length === 0 && <p className="gv-muted">No salary entries yet for this employee.</p>}
             {salHistory !== null && salHistory.length > 0 && (
               <div style={{ overflowX: 'auto' }}>
+                <div className="gv-table-wrap">
                 <table className="gv-table">
                   <thead><tr><th>Effective from</th><th className="gv-num">Monthly salary (Rs)</th><th>Note</th><th>Recorded</th></tr></thead>
                   <tbody>
@@ -683,6 +684,7 @@ export default function HrPage() {
                     ))}
                   </tbody>
                 </table>
+                </div>
               </div>
             )}
             <form onSubmit={saveSalary} style={{ marginTop: '1rem' }}>
@@ -737,6 +739,7 @@ export default function HrPage() {
       {attSummary !== null && attSummary.length === 0 && <p className="gv-muted">No active employees in this branch yet.</p>}
       {attSummary !== null && attSummary.length > 0 && (
         <div style={{ overflowX: 'auto' }}>
+          <div className="gv-table-wrap">
           <table className="gv-table">
             <thead>
               <tr><th>Employee</th><th className="gv-num">Present</th><th className="gv-num">Absent</th><th className="gv-num">Paid leave</th><th className="gv-num">Unpaid leave</th><th className="gv-num">Half days</th><th className="gv-num">Payable days</th></tr>
@@ -755,6 +758,7 @@ export default function HrPage() {
               ))}
             </tbody>
           </table>
+          </div>
         </div>
       )}
       <p>
@@ -765,6 +769,7 @@ export default function HrPage() {
           ? <p className="gv-muted">No attendance entries recorded for this branch and month yet.</p>
           : (
             <div style={{ overflowX: 'auto' }}>
+              <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead>
                   <tr><th>Employee</th><th>Date</th><th>Status</th><th>In</th><th>Out</th><th>Note</th><th>Source</th></tr>
@@ -783,6 +788,7 @@ export default function HrPage() {
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           )
       )}
@@ -847,6 +853,7 @@ export default function HrPage() {
       </p>
       {outstanding !== null && outstanding.length > 0 && (
         <div style={{ overflowX: 'auto', marginBottom: '1rem' }}>
+          <div className="gv-table-wrap">
           <table className="gv-table">
             <thead><tr><th>Employee</th><th className="gv-num">Outstanding advance (Rs)</th></tr></thead>
             <tbody>
@@ -855,6 +862,7 @@ export default function HrPage() {
               ))}
             </tbody>
           </table>
+          </div>
         </div>
       )}
       {outstanding !== null && outstanding.length === 0 && <p className="gv-muted">No outstanding advances.</p>}
@@ -916,7 +924,7 @@ export default function HrPage() {
               <input value={advReason} onChange={(e) => setAdvReason(e.target.value)} placeholder="Why the advance was given" />
             </div>
           </div>
-          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.5rem' }}>
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? 'Saving…' : advEditingId ? 'Save changes' : 'Create draft'}</button>
             <button type="button" className="gv-btn-secondary" onClick={() => { setAdvPanel(false); setAdvEditingId(null); }}>Cancel</button>
           </div>
@@ -929,6 +937,7 @@ export default function HrPage() {
           {advRows !== null && advRows.length === 0 && <p className="gv-muted">No advances match this filter yet.</p>}
           {advRows !== null && advRows.length > 0 && (
             <div style={{ overflowX: 'auto' }}>
+              <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead><tr><th>Number</th><th>Date</th><th>Employee</th><th className="gv-num">Amount (Rs)</th><th>Reason</th><th>Status</th><th></th></tr></thead>
                 <tbody>
@@ -961,6 +970,7 @@ export default function HrPage() {
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           )}
         </>
@@ -971,6 +981,7 @@ export default function HrPage() {
           {advDeleted !== null && advDeleted.length === 0 && <p className="gv-muted">No deleted advances.</p>}
           {advDeleted !== null && advDeleted.length > 0 && (
             <div style={{ overflowX: 'auto' }}>
+              <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead><tr><th>Date</th><th>Employee</th><th className="gv-num">Amount (Rs)</th><th>Delete reason</th><th></th></tr></thead>
                 <tbody>
@@ -984,6 +995,7 @@ export default function HrPage() {
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           )}
         </>
@@ -998,7 +1010,7 @@ export default function HrPage() {
           <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
             A posted advance cannot be edited or returned — it is settled by payroll deductions.
           </p>
-          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
             <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doAdvPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setAdvPostConfirm(null)}>Cancel</button>
           </div>
@@ -1074,7 +1086,7 @@ export default function HrPage() {
               </div>
             )}
           </div>
-          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.5rem' }}>
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? 'Saving…' : bonusEditingId ? 'Save changes' : 'Record bonus'}</button>
             <button type="button" className="gv-btn-secondary" onClick={() => { setBonusPanel(false); setBonusEditingId(null); }}>Cancel</button>
           </div>
@@ -1087,6 +1099,7 @@ export default function HrPage() {
           {bonusRows !== null && bonusRows.length === 0 && <p className="gv-muted">No bonuses recorded yet.</p>}
           {bonusRows !== null && bonusRows.length > 0 && (
             <div style={{ overflowX: 'auto' }}>
+              <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead><tr><th>Date</th><th>Employee</th><th>Occasion</th><th className="gv-num">Amount (Rs)</th><th>Pay mode</th><th>State</th><th></th></tr></thead>
                 <tbody>
@@ -1118,6 +1131,7 @@ export default function HrPage() {
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           )}
         </>
@@ -1128,6 +1142,7 @@ export default function HrPage() {
           {bonusDeleted !== null && bonusDeleted.length === 0 && <p className="gv-muted">No deleted bonuses.</p>}
           {bonusDeleted !== null && bonusDeleted.length > 0 && (
             <div style={{ overflowX: 'auto' }}>
+              <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead><tr><th>Date</th><th>Employee</th><th className="gv-num">Amount (Rs)</th><th>Delete reason</th><th></th></tr></thead>
                 <tbody>
@@ -1141,6 +1156,7 @@ export default function HrPage() {
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           )}
         </>
@@ -1177,6 +1193,7 @@ export default function HrPage() {
           {payRows !== null && payRows.length === 0 && <p className="gv-muted">No payrolls yet — prepare the first one above.</p>}
           {payRows !== null && payRows.length > 0 && (
             <div style={{ overflowX: 'auto' }}>
+              <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead><tr><th>Number</th><th>Branch</th><th>Month</th><th className="gv-num">Gross (Rs)</th><th className="gv-num">Bonuses (Rs)</th><th className="gv-num">Deductions (Rs)</th><th className="gv-num">Net (Rs)</th><th>Status</th><th></th></tr></thead>
                 <tbody>
@@ -1208,6 +1225,7 @@ export default function HrPage() {
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           )}
         </>
@@ -1218,6 +1236,7 @@ export default function HrPage() {
           {payDeleted !== null && payDeleted.length === 0 && <p className="gv-muted">No deleted payrolls.</p>}
           {payDeleted !== null && payDeleted.length > 0 && (
             <div style={{ overflowX: 'auto' }}>
+              <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead><tr><th>Branch</th><th>Month</th><th className="gv-num">Net (Rs)</th><th>Delete reason</th><th></th></tr></thead>
                 <tbody>
@@ -1231,6 +1250,7 @@ export default function HrPage() {
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           )}
         </>
@@ -1250,6 +1270,7 @@ export default function HrPage() {
               : 'Draft — numbers are assigned on finalising.'}
           </p>
           <div style={{ overflowX: 'auto' }}>
+            <div className="gv-table-wrap">
             <table className="gv-table">
               <thead>
                 <tr>
@@ -1284,7 +1305,7 @@ export default function HrPage() {
                         {isDraft ? (
                           <>
                             {edit.others.map((d, di) => (
-                              <div key={di} style={{ display: 'flex', gap: '0.35rem', marginBottom: '0.35rem' }}>
+                              <div key={di} style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', marginBottom: '0.35rem' }}>
                                 <input value={d.note} placeholder="Note" style={inputStyle}
                                   onChange={(e) => setLineEdits((s) => ({ ...s, [l.id]: { ...edit, others: edit.others.map((x, j) => j === di ? { ...x, note: e.target.value } : x) } }))} />
                                 <input inputMode="decimal" value={d.amount} placeholder="Rs" style={{ ...inputStyle, maxWidth: '7rem' }}
@@ -1327,6 +1348,7 @@ export default function HrPage() {
                 </tr>
               </tfoot>
             </table>
+            </div>
           </div>
           {payDetail.status === 'draft' && (
             <>
@@ -1361,7 +1383,7 @@ export default function HrPage() {
                     )}
                   </div>
                 </div>
-                <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
                   <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doFinalise}>{busy ? 'Finalising…' : 'Confirm finalise'}</button>
                 </div>
               </div>

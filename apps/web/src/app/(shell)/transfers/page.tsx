@@ -516,6 +516,7 @@ export default function TransfersPage() {
 
           <h4 style={{ marginBottom: '0.5rem' }}>Lines</h4>
           <div style={{ overflowX: 'auto' }}>
+            <div className="gv-table-wrap">
             <table className="gv-table">
               <thead><tr><th>Product</th><th className="gv-num">Qty</th><th className="gv-num">Weight (g)</th><th></th></tr></thead>
               <tbody>
@@ -544,8 +545,9 @@ export default function TransfersPage() {
                 </tr>
               </tfoot>
             </table>
+            </div>
           </div>
-          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.5rem' }}>
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
               {busy ? 'Saving…' : editingId ? 'Save changes' : 'Create draft'}
             </button>
@@ -560,6 +562,7 @@ export default function TransfersPage() {
           {docs !== null && docs.length === 0 && <p className="gv-muted">No inter-branch transfers match this filter yet.</p>}
           {docs !== null && docs.length > 0 && (
             <div style={{ overflowX: 'auto' }}>
+              <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead>
                   <tr><th>Number</th><th>Date</th><th>From → To</th><th className="gv-num">Lines</th><th>Status</th><th></th></tr>
@@ -608,6 +611,7 @@ export default function TransfersPage() {
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           )}
         </>
@@ -619,6 +623,7 @@ export default function TransfersPage() {
           {deletedDocs !== null && deletedDocs.length === 0 && <p className="gv-muted">No deleted inter-branch transfers.</p>}
           {deletedDocs !== null && deletedDocs.length > 0 && (
             <div style={{ overflowX: 'auto' }}>
+              <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead><tr><th>Date</th><th>From → To</th><th>Delete reason</th><th></th></tr></thead>
                 <tbody>
@@ -632,6 +637,7 @@ export default function TransfersPage() {
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           )}
         </>
@@ -648,7 +654,7 @@ export default function TransfersPage() {
           <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
             Dispatching cannot be undone — a mistake is corrected with the paired Return (TRR).
           </p>
-          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
             <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doDispatch}>{busy ? 'Dispatching…' : 'Confirm dispatch'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setDispatchConfirm(null)}>Cancel</button>
           </div>
@@ -664,6 +670,7 @@ export default function TransfersPage() {
             without it the server refuses a short receipt. Received quantities cannot exceed what was sent.
           </p>
           <div style={{ overflowX: 'auto' }}>
+            <div className="gv-table-wrap">
             <table className="gv-table">
               <thead>
                 <tr><th>Product</th><th className="gv-num">Sent qty</th><th className="gv-num">Received qty</th><th className="gv-num">Sent weight (g)</th><th className="gv-num">Received weight (g)</th><th></th></tr>
@@ -685,6 +692,7 @@ export default function TransfersPage() {
                 })}
               </tbody>
             </table>
+            </div>
           </div>
           {receiveShortage && (
             <p style={{ color: 'var(--gv-danger)', margin: '0.5rem 0 0' }}>
@@ -692,7 +700,7 @@ export default function TransfersPage() {
               shortage-approval right — otherwise the server refuses it and nothing is received.
             </p>
           )}
-          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
             <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doReceive}>{busy ? 'Receiving…' : 'Confirm receipt'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setReceiveFor(null)}>Cancel</button>
           </div>
@@ -721,7 +729,7 @@ export default function TransfersPage() {
               <input value={returnNarration} onChange={(e) => setReturnNarration(e.target.value)} placeholder={`Blank = "Return of ${returnFor.company_doc_no ?? ''}"`} />
             </div>
           </div>
-          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
             <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doReturn}>{busy ? 'Posting return…' : 'Confirm — post the Return'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setReturnFor(null)}>Cancel</button>
           </div>
@@ -745,6 +753,7 @@ export default function TransfersPage() {
             {view.is_return && <> · Return of the original transfer</>}
           </p>
           <div style={{ overflowX: 'auto' }}>
+            <div className="gv-table-wrap">
             <table className="gv-table">
               <thead>
                 <tr><th>Product</th><th className="gv-num">Qty sent</th><th className="gv-num">Weight sent (g)</th><th className="gv-num">Qty received</th><th className="gv-num">Weight received (g)</th></tr>
@@ -770,22 +779,23 @@ export default function TransfersPage() {
                 </tr>
               </tfoot>
             </table>
+            </div>
           </div>
           {view.narration && <p style={{ margin: '0.5rem 0 0' }}>Narration: {view.narration}</p>}
           {view.status === 'draft' && !view.is_return && (
-            <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
               <button className="gv-btn-secondary" onClick={() => openEdit(view)}>Edit draft</button>
               <button className="gv-btn-secondary" disabled={busy} onClick={() => { setDispatchConfirm(view); setView(null); }}>Dispatch</button>
             </div>
           )}
           {view.status === 'in_transit' && !view.is_return && (
-            <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
               <button className="gv-btn-secondary" onClick={() => openReceive(view)}>Receive</button>
               <button className="gv-btn-secondary" onClick={() => openReturn(view)}>Create Return</button>
             </div>
           )}
           {view.status === 'received' && !view.is_return && (
-            <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
               <button className="gv-btn-secondary" onClick={() => openReturn(view)}>Create Return</button>
             </div>
           )}
@@ -876,7 +886,7 @@ export default function TransfersPage() {
               <input value={ctNarration} onChange={(e) => setCtNarration(e.target.value)} placeholder="Optional note on this transfer" />
             </div>
           </div>
-          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.5rem' }}>
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
               {busy ? 'Saving…' : ctEditingId ? 'Save changes' : 'Create draft'}
             </button>
@@ -891,6 +901,7 @@ export default function TransfersPage() {
           {ctDocs !== null && ctDocs.length === 0 && <p className="gv-muted">No counter transfers match this filter yet.</p>}
           {ctDocs !== null && ctDocs.length > 0 && (
             <div style={{ overflowX: 'auto' }}>
+              <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead>
                   <tr><th>Number</th><th>Date</th><th>From → To counter</th><th className="gv-num">Gold (g)</th><th className="gv-num">Cash (Rs)</th><th>Status</th><th></th></tr>
@@ -934,6 +945,7 @@ export default function TransfersPage() {
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           )}
         </>
@@ -945,6 +957,7 @@ export default function TransfersPage() {
           {ctDeleted !== null && ctDeleted.length === 0 && <p className="gv-muted">No deleted counter transfers.</p>}
           {ctDeleted !== null && ctDeleted.length > 0 && (
             <div style={{ overflowX: 'auto' }}>
+              <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead><tr><th>Date</th><th>From → To counter</th><th className="gv-num">Gold (g)</th><th className="gv-num">Cash (Rs)</th><th>Delete reason</th><th></th></tr></thead>
                 <tbody>
@@ -960,6 +973,7 @@ export default function TransfersPage() {
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           )}
         </>
@@ -976,7 +990,7 @@ export default function TransfersPage() {
           <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
             A posted counter transfer cannot be edited or returned — correct it with a new transfer back.
           </p>
-          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
             <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doCtPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setCtPostConfirm(null)}>Cancel</button>
           </div>
@@ -1003,13 +1017,13 @@ export default function TransfersPage() {
           </p>
           {ctView.narration && <p style={{ margin: '0.5rem 0 0' }}>Narration: {ctView.narration}</p>}
           {ctView.status === 'draft' && (
-            <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
               <button className="gv-btn-secondary" onClick={() => openCtEdit(ctView)}>Edit draft</button>
               <button className="gv-btn-secondary" disabled={busy} onClick={() => { setCtPostConfirm(ctView); setCtView(null); }}>Post</button>
             </div>
           )}
           {ctView.status === 'posted' && (
-            <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
               <button className="gv-btn-secondary" onClick={() => openTransferBack(ctView)}>Transfer back</button>
             </div>
           )}

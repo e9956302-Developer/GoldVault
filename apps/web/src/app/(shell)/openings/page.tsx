@@ -182,6 +182,7 @@ export default function OpeningsPage() {
 
           {branches!.length > 1 && (
             <div style={{ overflowX: 'auto', marginBottom: '1.25rem' }}>
+              <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead><tr><th>Branch</th><th>Opening Balances posted?</th><th>Opening Stock posted?</th><th>State</th></tr></thead>
                 <tbody>
@@ -199,6 +200,7 @@ export default function OpeningsPage() {
                   })}
                 </tbody>
               </table>
+              </div>
             </div>
           )}
 
@@ -477,6 +479,7 @@ function BalanceSection(props: SectionShared & {
               )}
 
               <div style={{ overflowX: 'auto' }}>
+                <div className="gv-table-wrap">
                 <table className="gv-table">
                   <thead><tr><th>Party</th><th className="gv-num">Gold (g)</th><th className="gv-num">Amount (Rs)</th><th></th></tr></thead>
                   <tbody>
@@ -510,6 +513,7 @@ function BalanceSection(props: SectionShared & {
                     </tr>
                   </tfoot>
                 </table>
+                </div>
               </div>
               <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap', marginTop: '0.75rem' }}>
                 <button type="button" className="gv-btn-secondary" onClick={() => setLines((ls) => [...ls, blankLine()])}>Add row</button>
@@ -519,7 +523,7 @@ function BalanceSection(props: SectionShared & {
                   </label>
                 )}
               </div>
-              <div style={{ display: 'flex', gap: '0.5rem', marginTop: '1rem' }}>
+              <div style={{ display: 'flex', gap: '0.5rem', marginTop: '1rem', flexWrap: 'wrap' }}>
                 <button className="gv-btn" type="submit" disabled={busy || complete.length === 0} style={{ width: 'auto' }}>
                   {busy ? 'Saving…' : editingId ? 'Save changes' : 'Create draft'}
                 </button>
@@ -531,6 +535,7 @@ function BalanceSection(props: SectionShared & {
           {docs.length === 0 && <p className="gv-muted">No opening balance documents for this branch yet.</p>}
           {docs.length > 0 && (
             <div style={{ overflowX: 'auto' }}>
+              <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead><tr><th>As-of date</th><th>Status</th><th className="gv-num">Lines</th><th>Document numbers</th><th></th></tr></thead>
                 <tbody>
@@ -562,6 +567,7 @@ function BalanceSection(props: SectionShared & {
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           )}
 
@@ -580,7 +586,7 @@ function BalanceSection(props: SectionShared & {
               {confirm.detail.lines.length === 0 && (
                 <p className="gv-error">This draft has no lines — add lines before posting.</p>
               )}
-              <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+              <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem', flexWrap: 'wrap' }}>
                 <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
                 <button className="gv-btn-secondary" disabled={busy} onClick={() => setConfirm(null)}>Cancel</button>
               </div>
@@ -598,6 +604,7 @@ function BalanceSection(props: SectionShared & {
                 {view.is_adjustment ? <> · Adjustment{view.adjustment_reason ? ` — ${view.adjustment_reason}` : ''}</> : ''}
               </p>
               <div style={{ overflowX: 'auto' }}>
+                <div className="gv-table-wrap">
                 <table className="gv-table">
                   <thead><tr><th>Party</th><th className="gv-num">Gold (g)</th><th className="gv-num">Amount (Rs)</th></tr></thead>
                   <tbody>
@@ -608,6 +615,7 @@ function BalanceSection(props: SectionShared & {
                   </tbody>
                   <tfoot><tr><td><strong>Totals</strong></td><td className="gv-num"><strong>{fmtGold(view.totals.gold)}</strong></td><td className="gv-num"><strong>{fmtRs(view.totals.amount)}</strong></td></tr></tfoot>
                 </table>
+                </div>
               </div>
             </div>
           )}
@@ -620,6 +628,7 @@ function BalanceSection(props: SectionShared & {
           {props.deletedDocs && props.deletedDocs.length === 0 && <p className="gv-muted">No deleted opening balance documents for this branch.</p>}
           {props.deletedDocs && props.deletedDocs.length > 0 && (
             <div style={{ overflowX: 'auto' }}>
+              <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead><tr><th>As-of date</th><th>Status</th><th className="gv-num">Lines</th><th>Delete reason</th><th></th></tr></thead>
                 <tbody>
@@ -634,6 +643,7 @@ function BalanceSection(props: SectionShared & {
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           )}
         </>
@@ -881,6 +891,7 @@ function StockSection(props: SectionShared & {
               )}
 
               <div style={{ overflowX: 'auto' }}>
+                <div className="gv-table-wrap">
                 <table className="gv-table">
                   <thead><tr><th>Product</th><th className="gv-num">Qty</th><th className="gv-num">Weight (g)</th><th></th></tr></thead>
                   <tbody>
@@ -914,6 +925,7 @@ function StockSection(props: SectionShared & {
                     </tr>
                   </tfoot>
                 </table>
+                </div>
               </div>
               <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap', marginTop: '0.75rem' }}>
                 <button type="button" className="gv-btn-secondary" onClick={() => setLines((ls) => [...ls, blankLine()])}>Add row</button>
@@ -923,7 +935,7 @@ function StockSection(props: SectionShared & {
                   </label>
                 )}
               </div>
-              <div style={{ display: 'flex', gap: '0.5rem', marginTop: '1rem' }}>
+              <div style={{ display: 'flex', gap: '0.5rem', marginTop: '1rem', flexWrap: 'wrap' }}>
                 <button className="gv-btn" type="submit" disabled={busy || complete.length === 0} style={{ width: 'auto' }}>
                   {busy ? 'Saving…' : editingId ? 'Save changes' : 'Create draft'}
                 </button>
@@ -935,6 +947,7 @@ function StockSection(props: SectionShared & {
           {docs.length === 0 && <p className="gv-muted">No opening stock documents for this branch yet.</p>}
           {docs.length > 0 && (
             <div style={{ overflowX: 'auto' }}>
+              <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead><tr><th>As-of date</th><th>Status</th><th className="gv-num">Lines</th><th>Document numbers</th><th></th></tr></thead>
                 <tbody>
@@ -966,6 +979,7 @@ function StockSection(props: SectionShared & {
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           )}
 
@@ -984,7 +998,7 @@ function StockSection(props: SectionShared & {
               {confirm.detail.lines.length === 0 && (
                 <p className="gv-error">This draft has no lines — add lines before posting.</p>
               )}
-              <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+              <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem', flexWrap: 'wrap' }}>
                 <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
                 <button className="gv-btn-secondary" disabled={busy} onClick={() => setConfirm(null)}>Cancel</button>
               </div>
@@ -1002,6 +1016,7 @@ function StockSection(props: SectionShared & {
                 {view.is_adjustment ? <> · Adjustment{view.adjustment_reason ? ` — ${view.adjustment_reason}` : ''}</> : ''}
               </p>
               <div style={{ overflowX: 'auto' }}>
+                <div className="gv-table-wrap">
                 <table className="gv-table">
                   <thead><tr><th>Product</th><th className="gv-num">Qty</th><th className="gv-num">Weight (g)</th></tr></thead>
                   <tbody>
@@ -1012,6 +1027,7 @@ function StockSection(props: SectionShared & {
                   </tbody>
                   <tfoot><tr><td><strong>Totals</strong></td><td className="gv-num"><strong>{fmtQty(view.totals.qty)}</strong></td><td className="gv-num"><strong>{fmtGold(view.totals.weight)}</strong></td></tr></tfoot>
                 </table>
+                </div>
               </div>
             </div>
           )}
@@ -1024,6 +1040,7 @@ function StockSection(props: SectionShared & {
           {props.deletedDocs && props.deletedDocs.length === 0 && <p className="gv-muted">No deleted opening stock documents for this branch.</p>}
           {props.deletedDocs && props.deletedDocs.length > 0 && (
             <div style={{ overflowX: 'auto' }}>
+              <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead><tr><th>As-of date</th><th>Status</th><th className="gv-num">Lines</th><th>Delete reason</th><th></th></tr></thead>
                 <tbody>
@@ -1038,6 +1055,7 @@ function StockSection(props: SectionShared & {
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           )}
         </>

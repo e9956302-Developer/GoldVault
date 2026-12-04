@@ -60,6 +60,7 @@ export default function SessionsPage() {
       </p>
       {error && <p className="gv-error">{error}</p>}
       {notice && <p className="gv-muted">{notice}</p>}
+      <div className="gv-table-wrap">
       <table className="gv-table">
         <thead>
           <tr><th>Device</th><th>IP address</th><th>Browser / system</th><th>Signed in</th><th>Last active</th><th></th></tr>
@@ -78,6 +79,7 @@ export default function SessionsPage() {
           {rows.length === 0 && <tr><td colSpan={6} className="gv-muted">No active sessions.</td></tr>}
         </tbody>
       </table>
+      </div>
     </div>
   );
 }

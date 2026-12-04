@@ -276,6 +276,7 @@ export default function CrmPage() {
         {!templates && <p className="gv-muted">Loading templates…</p>}
         {templates && templates.length === 0 && <p className="gv-muted">No templates yet.</p>}
         {templates && templates.length > 0 && (
+          <div className="gv-table-wrap">
           <table className="gv-table" style={{ marginTop: '1rem' }}>
             <thead><tr><th>Type</th><th>Text</th><th>Saved</th><th></th></tr></thead>
             <tbody>
@@ -296,6 +297,7 @@ export default function CrmPage() {
               })}
             </tbody>
           </table>
+          </div>
         )}
       </div>
 
@@ -313,6 +315,7 @@ export default function CrmPage() {
         {followups && followups.length === 0 && <p className="gv-muted">Nobody to follow up.</p>}
         {followups && followups.length > 0 && (
           <div style={{ overflowX: 'auto' }}>
+            <div className="gv-table-wrap">
             <table className="gv-table">
               <thead><tr><th>Party</th><th>Mobile</th><th className="gv-num">Gold (g)</th><th className="gv-num">Cash (Rs)</th><th>Last movement</th><th>Send reminder</th></tr></thead>
               <tbody>
@@ -339,6 +342,7 @@ export default function CrmPage() {
                 ))}
               </tbody>
             </table>
+            </div>
           </div>
         )}
       </div>
@@ -356,6 +360,7 @@ export default function CrmPage() {
         {!occasions && <p className="gv-muted">Loading…</p>}
         {occasions && occasions.length === 0 && <p className="gv-muted">No birthdays or anniversaries on {fmtDate(occDate)}.</p>}
         {occasions && occasions.length > 0 && (
+          <div className="gv-table-wrap">
           <table className="gv-table">
             <thead><tr><th>Party</th><th>Occasion</th><th>Mobile</th><th>Send greeting</th></tr></thead>
             <tbody>
@@ -384,6 +389,7 @@ export default function CrmPage() {
               })}
             </tbody>
           </table>
+          </div>
         )}
       </div>
 
@@ -393,6 +399,7 @@ export default function CrmPage() {
         {!repairs && <p className="gv-muted">Loading…</p>}
         {repairs && repairs.length === 0 && <p className="gv-muted">No repair jobs are waiting at “ready” right now.</p>}
         {repairs && repairs.length > 0 && (
+          <div className="gv-table-wrap">
           <table className="gv-table">
             <thead><tr><th>Job no.</th><th>Customer</th><th>Item</th><th>Promised</th><th>Tell the customer</th></tr></thead>
             <tbody>
@@ -418,6 +425,7 @@ export default function CrmPage() {
               ))}
             </tbody>
           </table>
+          </div>
         )}
       </div>
 
@@ -482,6 +490,7 @@ export default function CrmPage() {
         {log && log.length === 0 && <p className="gv-muted">No messages yet.</p>}
         {log && log.length > 0 && (
           <div style={{ overflowX: 'auto' }}>
+            <div className="gv-table-wrap">
             <table className="gv-table">
               <thead><tr><th>When</th><th>To</th><th>Channel</th><th>Type</th><th>Status</th><th>Message</th></tr></thead>
               <tbody>
@@ -497,6 +506,7 @@ export default function CrmPage() {
                 ))}
               </tbody>
             </table>
+            </div>
           </div>
         )}
       </div>

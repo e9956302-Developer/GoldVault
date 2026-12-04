@@ -571,6 +571,7 @@ export default function SalesPage() {
 
   const itemTable = (rows: StockItem[], mode: 'live' | 'deleted') => (
     <div style={{ overflowX: 'auto' }}>
+      <div className="gv-table-wrap">
       <table className="gv-table">
         <thead>
           <tr><th>Tag</th><th>Product</th><th>Branch</th><th className="gv-num">Gross (g)</th><th className="gv-num">Net (g)</th><th className="gv-num">Purity /96</th><th className="gv-num">Labour (Rs)</th><th className="gv-num">Stones (Rs)</th><th>Status</th><th></th></tr>
@@ -603,6 +604,7 @@ export default function SalesPage() {
           ))}
         </tbody>
       </table>
+      </div>
     </div>
   );
 
@@ -676,7 +678,7 @@ export default function SalesPage() {
           <p className="gv-muted" style={{ fontSize: '0.85rem' }}>
             There is no draft for a tag — tagging adds the piece to stock immediately.
           </p>
-          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.5rem' }}>
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? 'Tagging…' : 'Tag item'}</button>
             <button type="button" className="gv-btn-secondary" onClick={() => setTagPanelOpen(false)}>Cancel</button>
           </div>
@@ -737,7 +739,7 @@ export default function SalesPage() {
             )}
             <div className="gv-field">
               <label>Customer</label>
-              <div style={{ display: 'flex', gap: '0.35rem', marginBottom: '0.5rem' }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', marginBottom: '0.5rem' }}>
                 <button type="button" className={customerMode === 'party' ? 'gv-btn' : 'gv-btn-secondary'} style={{ width: 'auto' }} onClick={() => setCustomerMode('party')}>Existing customer</button>
                 <button type="button" className={customerMode === 'walkin' ? 'gv-btn' : 'gv-btn-secondary'} style={{ width: 'auto' }} onClick={() => setCustomerMode('walkin')}>Walk-in</button>
               </div>
@@ -869,7 +871,7 @@ export default function SalesPage() {
             {anyBigDiscount && <> At least one line&apos;s discount is above the company limit of {discountLimit}% — posting needs discount approval.</>}
           </p>
 
-          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.5rem' }}>
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
               {busy ? 'Saving…' : editingId ? 'Save changes' : 'Create draft'}
             </button>
@@ -885,6 +887,7 @@ export default function SalesPage() {
           {docs !== null && docs.length === 0 && <p className="gv-muted">No sales match this filter yet — create the first one above.</p>}
           {docs !== null && docs.length > 0 && (
             <div style={{ overflowX: 'auto' }}>
+              <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead>
                   <tr><th>Number</th><th>Date</th><th>Customer</th><th className="gv-num">Items</th><th className="gv-num">Discount (Rs)</th><th className="gv-num">Received (Rs)</th><th className="gv-num">Total (Rs)</th><th>Status</th><th></th></tr>
@@ -930,6 +933,7 @@ export default function SalesPage() {
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           )}
         </>
@@ -942,6 +946,7 @@ export default function SalesPage() {
           {deletedDocs !== null && deletedDocs.length === 0 && <p className="gv-muted">No deleted sales.</p>}
           {deletedDocs !== null && deletedDocs.length > 0 && (
             <div style={{ overflowX: 'auto' }}>
+              <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead><tr><th>Date</th><th>Customer</th><th className="gv-num">Items</th><th className="gv-num">Total (Rs)</th><th>Delete reason</th><th></th></tr></thead>
                 <tbody>
@@ -957,6 +962,7 @@ export default function SalesPage() {
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           )}
         </>
@@ -978,7 +984,7 @@ export default function SalesPage() {
           <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
             Posting cannot be undone — a mistake is corrected with the paired Return (SLR).
           </p>
-          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
             <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setPostConfirm(null)}>Cancel</button>
           </div>
@@ -1023,7 +1029,7 @@ export default function SalesPage() {
               <input value={returnNarration} onChange={(e) => setReturnNarration(e.target.value)} placeholder={`Blank = "Return of ${returnFor.company_doc_no ?? ''}"`} />
             </div>
           </div>
-          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
             <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doReturn}>{busy ? 'Posting return…' : 'Confirm — post the Return'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setReturnFor(null)}>Cancel</button>
           </div>
@@ -1048,6 +1054,7 @@ export default function SalesPage() {
             {view.gold_rate != null && <> · Gold rate: <strong style={{ color: 'var(--gv-ink)' }}>Rs {fmtRs(view.gold_rate)} /g</strong></>}
           </p>
           <div style={{ overflowX: 'auto' }}>
+            <div className="gv-table-wrap">
             <table className="gv-table">
               <thead>
                 <tr><th>Tag</th><th>Product</th><th className="gv-num">Net (g)</th><th className="gv-num">Purity /96</th><th className="gv-num">Pure (g)</th><th className="gv-num">Gold value (Rs)</th><th className="gv-num">Labour (Rs)</th><th className="gv-num">Stones (Rs)</th><th className="gv-num">Discount (Rs)</th><th className="gv-num">Line total (Rs)</th></tr>
@@ -1079,6 +1086,7 @@ export default function SalesPage() {
                 </tr>
               </tfoot>
             </table>
+            </div>
           </div>
           <p style={{ margin: '0.5rem 0 0' }}>
             Total: Rs {fmtRs(view.total_amount)} · Received: Rs {fmtRs(view.received_amount)} ·{' '}
@@ -1093,13 +1101,13 @@ export default function SalesPage() {
           )}
           {view.narration && <p style={{ margin: '0.5rem 0 0' }}>Narration: {view.narration}</p>}
           {view.status === 'draft' && !view.is_return && (
-            <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
               <button className="gv-btn-secondary" onClick={() => openEdit(view as unknown as DocRow)}>Edit draft</button>
               <button className="gv-btn-secondary" disabled={busy} onClick={() => openPostConfirm(view as unknown as DocRow)}>Post</button>
             </div>
           )}
           {view.status === 'posted' && !view.is_return && (
-            <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
               <button className="gv-btn-secondary" onClick={() => openReturn(view as unknown as DocRow)}>Create Return</button>
             </div>
           )}

@@ -493,6 +493,7 @@ export default function MeltingPage() {
 
           <h4 style={{ marginBottom: '0.5rem' }}>Material issued</h4>
           <div style={{ overflowX: 'auto' }}>
+            <div className="gv-table-wrap">
             <table className="gv-table">
               <thead><tr><th>Product</th><th className="gv-num">Qty</th><th className="gv-num">Gross weight (g)</th><th className="gv-num">Purity (of 96)</th><th className="gv-num">Pure content (g)</th><th></th></tr></thead>
               <tbody>
@@ -525,8 +526,9 @@ export default function MeltingPage() {
                 </tr>
               </tfoot>
             </table>
+            </div>
           </div>
-          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.5rem' }}>
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
               {busy ? 'Saving…' : editingId ? 'Save changes' : 'Create draft'}
             </button>
@@ -542,6 +544,7 @@ export default function MeltingPage() {
           {jobs !== null && jobs.length === 0 && <p className="gv-muted">No melting jobs match these filters yet — create the first one above.</p>}
           {jobs !== null && jobs.length > 0 && (
             <div style={{ overflowX: 'auto' }}>
+              <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead>
                   <tr><th>Number</th><th>Date</th><th>Refiner</th><th className="gv-num">Issued pure (g)</th><th className="gv-num">Returned (g)</th><th className="gv-num">Loss now (g)</th><th>Status</th><th></th></tr>
@@ -591,6 +594,7 @@ export default function MeltingPage() {
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           )}
         </>
@@ -603,6 +607,7 @@ export default function MeltingPage() {
           {deletedJobs !== null && deletedJobs.length === 0 && <p className="gv-muted">No deleted melting jobs.</p>}
           {deletedJobs !== null && deletedJobs.length > 0 && (
             <div style={{ overflowX: 'auto' }}>
+              <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead><tr><th>Date</th><th>Refiner</th><th className="gv-num">Issued pure (g)</th><th>Delete reason</th><th></th></tr></thead>
                 <tbody>
@@ -617,6 +622,7 @@ export default function MeltingPage() {
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           )}
         </>
@@ -633,7 +639,7 @@ export default function MeltingPage() {
           <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
             Issuing cannot be undone — the job then runs through receipts and a closing decision.
           </p>
-          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
             <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doIssue}>{busy ? 'Issuing…' : 'Confirm issue'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setIssueConfirm(null)}>Cancel</button>
           </div>
@@ -662,7 +668,7 @@ export default function MeltingPage() {
               <input value={returnNarration} onChange={(e) => setReturnNarration(e.target.value)} placeholder={`Blank = "Return of ${returnFor.company_doc_no ?? ''}"`} />
             </div>
           </div>
-          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
             <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doReturn}>{busy ? 'Posting return…' : 'Confirm — post the Return'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setReturnFor(null)}>Cancel</button>
           </div>
@@ -690,6 +696,7 @@ export default function MeltingPage() {
 
           <h5 style={{ marginBottom: '0.5rem' }}>Material issued</h5>
           <div style={{ overflowX: 'auto' }}>
+            <div className="gv-table-wrap">
             <table className="gv-table">
               <thead><tr><th>Product</th><th className="gv-num">Qty</th><th className="gv-num">Gross (g)</th><th className="gv-num">Purity (of 96)</th><th className="gv-num">Pure (g)</th></tr></thead>
               <tbody>
@@ -713,12 +720,14 @@ export default function MeltingPage() {
                 </tr>
               </tfoot>
             </table>
+            </div>
           </div>
 
           <h5 style={{ marginBottom: '0.5rem' }}>Receipts</h5>
           {view.receipts.length === 0 && <p className="gv-muted">Nothing has come back on this job yet.</p>}
           {view.receipts.length > 0 && (
             <div style={{ overflowX: 'auto' }}>
+              <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead><tr><th>Number</th><th>Date</th><th>Product</th><th className="gv-num">Pure received (g)</th><th className="gv-num">Charges — gold (g)</th><th className="gv-num">Charges — cash (Rs)</th></tr></thead>
                 <tbody>
@@ -742,6 +751,7 @@ export default function MeltingPage() {
                   </tr>
                 </tfoot>
               </table>
+              </div>
             </div>
           )}
 
@@ -860,7 +870,7 @@ export default function MeltingPage() {
                   <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
                     Closing ends the job: no further receipts can be recorded against it.
                   </p>
-                  <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
                     <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doClose}>{busy ? 'Closing…' : 'Confirm close'}</button>
                     <button className="gv-btn-secondary" disabled={busy} onClick={() => setCloseOpen(false)}>Cancel</button>
                   </div>
@@ -870,7 +880,7 @@ export default function MeltingPage() {
           )}
 
           {view.status === 'draft' && !view.is_return && (
-            <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
               <button className="gv-btn-secondary" onClick={() => openEdit(view)}>Edit draft</button>
               <button className="gv-btn-secondary" disabled={busy} onClick={() => { setIssueConfirm(view); setView(null); }}>Issue</button>
             </div>

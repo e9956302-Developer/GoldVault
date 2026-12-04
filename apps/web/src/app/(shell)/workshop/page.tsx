@@ -579,6 +579,7 @@ export default function WorkshopPage() {
 
           <h4 style={{ marginBottom: '0.5rem' }}>Issued lines</h4>
           <div style={{ overflowX: 'auto' }}>
+            <div className="gv-table-wrap">
             <table className="gv-table">
               <thead><tr><th>Product</th><th className="gv-num">Purity (of 96)</th><th className="gv-num">Qty</th><th className="gv-num">Weight (g)</th><th>Source</th><th></th></tr></thead>
               <tbody>
@@ -612,8 +613,9 @@ export default function WorkshopPage() {
                 </tr>
               </tfoot>
             </table>
+            </div>
           </div>
-          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.5rem' }}>
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
               {busy ? 'Saving…' : editingId ? 'Save changes' : 'Create draft'}
             </button>
@@ -628,6 +630,7 @@ export default function WorkshopPage() {
           {jobs !== null && jobs.length === 0 && <p className="gv-muted">No job cards match this filter yet — create the first one above.</p>}
           {jobs !== null && jobs.length > 0 && (
             <div style={{ overflowX: 'auto' }}>
+              <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead>
                   <tr><th>Number</th><th>Date</th><th>Karigar</th><th>Work</th><th className="gv-num">Issued (g)</th><th className="gv-num">Returned (g)</th><th className="gv-num">Settled loss (g)</th><th className="gv-num">Unaccounted (g)</th><th>Status</th><th></th></tr>
@@ -679,6 +682,7 @@ export default function WorkshopPage() {
                   })}
                 </tbody>
               </table>
+              </div>
             </div>
           )}
         </>
@@ -690,6 +694,7 @@ export default function WorkshopPage() {
           {deletedJobs !== null && deletedJobs.length === 0 && <p className="gv-muted">No deleted job cards.</p>}
           {deletedJobs !== null && deletedJobs.length > 0 && (
             <div style={{ overflowX: 'auto' }}>
+              <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead><tr><th>Date</th><th>Karigar</th><th className="gv-num">Issued (g)</th><th>Delete reason</th><th></th></tr></thead>
                 <tbody>
@@ -704,6 +709,7 @@ export default function WorkshopPage() {
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           )}
         </>
@@ -721,7 +727,7 @@ export default function WorkshopPage() {
           <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
             Issuing cannot be undone — material comes back through Returns (WR) and any loss is settled by decision.
           </p>
-          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
             <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Issuing…' : 'Confirm issue'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setPostConfirm(null)}>Cancel</button>
           </div>
@@ -748,6 +754,7 @@ export default function WorkshopPage() {
             </div>
           </div>
           <div style={{ overflowX: 'auto' }}>
+            <div className="gv-table-wrap">
             <table className="gv-table">
               <thead><tr><th>Returned product</th><th>Kind</th><th className="gv-num">Qty</th><th className="gv-num">Weight (g)</th><th></th></tr></thead>
               <tbody>
@@ -780,6 +787,7 @@ export default function WorkshopPage() {
                 </tr>
               </tfoot>
             </table>
+            </div>
           </div>
           <p style={{ margin: '0.5rem 0 0' }}>
             Unaccounted after this return: <strong>{fmtGold(Math.max(0, retUnaccountedAfter))} g</strong>
@@ -802,7 +810,7 @@ export default function WorkshopPage() {
               {settleInputs(retSettle, setRetSettle)}
             </div>
           )}
-          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
             <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doReturn}>{busy ? 'Posting return…' : 'Confirm — post the Return'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setReturnFor(null)}>Cancel</button>
           </div>
@@ -831,7 +839,7 @@ export default function WorkshopPage() {
               {Number(closeFor.figures.chargedGold) > 0 && <> The karigar still owes {fmtGold(closeFor.figures.chargedGold)} g charged back in gold.</>}
             </p>
           )}
-          <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
             <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doClose}>{busy ? 'Closing…' : 'Confirm close'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setCloseFor(null)}>Cancel</button>
           </div>
@@ -855,6 +863,7 @@ export default function WorkshopPage() {
             {view.status !== 'draft' && <> · Company document no. {view.company_doc_no ?? '—'} · Branch serial {view.branch_serial_no ?? '—'}</>}
           </p>
           <div style={{ overflowX: 'auto' }}>
+            <div className="gv-table-wrap">
             <table className="gv-table">
               <thead><tr><th>Issued product</th><th className="gv-num">Purity /96</th><th className="gv-num">Qty</th><th className="gv-num">Weight (g)</th><th>Source</th></tr></thead>
               <tbody>
@@ -872,6 +881,7 @@ export default function WorkshopPage() {
                 <tr><td><strong>Total issued</strong></td><td></td><td></td><td className="gv-num"><strong>{fmtGold(view.total_issued)}</strong></td><td></td></tr>
               </tfoot>
             </table>
+            </div>
           </div>
 
           <p style={{ borderLeft: '0.25rem solid var(--gv-accent)', padding: '0.5rem 0.75rem', background: 'var(--gv-bg)', marginTop: '1rem' }}>
@@ -897,6 +907,7 @@ export default function WorkshopPage() {
                 )}
               </p>
               {r.lines.length > 0 && (
+                <div className="gv-table-wrap">
                 <table className="gv-table">
                   <thead><tr><th>Product</th><th>Kind</th><th className="gv-num">Qty</th><th className="gv-num">Weight (g)</th></tr></thead>
                   <tbody>
@@ -910,19 +921,20 @@ export default function WorkshopPage() {
                     ))}
                   </tbody>
                 </table>
+                </div>
               )}
               {r.narration && <p className="gv-muted" style={{ margin: '0.35rem 0 0' }}>Narration: {r.narration}</p>}
             </div>
           ))}
           {view.narration && <p style={{ margin: '0.5rem 0 0' }}>Narration: {view.narration}</p>}
           {(view.status === 'open' || view.status === 'partially_returned') && (
-            <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
               <button className="gv-btn-secondary" onClick={() => openReturn(view)}>Add return</button>
               <button className="gv-btn-secondary" onClick={() => openClose(view)}>Close job</button>
             </div>
           )}
           {view.status === 'draft' && (
-            <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
               <button className="gv-btn-secondary" onClick={() => openEdit(view)}>Edit draft</button>
               <button className="gv-btn-secondary" disabled={busy} onClick={() => { setPostConfirm(view); setView(null); }}>Issue (Post)</button>
             </div>
@@ -936,6 +948,7 @@ export default function WorkshopPage() {
       {balances !== null && balances.length === 0 && <p className="gv-muted">No karigar balances yet.</p>}
       {balances !== null && balances.length > 0 && (
         <div style={{ overflowX: 'auto' }}>
+          <div className="gv-table-wrap">
           <table className="gv-table">
             <thead><tr><th>Karigar</th><th>Type</th><th className="gv-num">Gold with karigar (g)</th></tr></thead>
             <tbody>
@@ -948,6 +961,7 @@ export default function WorkshopPage() {
               ))}
             </tbody>
           </table>
+          </div>
         </div>
       )}
 
@@ -957,6 +971,7 @@ export default function WorkshopPage() {
       {charges !== null && charges.length === 0 && <p className="gv-muted">No pending charges.</p>}
       {charges !== null && charges.length > 0 && (
         <div style={{ overflowX: 'auto' }}>
+          <div className="gv-table-wrap">
           <table className="gv-table">
             <thead><tr><th>Employee</th><th>Job</th><th className="gv-num">Charge (Rs)</th><th className="gv-num">At gold rate (Rs/g)</th><th>Charged on</th></tr></thead>
             <tbody>
@@ -971,6 +986,7 @@ export default function WorkshopPage() {
               ))}
             </tbody>
           </table>
+          </div>
         </div>
       )}
 
@@ -980,6 +996,7 @@ export default function WorkshopPage() {
       {lossEntries !== null && lossEntries.length === 0 && <p className="gv-muted">No loss has been settled yet.</p>}
       {lossEntries !== null && lossEntries.length > 0 && (
         <div style={{ overflowX: 'auto' }}>
+          <div className="gv-table-wrap">
           <table className="gv-table">
             <thead><tr><th>Job</th><th className="gv-num">Purity /96</th><th className="gv-num">Loss (g)</th><th className="gv-num">Excess (g)</th><th>Decision</th><th>Settled on</th></tr></thead>
             <tbody>
@@ -995,6 +1012,7 @@ export default function WorkshopPage() {
               ))}
             </tbody>
           </table>
+          </div>
         </div>
       )}
     </div>

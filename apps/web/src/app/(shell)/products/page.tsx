@@ -187,6 +187,7 @@ export default function ProductsPage() {
           <button className="gv-btn-secondary" disabled={busy} onClick={seedStandard}>Add standard categories</button>
         </div>
         {categories.length > 0 && (
+          <div className="gv-table-wrap">
           <table className="gv-table">
             <tbody>
               {categories.map((c) => (
@@ -214,6 +215,7 @@ export default function ProductsPage() {
               ))}
             </tbody>
           </table>
+          </div>
         )}
       </div>
 
@@ -241,7 +243,7 @@ export default function ProductsPage() {
             <input type="checkbox" checked={form.is_scrap} onChange={(e) => set('is_scrap', e.target.checked)} />
             Scrap product (old-gold purchases land in this product’s stock — exactly one product should have this on)
           </label>
-          <div style={{ display: 'flex', gap: '0.5rem' }}>
+          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? 'Saving…' : editingId ? 'Save changes' : 'Add product'}</button>
             {editingId && <button type="button" className="gv-btn-secondary" onClick={() => { setEditingId(null); setForm({ ...EMPTY }); }}>Cancel edit</button>}
           </div>
@@ -270,6 +272,7 @@ export default function ProductsPage() {
       {!rows && <p className="gv-muted">Loading…</p>}
       {rows && rows.length === 0 && <p className="gv-muted">No products found.</p>}
       {rows && rows.length > 0 && (
+        <div className="gv-table-wrap">
         <table className="gv-table">
           <thead><tr><th>Name</th><th>Category</th><th className="gv-num">Waste /10g</th><th className="gv-num">Purity</th><th className="gv-num">Labour /g</th><th className="gv-num">Stock qty</th><th className="gv-num">Stock wt (g)</th><th></th></tr></thead>
           <tbody>
@@ -305,6 +308,7 @@ export default function ProductsPage() {
             ))}
           </tbody>
         </table>
+        </div>
       )}
     </div>
   );

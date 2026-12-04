@@ -374,6 +374,7 @@ export default function ReportsPage() {
         {balances && balances.length === 0 && <p className="gv-muted">No parties match this filter.</p>}
         {balances && balances.length > 0 && (
           <div style={{ overflowX: 'auto' }}>
+            <div className="gv-table-wrap">
             <table className="gv-table" style={{ width: '100%' }}>
               <thead><tr><th>Party</th><th>Roles</th><th>Mobile</th><th className="gv-num">Gold (g)</th><th className="gv-num">Cash (Rs)</th></tr></thead>
               <tbody>
@@ -395,6 +396,7 @@ export default function ReportsPage() {
                 </tr>
               </tbody>
             </table>
+            </div>
           </div>
         )}
       </div>
@@ -434,6 +436,7 @@ export default function ReportsPage() {
             {ledger.entries.length === 0 && <p className="gv-muted">No movements in this period.</p>}
             {ledger.entries.length > 0 && (
               <div style={{ overflowX: 'auto' }}>
+                <div className="gv-table-wrap">
                 <table className="gv-table" style={{ width: '100%' }}>
                   <thead><tr><th>Date</th><th>Document</th><th className="gv-num">Gold Δ (g)</th><th className="gv-num">Amount Δ (Rs)</th><th className="gv-num">Balance gold (g)</th><th className="gv-num">Balance cash (Rs)</th></tr></thead>
                   <tbody>
@@ -449,6 +452,7 @@ export default function ReportsPage() {
                     ))}
                   </tbody>
                 </table>
+                </div>
               </div>
             )}
           </>
@@ -472,6 +476,7 @@ export default function ReportsPage() {
         {stock && stock.stock.length === 0 && <p className="gv-muted">No stock recorded for this branch.</p>}
         {stock && stock.stock.length > 0 && (
           <div style={{ overflowX: 'auto' }}>
+            <div className="gv-table-wrap">
             <table className="gv-table" style={{ width: '100%' }}>
               <thead><tr><th>Product</th><th className="gv-num">Qty</th><th className="gv-num">Weight (g)</th></tr></thead>
               <tbody>
@@ -485,12 +490,14 @@ export default function ReportsPage() {
                 </tr>
               </tbody>
             </table>
+            </div>
           </div>
         )}
         {stock && stock.inTransit.length > 0 && (
           <>
             <h4 style={{ marginBottom: '0.25rem' }}>In transit (all branches)</h4>
             <div style={{ overflowX: 'auto' }}>
+              <div className="gv-table-wrap">
               <table className="gv-table" style={{ width: '100%' }}>
                 <thead><tr><th>Product</th><th className="gv-num">Qty</th><th className="gv-num">Weight (g)</th></tr></thead>
                 <tbody>
@@ -499,6 +506,7 @@ export default function ReportsPage() {
                   ))}
                 </tbody>
               </table>
+              </div>
             </div>
           </>
         )}
@@ -521,6 +529,7 @@ export default function ReportsPage() {
         {cash && cash.counters.length === 0 && <p className="gv-muted">No counter session is open at this branch.</p>}
         {cash && cash.counters.length > 0 && (
           <div style={{ overflowX: 'auto' }}>
+            <div className="gv-table-wrap">
             <table className="gv-table" style={{ width: '100%' }}>
               <thead><tr><th>Counter</th><th>Opened</th><th className="gv-num">Opening gold (g)</th><th className="gv-num">Opening cash (Rs)</th><th className="gv-num">Movements gold (g)</th><th className="gv-num">Movements cash (Rs)</th><th className="gv-num">Expected gold (g)</th><th className="gv-num">Expected cash (Rs)</th></tr></thead>
               <tbody>
@@ -543,6 +552,7 @@ export default function ReportsPage() {
                 </tr>
               </tbody>
             </table>
+            </div>
           </div>
         )}
       </div>
@@ -568,6 +578,7 @@ export default function ReportsPage() {
         {daily && daily.families.length === 0 && <p className="gv-muted">Nothing was posted at this branch on {fmtDate(daily.date)}.</p>}
         {daily && daily.families.length > 0 && (
           <div style={{ overflowX: 'auto' }}>
+            <div className="gv-table-wrap">
             <table className="gv-table" style={{ width: '100%' }}>
               <thead><tr><th>Family</th><th className="gv-num">Documents</th><th className="gv-num">Gold Δ (g)</th><th className="gv-num">Amount Δ (Rs)</th></tr></thead>
               <tbody>
@@ -581,6 +592,7 @@ export default function ReportsPage() {
                 ))}
               </tbody>
             </table>
+            </div>
           </div>
         )}
       </div>
@@ -636,6 +648,7 @@ export default function ReportsPage() {
 
         {register === 'old-gold' && regRows && regRows.length > 0 && (
           <div style={{ overflowX: 'auto' }}>
+            <div className="gv-table-wrap">
             <table className="gv-table" style={{ width: '100%' }}>
               <thead><tr><th>Date</th><th>Doc no.</th><th>Seller</th><th>Status</th><th className="gv-num">Pure weight (g)</th><th className="gv-num">Total (Rs)</th><th className="gv-num">Paid (Rs)</th></tr></thead>
               <tbody>
@@ -652,11 +665,13 @@ export default function ReportsPage() {
                 ))}
               </tbody>
             </table>
+            </div>
           </div>
         )}
 
         {register === 'sales' && regRows && regRows.length > 0 && (
           <div style={{ overflowX: 'auto' }}>
+            <div className="gv-table-wrap">
             <table className="gv-table" style={{ width: '100%' }}>
               <thead><tr><th>Date</th><th>Doc no.</th><th>Customer</th><th>Status</th><th className="gv-num">Total (Rs)</th><th className="gv-num">Discount (Rs)</th><th className="gv-num">Received (Rs)</th><th className="gv-num">Balance (Rs)</th></tr></thead>
               <tbody>
@@ -674,11 +689,13 @@ export default function ReportsPage() {
                 ))}
               </tbody>
             </table>
+            </div>
           </div>
         )}
 
         {register === 'transfers' && regRows && regRows.length > 0 && (
           <div style={{ overflowX: 'auto' }}>
+            <div className="gv-table-wrap">
             <table className="gv-table" style={{ width: '100%' }}>
               <thead><tr><th>Date</th><th>Doc no.</th><th>From</th><th>To</th><th>Status</th><th className="gv-num">Sent qty</th><th className="gv-num">Sent wt (g)</th><th className="gv-num">Received qty</th><th className="gv-num">Received wt (g)</th><th className="gv-num">Shortage qty</th><th className="gv-num">Shortage wt (g)</th></tr></thead>
               <tbody>
@@ -699,11 +716,13 @@ export default function ReportsPage() {
                 ))}
               </tbody>
             </table>
+            </div>
           </div>
         )}
 
         {register === 'melting' && regRows && regRows.length > 0 && (
           <div style={{ overflowX: 'auto' }}>
+            <div className="gv-table-wrap">
             <table className="gv-table" style={{ width: '100%' }}>
               <thead><tr><th>Refiner</th><th className="gv-num">Jobs</th><th className="gv-num">Issued pure (g)</th><th className="gv-num">Returned pure (g)</th><th className="gv-num">Charges gold (g)</th><th className="gv-num">Charges cash (Rs)</th><th className="gv-num">Loss (g)</th></tr></thead>
               <tbody>
@@ -720,11 +739,13 @@ export default function ReportsPage() {
                 ))}
               </tbody>
             </table>
+            </div>
           </div>
         )}
 
         {register === 'repairs' && repairRows && repairRows.length > 0 && (
           <div style={{ overflowX: 'auto' }}>
+            <div className="gv-table-wrap">
             <table className="gv-table" style={{ width: '100%' }}>
               <thead><tr><th>Claim no.</th><th>Date</th><th>Customer</th><th>Item</th><th>Status</th><th>Promised</th><th className="gv-num">Est. charges (Rs)</th><th className="gv-num">Final charges (Rs)</th><th className="gv-num">Paid (Rs)</th></tr></thead>
               <tbody>
@@ -743,6 +764,7 @@ export default function ReportsPage() {
                 ))}
               </tbody>
             </table>
+            </div>
           </div>
         )}
         {register === 'repairs' && regRows && regRows.length > 0 && repairRows && repairRows.length === 0 && (
@@ -755,6 +777,7 @@ export default function ReportsPage() {
               <>
                 <h4 style={{ marginBottom: '0.25rem' }}>By type</h4>
                 <div style={{ overflowX: 'auto', marginBottom: '0.75rem' }}>
+                  <div className="gv-table-wrap">
                   <table className="gv-table" style={{ width: '100%' }}>
                     <thead><tr><th>Expense type</th><th className="gv-num">Count</th><th className="gv-num">Total amount (Rs)</th><th className="gv-num">Total gold (g)</th></tr></thead>
                     <tbody>
@@ -768,6 +791,7 @@ export default function ReportsPage() {
                       ))}
                     </tbody>
                   </table>
+                  </div>
                 </div>
               </>
             )}
@@ -776,6 +800,7 @@ export default function ReportsPage() {
               <>
                 <h4 style={{ marginBottom: '0.25rem' }}>Detail</h4>
                 <div style={{ overflowX: 'auto' }}>
+                  <div className="gv-table-wrap">
                   <table className="gv-table" style={{ width: '100%' }}>
                     <thead><tr><th>Date</th><th>Doc no.</th><th>Type</th><th>Description</th><th className="gv-num">Amount (Rs)</th><th className="gv-num">Gold (g)</th></tr></thead>
                     <tbody>
@@ -791,6 +816,7 @@ export default function ReportsPage() {
                       ))}
                     </tbody>
                   </table>
+                  </div>
                 </div>
               </>
             )}
@@ -851,6 +877,7 @@ export default function ReportsPage() {
         {templates && templates.length === 0 && <p className="gv-muted">No templates for this filter.</p>}
         {templates && templates.length > 0 && (
           <div style={{ overflowX: 'auto', marginBottom: tplForm ? '1rem' : 0 }}>
+            <div className="gv-table-wrap">
             <table className="gv-table" style={{ width: '100%' }}>
               <thead><tr><th>Document type</th><th>Name</th><th>Owner</th><th>Paper</th><th>Active</th><th>Updated</th><th></th></tr></thead>
               <tbody>
@@ -895,6 +922,7 @@ export default function ReportsPage() {
                 ))}
               </tbody>
             </table>
+            </div>
           </div>
         )}
 
@@ -908,6 +936,7 @@ export default function ReportsPage() {
             ? <p className="gv-muted">No deleted templates.</p>
             : (
               <div style={{ overflowX: 'auto', marginBottom: '1rem' }}>
+                <div className="gv-table-wrap">
                 <table className="gv-table" style={{ width: '100%' }}>
                   <thead><tr><th>Document type</th><th>Name</th><th>Delete reason</th><th></th></tr></thead>
                   <tbody>
@@ -921,6 +950,7 @@ export default function ReportsPage() {
                     ))}
                   </tbody>
                 </table>
+                </div>
               </div>
             )
         )}

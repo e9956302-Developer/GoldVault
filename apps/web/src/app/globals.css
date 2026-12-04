@@ -139,6 +139,62 @@ button, input, select, textarea { font-family: inherit; }
 .gv-table th { color: var(--gv-muted); font-weight: 600; font-size: 0.82rem; text-transform: uppercase; letter-spacing: 0.04em; background: var(--gv-surface-2); }
 .gv-table tbody tr { transition: background 150ms ease; }
 .gv-table tbody tr:hover { background: var(--gv-accent-soft); }
+/* ---- Company colour themes (owner request, 2026-12-04) -----------------
+   The Company Admin picks one of five themes; the shell sets
+   data-gv-theme on <html> from the company's saved choice. Classic Gold is
+   the :root default above (no attribute needed). Every colour in the app
+   flows from these tokens, so a theme is only a token override block. */
+html[data-gv-theme="emerald"] {
+  --gv-bg: #f3f7f3; --gv-surface: #ffffff; --gv-surface-2: #e7efe7;
+  --gv-ink: #1d2620; --gv-muted: #5a695e; --gv-line: #d7e1d7;
+  --gv-accent: #1e7d4f; --gv-accent-strong: #145c39; --gv-accent-soft: #def0e4;
+  --gv-accent-ink: #ffffff;
+}
+html[data-gv-theme="royal"] {
+  --gv-bg: #f3f6fa; --gv-surface: #ffffff; --gv-surface-2: #e7edf6;
+  --gv-ink: #1d2432; --gv-muted: #5a6579; --gv-line: #d6deeb;
+  --gv-accent: #2456a6; --gv-accent-strong: #1a4080; --gv-accent-soft: #dfeaf9;
+  --gv-accent-ink: #ffffff;
+}
+html[data-gv-theme="burgundy"] {
+  --gv-bg: #faf4f4; --gv-surface: #ffffff; --gv-surface-2: #f3e7e7;
+  --gv-ink: #2a1f22; --gv-muted: #72615f; --gv-line: #e6d5d5;
+  --gv-accent: #8e2f45; --gv-accent-strong: #6d2134; --gv-accent-soft: #f7e2e7;
+  --gv-accent-ink: #ffffff;
+}
+html[data-gv-theme="midnight"] {
+  --gv-bg: #14171c; --gv-surface: #1e222b; --gv-surface-2: #272c37;
+  --gv-ink: #e9ebf1; --gv-muted: #9aa3b5; --gv-line: #343b49;
+  --gv-accent: #d4af37; --gv-accent-strong: #eccf6d; --gv-accent-soft: #35311f;
+  --gv-accent-ink: #191919;
+  --gv-danger: #e5736b; --gv-warn: #e0a458; --gv-ok: #4cc07a;
+}
+
+/* ---- Responsive foundation ----------------------------------------------
+   Pages compose .gv-form-grid / .gv-form-grid-3 for field layouts and wrap
+   wide tables in .gv-table-wrap; the breakpoints below collapse them.
+   Inline page styles that set multi-column grids should prefer these
+   classes so the whole app responds at the same widths. */
+.gv-table-wrap { overflow-x: auto; max-width: 100%; }
+.gv-table-wrap .gv-table { min-width: max-content; }
+.gv-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem 1rem; }
+.gv-form-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.75rem 1rem; }
+.gv-form-grid > *, .gv-form-grid-3 > * { min-width: 0; }
+.gv-hero-row { display: flex; gap: 1.25rem; align-items: stretch; }
+.gv-hero-row > * { min-width: 0; }
+@media (max-width: 64rem) {
+  .gv-form-grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .gv-hero-row { flex-wrap: wrap; }
+  .gv-hero-row > * { flex: 1 1 16rem; }
+}
+@media (max-width: 48rem) {
+  .gv-form-grid, .gv-form-grid-3 { grid-template-columns: minmax(0, 1fr); }
+  .gv-main { padding: 0.9rem 0.75rem 1.5rem; }
+  .gv-header { flex-wrap: wrap; height: auto; row-gap: 0.35rem; padding-top: 0.45rem; padding-bottom: 0.45rem; }
+  .gv-table th, .gv-table td { padding: 0.4rem 0.45rem; }
+  .gv-hero-row { flex-direction: column; }
+  .gv-hero-row > * { flex: none; width: 100%; }
+}
 .gv-num { text-align: right !important; font-family: var(--gv-font-mono); font-variant-numeric: tabular-nums; font-size: 0.92em; }
 .gv-center { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 1rem; }
 .gv-auth-card { width: min(24rem, 100%); }
