@@ -24,6 +24,13 @@ export class OldGoldPurchaseService {
     private readonly posting: PostingService,
   ) {}
 
+  /** REQ-137: the document's branch is the signed-in account's branch —
+   *  never a client-supplied value. */
+  private accountBranch(user: AuthedUser): string {
+    if (!user.branchId) throw new BadRequestException('Your account is not linked to a branch');
+    return user.branchId;
+  }
+
   private ctx(user: AuthedUser) {
     return {
       companyId: user.companyId, employeeId: user.employeeId, sessionId: user.sessionId,
@@ -103,6 +110,7 @@ export class OldGoldPurchaseService {
     vDocDate(dto.docDate, 'Date');
     const goldRate = vDec(dto.goldRate, 'Gold rate', { required: true, min: '0', minExclusive: true });
     const paidAmount = vNonNeg(dto.paidAmount, 'Paid amount');
+    const branchId = this.accountBranch(user);
     return this.db.withTenant(user.companyId, async (client) => {
       const lines = this.computeLines(dto.lines, goldRate);
       const total = this.linesTotal(lines);
@@ -112,7 +120,7 @@ export class OldGoldPurchaseService {
         `INSERT INTO old_gold_purchase_documents (company_id, branch_id, party_id, seller_name, seller_cnic, seller_phone,
                                                   doc_date, gold_rate, total_amount, paid_amount, counter_session_id, narration, created_by)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
-        [user.companyId, dto.branchId, partyId, sellerName, sellerCnic, sellerPhone,
+        [user.companyId, branchId, partyId, sellerName, sellerCnic, sellerPhone,
          dto.docDate, goldRate, total, paidAmount, dto.counterSessionId ?? null, dto.narration ?? null, user.employeeId],
       );
       const docId: string = doc.rows[0].id;
@@ -125,7 +133,7 @@ export class OldGoldPurchaseService {
            l.netWeight, l.pureWeight, l.amount],
         );
       }
-      await this.audit.log(client, { ...this.ctx(user), branchId: dto.branchId, entityId: docId, action: 'create' });
+      await this.audit.log(client, { ...this.ctx(user), branchId: branchId, entityId: docId, action: 'create' });
       return { id: docId, status: 'draft', totalAmount: total };
     });
   }
@@ -242,6 +250,7 @@ export class OldGoldPurchaseService {
   }
 
   async list(user: AuthedUser, filter: { branchId?: string; status?: string; deleted?: boolean } = {}) {
+    const branchId = this.accountBranch(user);
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT d.*, p.name AS party_name,
@@ -252,7 +261,7 @@ export class OldGoldPurchaseService {
           WHERE ($3::boolean AND d.deleted_at IS NOT NULL OR NOT $3::boolean AND d.deleted_at IS NULL)
             AND ($1::uuid IS NULL OR d.branch_id = $1) AND ($2::text IS NULL OR d.status = $2)
           ORDER BY d.created_at DESC LIMIT 100`,
-        [filter.branchId ?? null, filter.status ?? null, !!filter.deleted]);
+        [branchId, filter.status ?? null, !!filter.deleted]);
       return res.rows;
     });
   }

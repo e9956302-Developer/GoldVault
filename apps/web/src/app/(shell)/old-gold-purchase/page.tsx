@@ -1,19 +1,27 @@
 'use client';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 
 // Old Gold Purchase (spec section 9.1) + Return (section 5A) — OP / OPR.
+// Compact fast-entry design (REQ-137): two modes (Create / History) with the
+// mode control on the title line; Create is two panels — left: Div 1 (seller,
+// date, gold rate) and Div 2 (purchase lines worked as a single entry row +
+// cart); right (sticky): the seller's live updated balances, settlement and
+// Save Transaction (save AND post in one action). The branch comes from the
+// signed-in account — there is no branch selector. The gold rate is prefilled
+// from the per-branch gold rate register and never writes back to it on save.
 // The shop buys old gold from a seller (an existing party, or a walk-in who
-// becomes a party at create time). Each line runs the desktop chain
-// (posting/old-gold-purchase.formula.ts):
+// becomes a party at create time — CNIC mandatory at or above the company's
+// purchase threshold, enforced by the server exactly as before). Each line
+// runs the desktop chain (posting/old-gold-purchase.formula.ts):
 //   Net = Gross - deduction (by weight, or by % of gross);
 //   Pure = Round(Net * Purity / 96, 4); Amount = Round(Pure * Rate, 2).
 // The purchased gold enters branch stock under the single "Old Gold / Scrap"
 // product at GROSS weight. Cash paid now settles part of the price; the
-// unpaid remainder becomes a balance the SHOP owes the seller.
+// unpaid remainder becomes a balance the SHOP owes the seller (party amount
+// delta = Paid - Total payable; the seller's gold balance never moves).
 // Posted documents are never edited; correction is the paired Return (OPR).
 
-interface Branch { id: string; name: string; code: string; is_opened: boolean }
 interface PartyOpt { id: string; name: string; mobile: string | null; gold_balance: string; amount_balance: string }
 interface CounterRow { id: string; branch_id: string; name: string; open_session_id: string | null; opened_at: string | null }
 
@@ -59,6 +67,12 @@ interface DocDetail extends DocRow {
   totals: { gross_weight: string; net_weight: string; pure_weight: string; amount: string };
 }
 
+interface MeInfo { employeeId: string; companyId: string; branchId: string | null; rights: string[]; roles: string[] }
+interface RateEntry {
+  id: string; rate: string; effective_at: string; source: string;
+  set_by_name: string | null; change?: string | null;
+}
+
 interface EditLine {
   description: string;
   grossWeight: string;
@@ -70,7 +84,6 @@ const EMPTY_LINE: EditLine = { description: '', grossWeight: '', purity: '', ded
 
 const selectStyle: React.CSSProperties = { padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%', background: 'var(--gv-surface)' };
 const badgeStyle: React.CSSProperties = { display: 'inline-block', fontSize: '0.8rem', padding: '0.1rem 0.55rem', border: '1px solid var(--gv-line)', borderRadius: '999px' };
-const inputStyle: React.CSSProperties = { padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%', background: 'var(--gv-surface)' };
 
 function fmtDate(s: string | null | undefined): string {
   if (!s) return '—';
@@ -85,6 +98,13 @@ function fmtGold4(v: string | number): string {
 }
 function fmtRs(v: string | number): string {
   return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+function fmtSetAt(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const date = d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
+  const time = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
+  return `${date}, ${time}`;
 }
 function today(): string {
   return new Date().toLocaleDateString('en-CA');
@@ -107,10 +127,10 @@ function roundHalfEven(v: number, dp: number): number {
   return r / f;
 }
 
-interface LinePreview { deduction: number; net: number; pure: number; amount: number }
+interface LinePreview { deduction: number; net: number; pure: number | null; amount: number | null }
 
 export default function OldGoldPurchasePage() {
-  const [branches, setBranches] = useState<Branch[]>([]);
+  const [me, setMe] = useState<MeInfo | null>(null);
   const [cnicThreshold, setCnicThreshold] = useState<string | null>(null);
   const [parties, setParties] = useState<PartyOpt[]>([]);
   const [counters, setCounters] = useState<CounterRow[]>([]);
@@ -121,12 +141,10 @@ export default function OldGoldPurchasePage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
+  const [mode, setMode] = useState<'create' | 'history'>('create');
 
-  // form state
-  const [panelOpen, setPanelOpen] = useState(false);
+  // create-form state (preserved across mode switches)
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [editBranchId, setEditBranchId] = useState('');
-  const [fBranchId, setFBranchId] = useState('');
   const [sellerMode, setSellerMode] = useState<'party' | 'walkin'>('party');
   const [fPartyId, setFPartyId] = useState('');
   const [walkName, setWalkName] = useState('');
@@ -138,12 +156,19 @@ export default function OldGoldPurchasePage() {
   const [snapPhone, setSnapPhone] = useState('');
   const [fDate, setFDate] = useState(today());
   const [fGoldRate, setFGoldRate] = useState('');
+  const [entry, setEntry] = useState<EditLine>({ ...EMPTY_LINE });
+  const [cart, setCart] = useState<EditLine[]>([]);
   const [fPaidAmount, setFPaidAmount] = useState('');
   const [fSessionId, setFSessionId] = useState('');
   const [fNarration, setFNarration] = useState('');
-  const [lines, setLines] = useState<EditLine[]>([{ ...EMPTY_LINE }]);
+  // branch gold rate register
+  const [rateEntry, setRateEntry] = useState<RateEntry | null>(null);
+  const [currentRate, setCurrentRate] = useState<RateEntry | null>(null);
+  const [ratePristine, setRatePristine] = useState(true);
+  const [rateHistoryOpen, setRateHistoryOpen] = useState(false);
+  const [rateHistory, setRateHistory] = useState<RateEntry[] | null>(null);
 
-  // view / confirm state
+  // view / confirm state (History)
   const [view, setView] = useState<DocDetail | null>(null);
   const [postConfirm, setPostConfirm] = useState<DocDetail | null>(null);
   const [returnFor, setReturnFor] = useState<DocDetail | null>(null);
@@ -152,6 +177,24 @@ export default function OldGoldPurchasePage() {
   const [returnNarration, setReturnNarration] = useState('');
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteReason, setDeleteReason] = useState('');
+
+  const sellerRef = useRef<HTMLSelectElement>(null);
+  const walkNameRef = useRef<HTMLInputElement>(null);
+  const walkPhoneRef = useRef<HTMLInputElement>(null);
+  const walkCnicRef = useRef<HTMLInputElement>(null);
+  const snapNameRef = useRef<HTMLInputElement>(null);
+  const snapCnicRef = useRef<HTMLInputElement>(null);
+  const snapPhoneRef = useRef<HTMLInputElement>(null);
+  const dateRef = useRef<HTMLInputElement>(null);
+  const rateRef = useRef<HTMLInputElement>(null);
+  const descRef = useRef<HTMLInputElement>(null);
+  const grossRef = useRef<HTMLInputElement>(null);
+  const dedModeRef = useRef<HTMLButtonElement>(null);
+  const dedValRef = useRef<HTMLInputElement>(null);
+  const purityRef = useRef<HTMLInputElement>(null);
+  const paidRef = useRef<HTMLInputElement>(null);
+  const narrationRef = useRef<HTMLInputElement>(null);
+  const saveRef = useRef<HTMLButtonElement>(null);
 
   const fail = useCallback((msg: string) => { setNotice(''); setError(msg); }, []);
   const notify = useCallback((msg: string) => { setError(''); setNotice(msg); }, []);
@@ -174,11 +217,10 @@ export default function OldGoldPurchasePage() {
 
   useEffect(() => {
     (async () => {
+      try { setMe(await api<MeInfo>('/auth/me')); } catch (err: any) { fail(err.message); }
       try {
-        const profile = await api<{ branches: Branch[]; company?: { cnic_threshold?: string } }>('/company/profile');
-        setBranches(profile.branches);
+        const profile = await api<{ company?: { cnic_threshold?: string } }>('/company/profile');
         if (profile.company?.cnic_threshold) setCnicThreshold(profile.company.cnic_threshold);
-        if (profile.branches[0]) setFBranchId((cur) => cur || profile.branches[0].id);
       } catch (err: any) { fail(err.message); }
       try { setParties(await api<PartyOpt[]>('/parties?limit=200')); } catch (err: any) { fail(err.message); }
       try { setCounters(await api<CounterRow[]>('/counters')); } catch (err: any) { fail(err.message); }
@@ -197,83 +239,332 @@ export default function OldGoldPurchasePage() {
 
   const openSessionsFor = useCallback((branchId: string) =>
     counters.filter((c) => c.branch_id === branchId && c.open_session_id), [counters]);
-  const effectiveBranchId = editingId ? editBranchId : fBranchId;
-  const effectiveSessions = openSessionsFor(effectiveBranchId);
+  const effectiveSessions = me?.branchId ? openSessionsFor(me.branchId) : [];
 
-  const previewLine = useCallback((l: EditLine): LinePreview | null => {
+  // ---------- line previews (mirror the server chain) ----------
+  const previewFor = useCallback((l: EditLine): LinePreview | null => {
     const gross = parseNum(l.grossWeight);
-    const purity = parseNum(l.purity);
     const dedVal = parseNum(l.deductionValue);
-    const rate = parseNum(fGoldRate);
-    if (gross === null || purity === null || rate === null) return null;
-    if ([gross, purity, rate].some(Number.isNaN)) return null;
+    if (gross === null || Number.isNaN(gross)) return null;
     if (dedVal !== null && Number.isNaN(dedVal)) return null;
     const dv = dedVal ?? 0;
     const deduction = l.deductionMode === 'percent' ? (gross * dv) / 100 : dv;
     const net = roundHalfEven(gross - deduction, 4);
-    const pure = roundHalfEven((net * purity) / 96, 4);
-    const amount = roundHalfEven(pure * rate, 2);
+    const purity = parseNum(l.purity);
+    const rate = parseNum(fGoldRate);
+    let pure: number | null = null;
+    let amount: number | null = null;
+    if (purity !== null && !Number.isNaN(purity) && rate !== null && !Number.isNaN(rate)) {
+      pure = roundHalfEven((net * purity) / 96, 4);
+      amount = roundHalfEven(pure * rate, 2);
+    }
     return { deduction, net, pure, amount };
   }, [fGoldRate]);
 
-  const previews = useMemo(() => lines.map(previewLine), [lines, previewLine]);
+  const cartPreviews = useMemo(() => cart.map(previewFor), [cart, previewFor]);
+  const entryPreview = useMemo(() => previewFor(entry), [entry, previewFor]);
   const totals = useMemo(() => {
-    let gross = 0; let pure = 0; let amount = 0; let complete = lines.length > 0;
-    lines.forEach((l, i) => {
+    let gross = 0; let pure = 0; let amount = 0;
+    cart.forEach((l, i) => {
       const g = parseNum(l.grossWeight);
       if (g !== null && !Number.isNaN(g)) gross += g;
-      const p = previews[i];
-      if (!p) { complete = false; return; }
-      pure += p.pure; amount += p.amount;
+      const p = cartPreviews[i];
+      if (p?.pure != null) pure += p.pure;
+      if (p?.amount != null) amount += p.amount;
     });
-    return { gross, pure, amount, complete };
-  }, [lines, previews]);
+    return { gross, pure, amount };
+  }, [cart, cartPreviews]);
 
-  const paidPreview = useMemo(() => {
-    const paid = parseNum(fPaidAmount);
-    if (paid === null || Number.isNaN(paid) || !totals.complete) return null;
-    return { paid, owedToSeller: totals.amount - paid };
-  }, [fPaidAmount, totals]);
+  const paidNum = parseNum(fPaidAmount);
+
+  // ---------- balances ----------
+  const balanceView = useMemo(() => {
+    if (sellerMode !== 'party' || !selectedParty) return null;
+    const curGold = Number(selectedParty.gold_balance);
+    const curAmount = Number(selectedParty.amount_balance);
+    const paid = paidNum !== null && !Number.isNaN(paidNum) ? paidNum : 0;
+    const updAmount = roundHalfEven(curAmount + paid - totals.amount, 2);
+    return { curGold, curAmount, updGold: curGold, updAmount };
+  }, [sellerMode, selectedParty, paidNum, totals]);
+
+  function balanceTag(v: number): { text: string; color: string } {
+    if (v > 0) return { text: 'owes', color: 'var(--gv-danger)' };
+    if (v < 0) return { text: 'in credit', color: 'var(--gv-ok)' };
+    return { text: 'clear', color: 'var(--gv-ink)' };
+  }
+  function balanceColor(v: number): string {
+    if (v > 0) return 'var(--gv-danger)';
+    if (v < 0) return 'var(--gv-ok)';
+    return 'var(--gv-ink)';
+  }
+
+  // ---------- branch gold rate register ----------
+  const canSetRate = !!me && (me.rights.includes('*') || me.rights.includes('gold_rate.set'));
+  const resolveRateForDate = useCallback(async (dateStr: string, applyPrefill: boolean) => {
+    try {
+      const entry = await api<RateEntry | null>(`/gold-rates/current?date=${encodeURIComponent(dateStr)}`);
+      setRateEntry(entry);
+      if (applyPrefill) setFGoldRate(entry ? String(entry.rate) : '');
+    } catch { /* register read is best-effort; the field stays editable */ }
+  }, []);
+  const resolveCurrentRate = useCallback(async () => {
+    try {
+      setCurrentRate(await api<RateEntry | null>('/gold-rates/current'));
+    } catch { /* same */ }
+  }, []);
+  useEffect(() => {
+    if (me?.branchId) { void resolveCurrentRate(); void resolveRateForDate(today(), true); }
+  }, [me, resolveCurrentRate, resolveRateForDate]);
+
+  function onDateChange(v: string) {
+    setFDate(v);
+    if (ratePristine && !editingId && v) void resolveRateForDate(v, true);
+  }
+
+  async function setAsBranchRate() {
+    const v = parseNum(fGoldRate);
+    if (v === null || Number.isNaN(v) || v <= 0) { fail('Gold rate must be greater than 0 to set it as the branch rate.'); rateRef.current?.focus(); return; }
+    setBusy(true);
+    try {
+      const entry = await api<RateEntry>('/gold-rates', { method: 'POST', body: JSON.stringify({ rate: String(v), source: 'form' }) });
+      setCurrentRate(entry);
+      setRateEntry(entry);
+      notify('Branch rate updated');
+      void resolveCurrentRate();
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+
+  useEffect(() => {
+    if (!rateHistoryOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setRateHistoryOpen(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [rateHistoryOpen]);
+
+  async function toggleRateHistory() {
+    if (rateHistoryOpen) { setRateHistoryOpen(false); return; }
+    try {
+      setRateHistory(await api<RateEntry[]>('/gold-rates?limit=5'));
+    } catch { setRateHistory([]); }
+    setRateHistoryOpen(true);
+  }
+
+  const rateStaleDays = rateEntry
+    ? Math.floor((Date.now() - new Date(rateEntry.effective_at).getTime()) / 86400000)
+    : 0;
+  const typedRateDiffers = (() => {
+    const v = parseNum(fGoldRate);
+    if (v === null || Number.isNaN(v)) return false;
+    if (!currentRate) return v > 0;
+    return Math.abs(v - Number(currentRate.rate)) > 0.0001;
+  })();
+
+  // ---------- cart ----------
+  function addToCart(): boolean {
+    const gross = parseNum(entry.grossWeight);
+    if (gross === null || Number.isNaN(gross)) { fail('Gross weight: enter the gross weight.'); grossRef.current?.focus(); return false; }
+    if (gross <= 0) { fail('Gross weight must be greater than 0.'); grossRef.current?.focus(); return false; }
+    const ded = parseNum(entry.deductionValue);
+    if (ded !== null && Number.isNaN(ded)) { fail('Deduction value is not a number.'); dedValRef.current?.focus(); return false; }
+    if (ded !== null && ded < 0) { fail('Deduction cannot be negative.'); dedValRef.current?.focus(); return false; }
+    if (ded !== null && entry.deductionMode === 'percent' && ded > 100) { fail('A percentage deduction must be between 0 and 100.'); dedValRef.current?.focus(); return false; }
+    if (ded !== null && entry.deductionMode === 'weight' && ded > gross) { fail('Deduction weight cannot be more than the gross weight.'); dedValRef.current?.focus(); return false; }
+    const purity = parseNum(entry.purity);
+    if (purity === null || Number.isNaN(purity)) { fail('Purity: enter the purity (out of 96).'); purityRef.current?.focus(); return false; }
+    if (purity <= 0 || purity > 96) { fail('Purity must be greater than 0 and cannot be more than 96.'); purityRef.current?.focus(); return false; }
+    fail('');
+    setCart((cur) => [...cur, {
+      description: entry.description,
+      grossWeight: entry.grossWeight.trim(),
+      purity: entry.purity.trim(),
+      deductionMode: entry.deductionMode,
+      deductionValue: entry.deductionValue.trim(),
+    }]);
+    setEntry({ ...EMPTY_LINE });
+    descRef.current?.focus();
+    return true;
+  }
+
+  function editCartLine(i: number) {
+    const l = cart[i];
+    setCart((cur) => cur.filter((_, idx) => idx !== i));
+    setEntry({ ...l });
+    descRef.current?.focus();
+  }
+
+  function removeCartLine(i: number) {
+    setCart((cur) => cur.filter((_, idx) => idx !== i));
+  }
+
+  // ---------- form lifecycle ----------
+  function focusSeller() {
+    if (editingId) { snapNameRef.current?.focus(); return; }
+    if (sellerMode === 'walkin') { walkNameRef.current?.focus(); return; }
+    sellerRef.current?.focus();
+  }
 
   function resetForm() {
-    setEditingId(null); setEditBranchId('');
+    setEditingId(null);
     setSellerMode('party'); setFPartyId('');
     setWalkName(''); setWalkPhone(''); setWalkCnic('');
     setSnapName(''); setSnapCnic(''); setSnapPhone('');
-    setFDate(today()); setFGoldRate(''); setFPaidAmount(''); setFSessionId(''); setFNarration('');
-    setLines([{ ...EMPTY_LINE }]);
-  }
-
-  function openCreate() {
-    resetForm();
-    setPanelOpen(true);
-    setView(null); setPostConfirm(null); setReturnFor(null);
+    setFDate(today());
+    setEntry({ ...EMPTY_LINE }); setCart([]);
+    setFPaidAmount(''); setFNarration('');
+    setRatePristine(true);
+    void resolveRateForDate(today(), true);
+    void resolveCurrentRate();
   }
 
   async function openEdit(doc: DocRow) {
     fail(''); setNotice('');
     try {
       const d = await api<DocDetail>(`/old-gold-purchase/${doc.id}`);
-      setEditingId(d.id); setEditBranchId(d.branch_id);
+      setEditingId(d.id);
+      setRatePristine(false);
       // The seller (party) of a draft is fixed — the snapshot name/CNIC/phone
-      // captured on the document can still be corrected below.
+      // captured on the document can still be corrected below. The party id is
+      // held only so the balances div can show that seller's balances.
+      setFPartyId(d.party_id);
       setSnapName(d.seller_name ?? ''); setSnapCnic(d.seller_cnic ?? ''); setSnapPhone(d.seller_phone ?? '');
       setFDate(String(d.doc_date).slice(0, 10));
       setFGoldRate(d.gold_rate != null ? String(d.gold_rate) : '');
       setFPaidAmount(String(d.paid_amount));
       setFSessionId(d.counter_session_id ?? ''); setFNarration(d.narration ?? '');
-      setLines(d.lines.length > 0 ? d.lines.map((l) => ({
+      setCart(d.lines.map((l) => ({
         description: l.description ?? '',
         grossWeight: String(l.gross_weight),
         purity: String(l.purity),
         deductionMode: l.deduction_mode,
         deductionValue: String(l.deduction_value),
-      })) : [{ ...EMPTY_LINE }]);
-      setPanelOpen(true); setView(null); setPostConfirm(null); setReturnFor(null);
+      })));
+      setEntry({ ...EMPTY_LINE });
+      setView(null); setPostConfirm(null); setReturnFor(null);
+      setMode('create');
       window.scrollTo({ top: 0, behavior: 'smooth' });
+      setTimeout(() => snapNameRef.current?.focus(), 60);
     } catch (err: any) { fail(err.message); }
   }
 
+  function validateForSave(focus = true): Record<string, unknown> | null {
+    const bad = (msg: string, el?: HTMLElement | null) => {
+      fail(msg);
+      if (focus && el) el.focus();
+      return null;
+    };
+    if (!editingId) {
+      if (sellerMode === 'party' && !fPartyId) return bad('Seller: choose the seller, or switch to Walk-in.', sellerRef.current);
+      if (sellerMode === 'walkin' && walkName.trim() === '') return bad('Walk-in seller name: enter the walk-in seller\u2019s name.', walkNameRef.current);
+    }
+    if (!fDate) return bad('Date: choose the document date.', dateRef.current);
+    if (fDate > today()) return bad('The document date cannot be in the future.', dateRef.current);
+    if (cart.length === 0) return bad('Add at least one purchase line to the cart.', descRef.current);
+    const paid = parseNum(fPaidAmount);
+    if (paid !== null && Number.isNaN(paid)) return bad('Paid to the seller now is not a number.', paidRef.current);
+    if (paid !== null && paid < 0) return bad('Paid to the seller now cannot be negative.', paidRef.current);
+    const headerRate = parseNum(fGoldRate);
+    if (headerRate !== null && Number.isNaN(headerRate)) return bad('Gold rate is not a number.', rateRef.current);
+    if (headerRate !== null && headerRate <= 0) return bad('Gold rate must be greater than 0.', rateRef.current);
+    if (!editingId && (headerRate === null || headerRate === 0)) return bad('Gold rate: enter the gold rate (Rs per gram) for the document — every line is priced at this one rate.', rateRef.current);
+    const sellerCnic = !editingId && sellerMode === 'walkin' ? walkCnic : editingId ? snapCnic : '';
+    const sellerPhone = !editingId && sellerMode === 'walkin' ? walkPhone : editingId ? snapPhone : '';
+    if (sellerCnic.trim() !== '' && !/^\d{13}$/.test(sellerCnic.trim()) && !/^\d{5}-\d{7}-\d$/.test(sellerCnic.trim())) {
+      return bad('The seller\u2019s CNIC must be 13 digits or in the form 35202-1234567-1.', editingId ? snapCnicRef.current : walkCnicRef.current);
+    }
+    if (sellerPhone.trim() !== '' && !/^\+?\d{10,15}$/.test(sellerPhone.replace(/[\s-]/g, ''))) {
+      return bad('The seller\u2019s mobile must be 10 to 15 digits.', editingId ? snapPhoneRef.current : walkPhoneRef.current);
+    }
+    const outLines = cart.map((l) => {
+      const ded = parseNum(l.deductionValue);
+      const out: Record<string, unknown> = {
+        grossWeight: l.grossWeight,
+        purity: l.purity,
+        deductionMode: l.deductionMode,
+        deductionValue: String(ded ?? 0),
+      };
+      if (l.description.trim() !== '') out.description = l.description.trim();
+      return out;
+    });
+    const body: Record<string, unknown> = {
+      docDate: fDate,
+      goldRate: fGoldRate.trim() || undefined,
+      paidAmount: String(paid ?? 0),
+      counterSessionId: fSessionId || undefined,
+      narration: fNarration.trim() || undefined,
+      lines: outLines,
+    };
+    if (!editingId) {
+      if (sellerMode === 'party') {
+        body.partyId = fPartyId;
+      } else {
+        const walkIn: Record<string, unknown> = { name: walkName.trim() };
+        if (walkPhone.trim() !== '') walkIn.phone = walkPhone.trim();
+        if (walkCnic.trim() !== '') walkIn.cnic = walkCnic.trim();
+        body.walkIn = walkIn;
+      }
+    } else {
+      // Keep the draft's seller; only the captured snapshot can be corrected.
+      body.sellerName = snapName.trim() || undefined;
+      body.sellerCnic = snapCnic.trim() || undefined;
+      body.sellerPhone = snapPhone.trim() || undefined;
+    }
+    return body;
+  }
+
+  async function saveTransaction() {
+    const body = validateForSave();
+    if (!body) return;
+    setBusy(true); fail(''); setNotice('');
+    let createdId: string | null = editingId;
+    try {
+      if (editingId) {
+        await api(`/old-gold-purchase/${editingId}`, { method: 'PATCH', body: JSON.stringify(body) });
+      } else {
+        const created = await api<{ id: string }>('/old-gold-purchase', { method: 'POST', body: JSON.stringify(body) });
+        createdId = created.id;
+      }
+    } catch (err: any) { fail(err.message); setBusy(false); return; }
+    try {
+      const r = await api<any>(`/old-gold-purchase/${createdId}/post`, { method: 'POST', body: '{}' });
+      const companyNo = r.companyDocNo ?? r.company_doc_no ?? '';
+      const serialNo = r.branchSerialNo ?? r.branch_serial_no ?? '';
+      resetForm();
+      setMode('create');
+      notify(`Posted — Company document no. ${companyNo} · Branch serial ${serialNo}`);
+      await reload();
+      sellerRef.current?.focus();
+    } catch (err: any) {
+      // The document exists as a draft — never claim it posted.
+      setMode('history');
+      fail(`${err.message} — the purchase was saved as a draft and not posted.`);
+      await reload();
+    } finally { setBusy(false); }
+  }
+
+  async function saveDraft() {
+    const body = validateForSave();
+    if (!body) return;
+    setBusy(true); fail(''); setNotice('');
+    try {
+      if (editingId) {
+        await api(`/old-gold-purchase/${editingId}`, { method: 'PATCH', body: JSON.stringify(body) });
+        notify('Draft updated — its lines were recomputed by the server.');
+      } else {
+        await api('/old-gold-purchase', { method: 'POST', body: JSON.stringify(body) });
+        notify('Draft created. It has no document number yet — numbers are assigned when it is posted.');
+      }
+      setEditingId(null);
+      setMode('history');
+      await reload();
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+
+  function cancelEdit() {
+    resetForm();
+    setMode('history');
+  }
+
+  // ---------- history actions ----------
   async function openView(doc: DocRow) {
     fail('');
     try {
@@ -300,102 +591,6 @@ export default function OldGoldPurchasePage() {
       setReturnNarration('');
       setView(null); setPostConfirm(null);
     } catch (err: any) { fail(err.message); }
-  }
-
-  function setLine(i: number, patch: Partial<EditLine>) {
-    setLines((cur) => cur.map((l, idx) => (idx === i ? { ...l, ...patch } : l)));
-  }
-
-  function validateForm(): Record<string, unknown> | null {
-    if (!editingId && !fBranchId) { fail('Choose the branch.'); return null; }
-    if (!fDate) { fail('Choose the document date.'); return null; }
-    if (fDate > today()) { fail('The document date cannot be in the future.'); return null; }
-    if (!editingId) {
-      if (sellerMode === 'party' && !fPartyId) { fail('Choose the seller, or switch to Walk-in.'); return null; }
-      if (sellerMode === 'walkin' && walkName.trim() === '') { fail('Enter the walk-in seller\u2019s name.'); return null; }
-    }
-    const paid = parseNum(fPaidAmount);
-    if (paid !== null && Number.isNaN(paid)) { fail('The paid amount is not a number.'); return null; }
-    if (paid !== null && paid < 0) { fail('The paid amount cannot be negative.'); return null; }
-    const headerRate = parseNum(fGoldRate);
-    if (headerRate !== null && Number.isNaN(headerRate)) { fail('The gold rate is not a number.'); return null; }
-    if (headerRate !== null && headerRate <= 0) { fail('The gold rate must be greater than 0.'); return null; }
-    if (!editingId && (headerRate === null || headerRate === 0)) { fail('Enter the gold rate (Rs per gram) for the document — every line is priced at this one rate.'); return null; }
-    if (lines.length === 0) { fail('Add at least one purchase line.'); return null; }
-    const outLines: Record<string, unknown>[] = [];
-    for (let i = 0; i < lines.length; i++) {
-      const l = lines[i];
-      const gross = parseNum(l.grossWeight);
-      const purity = parseNum(l.purity);
-      const ded = parseNum(l.deductionValue);
-      if (gross === null || Number.isNaN(gross)) { fail(`Line ${i + 1}: enter the gross weight.`); return null; }
-      if (gross <= 0) { fail(`Line ${i + 1}: gross weight must be greater than 0.`); return null; }
-      if (purity === null || Number.isNaN(purity)) { fail(`Line ${i + 1}: enter the purity (out of 96).`); return null; }
-      if (purity <= 0 || purity > 96) { fail(`Line ${i + 1}: purity must be greater than 0 and cannot be more than 96.`); return null; }
-      if (ded !== null && Number.isNaN(ded)) { fail(`Line ${i + 1}: the deduction value is not a number.`); return null; }
-      if (ded !== null && ded < 0) { fail(`Line ${i + 1}: the deduction cannot be negative.`); return null; }
-      if (ded !== null && l.deductionMode === 'percent' && ded > 100) { fail(`Line ${i + 1}: a percentage deduction must be between 0 and 100.`); return null; }
-      if (ded !== null && l.deductionMode === 'weight' && ded > gross) { fail(`Line ${i + 1}: the deduction weight cannot be more than the gross weight.`); return null; }
-      const out: Record<string, unknown> = {
-        grossWeight: String(gross),
-        purity: String(purity),
-        deductionMode: l.deductionMode,
-        deductionValue: String(ded ?? 0),
-      };
-      if (l.description.trim() !== '') out.description = l.description.trim();
-      outLines.push(out);
-    }
-    const sellerCnic = !editingId && sellerMode === 'walkin' ? walkCnic : editingId ? snapCnic : '';
-    const sellerPhone = !editingId && sellerMode === 'walkin' ? walkPhone : editingId ? snapPhone : '';
-    if (sellerCnic.trim() !== '' && !/^\d{13}$/.test(sellerCnic.trim()) && !/^\d{5}-\d{7}-\d$/.test(sellerCnic.trim())) {
-      fail('The seller’s CNIC must be 13 digits or in the form 35202-1234567-1.'); return null;
-    }
-    if (sellerPhone.trim() !== '' && !/^\+?\d{10,15}$/.test(sellerPhone.replace(/[\s-]/g, ''))) {
-      fail('The seller’s mobile must be 10 to 15 digits.'); return null;
-    }
-    const body: Record<string, unknown> = {
-      docDate: fDate,
-      goldRate: fGoldRate.trim() || undefined,
-      paidAmount: String(paid ?? 0),
-      counterSessionId: fSessionId || undefined,
-      narration: fNarration.trim() || undefined,
-      lines: outLines,
-    };
-    if (!editingId) {
-      body.branchId = fBranchId;
-      if (sellerMode === 'party') {
-        body.partyId = fPartyId;
-      } else {
-        const walkIn: Record<string, unknown> = { name: walkName.trim() };
-        if (walkPhone.trim() !== '') walkIn.phone = walkPhone.trim();
-        if (walkCnic.trim() !== '') walkIn.cnic = walkCnic.trim();
-        body.walkIn = walkIn;
-      }
-    } else {
-      // Keep the draft's seller; only the captured snapshot can be corrected.
-      body.sellerName = snapName.trim() || undefined;
-      body.sellerCnic = snapCnic.trim() || undefined;
-      body.sellerPhone = snapPhone.trim() || undefined;
-    }
-    return body;
-  }
-
-  async function saveDraft(e: React.FormEvent) {
-    e.preventDefault();
-    const body = validateForm();
-    if (!body) return;
-    setBusy(true); fail(''); setNotice('');
-    try {
-      if (editingId) {
-        await api(`/old-gold-purchase/${editingId}`, { method: 'PATCH', body: JSON.stringify(body) });
-        notify('Draft updated — its lines were recomputed by the server.');
-      } else {
-        await api('/old-gold-purchase', { method: 'POST', body: JSON.stringify(body) });
-        notify('Draft created. It has no document number yet — numbers are assigned when it is posted.');
-      }
-      setPanelOpen(false); setEditingId(null);
-      await reload();
-    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
   }
 
   async function doPost() {
@@ -441,7 +636,7 @@ export default function OldGoldPurchasePage() {
       await api(`/old-gold-purchase/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: deleteReason.trim() }) });
       setDeletingId(null); setDeleteReason('');
       notify('Draft deleted (it can be restored from the deleted view).');
-      if (editingId === id) { setPanelOpen(false); setEditingId(null); }
+      if (editingId === id) { resetForm(); }
       await reload();
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
   }
@@ -458,449 +653,619 @@ export default function OldGoldPurchasePage() {
   const sellerLabel = (d: DocRow) => d.seller_name ?? d.party_name;
   const returnSessions = returnFor ? openSessionsFor(returnFor.branch_id) : [];
 
+  // ---------- keyboard scheme ----------
+  function enterTo(next: React.RefObject<HTMLElement | null>) {
+    return (e: React.KeyboardEvent) => {
+      if (e.key === 'Enter') { e.preventDefault(); next.current?.focus(); }
+    };
+  }
+
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (mode !== 'create') return;
+      if (e.key === 'F2' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) {
+        e.preventDefault();
+        void saveTransaction();
+      } else if (e.key === 'F8') {
+        e.preventDefault();
+        grossRef.current?.focus();
+      }
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
+  const updGoldTag = balanceView ? balanceTag(balanceView.updGold) : null;
+  const updAmtTag = balanceView ? balanceTag(balanceView.updAmount) : null;
+  const noBranch = me !== null && !me.branchId;
+  const cnicHint = cnicThreshold
+    ? `CNIC is required when the purchase total reaches Rs ${fmtRs(cnicThreshold)}.`
+    : 'CNIC is required for larger purchases (company threshold).';
+
   return (
     <div>
-      <h1 style={{ marginTop: 0 }}>Old Gold Purchase</h1>
+      <div className="gv-gc-title-row">
+        <h1 style={{ margin: 0 }}>Old Gold Purchase</h1>
+        <div className="gv-gc-modes" role="group" aria-label="Old Gold Purchase mode">
+          <button type="button" aria-pressed={mode === 'create'} onClick={() => { setMode('create'); setTimeout(focusSeller, 60); }}>Create</button>
+          <button type="button" aria-pressed={mode === 'history'} onClick={() => setMode('history')}>History</button>
+        </div>
+      </div>
+      {mode === 'create' && !noBranch && (
+        <p className="gv-gc-strip">
+          <kbd>Enter</kbd> Next field · on the last line field, adds the line — <kbd>F2</kbd> Save Transaction — <kbd>F8</kbd> First line field — <kbd>Esc</kbd> Clear line
+        </p>
+      )}
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
+      {noBranch && <p className="gv-error">Your account is not linked to a branch</p>}
 
-      {/* ---------- filter row ---------- */}
-      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
-        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
-          <option value="">All statuses</option>
-          <option value="draft">Draft</option>
-          <option value="posted">Posted</option>
-        </select>
-        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
-          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted
-        </label>
-        {!showDeleted && (
-          <button className="gv-btn" style={{ width: 'auto', marginLeft: 'auto' }} onClick={openCreate}>New Old Gold Purchase</button>
-        )}
-      </div>
-
-      {/* ---------- create / edit panel ---------- */}
-      {panelOpen && !showDeleted && (
-        <form onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
-          <h3 style={{ marginTop: 0 }}>{editingId ? 'Edit draft — Old Gold Purchase (OP)' : 'New Old Gold Purchase (OP)'}</h3>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
-            {!editingId && (
+      {/* ================= CREATE MODE ================= */}
+      {!noBranch && (
+      <div style={{ display: mode === 'create' ? undefined : 'none' }}>
+        <div className="gv-gc-wrap">
+          {/* ---------- left panel: two separate divs ---------- */}
+          <div className="gv-gc-left">
+            <div className="gv-gc-card">
+            <div className="gv-gc-hrow">
+              {!editingId ? (
+                <div className="gv-field">
+                  <label>Seller</label>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', marginBottom: '0.5rem' }}>
+                    <button type="button" className={sellerMode === 'party' ? 'gv-btn' : 'gv-btn-secondary'} style={{ width: 'auto' }} onClick={() => setSellerMode('party')}>Existing party</button>
+                    <button type="button" className={sellerMode === 'walkin' ? 'gv-btn' : 'gv-btn-secondary'} style={{ width: 'auto' }} onClick={() => setSellerMode('walkin')}>Walk-in</button>
+                  </div>
+                  {sellerMode === 'party' ? (
+                    <>
+                      <select ref={sellerRef} data-autofocus value={fPartyId} onChange={(e) => setFPartyId(e.target.value)}
+                        onKeyDown={enterTo(dateRef)} style={selectStyle}>
+                        <option value="">Select party…</option>
+                        {parties.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name}{p.mobile ? ` — ${p.mobile}` : ''} (owes {fmtGold(p.gold_balance)} g · Rs {fmtRs(p.amount_balance)})
+                          </option>
+                        ))}
+                      </select>
+                      {selectedParty && (
+                        <div className="gv-gc-prevline">
+                          Previous — Gold: <span style={{ color: balanceColor(Number(selectedParty.gold_balance)), fontWeight: 600 }}>{fmtGold(selectedParty.gold_balance)} g</span>
+                          {' · '}Amount: <span style={{ color: balanceColor(Number(selectedParty.amount_balance)), fontWeight: 600 }}>Rs {fmtRs(selectedParty.amount_balance)}</span>
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <input ref={walkNameRef} data-autofocus value={walkName} onChange={(e) => setWalkName(e.target.value)}
+                      onKeyDown={enterTo(walkPhoneRef)} placeholder="Walk-in seller name" />
+                  )}
+                </div>
+              ) : (
+                <div className="gv-field">
+                  <label>Seller name (as captured)</label>
+                  <input ref={snapNameRef} value={snapName} onChange={(e) => setSnapName(e.target.value)}
+                    onKeyDown={enterTo(snapCnicRef)} />
+                  {selectedParty && (
+                    <div className="gv-gc-prevline">
+                      Previous — Gold: <span style={{ color: balanceColor(Number(selectedParty.gold_balance)), fontWeight: 600 }}>{fmtGold(selectedParty.gold_balance)} g</span>
+                      {' · '}Amount: <span style={{ color: balanceColor(Number(selectedParty.amount_balance)), fontWeight: 600 }}>Rs {fmtRs(selectedParty.amount_balance)}</span>
+                    </div>
+                  )}
+                </div>
+              )}
               <div className="gv-field">
-                <label>Branch</label>
-                <select value={fBranchId} onChange={(e) => { setFBranchId(e.target.value); setFSessionId(''); }} style={selectStyle}>
-                  <option value="">Select branch…</option>
-                  {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
-                </select>
+                <label>Date</label>
+                <input ref={dateRef} type="date" value={fDate} onChange={(e) => onDateChange(e.target.value)}
+                  onKeyDown={enterTo(rateRef)} />
+              </div>
+              <div className="gv-field">
+                <label>Gold rate (Rs per gram)</label>
+                <input ref={rateRef} inputMode="decimal" value={fGoldRate}
+                  onChange={(e) => { setFGoldRate(e.target.value); setRatePristine(false); }}
+                  onKeyDown={enterTo(descRef)} placeholder="0.00" />
+                {!currentRate && !rateEntry ? (
+                  <div className="gv-gc-since">No gold rate set for your branch yet.</div>
+                ) : rateEntry ? (
+                  <div className="gv-gc-popwrap">
+                    <div className={rateStaleDays >= 1 ? 'gv-gc-since warn' : 'gv-gc-since'}>
+                      <span>
+                        Branch rate · set {fmtSetAt(rateEntry.effective_at)}
+                        {rateEntry.source === 'seeded-from-document' ? ' · from a saved document' : rateEntry.set_by_name ? ` · by ${rateEntry.set_by_name}` : ''}
+                        {rateStaleDays >= 1 ? ` · unchanged for ${rateStaleDays} day${rateStaleDays === 1 ? '' : 's'}` : ''}
+                      </span>
+                      <button type="button" className="gv-gc-textbtn" onClick={() => void toggleRateHistory()}>History</button>
+                      {canSetRate && typedRateDiffers && (
+                        <button type="button" className="gv-gc-textbtn" disabled={busy} onClick={() => void setAsBranchRate()}>Set as branch rate</button>
+                      )}
+                    </div>
+                    {rateHistoryOpen && (
+                      <>
+                        <div style={{ position: 'fixed', inset: 0, zIndex: 29 }} onClick={() => setRateHistoryOpen(false)} />
+                        <div className="gv-gc-popover" role="dialog" aria-label="Branch rate history">
+                          {(rateHistory ?? []).length === 0 && <p className="gv-muted" style={{ margin: 0 }}>No rates recorded yet.</p>}
+                          {(rateHistory ?? []).map((h) => (
+                            <div key={h.id} style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', padding: '0.25rem 0', fontVariantNumeric: 'tabular-nums' }}>
+                              <span style={{ fontFamily: 'var(--gv-font-mono)' }}>Rs {fmtRs(h.rate)}</span>
+                              <span className="gv-muted">{fmtSetAt(h.effective_at)} · {h.source === 'seeded-from-document' ? 'Saved document' : (h.set_by_name ?? '')}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                ) : null}
+              </div>
+            </div>
+            {!editingId && sellerMode === 'walkin' && (
+              <div className="gv-gc-hrow" style={{ marginTop: '0.25rem' }}>
+                <div className="gv-field">
+                  <label>Mobile</label>
+                  <input ref={walkPhoneRef} value={walkPhone} onChange={(e) => setWalkPhone(e.target.value)}
+                    onKeyDown={enterTo(walkCnicRef)} placeholder="03xx-xxxxxxx" />
+                </div>
+                <div className="gv-field">
+                  <label>CNIC</label>
+                  <input ref={walkCnicRef} value={walkCnic} onChange={(e) => setWalkCnic(e.target.value)}
+                    onKeyDown={enterTo(dateRef)} placeholder="xxxxx-xxxxxxx-x" />
+                  <span className="gv-muted" style={{ fontSize: '0.85rem' }}>{cnicHint}</span>
+                </div>
               </div>
             )}
             {editingId && (
-              <div className="gv-field">
-                <label>Branch &amp; seller</label>
-                <p style={{ margin: '0.35rem 0' }}>The branch and the seller cannot change on a draft.</p>
-              </div>
-            )}
-            {!editingId && (
-              <div className="gv-field">
-                <label>Seller</label>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', marginBottom: '0.5rem' }}>
-                  <button type="button" className={sellerMode === 'party' ? 'gv-btn' : 'gv-btn-secondary'} style={{ width: 'auto' }} onClick={() => setSellerMode('party')}>Existing party</button>
-                  <button type="button" className={sellerMode === 'walkin' ? 'gv-btn' : 'gv-btn-secondary'} style={{ width: 'auto' }} onClick={() => setSellerMode('walkin')}>Walk-in</button>
+              <div className="gv-gc-hrow" style={{ marginTop: '0.25rem' }}>
+                <div className="gv-field">
+                  <label>Seller CNIC (as captured)</label>
+                  <input ref={snapCnicRef} value={snapCnic} onChange={(e) => setSnapCnic(e.target.value)}
+                    onKeyDown={enterTo(snapPhoneRef)} />
+                  <span className="gv-muted" style={{ fontSize: '0.85rem' }}>{cnicHint}</span>
                 </div>
-                {sellerMode === 'party' ? (
-                  <>
-                    <select value={fPartyId} onChange={(e) => setFPartyId(e.target.value)} style={selectStyle}>
-                      <option value="">Select party…</option>
-                      {parties.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name}{p.mobile ? ` — ${p.mobile}` : ''} (owes {fmtGold(p.gold_balance)} g · Rs {fmtRs(p.amount_balance)})
-                        </option>
-                      ))}
-                    </select>
-                    {selectedParty && (
-                      <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
-                        Current balance — Gold: {fmtGold(selectedParty.gold_balance)} g · Cash: Rs {fmtRs(selectedParty.amount_balance)}
-                      </span>
-                    )}
-                  </>
-                ) : null}
+                <div className="gv-field">
+                  <label>Seller mobile (as captured)</label>
+                  <input ref={snapPhoneRef} value={snapPhone} onChange={(e) => setSnapPhone(e.target.value)}
+                    onKeyDown={enterTo(dateRef)} />
+                </div>
               </div>
             )}
-            <div className="gv-field">
-              <label>Date</label>
-              <input type="date" required value={fDate} onChange={(e) => setFDate(e.target.value)} />
             </div>
-            <div className="gv-field">
-              <label>Gold rate (Rs per gram)</label>
-              <input inputMode="decimal" value={fGoldRate} onChange={(e) => setFGoldRate(e.target.value)} placeholder="0.00" />
+            <div className="gv-gc-card">
+
+            {/* ---------- line entry row: one row, Description first ---------- */}
+            <div className="gv-gc-entry-scroll">
+            <div className="gv-gc-entry2"
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') { e.preventDefault(); setEntry({ ...EMPTY_LINE }); descRef.current?.focus(); }
+              }}>
+              <div className="gv-field gv-gc-f-prod">
+                <label>Description</label>
+                <input ref={descRef} value={entry.description}
+                  onChange={(e) => setEntry((cur) => ({ ...cur, description: e.target.value }))}
+                  onKeyDown={enterTo(grossRef)} placeholder="e.g. Bangle, worn" />
+              </div>
+              <div className="gv-field gv-gc-f-narrow">
+                <label>Gross weight (g)</label>
+                <input ref={grossRef} data-hotkey="search" inputMode="decimal" value={entry.grossWeight}
+                  onChange={(e) => setEntry((cur) => ({ ...cur, grossWeight: e.target.value }))}
+                  onKeyDown={enterTo(dedModeRef)} placeholder="0.000" />
+              </div>
+              <div className="gv-field gv-gc-f-narrow">
+                <label>Deduction mode</label>
+                <div style={{ display: 'inline-flex', gap: '0.25rem', background: 'var(--gv-surface-2)', border: '1px solid var(--gv-line)', borderRadius: '999px', padding: '0.2rem' }}>
+                  <button ref={dedModeRef} type="button" aria-pressed={entry.deductionMode === 'percent'}
+                    onClick={() => setEntry((cur) => ({ ...cur, deductionMode: 'percent' }))}
+                    onKeyDown={enterTo(dedValRef)}
+                    style={{ padding: '0.35rem 0.8rem', border: 0, borderRadius: '999px', background: entry.deductionMode === 'percent' ? 'var(--gv-accent)' : 'transparent', color: entry.deductionMode === 'percent' ? 'var(--gv-accent-ink)' : 'var(--gv-muted)', font: 'inherit', fontWeight: 600, cursor: 'pointer' }}>%</button>
+                  <button type="button" aria-pressed={entry.deductionMode === 'weight'}
+                    onClick={() => setEntry((cur) => ({ ...cur, deductionMode: 'weight' }))}
+                    onKeyDown={enterTo(dedValRef)}
+                    style={{ padding: '0.35rem 0.8rem', border: 0, borderRadius: '999px', background: entry.deductionMode === 'weight' ? 'var(--gv-accent)' : 'transparent', color: entry.deductionMode === 'weight' ? 'var(--gv-accent-ink)' : 'var(--gv-muted)', font: 'inherit', fontWeight: 600, cursor: 'pointer' }}>g</button>
+                </div>
+              </div>
+              <div className="gv-field gv-gc-f-narrow">
+                <label>{entry.deductionMode === 'percent' ? 'Deduction (%)' : 'Deduction (g)'}</label>
+                <input ref={dedValRef} inputMode="decimal" value={entry.deductionValue}
+                  onChange={(e) => setEntry((cur) => ({ ...cur, deductionValue: e.target.value }))}
+                  onKeyDown={enterTo(purityRef)} placeholder="0" />
+              </div>
+              <div className="gv-field gv-gc-f-narrow">
+                <label>Purity (of 96)</label>
+                <input ref={purityRef} inputMode="decimal" value={entry.purity}
+                  onChange={(e) => setEntry((cur) => ({ ...cur, purity: e.target.value }))}
+                  onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addToCart(); } }}
+                  placeholder="e.g. 88 for 22k" />
+              </div>
+              <div className="gv-field gv-gc-f-narrow">
+                <label>Pure weight (g)</label>
+                <div className="gv-gc-netfield" aria-label="Pure weight">{entryPreview?.pure != null ? fmtGold4(entryPreview.pure) : '—'}</div>
+              </div>
+              <div className="gv-field gv-gc-f-narrow">
+                <label>Amount (Rs)</label>
+                <div className="gv-gc-netfield" aria-label="Amount">{entryPreview?.amount != null ? fmtRs(entryPreview.amount) : '—'}</div>
+              </div>
+              <div className="gv-field" style={{ flex: '0 0 auto', minWidth: 'auto' }}>
+                <label>&nbsp;</label>
+                <button type="button" className="gv-btn-secondary" style={{ width: 'auto' }} onClick={() => addToCart()}>Add to cart</button>
+              </div>
             </div>
-            <div className="gv-field">
-              <label>Counter session (cash paid out)</label>
-              {effectiveSessions.length > 0 ? (
-                <select value={fSessionId} onChange={(e) => setFSessionId(e.target.value)} style={selectStyle}>
-                  <option value="">No counter movement</option>
-                  {effectiveSessions.map((c) => (
-                    <option key={c.open_session_id!} value={c.open_session_id!}>{c.name} — open since {c.opened_at ? fmtDate(c.opened_at) : ''}</option>
-                  ))}
-                </select>
+            </div>
+
+            {/* ---------- cart ---------- */}
+            {cart.length === 0 ? (
+              <p className="gv-muted" style={{ margin: '1rem 0 0' }}>No lines yet</p>
+            ) : (
+              <div className="gv-table-wrap" style={{ marginTop: '0.75rem' }}>
+                <table className="gv-table">
+                  <thead>
+                    <tr><th>Description</th><th className="gv-num">Gross (g)</th><th className="gv-num">Deduction</th><th className="gv-num">Purity</th><th className="gv-num">Net (g)</th><th className="gv-num">Pure (g)</th><th className="gv-num">Amount (Rs)</th><th></th></tr>
+                  </thead>
+                  <tbody>
+                    {cart.map((l, i) => {
+                      const p = cartPreviews[i];
+                      return (
+                        <tr key={i}>
+                          <td>{l.description.trim() !== '' ? l.description : <span className="gv-muted">—</span>}</td>
+                          <td className="gv-num">{fmtGold(l.grossWeight)}</td>
+                          <td className="gv-num">{l.deductionMode === 'percent' ? `${l.deductionValue || '0'} %` : `${fmtGold(l.deductionValue || '0')} g`}</td>
+                          <td className="gv-num">{l.purity}</td>
+                          <td className="gv-num">{p ? fmtGold4(p.net) : '—'}</td>
+                          <td className="gv-num">{p?.pure != null ? fmtGold4(p.pure) : '—'}</td>
+                          <td className="gv-num">{p?.amount != null ? fmtRs(p.amount) : '—'}</td>
+                          <td style={{ whiteSpace: 'nowrap' }}>
+                            <button type="button" className="gv-btn-secondary" onClick={() => editCartLine(i)}>Edit</button>{' '}
+                            <button type="button" className="gv-btn-secondary" onClick={() => removeCartLine(i)}>Remove</button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            <div className="gv-gc-totals">
+              <span>Total gross weight: {fmtGold(totals.gross)} g</span>
+              <span>Total pure weight: {fmtGold4(totals.pure)} g</span>
+              <span>Total amount: Rs {fmtRs(totals.amount)}</span>
+            </div>
+            </div>
+          </div>
+
+          {/* ---------- right panel ---------- */}
+          <div className="gv-gc-right">
+            <div className="gv-gc-balances">
+              <h3>Seller balance after this purchase</h3>
+              {!editingId && sellerMode === 'walkin' ? (
+                <>
+                  <div className="gv-gc-bal-row">
+                    <span className="gv-gc-bal-label">Total payable</span>
+                    <span className="gv-gc-bal-fig" style={{ color: 'var(--gv-ink)' }}>Rs {fmtRs(totals.amount)}</span>
+                  </div>
+                  <div className="gv-gc-bal-row">
+                    <span className="gv-gc-bal-label">Paid</span>
+                    <span className="gv-gc-bal-fig" style={{ color: 'var(--gv-ink)' }}>Rs {fmtRs(paidNum !== null && !Number.isNaN(paidNum) ? paidNum : 0)}</span>
+                  </div>
+                </>
+              ) : !selectedParty || !balanceView ? (
+                <p className="gv-muted" style={{ margin: 0 }}>Select a party</p>
               ) : (
                 <>
-                  <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
-                  <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
-                    No counter session is open for this branch.
-                  </span>
+                  <div className="gv-gc-bal-row">
+                    <span className="gv-gc-bal-label">Gold</span>
+                    <span>
+                      <span className="gv-gc-bal-cur">Previous {fmtGold(balanceView.curGold)} g</span>
+                      {' → '}
+                      <span className="gv-gc-bal-cur">After this order</span>{' '}
+                      <span className="gv-gc-bal-fig" style={{ color: updGoldTag!.color }}>{fmtGold(balanceView.updGold)} g</span>
+                      <span className="gv-gc-bal-tag" style={{ color: updGoldTag!.color }}>{updGoldTag!.text}</span>
+                    </span>
+                  </div>
+                  <div className="gv-gc-bal-row">
+                    <span className="gv-gc-bal-label">Amount</span>
+                    <span>
+                      <span className="gv-gc-bal-cur">Previous Rs {fmtRs(balanceView.curAmount)}</span>
+                      {' → '}
+                      <span className="gv-gc-bal-cur">After this order</span>{' '}
+                      <span className="gv-gc-bal-fig" style={{ color: updAmtTag!.color }}>Rs {fmtRs(balanceView.updAmount)}</span>
+                      <span className="gv-gc-bal-tag" style={{ color: updAmtTag!.color }}>{updAmtTag!.text}</span>
+                    </span>
+                  </div>
                 </>
               )}
             </div>
-          </div>
 
-          {!editingId && sellerMode === 'walkin' && (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
+            <div className="gv-gc-settle">
               <div className="gv-field">
-                <label>Walk-in seller name</label>
-                <input value={walkName} onChange={(e) => setWalkName(e.target.value)} placeholder="Full name" />
+                <label>Total payable (Rs)</label>
+                <div className="gv-gc-netfield" aria-label="Total payable">{fmtRs(totals.amount)}</div>
               </div>
               <div className="gv-field">
-                <label>Mobile</label>
-                <input value={walkPhone} onChange={(e) => setWalkPhone(e.target.value)} placeholder="03xx-xxxxxxx" />
+                <label>Paid to the seller now (Rs)</label>
+                <input ref={paidRef} data-hotkey="received" inputMode="decimal" value={fPaidAmount} onChange={(e) => setFPaidAmount(e.target.value)}
+                  onKeyDown={enterTo(narrationRef)} placeholder="0.00" />
               </div>
               <div className="gv-field">
-                <label>CNIC</label>
-                <input value={walkCnic} onChange={(e) => setWalkCnic(e.target.value)} placeholder="xxxxx-xxxxxxx-x" />
-                <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
-                  {cnicThreshold
-                    ? <>CNIC is required when the purchase total reaches Rs {fmtRs(cnicThreshold)}.</>
-                    : <>CNIC is required for larger purchases (company threshold).</>}
-                </span>
+                <label>Narration</label>
+                <input ref={narrationRef} value={fNarration} onChange={(e) => setFNarration(e.target.value)}
+                  onKeyDown={enterTo(saveRef)} placeholder="Optional note on this document" />
               </div>
-            </div>
-          )}
-
-          {editingId && (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
-              <div className="gv-field">
-                <label>Seller name (as captured)</label>
-                <input value={snapName} onChange={(e) => setSnapName(e.target.value)} />
-              </div>
-              <div className="gv-field">
-                <label>Seller CNIC (as captured)</label>
-                <input value={snapCnic} onChange={(e) => setSnapCnic(e.target.value)} />
-                <span className="gv-muted" style={{ fontSize: '0.85rem' }}>{cnicThreshold ? `CNIC is required when the purchase total reaches Rs ${fmtRs(cnicThreshold)}.` : 'CNIC is required for larger purchases (company threshold).'}</span>
-              </div>
-              <div className="gv-field">
-                <label>Seller mobile (as captured)</label>
-                <input value={snapPhone} onChange={(e) => setSnapPhone(e.target.value)} />
-              </div>
-            </div>
-          )}
-
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
-            <div className="gv-field">
-              <label>Paid to the seller now (Rs)</label>
-              <input data-hotkey="received" inputMode="decimal" value={fPaidAmount} onChange={(e) => setFPaidAmount(e.target.value)} placeholder="0.00" />
-            </div>
-            <div className="gv-field">
-              <label>Narration</label>
-              <input value={fNarration} onChange={(e) => setFNarration(e.target.value)} placeholder="Optional note on this document" />
-            </div>
-          </div>
-
-          {/* ---------- line editor ---------- */}
-          <h4 style={{ marginBottom: '0.5rem' }}>Purchase lines</h4>
-          {lines.map((l, i) => {
-            const p = previews[i];
-            return (
-              <div key={i} style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '0.75rem 1rem', marginBottom: '0.75rem' }}>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(13rem, 100%), 1fr))', gap: '0 1rem' }}>
-                  <div className="gv-field">
-                    <label>Description</label>
-                    <input value={l.description} onChange={(e) => setLine(i, { description: e.target.value })} placeholder="e.g. Old bangles, mixed" style={inputStyle} />
-                  </div>
-                  <div className="gv-field">
-                    <label>Gross weight (g)</label>
-                    <input inputMode="decimal" value={l.grossWeight} onChange={(e) => setLine(i, { grossWeight: e.target.value })} placeholder="0.000" style={inputStyle} />
-                  </div>
-                  <div className="gv-field">
-                    <label>Deduction mode</label>
-                    <select value={l.deductionMode} onChange={(e) => setLine(i, { deductionMode: e.target.value as 'weight' | 'percent' })} style={selectStyle}>
-                      <option value="weight">By weight (g)</option>
-                      <option value="percent">By percent of gross (%)</option>
-                    </select>
-                  </div>
-                  <div className="gv-field">
-                    <label>{l.deductionMode === 'percent' ? 'Deduction (%)' : 'Deduction (g)'}</label>
-                    <input inputMode="decimal" value={l.deductionValue} onChange={(e) => setLine(i, { deductionValue: e.target.value })} placeholder="0" style={inputStyle} />
-                  </div>
-                  <div className="gv-field">
-                    <label>Purity (of 96)</label>
-                    <input inputMode="decimal" value={l.purity} onChange={(e) => setLine(i, { purity: e.target.value })} placeholder="e.g. 88 for 22k" style={inputStyle} />
-                  </div>
+              {effectiveSessions.length > 0 ? (
+                <div className="gv-field" style={{ marginBottom: 0 }}>
+                  <label>Counter session</label>
+                  <select value={fSessionId} onChange={(e) => setFSessionId(e.target.value)} style={selectStyle}>
+                    <option value="">No counter movement</option>
+                    {effectiveSessions.map((c) => (
+                      <option key={c.open_session_id!} value={c.open_session_id!}>{c.name} — open since {c.opened_at ? fmtDate(c.opened_at) : ''}</option>
+                    ))}
+                  </select>
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
-                  <span className="gv-muted" style={{ fontSize: '0.9rem' }}>
-                    {p
-                      ? <>Preview — Deduction: {fmtGold4(p.deduction)} g · Net: {fmtGold4(p.net)} g · Pure: {fmtGold4(p.pure)} g · Amount: Rs {fmtRs(p.amount)}</>
-                      : ''}
-                  </span>
-                  <button type="button" className="gv-btn-secondary" disabled={lines.length <= 1} onClick={() => setLines((cur) => cur.filter((_, idx) => idx !== i))}>Remove line</button>
-                </div>
-              </div>
-            );
-          })}
-          <button type="button" className="gv-btn-secondary" onClick={() => setLines((cur) => [...cur, { ...EMPTY_LINE }])}>Add line</button>
+              ) : (
+                <p className="gv-gc-warnline" style={{ marginBottom: 0 }}>
+                  <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" style={{ flex: '0 0 auto' }}><path d="M8 1.5 15 14H1Z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round"/><path d="M8 6v3.4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/><circle cx="8" cy="11.8" r="0.9" fill="currentColor"/></svg>
+                  No counter session is open for your branch.
+                </p>
+              )}
+            </div>
 
-          <p style={{ borderLeft: '0.25rem solid var(--gv-accent)', padding: '0.5rem 0.75rem', background: 'var(--gv-bg)', marginTop: '1rem' }}>
-            <strong>Totals preview</strong> — Gross: {fmtGold(totals.gross)} g · Pure: {fmtGold4(totals.pure)} g · Price: Rs {fmtRs(totals.amount)}.
-            {paidPreview && (
-              <> Paid now: Rs {fmtRs(paidPreview.paid)} ·{' '}
-              {paidPreview.owedToSeller > 0
-                ? <>Balance the shop will owe the seller: <strong>Rs {fmtRs(paidPreview.owedToSeller)}</strong>.</>
-                : paidPreview.owedToSeller < 0
-                  ? <>That is Rs {fmtRs(-paidPreview.owedToSeller)} MORE than the price — check the paid amount.</>
-                  : <>Fully paid — no balance remains.</>}
-              </>
-            )}
-          </p>
-
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.5rem' }}>
-            <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
-              {busy ? 'Saving…' : editingId ? 'Save changes' : 'Create draft'}
-            </button>
-            <button type="button" className="gv-btn-secondary" onClick={() => { setPanelOpen(false); setEditingId(null); }}>Cancel</button>
+            <div className="gv-gc-savebox">
+              <button ref={saveRef} type="button" className="gv-btn" disabled={busy} onClick={() => void saveTransaction()}>
+                {busy ? 'Saving…' : 'Save Transaction'}
+              </button>
+              <button type="button" disabled={busy} onClick={() => void saveDraft()}
+                style={{ display: 'block', margin: '0.6rem auto 0', background: 'none', border: 0, color: 'var(--gv-accent-strong)', font: 'inherit', fontWeight: 600, cursor: 'pointer', textDecoration: 'underline' }}>
+                {editingId ? 'Save changes' : 'Save as draft'}
+              </button>
+              {editingId && (
+                <button type="button" disabled={busy} onClick={cancelEdit}
+                  style={{ display: 'block', margin: '0.35rem auto 0', background: 'none', border: 0, color: 'var(--gv-muted)', font: 'inherit', cursor: 'pointer' }}>
+                  Cancel edit
+                </button>
+              )}
+            </div>
           </div>
-        </form>
+        </div>
+      </div>
       )}
 
-      {/* ---------- document list ---------- */}
-      {!showDeleted && (
-        <>
-          {docs === null && <p className="gv-muted">Loading…</p>}
-          {docs !== null && docs.length === 0 && <p className="gv-muted">No Old Gold Purchase documents match this filter yet — create the first one above.</p>}
-          {docs !== null && docs.length > 0 && (
+      {/* ================= HISTORY MODE ================= */}
+      <div style={{ display: mode === 'history' && !noBranch ? undefined : 'none' }}>
+        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
+          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
+            <option value="">All statuses</option>
+            <option value="draft">Draft</option>
+            <option value="posted">Posted</option>
+          </select>
+          <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
+            <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted
+          </label>
+        </div>
+
+        {!showDeleted && (
+          <>
+            {docs === null && <p className="gv-muted">Loading…</p>}
+            {docs !== null && docs.length === 0 && <p className="gv-muted">No Old Gold Purchase documents match this filter yet.</p>}
+            {docs !== null && docs.length > 0 && (
+              <div style={{ overflowX: 'auto' }}>
+                <div className="gv-table-wrap">
+                <table className="gv-table">
+                  <thead>
+                    <tr><th>Number</th><th>Date</th><th>Seller</th><th className="gv-num">Lines</th><th className="gv-num">Gross (g)</th><th className="gv-num">Pure (g)</th><th className="gv-num">Amount (Rs)</th><th>Status</th><th></th></tr>
+                  </thead>
+                  <tbody>
+                    {docs.map((d) => (
+                      <tr key={d.id}>
+                        <td>
+                          {d.status === 'posted'
+                            ? <>{d.company_doc_no ?? '—'}<br /><span className="gv-muted">{d.branch_serial_no ?? ''}</span></>
+                            : <span className="gv-muted">Draft</span>}
+                          {d.is_return && <><br /><span className="gv-muted" style={{ fontSize: '0.85rem' }}>Return (OPR)</span></>}
+                        </td>
+                        <td>{fmtDate(d.doc_date)}</td>
+                        <td>{sellerLabel(d)}</td>
+                        <td className="gv-num">{d.line_count}</td>
+                        <td className="gv-num">{fmtGold(d.total_gross_weight ?? '0')}</td>
+                        <td className="gv-num">{fmtGold4(d.total_pure_weight)}</td>
+                        <td className="gv-num">{fmtRs(d.total_amount)}</td>
+                        <td><span style={badgeStyle}>{d.status === 'posted' ? 'Posted' : 'Draft'}</span></td>
+                        <td style={{ whiteSpace: 'nowrap' }}>
+                          <button className="gv-btn-secondary" onClick={() => openView(d)}>View</button>{' '}
+                          {d.status === 'draft' && !d.is_return && (
+                            <>
+                              <button className="gv-btn-secondary" onClick={() => openEdit(d)}>Edit</button>{' '}
+                              <button className="gv-btn-secondary" disabled={busy} onClick={() => openPostConfirm(d)}>Post</button>{' '}
+                              {deletingId === d.id ? (
+                                <>
+                                  <input autoFocus placeholder="Reason (required)" value={deleteReason} onChange={(e) => setDeleteReason(e.target.value)} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />{' '}
+                                  <button className="gv-btn-secondary" disabled={busy} onClick={() => doDelete(d.id)}>Confirm delete</button>{' '}
+                                  <button className="gv-btn-secondary" onClick={() => setDeletingId(null)}>Cancel</button>
+                                </>
+                              ) : (
+                                <button className="gv-btn-secondary" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>Delete</button>
+                              )}
+                            </>
+                          )}
+                          {d.status === 'posted' && !d.is_return && (
+                            <button className="gv-btn-secondary" onClick={() => openReturn(d)}>Create Return</button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+
+        {showDeleted && (
+          <>
+            {deletedDocs === null && <p className="gv-muted">Loading…</p>}
+            {deletedDocs !== null && deletedDocs.length === 0 && <p className="gv-muted">No deleted Old Gold Purchase documents.</p>}
+            {deletedDocs !== null && deletedDocs.length > 0 && (
+              <div style={{ overflowX: 'auto' }}>
+                <div className="gv-table-wrap">
+                <table className="gv-table">
+                  <thead><tr><th>Date</th><th>Seller</th><th className="gv-num">Lines</th><th className="gv-num">Amount (Rs)</th><th>Delete reason</th><th></th></tr></thead>
+                  <tbody>
+                    {deletedDocs.map((d) => (
+                      <tr key={d.id}>
+                        <td>{fmtDate(d.doc_date)}</td>
+                        <td>{sellerLabel(d)}</td>
+                        <td className="gv-num">{d.line_count}</td>
+                        <td className="gv-num">{fmtRs(d.total_amount)}</td>
+                        <td className="gv-muted">{d.delete_reason ?? ''}</td>
+                        <td><button className="gv-btn-secondary" disabled={busy} onClick={() => restore(d.id)}>Restore</button></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+
+        {/* ---------- post confirmation ---------- */}
+        {postConfirm && (
+          <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
+            <h4 style={{ marginTop: 0 }}>Post this Old Gold Purchase?</h4>
+            <p style={{ margin: '0.25rem 0' }}>
+              Seller: <strong>{sellerLabel(postConfirm)}</strong> · Date: <strong>{fmtDate(postConfirm.doc_date)}</strong> ·{' '}
+              Gross: <strong>{fmtGold(postConfirm.totals.gross_weight)} g</strong> · Pure: <strong>{fmtGold4(postConfirm.totals.pure_weight)} g</strong> ·{' '}
+              Price: <strong>Rs {fmtRs(postConfirm.totals.amount)}</strong> · Paid now: <strong>Rs {fmtRs(postConfirm.paid_amount)}</strong>
+              {Number(postConfirm.totals.amount) - Number(postConfirm.paid_amount) > 0 && (
+                <> · Balance the shop will owe the seller: <strong>Rs {fmtRs(Number(postConfirm.totals.amount) - Number(postConfirm.paid_amount))}</strong></>
+              )}
+            </p>
+            <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
+              Posting cannot be undone — a mistake is corrected with the paired Return (OPR).
+            </p>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
+              <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
+              <button className="gv-btn-secondary" disabled={busy} onClick={() => setPostConfirm(null)}>Cancel</button>
+            </div>
+          </div>
+        )}
+
+        {/* ---------- return panel ---------- */}
+        {returnFor && (
+          <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
+            <h4 style={{ marginTop: 0 }}>Create the Return for {returnFor.company_doc_no ?? 'this document'}?</h4>
+            <p style={{ margin: '0.25rem 0' }}>
+              The Return (OPR) <strong>fully reverses</strong> this purchase — recorded effect
+              {returnFor.posted_amount_delta !== null && <> (cash Rs {fmtRs(returnFor.posted_amount_delta)})</>}
+              . The original stays posted.
+            </p>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem', marginTop: '0.5rem' }}>
+              <div className="gv-field">
+                <label>Return date</label>
+                <input type="date" value={returnDate} onChange={(e) => setReturnDate(e.target.value)} />
+              </div>
+              <div className="gv-field">
+                <label>Counter session (returns the cash paid out)</label>
+                {returnSessions.length > 0 ? (
+                  <select value={returnSessionId} onChange={(e) => setReturnSessionId(e.target.value)} style={selectStyle}>
+                    <option value="">No counter movement</option>
+                    {returnSessions.map((c) => (
+                      <option key={c.open_session_id!} value={c.open_session_id!}>{c.name} — open since {c.opened_at ? fmtDate(c.opened_at) : ''}</option>
+                    ))}
+                  </select>
+                ) : (
+                  <>
+                    <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
+                    <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
+                      No counter session is open for this branch.
+                    </span>
+                  </>
+                )}
+              </div>
+              <div className="gv-field">
+                <label>Narration</label>
+                <input value={returnNarration} onChange={(e) => setReturnNarration(e.target.value)} placeholder={`Blank = "Return of ${returnFor.company_doc_no ?? ''}"`} />
+              </div>
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
+              <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doReturn}>{busy ? 'Posting return…' : 'Confirm — post the Return'}</button>
+              <button className="gv-btn-secondary" disabled={busy} onClick={() => setReturnFor(null)}>Cancel</button>
+            </div>
+          </div>
+        )}
+
+        {/* ---------- view panel ---------- */}
+        {view && (
+          <div style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'start', flexWrap: 'wrap', gap: '0.5rem' }}>
+              <h4 style={{ margin: 0 }}>
+                Old Gold Purchase{view.is_return ? ' — Return (OPR)' : ''} · {fmtDate(view.doc_date)} · {view.status === 'posted' ? 'Posted' : 'Draft'}
+              </h4>
+              <button className="gv-btn-secondary" onClick={() => setView(null)}>Close</button>
+            </div>
+            <p className="gv-muted" style={{ margin: '0.35rem 0' }}>
+              Seller: <strong style={{ color: 'var(--gv-ink)' }}>{sellerLabel(view)}</strong>
+              {view.seller_cnic && <> · CNIC {view.seller_cnic}</>}
+              {view.seller_phone && <> · {view.seller_phone}</>} ·{' '}
+              {view.status === 'posted'
+                ? <>Company document no. {view.company_doc_no ?? '—'} · Branch serial {view.branch_serial_no ?? '—'}</>
+                : 'Draft — numbers are assigned on posting.'}
+              {view.is_return && <> · Return of the original document</>}
+              {view.gold_rate != null && <> · Gold rate: <strong style={{ color: 'var(--gv-ink)' }}>Rs {fmtRs(view.gold_rate)} /g</strong></>}
+            </p>
             <div style={{ overflowX: 'auto' }}>
               <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead>
-                  <tr><th>Number</th><th>Date</th><th>Seller</th><th className="gv-num">Lines</th><th className="gv-num">Gross (g)</th><th className="gv-num">Pure (g)</th><th className="gv-num">Amount (Rs)</th><th>Status</th><th></th></tr>
+                  <tr><th>Description</th><th className="gv-num">Gross (g)</th><th>Deduction</th><th className="gv-num">Net (g)</th><th className="gv-num">Purity /96</th><th className="gv-num">Pure (g)</th><th className="gv-num">Amount (Rs)</th></tr>
                 </thead>
                 <tbody>
-                  {docs.map((d) => (
-                    <tr key={d.id}>
-                      <td>
-                        {d.status === 'posted'
-                          ? <>{d.company_doc_no ?? '—'}<br /><span className="gv-muted">{d.branch_serial_no ?? ''}</span></>
-                          : <span className="gv-muted">Draft</span>}
-                        {d.is_return && <><br /><span className="gv-muted" style={{ fontSize: '0.85rem' }}>Return (OPR)</span></>}
-                      </td>
-                      <td>{fmtDate(d.doc_date)}</td>
-                      <td>{sellerLabel(d)}</td>
-                      <td className="gv-num">{d.line_count}</td>
-                      <td className="gv-num">{fmtGold(d.total_gross_weight)}</td>
-                      <td className="gv-num">{fmtGold4(d.total_pure_weight)}</td>
-                      <td className="gv-num">{fmtRs(d.total_amount)}</td>
-                      <td><span style={badgeStyle}>{d.status === 'posted' ? 'Posted' : 'Draft'}</span></td>
-                      <td style={{ whiteSpace: 'nowrap' }}>
-                        <button className="gv-btn-secondary" onClick={() => openView(d)}>View</button>{' '}
-                        {d.status === 'draft' && !d.is_return && (
-                          <>
-                            <button className="gv-btn-secondary" onClick={() => openEdit(d)}>Edit</button>{' '}
-                            <button className="gv-btn-secondary" disabled={busy} onClick={() => openPostConfirm(d)}>Post</button>{' '}
-                            {deletingId === d.id ? (
-                              <>
-                                <input autoFocus placeholder="Reason (required)" value={deleteReason} onChange={(e) => setDeleteReason(e.target.value)} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />{' '}
-                                <button className="gv-btn-secondary" disabled={busy} onClick={() => doDelete(d.id)}>Confirm delete</button>{' '}
-                                <button className="gv-btn-secondary" onClick={() => setDeletingId(null)}>Cancel</button>
-                              </>
-                            ) : (
-                              <button className="gv-btn-secondary" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>Delete</button>
-                            )}
-                          </>
-                        )}
-                        {d.status === 'posted' && !d.is_return && (
-                          <button className="gv-btn-secondary" onClick={() => openReturn(d)}>Create Return</button>
-                        )}
-                      </td>
+                  {view.lines.map((l) => (
+                    <tr key={l.id}>
+                      <td>{l.description ?? <span className="gv-muted">—</span>}</td>
+                      <td className="gv-num">{fmtGold(l.gross_weight)}</td>
+                      <td>{l.deduction_mode === 'percent' ? `${fmtGold4(l.deduction_value)}% of gross` : `${fmtGold(l.deduction_value)} g`}</td>
+                      <td className="gv-num">{fmtGold4(l.net_weight)}</td>
+                      <td className="gv-num">{fmtGold4(l.purity)}</td>
+                      <td className="gv-num">{fmtGold4(l.pure_weight)}</td>
+                      <td className="gv-num">{fmtRs(l.amount)}</td>
                     </tr>
                   ))}
                 </tbody>
-              </table>
-              </div>
-            </div>
-          )}
-        </>
-      )}
-
-      {/* ---------- deleted view ---------- */}
-      {showDeleted && (
-        <>
-          {deletedDocs === null && <p className="gv-muted">Loading…</p>}
-          {deletedDocs !== null && deletedDocs.length === 0 && <p className="gv-muted">No deleted Old Gold Purchase documents.</p>}
-          {deletedDocs !== null && deletedDocs.length > 0 && (
-            <div style={{ overflowX: 'auto' }}>
-              <div className="gv-table-wrap">
-              <table className="gv-table">
-                <thead><tr><th>Date</th><th>Seller</th><th className="gv-num">Lines</th><th className="gv-num">Amount (Rs)</th><th>Delete reason</th><th></th></tr></thead>
-                <tbody>
-                  {deletedDocs.map((d) => (
-                    <tr key={d.id}>
-                      <td>{fmtDate(d.doc_date)}</td>
-                      <td>{sellerLabel(d)}</td>
-                      <td className="gv-num">{d.line_count}</td>
-                      <td className="gv-num">{fmtRs(d.total_amount)}</td>
-                      <td className="gv-muted">{d.delete_reason ?? ''}</td>
-                      <td><button className="gv-btn-secondary" disabled={busy} onClick={() => restore(d.id)}>Restore</button></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              </div>
-            </div>
-          )}
-        </>
-      )}
-
-      {/* ---------- post confirmation ---------- */}
-      {postConfirm && (
-        <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
-          <h4 style={{ marginTop: 0 }}>Post this Old Gold Purchase?</h4>
-          <p style={{ margin: '0.25rem 0' }}>
-            Seller: <strong>{sellerLabel(postConfirm)}</strong> · Date: <strong>{fmtDate(postConfirm.doc_date)}</strong> ·{' '}
-            Gross: <strong>{fmtGold(postConfirm.totals.gross_weight)} g</strong> · Pure: <strong>{fmtGold4(postConfirm.totals.pure_weight)} g</strong> ·{' '}
-            Price: <strong>Rs {fmtRs(postConfirm.totals.amount)}</strong> · Paid now: <strong>Rs {fmtRs(postConfirm.paid_amount)}</strong>
-            {Number(postConfirm.totals.amount) - Number(postConfirm.paid_amount) > 0 && (
-              <> · Balance the shop will owe the seller: <strong>Rs {fmtRs(Number(postConfirm.totals.amount) - Number(postConfirm.paid_amount))}</strong></>
-            )}
-          </p>
-          <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
-            Posting cannot be undone — a mistake is corrected with the paired Return (OPR).
-          </p>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
-            <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
-            <button className="gv-btn-secondary" disabled={busy} onClick={() => setPostConfirm(null)}>Cancel</button>
-          </div>
-        </div>
-      )}
-
-      {/* ---------- return panel ---------- */}
-      {returnFor && (
-        <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
-          <h4 style={{ marginTop: 0 }}>Create the Return for {returnFor.company_doc_no ?? 'this document'}?</h4>
-          <p style={{ margin: '0.25rem 0' }}>
-            The Return (OPR) <strong>fully reverses</strong> this purchase — recorded effect
-            {returnFor.posted_amount_delta !== null && <> (cash Rs {fmtRs(returnFor.posted_amount_delta)})</>}
-            . The original stays posted.
-          </p>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem', marginTop: '0.5rem' }}>
-            <div className="gv-field">
-              <label>Return date</label>
-              <input type="date" value={returnDate} onChange={(e) => setReturnDate(e.target.value)} />
-            </div>
-            <div className="gv-field">
-              <label>Counter session (returns the cash paid out)</label>
-              {returnSessions.length > 0 ? (
-                <select value={returnSessionId} onChange={(e) => setReturnSessionId(e.target.value)} style={selectStyle}>
-                  <option value="">No counter movement</option>
-                  {returnSessions.map((c) => (
-                    <option key={c.open_session_id!} value={c.open_session_id!}>{c.name} — open since {c.opened_at ? fmtDate(c.opened_at) : ''}</option>
-                  ))}
-                </select>
-              ) : (
-                <>
-                  <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
-                  <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
-                    No counter session is open for this branch.
-                  </span>
-                </>
-              )}
-            </div>
-            <div className="gv-field">
-              <label>Narration</label>
-              <input value={returnNarration} onChange={(e) => setReturnNarration(e.target.value)} placeholder={`Blank = "Return of ${returnFor.company_doc_no ?? ''}"`} />
-            </div>
-          </div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
-            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doReturn}>{busy ? 'Posting return…' : 'Confirm — post the Return'}</button>
-            <button className="gv-btn-secondary" disabled={busy} onClick={() => setReturnFor(null)}>Cancel</button>
-          </div>
-        </div>
-      )}
-
-      {/* ---------- view panel ---------- */}
-      {view && (
-        <div style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'start', flexWrap: 'wrap', gap: '0.5rem' }}>
-            <h4 style={{ margin: 0 }}>
-              Old Gold Purchase{view.is_return ? ' — Return (OPR)' : ''} · {fmtDate(view.doc_date)} · {view.status === 'posted' ? 'Posted' : 'Draft'}
-            </h4>
-            <button className="gv-btn-secondary" onClick={() => setView(null)}>Close</button>
-          </div>
-          <p className="gv-muted" style={{ margin: '0.35rem 0' }}>
-            Seller: <strong style={{ color: 'var(--gv-ink)' }}>{sellerLabel(view)}</strong>
-            {view.seller_cnic && <> · CNIC {view.seller_cnic}</>}
-            {view.seller_phone && <> · {view.seller_phone}</>} ·{' '}
-            {view.status === 'posted'
-              ? <>Company document no. {view.company_doc_no ?? '—'} · Branch serial {view.branch_serial_no ?? '—'}</>
-              : 'Draft — numbers are assigned on posting.'}
-            {view.is_return && <> · Return of the original document</>}
-            {view.gold_rate != null && <> · Gold rate: <strong style={{ color: 'var(--gv-ink)' }}>Rs {fmtRs(view.gold_rate)} /g</strong></>}
-          </p>
-          <div style={{ overflowX: 'auto' }}>
-            <div className="gv-table-wrap">
-            <table className="gv-table">
-              <thead>
-                <tr><th>Description</th><th className="gv-num">Gross (g)</th><th>Deduction</th><th className="gv-num">Net (g)</th><th className="gv-num">Purity /96</th><th className="gv-num">Pure (g)</th><th className="gv-num">Amount (Rs)</th></tr>
-              </thead>
-              <tbody>
-                {view.lines.map((l) => (
-                  <tr key={l.id}>
-                    <td>{l.description ?? <span className="gv-muted">—</span>}</td>
-                    <td className="gv-num">{fmtGold(l.gross_weight)}</td>
-                    <td>{l.deduction_mode === 'percent' ? `${fmtGold4(l.deduction_value)}% of gross` : `${fmtGold(l.deduction_value)} g`}</td>
-                    <td className="gv-num">{fmtGold4(l.net_weight)}</td>
-                    <td className="gv-num">{fmtGold4(l.purity)}</td>
-                    <td className="gv-num">{fmtGold4(l.pure_weight)}</td>
-                    <td className="gv-num">{fmtRs(l.amount)}</td>
+                <tfoot>
+                  <tr>
+                    <td><strong>Totals</strong></td>
+                    <td className="gv-num"><strong>{fmtGold(view.totals.gross_weight)}</strong></td>
+                    <td></td>
+                    <td className="gv-num"><strong>{fmtGold4(view.totals.net_weight)}</strong></td>
+                    <td></td>
+                    <td className="gv-num"><strong>{fmtGold4(view.totals.pure_weight)}</strong></td>
+                    <td className="gv-num"><strong>{fmtRs(view.totals.amount)}</strong></td>
                   </tr>
-                ))}
-              </tbody>
-              <tfoot>
-                <tr>
-                  <td><strong>Totals</strong></td>
-                  <td className="gv-num"><strong>{fmtGold(view.totals.gross_weight)}</strong></td>
-                  <td></td>
-                  <td className="gv-num"><strong>{fmtGold4(view.totals.net_weight)}</strong></td>
-                  <td></td>
-                  <td className="gv-num"><strong>{fmtGold4(view.totals.pure_weight)}</strong></td>
-                  <td className="gv-num"><strong>{fmtRs(view.totals.amount)}</strong></td>
-                </tr>
-              </tfoot>
-            </table>
+                </tfoot>
+              </table>
+              </div>
             </div>
-          </div>
-          <p style={{ margin: '0.5rem 0 0' }}>
-            Paid to the seller: Rs {fmtRs(view.paid_amount)} ·{' '}
-            {Number(view.total_amount) - Number(view.paid_amount) > 0
-              ? <>Balance owed to the seller: <strong>Rs {fmtRs(Number(view.total_amount) - Number(view.paid_amount))}</strong>.</>
-              : 'No balance remains on this purchase.'}
-          </p>
-          {view.status === 'posted' && view.posted_amount_delta !== null && (
             <p style={{ margin: '0.5rem 0 0' }}>
-              Posted effect on the seller&apos;s cash balance: Rs {fmtRs(view.posted_amount_delta)}.
+              Paid to the seller: Rs {fmtRs(view.paid_amount)} ·{' '}
+              {Number(view.total_amount) - Number(view.paid_amount) > 0
+                ? <>Balance owed to the seller: <strong>Rs {fmtRs(Number(view.total_amount) - Number(view.paid_amount))}</strong>.</>
+                : 'No balance remains on this purchase.'}
             </p>
-          )}
-          {view.narration && <p style={{ margin: '0.5rem 0 0' }}>Narration: {view.narration}</p>}
-          {view.status === 'draft' && !view.is_return && (
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
-              <button className="gv-btn-secondary" onClick={() => openEdit(view as unknown as DocRow)}>Edit draft</button>
-              <button className="gv-btn-secondary" disabled={busy} onClick={() => openPostConfirm(view as unknown as DocRow)}>Post</button>
-            </div>
-          )}
-          {view.status === 'posted' && !view.is_return && (
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
-              <button className="gv-btn-secondary" onClick={() => openReturn(view as unknown as DocRow)}>Create Return</button>
-            </div>
-          )}
-        </div>
-      )}
+            {view.status === 'posted' && view.posted_amount_delta !== null && (
+              <p style={{ margin: '0.5rem 0 0' }}>
+                Posted effect on the seller&apos;s cash balance: Rs {fmtRs(view.posted_amount_delta)}.
+              </p>
+            )}
+            {view.narration && <p style={{ margin: '0.5rem 0 0' }}>Narration: {view.narration}</p>}
+            {view.status === 'draft' && !view.is_return && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
+                <button className="gv-btn-secondary" onClick={() => openEdit(view as unknown as DocRow)}>Edit draft</button>
+                <button className="gv-btn-secondary" disabled={busy} onClick={() => openPostConfirm(view as unknown as DocRow)}>Post</button>
+              </div>
+            )}
+            {view.status === 'posted' && !view.is_return && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
+                <button className="gv-btn-secondary" onClick={() => openReturn(view as unknown as DocRow)}>Create Return</button>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

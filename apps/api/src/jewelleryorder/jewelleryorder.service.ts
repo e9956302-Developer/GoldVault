@@ -24,6 +24,13 @@ export class JewelleryOrderService {
     private readonly posting: PostingService,
   ) {}
 
+  /** REQ-137: the document's branch is the signed-in account's branch —
+   *  never a client-supplied value. */
+  private accountBranch(user: AuthedUser): string {
+    if (!user.branchId) throw new BadRequestException('Your account is not linked to a branch');
+    return user.branchId;
+  }
+
   private ctx(user: AuthedUser) {
     return {
       companyId: user.companyId, employeeId: user.employeeId, sessionId: user.sessionId,
@@ -85,6 +92,7 @@ export class JewelleryOrderService {
   async create(user: AuthedUser, dto: any) {
     requireRight(user, 'jewellery_order.create');
     this.validateHeader(dto, dto.goldRate ?? '0');
+    const branchId = this.accountBranch(user);
     return this.db.withTenant(user.companyId, async (client) => {
       const computedLines = await this.computeLines(client, dto.lines ?? [], dto.goldRate ?? '0');
       if (computedLines.length === 0) throw new BadRequestException('An order needs at least one line');
@@ -99,14 +107,14 @@ export class JewelleryOrderService {
                                                 counter_session_id, created_by)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id`,
         [
-          user.companyId, dto.branchId, dto.partyId, dto.docDate, dto.goldRate ?? '0', head.totalBill, dto.otherAmount ?? '0',
+          user.companyId, branchId, dto.partyId, dto.docDate, dto.goldRate ?? '0', head.totalBill, dto.otherAmount ?? '0',
           dto.discountPercent ?? '0', head.discountAmount, head.payableAmount, dto.receiveAmount ?? '0',
           head.remainingAmount, dto.comments ?? null, dto.counterSessionId ?? null, user.employeeId,
         ],
       );
       const docId: string = doc.rows[0].id;
       await this.insertLines(client, docId, computedLines);
-      await this.audit.log(client, { ...this.ctx(user), branchId: dto.branchId, entityId: docId, action: 'create' });
+      await this.audit.log(client, { ...this.ctx(user), branchId: branchId, entityId: docId, action: 'create' });
       return { id: docId, status: 'draft', head };
     });
   }
@@ -231,6 +239,7 @@ export class JewelleryOrderService {
   }
 
   async list(user: AuthedUser, filter: { status?: string; deleted?: boolean } = {}) {
+    const branchId = this.accountBranch(user);
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT d.id, d.party_id, p.name AS party_name, d.company_doc_no, d.branch_serial_no, d.doc_date, d.status,
@@ -240,8 +249,9 @@ export class JewelleryOrderService {
            FROM jewellery_order_documents d JOIN parties p ON p.id = d.party_id
           WHERE ($2::boolean AND d.deleted_at IS NOT NULL OR NOT $2::boolean AND d.deleted_at IS NULL)
             AND ($1::text IS NULL OR d.status = $1)
+            AND d.branch_id = $3
           ORDER BY d.created_at DESC LIMIT 100`,
-        [filter.status ?? null, !!filter.deleted],
+        [filter.status ?? null, !!filter.deleted, branchId],
       );
       return res.rows;
     });
