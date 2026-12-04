@@ -4,7 +4,7 @@ import { AuditService } from '../audit/audit.service';
 import { NumberingService } from '../numbering/numbering.service';
 import { PostingService } from '../posting/posting.service';
 import { computeGoldCastLine, goldCastDeltas, GoldCastLineComputed } from '../posting/gold-cast.formula';
-import { dAdd, dNeg, GOLD_SCALE, MONEY_SCALE } from '../posting/dec';
+import { dAdd, dDiv, dNeg, dRound, dSub, GOLD_SCALE, MONEY_SCALE } from '../posting/dec';
 import { vDocDate, vNonNeg, vPositive } from '../common/validate';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
@@ -14,6 +14,10 @@ import { requireRight } from '../auth/rights';
  * Line calculations are computed server-side from the desktop chain
  * (gold-cast.formula.ts); the client never supplies computed values.
  * Settlement is read once from the header (decision 12).
+ * Owner decision (4 Dec 2026): Gold Cast charges NO labour and never moves
+ * the party's amount balance (posted amount delta always 0); Amount received
+ * converts to gold at the header rate — the converted portion is stored in
+ * converted_gold and only the physical gold portion moves the counter.
  */
 @Injectable()
 export class GoldCastService {
@@ -39,20 +43,42 @@ export class GoldCastService {
     vNonNeg(dto.goldRate, 'Gold rate');
     vNonNeg(dto.receiveGold, 'Received gold');
     vNonNeg(dto.receiveAmount, 'Received amount');
-    vNonNeg(dto.receiveLabour, 'Received labour');
+  }
+
+  /** Cash-to-gold conversion (REQ-135): the server recomputes the converted
+   *  portion from the submitted Amount and gold rate — Round(amount / rate, 3),
+   *  half-even — and rejects a client figure that disagrees by > 0.001 g.
+   *  receive_gold stays the TOTAL credited gold (physical + converted). */
+  private resolveConvertedGold(dto: any): string {
+    const amount = dto.receiveAmount ?? '0';
+    const rate = dto.goldRate ?? '0';
+    const converted = Number(amount) > 0 && Number(rate) > 0
+      ? dRound(dDiv(String(amount), String(rate), 10), 3)
+      : '0.000';
+    if (dto.convertedGold !== undefined && dto.convertedGold !== null && dto.convertedGold !== '') {
+      const diff = Math.abs(Number(dto.convertedGold) - Number(converted));
+      if (Number.isNaN(diff) || diff > 0.001) {
+        throw new BadRequestException(`Converted gold ${dto.convertedGold} does not match the recomputed ${converted} (Amount received / gold rate)`);
+      }
+    }
+    if (Number(dto.receiveGold ?? '0') < Number(converted)) {
+      throw new BadRequestException('Received gold cannot be less than the converted gold portion');
+    }
+    return converted;
   }
 
   async create(user: AuthedUser, dto: any) {
     requireRight(user, 'gold_cast.create');
     this.validateHeader(dto);
     return this.db.withTenant(user.companyId, async (client) => {
+      const convertedGold = this.resolveConvertedGold(dto);
       const doc = await client.query(
-        `INSERT INTO gold_cast_documents (company_id, branch_id, party_id, doc_date, gold_rate, receive_gold, receive_amount, receive_labour,
+        `INSERT INTO gold_cast_documents (company_id, branch_id, party_id, doc_date, gold_rate, receive_gold, receive_amount, converted_gold,
                                           counter_session_id, narration, created_by)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
         [
           user.companyId, dto.branchId, dto.partyId, dto.docDate, dto.goldRate ?? '0',
-          dto.receiveGold ?? '0', dto.receiveAmount ?? '0', dto.receiveLabour ?? '0',
+          dto.receiveGold ?? '0', dto.receiveAmount ?? '0', convertedGold,
           dto.counterSessionId ?? null, dto.narration ?? null, user.employeeId,
         ],
       );
@@ -67,31 +93,27 @@ export class GoldCastService {
    *  computed values always come from computeGoldCastLine, never the client. */
   private async insertLines(client: any, docId: string, lines: any[], goldRate: string) {
     for (const line of lines) {
-      const prod = await client.query('SELECT waste, impurity, per_gram_lab FROM products WHERE id = $1', [line.productId]);
+      const prod = await client.query('SELECT waste, impurity FROM products WHERE id = $1', [line.productId]);
       if (!prod.rows[0]) throw new BadRequestException(`Product not found: ${line.productId}`);
       // REQ-125: validate the EFFECTIVE line values (client value or the
       // product default it falls back to) before they feed the formula.
       const castWeight = vPositive(line.castWeight, 'Cast weight');
       const wastePerTen = vNonNeg(line.wastePerTen ?? String(prod.rows[0].waste ?? '0'), 'Waste per 10 g');
       const purityFactor = vNonNeg(line.purityFactor ?? String(prod.rows[0].impurity ?? '0'), 'Purity factor');
-      const labourPerGram = vNonNeg(line.labourPerGram ?? String(prod.rows[0].per_gram_lab ?? '0'), 'Labour per gram');
       const computed = computeGoldCastLine({
         productId: line.productId,
         castWeight,
         wastePerTen,
         purityFactor,
-        labourPerGram,
         goldRate,
-        description: line.description,
       });
       await client.query(
         `INSERT INTO gold_cast_lines (document_id, product_id, cast_weight, waste_per_ten, waste, tot_weight, purity_factor,
-                                      impurity_weight, net_weight, labour_per_gram, labour_total, description)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+                                      impurity_weight, net_weight)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
         [
           docId, computed.productId, computed.castWeight, computed.wastePerTen, computed.waste, computed.totWeight,
-          computed.purityFactor, computed.impurityWeight, computed.netWeight, computed.labourPerGram,
-          computed.labourTotal, computed.description ?? null,
+          computed.purityFactor, computed.impurityWeight, computed.netWeight,
         ],
       );
     }
@@ -101,8 +123,8 @@ export class GoldCastService {
     const res = await client.query('SELECT * FROM gold_cast_lines WHERE document_id = $1 ORDER BY id', [docId]);
     return res.rows.map((r: any) => ({
       productId: r.product_id, castWeight: r.cast_weight, wastePerTen: r.waste_per_ten, purityFactor: r.purity_factor,
-      labourPerGram: r.labour_per_gram, goldRate, description: r.description,
-      waste: r.waste, totWeight: r.tot_weight, impurityWeight: r.impurity_weight, netWeight: r.net_weight, labourTotal: r.labour_total,
+      goldRate,
+      waste: r.waste, totWeight: r.tot_weight, impurityWeight: r.impurity_weight, netWeight: r.net_weight,
     }));
   }
 
@@ -117,7 +139,7 @@ export class GoldCastService {
 
       const lines = await this.loadLines(client, id, doc.gold_rate);
       if (lines.length === 0) throw new BadRequestException('Document has no lines');
-      const deltas = goldCastDeltas(lines, { receiveGold: doc.receive_gold, receiveLabour: doc.receive_labour });
+      const deltas = goldCastDeltas(lines, { receiveGold: doc.receive_gold });
       const branch = await client.query('SELECT code FROM branches WHERE id = $1', [doc.branch_id]);
       const numbers = await this.numbering.allocate(client, {
         companyId: user.companyId, branchId: doc.branch_id, branchCode: branch.rows[0].code,
@@ -132,11 +154,13 @@ export class GoldCastService {
         );
       }
       if (doc.counter_session_id) {
-        // Physical settlement at the counter: gold and cash actually received.
+        // Physical settlement at the counter: physical gold only (the
+        // converted portion is paper conversion, not gold in the drawer)
+        // plus the full cash amount.
         await this.posting.applyCounterMovement(client, {
           companyId: user.companyId, sessionId: doc.counter_session_id, entityTable: 'gold_cast_documents',
           entityId: id, documentNo: numbers.companyDocNo,
-          dGold: doc.receive_gold, dAmount: dAdd(doc.receive_labour, doc.receive_amount, MONEY_SCALE),
+          dGold: dSub(doc.receive_gold, doc.converted_gold ?? '0', GOLD_SCALE), dAmount: doc.receive_amount,
         });
       }
       await client.query(
@@ -175,12 +199,12 @@ export class GoldCastService {
         docType: 'GCR', year: new Date(dto.docDate).getFullYear(),
       });
       const ret = await client.query(
-        `INSERT INTO gold_cast_documents (company_id, branch_id, party_id, doc_date, status, gold_rate, receive_gold, receive_amount, receive_labour,
+        `INSERT INTO gold_cast_documents (company_id, branch_id, party_id, doc_date, status, gold_rate, receive_gold, receive_amount, converted_gold,
                                           counter_session_id, narration, posted_gold_delta, posted_amount_delta, is_return,
                                           original_document_id, company_doc_no, branch_serial_no, created_by)
          VALUES ($1,$2,$3,$4,'posted',$5,$6,$7,$8,$9,$10,$11,$12,true,$13,$14,$15,$16) RETURNING id`,
         [
-          user.companyId, orig.branch_id, orig.party_id, dto.docDate, orig.gold_rate, orig.receive_gold, orig.receive_amount, orig.receive_labour,
+          user.companyId, orig.branch_id, orig.party_id, dto.docDate, orig.gold_rate, orig.receive_gold, orig.receive_amount, orig.converted_gold ?? '0',
           dto.counterSessionId ?? null, dto.narration ?? `Return of ${orig.company_doc_no}`,
           dGold, dAmount, originalId, numbers.companyDocNo, numbers.branchSerialNo, user.employeeId,
         ],
@@ -191,22 +215,31 @@ export class GoldCastService {
         const stockBack = dNeg(l.posted_stock_delta ?? '0', GOLD_SCALE);
         await client.query(
           `INSERT INTO gold_cast_lines (document_id, product_id, cast_weight, waste_per_ten, waste, tot_weight, purity_factor,
-                                        impurity_weight, net_weight, labour_per_gram, labour_total, description, posted_stock_delta)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+                                        impurity_weight, net_weight, posted_stock_delta)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
           [
             returnId, l.product_id, l.cast_weight, l.waste_per_ten, l.waste, l.tot_weight, l.purity_factor,
-            l.impurity_weight, l.net_weight, l.labour_per_gram, l.labour_total, l.description, stockBack,
+            l.impurity_weight, l.net_weight, stockBack,
           ],
         );
         await this.posting.applyStockDelta(client, user.companyId, orig.branch_id, l.product_id, '0', stockBack);
       }
       await this.posting.applyPartyDelta(client, user.companyId, orig.party_id, dGold, dAmount, { entityTable: 'gold_cast_documents', entityId: returnId, documentNo: numbers.companyDocNo, docDate: dto.docDate });
       if (dto.counterSessionId) {
+        // Exact inverse of the original's counter movement. For documents
+        // posted before the labour removal, the original cash leg included
+        // the archived receive_labour; converted_gold is 0 for them, so the
+        // gold leg is the full receive_gold, exactly as originally posted.
+        const arch = await client.query(
+          'SELECT receive_labour FROM gold_cast_removed_fields_archive WHERE document_id = $1 AND receive_labour IS NOT NULL LIMIT 1',
+          [originalId],
+        );
+        const archivedLabour = arch.rows[0]?.receive_labour ?? '0';
         await this.posting.applyCounterMovement(client, {
           companyId: user.companyId, sessionId: dto.counterSessionId, entityTable: 'gold_cast_documents',
           entityId: returnId, documentNo: numbers.companyDocNo,
-          dGold: dNeg(orig.receive_gold, GOLD_SCALE),
-          dAmount: dNeg(dAdd(orig.receive_labour, orig.receive_amount, MONEY_SCALE), MONEY_SCALE),
+          dGold: dNeg(dSub(orig.receive_gold, orig.converted_gold ?? '0', GOLD_SCALE), GOLD_SCALE),
+          dAmount: dNeg(dAdd(orig.receive_amount, archivedLabour, MONEY_SCALE), MONEY_SCALE),
         });
       }
       await this.audit.log(client, {
@@ -221,12 +254,11 @@ export class GoldCastService {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT d.id, d.party_id, p.name AS party_name, d.company_doc_no, d.branch_serial_no, d.doc_date, d.status,
-                d.receive_gold, d.receive_amount, d.receive_labour, d.is_return, d.original_document_id,
+                d.receive_gold, d.receive_amount, d.converted_gold, d.is_return, d.original_document_id,
                 d.deleted_at, d.delete_reason,
                 (SELECT COUNT(*) FROM gold_cast_lines l WHERE l.document_id = d.id) AS line_count,
                 (SELECT COALESCE(SUM(net_weight),0) FROM gold_cast_lines l WHERE l.document_id = d.id) AS total_net_weight,
-                (SELECT COALESCE(SUM(cast_weight),0) FROM gold_cast_lines l WHERE l.document_id = d.id) AS total_cast_weight,
-                (SELECT COALESCE(SUM(labour_total),0) FROM gold_cast_lines l WHERE l.document_id = d.id) AS total_labour
+                (SELECT COALESCE(SUM(cast_weight),0) FROM gold_cast_lines l WHERE l.document_id = d.id) AS total_cast_weight
            FROM gold_cast_documents d JOIN parties p ON p.id = d.party_id
           WHERE ($2::boolean AND d.deleted_at IS NOT NULL OR NOT $2::boolean AND d.deleted_at IS NULL)
             AND ($1::text IS NULL OR d.status = $1)
@@ -254,8 +286,7 @@ export class GoldCastService {
         [id],
       );
       const totals = await client.query(
-        `SELECT COALESCE(SUM(cast_weight),0) AS cast_weight, COALESCE(SUM(net_weight),0) AS net_weight,
-                COALESCE(SUM(labour_total),0) AS labour_total
+        `SELECT COALESCE(SUM(cast_weight),0) AS cast_weight, COALESCE(SUM(net_weight),0) AS net_weight
            FROM gold_cast_lines WHERE document_id = $1`,
         [id],
       );
@@ -282,13 +313,13 @@ export class GoldCastService {
       vNonNeg(dto.goldRate ?? doc.gold_rate, 'Gold rate');
       vNonNeg(dto.receiveGold, 'Received gold');
       vNonNeg(dto.receiveAmount, 'Received amount');
-      vNonNeg(dto.receiveLabour, 'Received labour');
+      const convertedGold = this.resolveConvertedGold({ ...dto, goldRate: dto.goldRate ?? doc.gold_rate });
       await client.query(
         `UPDATE gold_cast_documents SET party_id = $2, doc_date = $3, gold_rate = $4, receive_gold = $5, receive_amount = $6,
-                receive_labour = $7, counter_session_id = $8, narration = $9 WHERE id = $1`,
+                converted_gold = $7, counter_session_id = $8, narration = $9 WHERE id = $1`,
         [
           id, dto.partyId, dto.docDate, dto.goldRate ?? doc.gold_rate,
-          dto.receiveGold ?? '0', dto.receiveAmount ?? '0', dto.receiveLabour ?? '0',
+          dto.receiveGold ?? '0', dto.receiveAmount ?? '0', convertedGold,
           dto.counterSessionId ?? null, dto.narration ?? null,
         ],
       );

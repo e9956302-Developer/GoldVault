@@ -9,8 +9,6 @@ class GoldCastLineDto {
   @IsNumberString() castWeight: string;
   @IsOptional() @IsNumberString() wastePerTen?: string;
   @IsOptional() @IsNumberString() purityFactor?: string;
-  @IsOptional() @IsNumberString() labourPerGram?: string;
-  @IsOptional() @IsString() description?: string;
 }
 class CreateGoldCastDto {
   @IsString() branchId: string;
@@ -19,7 +17,7 @@ class CreateGoldCastDto {
   @IsOptional() @IsNumberString() goldRate?: string;
   @IsOptional() @IsNumberString() receiveGold?: string;
   @IsOptional() @IsNumberString() receiveAmount?: string;
-  @IsOptional() @IsNumberString() receiveLabour?: string;
+  @IsOptional() @IsNumberString() convertedGold?: string;
   @IsOptional() @IsString() counterSessionId?: string;
   @IsOptional() @IsString() narration?: string;
   @IsArray() lines: GoldCastLineDto[];
@@ -30,7 +28,7 @@ class UpdateGoldCastDto {
   @IsOptional() @IsNumberString() goldRate?: string;
   @IsOptional() @IsNumberString() receiveGold?: string;
   @IsOptional() @IsNumberString() receiveAmount?: string;
-  @IsOptional() @IsNumberString() receiveLabour?: string;
+  @IsOptional() @IsNumberString() convertedGold?: string;
   @IsOptional() @IsString() counterSessionId?: string;
   @IsOptional() @IsString() narration?: string;
   @IsArray() lines: GoldCastLineDto[];
