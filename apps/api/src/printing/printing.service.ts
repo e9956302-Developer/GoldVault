@@ -164,7 +164,7 @@ export class PrintingService {
 
   // ---------------- Voucher data ----------------
   private async voucherData(client: any, companyId: string, docType: string, docId: string) {
-    const company = await client.query('SELECT name FROM companies WHERE id = $1', [companyId]);
+    const company = await client.query('SELECT name, code, tagline, receipt_footer, software_name FROM companies WHERE id = $1', [companyId]);
     if (docType === 'payslip') {
       const res = await client.query(
         `SELECT l.*, e.full_name AS employee_name, e.designation, d.month, d.company_doc_no, d.branch_serial_no,
@@ -175,7 +175,7 @@ export class PrintingService {
            JOIN branches b ON b.id = d.branch_id
           WHERE l.id = $1`, [docId]);
       if (!res.rows[0]) throw new NotFoundException('Payslip line not found');
-      return { company_name: company.rows[0].name, ...res.rows[0], lines: [] };
+      return { company_name: company.rows[0].name, company_code: company.rows[0].code, company_tagline: company.rows[0].tagline, company_receipt_footer: company.rows[0].receipt_footer, company_software_name: company.rows[0].software_name, ...res.rows[0], lines: [] };
     }
     const cfg = VOUCHER_TABLES[docType];
     if (!cfg) throw new BadRequestException(`Unknown voucher type: ${docType}`);
@@ -200,7 +200,9 @@ export class PrintingService {
     }
     const h = head.rows[0];
     const data: any = {
-      company_name: company.rows[0].name,
+      company_name: company.rows[0].name, company_code: company.rows[0].code,
+      company_tagline: company.rows[0].tagline, company_receipt_footer: company.rows[0].receipt_footer,
+      company_software_name: company.rows[0].software_name,
       doc_no: h.company_doc_no, branch_serial: h.branch_serial_no,
       doc_date: h.doc_date ?? h.return_date,
       ...h, lines,

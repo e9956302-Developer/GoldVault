@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Param, Patch, Post } from '@nestjs/common';
-import { IsBoolean, IsInt, IsOptional, IsString, Min, MinLength } from 'class-validator';
+import { IsBoolean, IsInt, IsOptional, IsString, Max, Min, MinLength } from 'class-validator';
 import { AdminLifecycleService } from './admin-lifecycle.service';
 import { CurrentUser } from '../auth/decorators';
 import { AuthedUser } from '../auth/auth.types';
@@ -13,6 +13,10 @@ class UpdateCompanyDto {
 }
 class SuspendDto {
   @IsString() @MinLength(3) reason: string;
+}
+class ExtendDto {
+  @IsInt() @Min(1) @Max(366) days: number;
+  @IsOptional() @IsString() reason?: string;
 }
 class ResetOwnerPasswordDto {
   @IsString() @MinLength(8) newPassword: string;
@@ -57,6 +61,16 @@ export class AdminLifecycleController {
   @Post(':id/suspend')
   suspendCompany(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: SuspendDto) {
     return this.lifecycle.suspendCompany(user, id, dto);
+  }
+
+  @Post(':id/cancel')
+  cancelCompany(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: SuspendDto) {
+    return this.lifecycle.cancelCompany(user, id, dto);
+  }
+
+  @Post(':id/extend-subscription')
+  extendSubscription(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: ExtendDto) {
+    return this.lifecycle.extendSubscription(user, id, dto);
   }
 
   @Post(':id/reactivate')

@@ -7,6 +7,7 @@
 - Repository created by owner; foundation files prepared (README, spec, dev stack, Phase 0 audit pack).
 
 ## In progress
+- REQ-141 (5 Dec 2026): DigitalMarkaz360 borrowings audited into the three-part structure — most already present (payment approval day-preservation, verified-close counters, executive portal set); new: suspended/cancelled/overdue health buckets + dashboard cards, company cancel + manual subscription extension, login-forensics view, branding fields (code/tagline/footer/software name) in all print payloads. API 69/69 tests, web build green.
 - REQ-140 (5 Dec 2026): three-part structure organised — audit confirmed most of Parts 1–3 already built; new: company Audit Log screen + audit.view right, staff Reset authenticator, SaaS Admin accounts management, migration 0036 (dashboard.view/audit.view to existing Manager roles). API 69/69 tests, web build green.
 - REQ-138 (5 Dec 2026): branch-level print templates + per-branch Gold Cast sample seeding — migration 0035 (branch_id + backfill with RAISE NOTICE count), generic sample registry, branch→company→platform resolution, GC print-data totals + updated balance, Templates screen branch dimension + Restore sample design. API 69/69 tests (incl. byte-identity spec), web build green.
 - REQ-139 (5 Dec 2026): shared shortcut hook + strip on all 15 transaction + 6 master pages (web only); five compact pages migrated unchanged (JO +F9 Discount); Sales F9/F10 bound; header-only pages print accurate strip wording. Web build green.

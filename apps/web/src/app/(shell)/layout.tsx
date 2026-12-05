@@ -186,6 +186,7 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
             ['/admin/payments', 'Payments (Admin)'],
             ['/admin/deleted', 'Deleted Records (Admin)'],
             ['/admin/accounts', 'Admin Accounts'],
+            ['/admin/login-logs', 'Login Logs (Admin)'],
           ] as [string, string][],
         }]
       : []),

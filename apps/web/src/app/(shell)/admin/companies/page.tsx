@@ -139,6 +139,9 @@ export default function AdminCompaniesPage() {
   const [detail, setDetail] = useState<CompanyDetail | null>(null);
   const [brandForm, setBrandForm] = useState({ name: '', code: '', softwareName: '', tagline: '', receiptFooter: '' });
   const [suspendReason, setSuspendReason] = useState('');
+  const [cancelReason, setCancelReason] = useState('');
+  const [extendDays, setExtendDays] = useState('');
+  const [extendReason, setExtendReason] = useState('');
   const [overrideValue, setOverrideValue] = useState('');
   const [overrideReason, setOverrideReason] = useState('');
   const [manageBusy, setManageBusy] = useState(false);
@@ -307,6 +310,51 @@ export default function AdminCompaniesPage() {
         body: JSON.stringify({ reason: suspendReason.trim() }),
       });
       setNotice('Company suspended — its subscription is suspended and the action is recorded in the audit log.');
+      await load();
+      await refreshManage();
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setManageBusy(false);
+    }
+  }
+
+  async function doCancel() {
+    if (!manageId || cancelReason.trim().length < 3) return;
+    setManageBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const res = await api<{ subscriptionsCancelled: number }>(`/admin/companies/${manageId}/cancel`, {
+        method: 'POST',
+        body: JSON.stringify({ reason: cancelReason.trim() }),
+      });
+      setCancelReason('');
+      setNotice(`Company cancelled — ${res.subscriptionsCancelled} subscription(s) cancelled and the action is recorded in the audit log. Reactivating will not revive a cancelled subscription.`);
+      await load();
+      await refreshManage();
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setManageBusy(false);
+    }
+  }
+
+  async function doExtend() {
+    if (!manageId) return;
+    const days = Number(extendDays);
+    if (!Number.isInteger(days) || days < 1 || days > 366) { setError('Extension days must be a whole number between 1 and 366.'); return; }
+    setManageBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const res = await api<{ branchSubscriptionsExtended: number; newPeriodEnd: string | null }>(`/admin/companies/${manageId}/extend-subscription`, {
+        method: 'POST',
+        body: JSON.stringify({ days, reason: extendReason.trim() || undefined }),
+      });
+      setExtendDays('');
+      setExtendReason('');
+      setNotice(`Subscription extended by ${days} day(s) — ${res.branchSubscriptionsExtended} branch subscription(s) now end ${res.newPeriodEnd ?? '—'}.`);
       await load();
       await refreshManage();
     } catch (err: any) {
@@ -583,6 +631,37 @@ export default function AdminCompaniesPage() {
                         </button>
                       </div>
                     )}
+
+                    <h4 style={{ margin: '1rem 0 0.25rem' }}>Extend subscription</h4>
+                    <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'flex-end', flexWrap: 'wrap' }}>
+                      <div className="gv-field" style={{ flex: '0 1 10rem', marginBottom: 0 }}>
+                        <label>Days to add</label>
+                        <input type="number" min={1} max={366} step={1} value={extendDays} onChange={(e) => setExtendDays(e.target.value)} placeholder="e.g. 30" />
+                      </div>
+                      <div className="gv-field" style={{ flex: '1 1 16rem', marginBottom: 0 }}>
+                        <label>Reason (recorded in the audit log)</label>
+                        <input value={extendReason} onChange={(e) => setExtendReason(e.target.value)} placeholder="e.g. Goodwill extension" />
+                      </div>
+                      <button className="gv-btn-secondary" onClick={doExtend} disabled={manageBusy || !extendDays}>
+                        Extend subscription
+                      </button>
+                    </div>
+
+                    <h4 style={{ margin: '1rem 0 0.25rem' }}>Cancel company</h4>
+                    <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'flex-end', flexWrap: 'wrap' }}>
+                      <div className="gv-field" style={{ flex: '1 1 16rem', marginBottom: 0 }}>
+                        <label>Reason for cancelling (required, recorded in the audit log)</label>
+                        <input value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} placeholder="e.g. Customer closed the business" />
+                      </div>
+                      <button
+                        className="gv-btn-secondary"
+                        onClick={doCancel}
+                        disabled={manageBusy || cancelReason.trim().length < 3}
+                        style={{ color: 'var(--gv-danger)', borderColor: 'var(--gv-danger)' }}
+                      >
+                        Cancel company
+                      </button>
+                    </div>
                   </>
                 )}
               </div>

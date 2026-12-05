@@ -256,6 +256,87 @@ export class AdminLifecycleService {
     });
   }
 
+/**
+   * Cancel (Part 1 lifecycle, REQ-141): companies.status -> 'blocked' and
+   * EVERY live subscription (company + branch level) -> 'cancelled'. Unlike
+   * suspend, reactivate does NOT revive cancelled subscriptions — a
+   * cancelled company returns through a new subscription/payment. The
+   * reason lives in the audit entries, per spec section 11.2.
+   */
+  async cancelCompany(user: AuthedUser, companyId: string, dto: { reason: string }) {
+    this.requirePlatform(user);
+    const reason = dto.reason?.trim();
+    if (!reason) throw new BadRequestException('A reason is required to cancel a company');
+    return this.db.withTransaction(async (client) => {
+      const cur = await client.query(
+        'SELECT id, status FROM companies WHERE id = $1 AND deleted_at IS NULL', [companyId]);
+      if (!cur.rows[0]) throw new NotFoundException('Company not found');
+      const oldStatus: string = cur.rows[0].status;
+      await client.query(`UPDATE companies SET status = 'blocked' WHERE id = $1`, [companyId]);
+      await this.audit.log(client, {
+        companyId, employeeId: user.employeeId, entityTable: 'companies', entityId: companyId,
+        action: 'cancel', fieldName: 'status', oldValue: oldStatus, newValue: 'blocked', reason,
+      });
+      const cs = await client.query(
+        `UPDATE company_subscriptions SET status = 'cancelled'
+          WHERE company_id = $1 AND status IN ('active', 'trialing', 'suspended') RETURNING id`, [companyId]);
+      for (const row of cs.rows) {
+        await this.audit.log(client, {
+          companyId, employeeId: user.employeeId, entityTable: 'company_subscriptions', entityId: row.id,
+          action: 'cancel', fieldName: 'status', newValue: 'cancelled', reason,
+        });
+      }
+      const bs = await client.query(
+        `UPDATE branch_subscriptions SET status = 'cancelled'
+          WHERE branch_id IN (SELECT id FROM branches WHERE company_id = $1)
+            AND deleted_at IS NULL AND status IN ('active', 'trialing', 'suspended') RETURNING id`, [companyId]);
+      for (const row of bs.rows) {
+        await this.audit.log(client, {
+          companyId, employeeId: user.employeeId, entityTable: 'branch_subscriptions', entityId: row.id,
+          action: 'cancel', fieldName: 'status', newValue: 'cancelled', reason,
+        });
+      }
+      return { ok: true, status: 'blocked', subscriptionsCancelled: cs.rowCount + bs.rowCount };
+    });
+  }
+
+  /**
+   * Manual subscription extension (Part 1 lifecycle, REQ-141): shifts every
+   * live branch subscription's period end (and its stored grace end, and
+   * the trial end while trialing) plus the company subscription's expiry
+   * by the given number of days. Cancelled subscriptions are never shifted.
+   * Audited per subscription row.
+   */
+  async extendSubscription(user: AuthedUser, companyId: string, dto: { days: number; reason?: string }) {
+    this.requirePlatform(user);
+    const days = Math.trunc(dto.days ?? 0);
+    if (!days || days < 1 || days > 366) throw new BadRequestException('Extension days must be between 1 and 366');
+    return this.db.withTransaction(async (client) => {
+      const cur = await client.query(
+        'SELECT id FROM companies WHERE id = $1 AND deleted_at IS NULL', [companyId]);
+      if (!cur.rows[0]) throw new NotFoundException('Company not found');
+      const bs = await client.query(
+        `UPDATE branch_subscriptions
+            SET current_period_end = current_period_end + $2::int,
+                grace_ends_on = CASE WHEN grace_ends_on IS NULL THEN NULL ELSE grace_ends_on + $2::int END,
+                trial_ends_on = CASE WHEN status = 'trialing' AND trial_ends_on IS NOT NULL THEN trial_ends_on + $2::int ELSE trial_ends_on END
+          WHERE branch_id IN (SELECT id FROM branches WHERE company_id = $1)
+            AND deleted_at IS NULL AND status <> 'cancelled'
+          RETURNING id, current_period_end::text AS new_end`, [companyId, days]);
+      for (const row of bs.rows) {
+        await this.audit.log(client, {
+          companyId, employeeId: user.employeeId, entityTable: 'branch_subscriptions', entityId: row.id,
+          action: 'extend', fieldName: 'current_period_end', newValue: row.new_end,
+          reason: dto.reason?.trim() || `manual extension +${days} day(s)`,
+        });
+      }
+      await client.query(
+        `UPDATE company_subscriptions SET expires_on = expires_on + $2::int
+          WHERE company_id = $1 AND status IN ('active', 'trialing', 'suspended')`, [companyId, days]);
+      return { ok: true, days, branchSubscriptionsExtended: bs.rowCount, newPeriodEnd: bs.rows[0]?.new_end ?? null };
+    });
+  }
+
   /** Reactivate: status back to 'active' on company and live subscription. */
   async reactivateCompany(user: AuthedUser, companyId: string) {
     this.requirePlatform(user);

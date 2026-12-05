@@ -19,6 +19,14 @@ export class AdminOverviewController {
     return this.overviewService.overview(user);
   }
 
+  @Get('admin/login-logs')
+  loginLogs(@CurrentUser() user: AuthedUser,
+            @Query('email') email?: string, @Query('success') success?: string,
+            @Query('from') from?: string, @Query('to') to?: string,
+            @Query('limit') limit?: string) {
+    return this.overviewService.listLoginLogs(user, { email, success, from, to, limit: limit ? Number(limit) : undefined });
+  }
+
   @Get('admin/deleted')
   listDeleted(
     @CurrentUser() user: AuthedUser,

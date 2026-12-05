@@ -9,7 +9,7 @@ import { api } from '@/lib/api';
 
 interface Overview {
   companies: { total: number; active: number; blocked: number; closed: number; newThisMonth: number };
-  subscriptions: { trialing: number; active: number; grace: number; expired: number; expiringWithin30Days: number };
+  subscriptions: { trialing: number; active: number; grace: number; suspended: number; cancelled: number; expired: number; overdue: number; expiringWithin30Days: number };
   payments: {
     pendingCount: number;
     pendingAmount: string;
@@ -113,7 +113,10 @@ export default function AdminDashboardPage() {
             <StatCard title="Active" value={data.subscriptions.active} sub={<Badge tone="ok">active</Badge>} />
             <StatCard title="Trialing" value={data.subscriptions.trialing} sub={<Badge tone="muted">trialing</Badge>} />
             <StatCard title="In grace" value={data.subscriptions.grace} sub={<Badge tone="warn">grace</Badge>} />
+            <StatCard title="Suspended" value={data.subscriptions.suspended} sub={<Badge tone="warn">suspended</Badge>} />
+            <StatCard title="Cancelled" value={data.subscriptions.cancelled} sub={<Badge tone="muted">cancelled</Badge>} />
             <StatCard title="Expired" value={data.subscriptions.expired} sub={<Badge tone="danger">expired</Badge>} />
+            <StatCard title="Overdue invoices" value={data.subscriptions.overdue} sub={<Badge tone="danger">subscriptions with an overdue invoice</Badge>} />
             <StatCard
               title="Expiring within 30 days"
               value={data.subscriptions.expiringWithin30Days}

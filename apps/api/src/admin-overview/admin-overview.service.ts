@@ -93,11 +93,11 @@ export class AdminOverviewService {
               grace_ends_on::text AS grace_ends_on, snapshot
          FROM branch_subscriptions WHERE deleted_at IS NULL`,
     );
-    const subscriptions = { trialing: 0, active: 0, grace: 0, expired: 0, expiringWithin30Days: 0 };
+    const subscriptions = { trialing: 0, active: 0, grace: 0, suspended: 0, cancelled: 0, expired: 0, overdue: 0, expiringWithin30Days: 0 };
     const in30Days = addDays(today, 30);
     for (const row of subRows) {
       const derived = deriveBranchStatus(row, today);
-      if (derived === 'trialing' || derived === 'active' || derived === 'grace' || derived === 'expired') {
+      if (derived === 'trialing' || derived === 'active' || derived === 'grace' || derived === 'expired' || derived === 'suspended' || derived === 'cancelled') {
         subscriptions[derived] += 1;
       }
       const periodEnd = String(row.current_period_end).slice(0, 10);
@@ -118,6 +118,15 @@ export class AdminOverviewService {
           AND paid_on < (date_trunc('month', CURRENT_DATE) + interval '1 month')::date
           AND deleted_at IS NULL`,
     );
+    const overdueSubs = await this.db.platformQuery<{ n: number }>(
+      `SELECT COUNT(DISTINCT bs.id)::int AS n
+         FROM branch_subscriptions bs
+         JOIN branches b ON b.id = bs.branch_id
+        WHERE bs.deleted_at IS NULL
+          AND EXISTS (SELECT 1 FROM subscription_invoices i
+                       WHERE i.company_id = b.company_id AND i.status = 'overdue' AND i.deleted_at IS NULL)`,
+    );
+    subscriptions.overdue = overdueSubs[0]?.n ?? 0;
     const overdueRows = await this.db.platformQuery<{ count: number; outstanding: string }>(
       `SELECT COUNT(*)::int AS count,
               COALESCE(SUM(amount + adjustment - paid_amount), 0) AS outstanding
@@ -148,6 +157,27 @@ export class AdminOverviewService {
   }
 
   /** Soft-deleted rows for one allowlisted entity, across companies. */
+  /** Login forensics (Part 1 borrowing, REQ-141): the append-only
+   *  login_logs written by AuthService, readable by SaaS Admin only. */
+  async listLoginLogs(user: AuthedUser, q: { email?: string; success?: string; from?: string; to?: string; limit?: number }) {
+    if (!user.isPlatform) throw new ForbiddenException('SaaS admin only');
+    const limit = Math.min(Math.max(q.limit ?? 200, 1), 500);
+    return this.db.platformQuery(
+      `SELECT l.id, l.created_at, l.email_attempted, l.success, l.reason, l.ip_address, l.user_agent,
+              c.name AS company_name, e.full_name AS employee_name
+         FROM login_logs l
+         LEFT JOIN companies c ON c.id = l.company_id
+         LEFT JOIN employees e ON e.id = l.employee_id
+        WHERE ($1::text IS NULL OR l.email_attempted ILIKE $1)
+          AND ($2::boolean IS NULL OR l.success = $2)
+          AND ($3::date IS NULL OR l.created_at::date >= $3)
+          AND ($4::date IS NULL OR l.created_at::date <= $4)
+        ORDER BY l.created_at DESC
+        LIMIT $5`,
+      [q.email ? `%${q.email}%` : null, q.success === undefined ? null : q.success === 'true', q.from ?? null, q.to ?? null, limit],
+    );
+  }
+
   async listDeleted(user: AuthedUser, entity: string, companyId?: string) {
     this.requirePlatform(user);
     const def = this.entityDef(entity);
