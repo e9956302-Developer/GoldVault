@@ -16,6 +16,7 @@ class SaveTemplateDto {
   @IsOptional() @IsString() css?: string;
   @IsOptional() @IsIn(['A4', 'A5', 'thermal80']) paperSize?: string;
   @IsOptional() @IsBoolean() isActive?: boolean;
+  @IsOptional() @IsString() branchId?: string;
 }
 
 @Controller('print')
@@ -23,8 +24,8 @@ export class PrintingController {
   constructor(private readonly svc: PrintingService) {}
 
   @Get('templates')
-  listTemplates(@CurrentUser() user: AuthedUser, @Query('docType') docType?: string, @Query('deleted') deleted?: string) {
-    return this.svc.listTemplates(user, docType, deleted === '1');
+  listTemplates(@CurrentUser() user: AuthedUser, @Query('docType') docType?: string, @Query('deleted') deleted?: string, @Query('branchId') branchId?: string) {
+    return this.svc.listTemplates(user, docType, deleted === '1', branchId);
   }
   @Post('templates')
   saveTemplate(@CurrentUser() user: AuthedUser, @Body() dto: SaveTemplateDto) { return this.svc.saveTemplate(user, dto); }
@@ -34,6 +35,8 @@ export class PrintingController {
   }
   @Post('templates/:id/restore')
   restoreTemplate(@CurrentUser() user: AuthedUser, @Param('id') id: string) { return this.svc.restoreTemplate(user, id); }
+  @Post('templates/:id/restore-sample')
+  restoreSampleTemplate(@CurrentUser() user: AuthedUser, @Param('id') id: string) { return this.svc.restoreSampleTemplate(user, id); }
 
   @Get('voucher/:docType/:docId')
   async voucher(@CurrentUser() user: AuthedUser, @Param('docType') docType: string,

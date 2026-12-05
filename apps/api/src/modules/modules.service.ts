@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
+import { seedBranchSampleTemplates } from '../printing/sample-templates';
 import { AuthService } from '../auth/auth.service';
 import { AuthedUser } from '../auth/auth.types';
 
@@ -107,6 +108,14 @@ export class ModulesService {
           'INSERT INTO role_rights (role_id, right_key) SELECT $1, right_key FROM role_rights WHERE role_id = $2 ON CONFLICT DO NOTHING',
           [copy.rows[0].id, tpl.id],
         );
+      }
+      // REQ-138: every new branch starts with the sample print templates.
+      const seeded = await seedBranchSampleTemplates(client, companyId, branchId);
+      if (seeded > 0) {
+        await this.audit.log(client, {
+          companyId, branchId, employeeId: user.employeeId, entityTable: 'print_templates', entityId: branchId,
+          action: 'create', newValue: 'Sample print templates seeded by system',
+        });
       }
       await this.audit.log(client, {
         companyId, employeeId: user.employeeId, entityTable: 'companies', entityId: companyId,

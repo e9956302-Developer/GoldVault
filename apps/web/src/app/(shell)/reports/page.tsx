@@ -51,6 +51,7 @@ interface TemplateRow {
   id: string; company_id: string | null; doc_type: string; name: string;
   html_body: string; css: string; paper_size: string; is_active: boolean;
   created_at: string; updated_at: string;
+  branch_id?: string | null; branch_name?: string | null; created_by?: string | null;
 }
 
 const VOUCHER_TYPES: { value: string; label: string }[] = [
@@ -175,7 +176,9 @@ export default function ReportsPage() {
   const [templates, setTemplates] = useState<TemplateRow[] | null>(null);
   const [tplFilter, setTplFilter] = useState('');
   const [tplBusy, setTplBusy] = useState(false);
-  const [tplForm, setTplForm] = useState<{ id: string | null; docType: string; name: string; paperSize: string; isActive: boolean; css: string; htmlBody: string } | null>(null);
+  const [tplForm, setTplForm] = useState<{ id: string | null; docType: string; name: string; paperSize: string; isActive: boolean; css: string; htmlBody: string; branchId: string } | null>(null);
+  const [tplBranchFilter, setTplBranchFilter] = useState('');
+  const [tplRestoreSampleId, setTplRestoreSampleId] = useState<string | null>(null);
   const [tplSaving, setTplSaving] = useState(false);
   const [tplShowDeleted, setTplShowDeleted] = useState(false);
   const [deletedTemplates, setDeletedTemplates] = useState<TemplateRow[] | null>(null);
@@ -208,12 +211,28 @@ export default function ReportsPage() {
   }, []);
   useEffect(() => { loadBalances(''); }, [loadBalances]);
 
-  const loadTemplates = useCallback(async (docType: string) => {
+  const loadTemplates = useCallback(async (docType: string, branchId = '') => {
     setTplBusy(true);
-    try { setTemplates(await api<TemplateRow[]>(`/print/templates${docType ? `?docType=${docType}` : ''}`)); }
+    try {
+      const qs = new URLSearchParams();
+      if (docType) qs.set('docType', docType);
+      if (branchId) qs.set('branchId', branchId);
+      const q = qs.toString();
+      setTemplates(await api<TemplateRow[]>(`/print/templates${q ? `?${q}` : ''}`));
+    }
     catch (err: any) { fail(err); }
     finally { setTplBusy(false); }
   }, []);
+
+  async function restoreSampleTemplate(id: string) {
+    setTplBusy(true);
+    try {
+      await api(`/print/templates/${id}/restore-sample`, { method: 'POST', body: '{}' });
+      setTplRestoreSampleId(null);
+      note('Sample design restored.');
+      await loadTemplates(tplFilter, tplBranchFilter);
+    } catch (err: any) { fail(err); } finally { setTplBusy(false); }
+  }
   const loadDeletedTemplates = useCallback(async () => {
     try { setDeletedTemplates(await api<TemplateRow[]>('/print/templates?deleted=1')); }
     catch (err: any) { fail(err); }
@@ -227,7 +246,7 @@ export default function ReportsPage() {
       await api(`/print/templates/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: tplDeleteReason.trim() }) });
       setTplDeletingId(null); setTplDeleteReason('');
       note('Template deleted.');
-      await loadTemplates(tplFilter); if (tplShowDeleted) await loadDeletedTemplates();
+      await loadTemplates(tplFilter, tplBranchFilter); if (tplShowDeleted) await loadDeletedTemplates();
     } catch (err: any) { fail(err); } finally { setTplBusy(false); }
   }
   async function restoreTemplate(id: string) {
@@ -235,7 +254,7 @@ export default function ReportsPage() {
     try {
       await api(`/print/templates/${id}/restore`, { method: 'POST', body: '{}' });
       note('Template restored.');
-      await loadTemplates(tplFilter); if (tplShowDeleted) await loadDeletedTemplates();
+      await loadTemplates(tplFilter, tplBranchFilter); if (tplShowDeleted) await loadDeletedTemplates();
     } catch (err: any) { fail(err); } finally { setTplBusy(false); }
   }
   useEffect(() => { loadTemplates(''); }, [loadTemplates]);
@@ -317,11 +336,12 @@ export default function ReportsPage() {
           css: tplForm.css,
           paperSize: tplForm.paperSize,
           isActive: tplForm.isActive,
+          branchId: tplForm.branchId || undefined,
         }),
       });
       note(tplForm.id ? 'Template saved.' : 'Company template created — it now takes precedence over the platform default for this document type.');
       setTplForm(null);
-      await loadTemplates(tplFilter);
+      await loadTemplates(tplFilter, tplBranchFilter);
     } catch (err: any) { fail(err); }
     finally { setTplSaving(false); }
   }
@@ -858,15 +878,22 @@ export default function ReportsPage() {
         <div style={{ ...filterGrid, marginBottom: '0.75rem' }}>
           <div className="gv-field">
             <label>Document type</label>
-            <select value={tplFilter} onChange={(e) => { setTplFilter(e.target.value); loadTemplates(e.target.value); }} style={selectStyle}>
+            <select value={tplFilter} onChange={(e) => { setTplFilter(e.target.value); loadTemplates(e.target.value, tplBranchFilter); }} style={selectStyle}>
               <option value="">All types</option>
               {VOUCHER_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
+            </select>
+          </div>
+          <div className="gv-field">
+            <label>Branch</label>
+            <select value={tplBranchFilter} onChange={(e) => { setTplBranchFilter(e.target.value); loadTemplates(tplFilter, e.target.value); }} style={selectStyle}>
+              <option value="">All scopes</option>
+              {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
             </select>
           </div>
           <div>
             <button
               type="button" className="gv-btn" style={{ width: 'auto' }}
-              onClick={() => setTplForm({ id: null, docType: tplFilter || 'gold_cash', name: '', paperSize: 'A4', isActive: true, css: '', htmlBody: '' })}
+              onClick={() => setTplForm({ id: null, docType: tplFilter || 'gold_cash', name: '', paperSize: 'A4', isActive: true, css: '', htmlBody: '', branchId: tplBranchFilter })}
             >
               New company template
             </button>
@@ -879,7 +906,7 @@ export default function ReportsPage() {
           <div style={{ overflowX: 'auto', marginBottom: tplForm ? '1rem' : 0 }}>
             <div className="gv-table-wrap">
             <table className="gv-table" style={{ width: '100%' }}>
-              <thead><tr><th>Document type</th><th>Name</th><th>Owner</th><th>Paper</th><th>Active</th><th>Updated</th><th></th></tr></thead>
+              <thead><tr><th>Document type</th><th>Name</th><th>Owner</th><th>Branch</th><th>Paper</th><th>Active</th><th>Updated</th><th></th></tr></thead>
               <tbody>
                 {templates.map((t) => (
                   <tr key={t.id}>
@@ -888,7 +915,9 @@ export default function ReportsPage() {
                     <td>{t.company_id === null
                       ? <span style={badgeStyle}>Platform default</span>
                       : <span style={{ ...badgeStyle, color: 'var(--gv-accent)', borderColor: 'var(--gv-accent)' }}>Your company</span>}
+                      {t.company_id !== null && !t.created_by && <div className="gv-muted" style={{ fontSize: '0.8rem', marginTop: '0.2rem' }}>Sample — seeded by system</div>}
                     </td>
+                    <td>{t.branch_id ? (t.branch_name ?? 'Branch') : <span className="gv-muted">Company-wide</span>}</td>
                     <td>{t.paper_size}</td>
                     <td>{t.is_active ? 'Yes' : 'No'}</td>
                     <td>{fmtDate(t.updated_at)}</td>
@@ -896,18 +925,27 @@ export default function ReportsPage() {
                       {t.company_id === null ? (
                         <button
                           type="button" className="gv-btn-secondary"
-                          onClick={() => setTplForm({ id: null, docType: t.doc_type, name: `${t.name} (company copy)`, paperSize: t.paper_size, isActive: true, css: t.css, htmlBody: t.html_body })}
+                          onClick={() => setTplForm({ id: null, docType: t.doc_type, name: `${t.name} (company copy)`, paperSize: t.paper_size, isActive: true, css: t.css, htmlBody: t.html_body, branchId: '' })}
                         >
                           Copy to company
                         </button>
                       ) : (
                         <button
                           type="button" className="gv-btn-secondary"
-                          onClick={() => setTplForm({ id: t.id, docType: t.doc_type, name: t.name, paperSize: t.paper_size, isActive: t.is_active, css: t.css, htmlBody: t.html_body })}
+                          onClick={() => setTplForm({ id: t.id, docType: t.doc_type, name: t.name, paperSize: t.paper_size, isActive: t.is_active, css: t.css, htmlBody: t.html_body, branchId: t.branch_id ?? '' })}
                         >
                           View / edit
                         </button>
                       )}
+                      {t.company_id !== null && t.branch_id && t.doc_type === 'gold_cast' && (tplRestoreSampleId === t.id ? (
+                        <>
+                          {' '}<span>Restore the sample design for “{t.name}”? </span>
+                          <button type="button" className="gv-btn-secondary" disabled={tplBusy} onClick={() => restoreSampleTemplate(t.id)}>Confirm restore</button>{' '}
+                          <button type="button" className="gv-btn-secondary" onClick={() => setTplRestoreSampleId(null)}>Cancel</button>
+                        </>
+                      ) : (
+                        <>{' '}<button type="button" className="gv-btn-secondary" disabled={tplBusy} onClick={() => setTplRestoreSampleId(t.id)}>Restore sample design</button></>
+                      ))}
                       {t.company_id !== null && (tplDeletingId === t.id ? (
                         <>
                           {' '}<input value={tplDeleteReason} onChange={(e) => setTplDeleteReason(e.target.value)} placeholder="Reason" style={{ width: '9rem' }} />{' '}
@@ -968,6 +1006,13 @@ export default function ReportsPage() {
               <div className="gv-field">
                 <label>Name</label>
                 <input value={tplForm.name} onChange={(e) => setTplForm({ ...tplForm, name: e.target.value })} />
+              </div>
+              <div className="gv-field">
+                <label>Scope</label>
+                <select value={tplForm.branchId} onChange={(e) => setTplForm({ ...tplForm, branchId: e.target.value })} style={selectStyle}>
+                  <option value="">Company-wide</option>
+                  {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                </select>
               </div>
               <div className="gv-field">
                 <label>Paper size</label>

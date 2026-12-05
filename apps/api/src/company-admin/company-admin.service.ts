@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
+import { seedBranchSampleTemplates } from '../printing/sample-templates';
 import { AuthService } from '../auth/auth.service';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
@@ -138,6 +139,10 @@ export class CompanyAdminService {
       } catch (err: any) {
         if (err?.code === '23505') throw new ConflictException(`A branch with code "${dto.code.trim()}" already exists in this company`);
         throw err;
+      }
+      const seeded = await seedBranchSampleTemplates(client, user.companyId, res.rows[0].id);
+      if (seeded > 0) {
+        await this.audit.log(client, { ...this.ctx(user, 'print_templates'), branchId: res.rows[0].id, entityId: res.rows[0].id, action: 'create', newValue: 'Sample print templates seeded by system' });
       }
       await this.audit.log(client, { ...this.ctx(user, 'branches'), entityId: res.rows[0].id, action: 'create', newValue: dto.name });
       return { id: res.rows[0].id };

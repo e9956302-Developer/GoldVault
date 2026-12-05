@@ -2,6 +2,8 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
 import { renderTemplate, wrapDocument } from './template.util';
+import { SAMPLE_TEMPLATES } from './sample-templates';
+import { dAdd, dSub } from '../posting/dec';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
 
@@ -38,14 +40,39 @@ export class PrintingService {
   }
 
   // ---------------- Templates ----------------
-  async listTemplates(user: AuthedUser, docType?: string, deleted = false) {
+  async listTemplates(user: AuthedUser, docType?: string, deleted = false, branchId?: string) {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
-        `SELECT * FROM print_templates
-          WHERE ($2::boolean AND deleted_at IS NOT NULL OR NOT $2::boolean AND deleted_at IS NULL)
-           AND ($1::text IS NULL OR doc_type = $1) ORDER BY doc_type, company_id NULLS LAST, created_at DESC`,
-        [docType ?? null, deleted]);
+        `SELECT t.*, b.name AS branch_name FROM print_templates t
+           LEFT JOIN branches b ON b.id = t.branch_id
+          WHERE ($2::boolean AND t.deleted_at IS NOT NULL OR NOT $2::boolean AND t.deleted_at IS NULL)
+           AND ($1::text IS NULL OR t.doc_type = $1)
+           AND ($3::uuid IS NULL OR t.branch_id = $3)
+          ORDER BY t.doc_type, t.company_id NULLS LAST, t.created_at DESC`,
+        [docType ?? null, deleted, branchId ?? null]);
       return res.rows;
+    });
+  }
+
+  /** Restore sample design (REQ-138): replace a BRANCH template's content
+   *  with the registered sample for its doc_type. The row and its name are
+   *  kept; the action is audit-logged. Impossible on company-wide or
+   *  platform templates by construction. */
+  async restoreSampleTemplate(user: AuthedUser, id: string) {
+    requireRight(user, 'reports.templates');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const existing = await client.query('SELECT * FROM print_templates WHERE id = $1 AND deleted_at IS NULL', [id]);
+      const row = existing.rows[0];
+      if (!row) throw new NotFoundException('Template not found');
+      if (row.company_id !== user.companyId) throw new BadRequestException('Only your own company templates can be changed');
+      if (!row.branch_id) throw new BadRequestException('Restore sample design applies to branch templates only');
+      const sample = SAMPLE_TEMPLATES[row.doc_type];
+      if (!sample) throw new BadRequestException(`No sample design is registered for ${row.doc_type}`);
+      await client.query(
+        'UPDATE print_templates SET html_body = $2, css = $3, paper_size = $4, updated_at = now() WHERE id = $1',
+        [id, sample.htmlBody, sample.css, sample.paperSize]);
+      await this.audit.log(client, { ...this.ctx(user), branchId: row.branch_id, entityId: id, action: 'restore_sample', newValue: `sample design for ${row.doc_type}` });
+      return { id, restoredSample: true };
     });
   }
 
@@ -92,22 +119,40 @@ export class PrintingService {
           throw new BadRequestException('The platform default cannot be edited — save a company copy instead');
         }
         await client.query(
-          `UPDATE print_templates SET name = $1, html_body = $2, css = $3, paper_size = $4, is_active = $5, updated_at = now() WHERE id = $6`,
-          [dto.name, dto.htmlBody, dto.css ?? '', dto.paperSize ?? 'A4', dto.isActive ?? true, dto.id]);
+          `UPDATE print_templates SET name = $1, html_body = $2, css = $3, paper_size = $4, is_active = $5, branch_id = $7, updated_at = now() WHERE id = $6`,
+          [dto.name, dto.htmlBody, dto.css ?? '', dto.paperSize ?? 'A4', dto.isActive ?? true, dto.id,
+           await this.checkedBranch(client, user, dto.branchId)]);
         return { id: dto.id };
       }
       const res = await client.query(
-        `INSERT INTO print_templates (company_id, doc_type, name, html_body, css, paper_size, created_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
-        [user.companyId, dto.docType, dto.name, dto.htmlBody, dto.css ?? '', dto.paperSize ?? 'A4', user.employeeId]);
+        `INSERT INTO print_templates (company_id, branch_id, doc_type, name, html_body, css, paper_size, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
+        [user.companyId, await this.checkedBranch(client, user, dto.branchId), dto.docType, dto.name, dto.htmlBody, dto.css ?? '', dto.paperSize ?? 'A4', user.employeeId]);
       await this.audit.log(client, { ...this.ctx(user), entityId: res.rows[0].id, action: 'create', newValue: `template for ${dto.docType}` });
       return { id: res.rows[0].id };
     });
   }
 
-  private async resolveTemplate(client: any, companyId: string, docType: string) {
+  /** A branch id supplied for a template must belong to the user's company. */
+  private async checkedBranch(client: any, user: AuthedUser, branchId?: string | null): Promise<string | null> {
+    if (!branchId) return null;
+    const b = await client.query('SELECT id FROM branches WHERE id = $1 AND deleted_at IS NULL', [branchId]);
+    if (!b.rows[0]) throw new BadRequestException('Branch not found in your company');
+    return branchId;
+  }
+
+  /** Resolution order (REQ-138): the document branch's own copy first, then
+   *  the company-wide template, then the platform default. Paths without a
+   *  branch context keep the old two-step order. */
+  private async resolveTemplate(client: any, companyId: string, docType: string, branchId?: string | null) {
+    if (branchId) {
+      const branch = await client.query(
+        `SELECT * FROM print_templates WHERE company_id = $1 AND branch_id = $2 AND doc_type = $3 AND is_active = true AND deleted_at IS NULL
+          ORDER BY created_at DESC LIMIT 1`, [companyId, branchId, docType]);
+      if (branch.rows[0]) return branch.rows[0];
+    }
     const own = await client.query(
-      `SELECT * FROM print_templates WHERE company_id = $1 AND doc_type = $2 AND is_active = true AND deleted_at IS NULL
+      `SELECT * FROM print_templates WHERE company_id = $1 AND branch_id IS NULL AND doc_type = $2 AND is_active = true AND deleted_at IS NULL
         ORDER BY created_at DESC LIMIT 1`, [companyId, docType]);
     if (own.rows[0]) return own.rows[0];
     const platform = await client.query(
@@ -154,18 +199,37 @@ export class PrintingService {
       lines = lineRes.rows;
     }
     const h = head.rows[0];
-    return {
+    const data: any = {
       company_name: company.rows[0].name,
       doc_no: h.company_doc_no, branch_serial: h.branch_serial_no,
       doc_date: h.doc_date ?? h.return_date,
       ...h, lines,
     };
+    if (docType === 'gold_cast') {
+      // REQ-138 print-data additions for the sample receipt design: line
+      // totals and the gold-balance strip, computed from the document itself
+      // (posted documents use their stored posted delta).
+      const sum = (key: string, scale: number) => lines.reduce((acc: string, l: any) => dAdd(acc, String(l[key] ?? 0), scale), '0');
+      data.total_cast_weight = dAdd(sum('cast_weight', 3), '0', 3);
+      data.total_waste = dAdd(sum('waste', 4), '0', 4);
+      data.total_weight = dAdd(sum('tot_weight', 4), '0', 4);
+      data.total_net_weight = dAdd(sum('net_weight', 4), '0', 4);
+      data.physical_gold_received = dSub(String(h.receive_gold ?? 0), String(h.converted_gold ?? 0), 3);
+      const party = await client.query('SELECT gold_balance FROM parties WHERE id = $1', [h.party_id]);
+      const current = String(party.rows[0]?.gold_balance ?? 0);
+      const delta = String(h.posted_gold_delta ?? 0);
+      data.prev_gold_balance = dSub(current, delta, 3);
+      data.posted_gold_delta = dAdd(delta, '0', 3);
+      data.updated_gold_balance = dAdd(data.prev_gold_balance, delta, 3);
+    }
+    return data;
   }
 
   async renderVoucher(user: AuthedUser, docType: string, docId: string) {
     return this.db.withTenant(user.companyId, async (client) => {
-      const template = await this.resolveTemplate(client, user.companyId, docType);
       const data = await this.voucherData(client, user.companyId, docType, docId);
+      const template = await this.resolveTemplate(client, user.companyId, docType,
+        docType === 'payslip' ? null : (data as any).branch_id ?? null);
       const body = renderTemplate(template.html_body, data);
       return { html: wrapDocument(body, template.css, template.paper_size), templateId: template.id, paperSize: template.paper_size };
     });

@@ -1,0 +1,38 @@
+import { readFileSync } from 'fs';
+import { join } from 'path';
+import { SAMPLE_TEMPLATES, seedBranchSampleTemplates } from './sample-templates';
+
+/**
+ * REQ-138 acceptance: the migration's SQL copy of the Gold Cast sample must
+ * be byte-identical to the service constant (single source of truth), and
+ * the seeding function must be idempotent under the skip rule.
+ */
+describe('sample templates (REQ-138)', () => {
+  const sql = readFileSync(join(__dirname, '../../../../db/migrations/0035_branch_print_templates.sql'), 'utf8');
+
+  it('migration SQL copy is byte-identical to the service constant', () => {
+    const html = sql.split('$gvhtml$')[1];
+    const css = sql.split('$gvcss$')[1];
+    expect(html).toBe(SAMPLE_TEMPLATES.gold_cast.htmlBody);
+    expect(css).toBe(SAMPLE_TEMPLATES.gold_cast.css);
+    expect(SAMPLE_TEMPLATES.gold_cast.name).toBe('Gold Cast Receipt — Sample');
+    expect(SAMPLE_TEMPLATES.gold_cast.paperSize).toBe('A5');
+  });
+
+  it('sample has no signature block', () => {
+    expect(SAMPLE_TEMPLATES.gold_cast.htmlBody.toLowerCase()).not.toContain('signature');
+  });
+
+  it('seeding skips a branch that already has a template and inserts otherwise', async () => {
+    const calls: string[] = [];
+    const mkClient = (existing: any[]) => ({
+      query: async (q: string) => {
+        calls.push(q);
+        if (q.startsWith('SELECT id FROM print_templates')) return { rows: existing };
+        return { rows: [] };
+      },
+    });
+    await expect(seedBranchSampleTemplates(mkClient([{ id: 't1' }]) as any, 'c1', 'b1')).resolves.toBe(0);
+    await expect(seedBranchSampleTemplates(mkClient([]) as any, 'c1', 'b1')).resolves.toBe(1);
+  });
+});
