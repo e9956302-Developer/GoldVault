@@ -47,7 +47,7 @@ export class DashboardService {
           ORDER BY promised_date LIMIT 10`, [branchId]);
       const overdueWorkshop = await many(
         `SELECT id, company_doc_no, expected_return_date FROM workshop_documents
-          WHERE branch_id = $1 AND deleted_at IS NULL AND is_return = false AND status = 'open'
+          WHERE branch_id = $1 AND deleted_at IS NULL AND status = 'open'
             AND expected_return_date IS NOT NULL AND expected_return_date < CURRENT_DATE
           ORDER BY expected_return_date LIMIT 10`, [branchId]);
       const overdueMelting = await many(
