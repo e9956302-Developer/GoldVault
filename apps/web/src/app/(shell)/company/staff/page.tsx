@@ -1,6 +1,8 @@
 'use client';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
+import { focusField, formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
+import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
 
 interface StaffBranch { id: string; name: string; is_primary?: boolean }
 interface StaffRole { id: string; name: string }
@@ -43,6 +45,8 @@ export default function CompanyStaffPage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
+  const createNameRef = useRef<HTMLInputElement | null>(null);
+  const editNameRef = useRef<HTMLInputElement | null>(null);
 
   const load = useCallback(async (del = false) => {
     try {
@@ -150,6 +154,26 @@ export default function CompanyStaffPage() {
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
+  // REQ-139 shortcuts: exactly one of the create / edit forms is always
+  // on the page, so F2 saves the visible one — except while the inline
+  // password-reset or delete-reason prompt is open. This page has no
+  // search box, so F8 focuses the visible form's Full name field. Esc
+  // cancels the reset / delete prompt, else closes the edit form.
+  usePageShortcuts({
+    onSave: resetId || deletingId
+      ? undefined
+      : () => { void (editing ? saveEdit : create)({ preventDefault: () => {} } as React.FormEvent); },
+    saveEnabled: !busy,
+    onF8: () => focusField(editing ? editNameRef : createNameRef),
+    onEsc: resetId
+      ? () => { setResetId(null); setResetPassword(''); }
+      : deletingId
+        ? () => { setDeletingId(null); setDeleteReason(''); }
+        : editing
+          ? () => setEditing(null)
+          : undefined,
+  });
+
   const checkRow = (checked: boolean, onChange: () => void, label: string) => (
     <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
       <input type="checkbox" checked={checked} onChange={onChange} /> {label}
@@ -159,15 +183,16 @@ export default function CompanyStaffPage() {
   return (
     <div>
       <h1 style={{ marginTop: 0 }}>Staff Accounts</h1>
+      <ShortcutStrip keys={masterStripKeys()} />
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
       {editing ? (
         <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
           <h3 style={{ marginTop: 0 }}>Edit — {editing.full_name}</h3>
-          <form onSubmit={saveEdit}>
+          <form onSubmit={saveEdit} onKeyDown={formEnterChain} data-enter-chain>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(14rem, 100%), 1fr))', gap: '0 1rem' }}>
-              <div className="gv-field"><label>Full name</label><input required value={editing.full_name} onChange={(e) => setEditing({ ...editing, full_name: e.target.value })} /></div>
+              <div className="gv-field"><label>Full name</label><input ref={editNameRef} required value={editing.full_name} onChange={(e) => setEditing({ ...editing, full_name: e.target.value })} /></div>
               <div className="gv-field">
                 <label>Home branch</label>
                 <select value={editing.home_branch_id ?? ''} onChange={(e) => setEditing({ ...editing, home_branch_id: e.target.value || null })} style={{ padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%' }}>
@@ -219,9 +244,9 @@ export default function CompanyStaffPage() {
       ) : (
         <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
           <h3 style={{ marginTop: 0 }}>Add a staff account</h3>
-          <form onSubmit={create}>
+          <form onSubmit={create} onKeyDown={formEnterChain} data-enter-chain>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(14rem, 100%), 1fr))', gap: '0 1rem' }}>
-              <div className="gv-field"><label>Full name</label><input required value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} /></div>
+              <div className="gv-field"><label>Full name</label><input ref={createNameRef} required value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} /></div>
               <div className="gv-field"><label>Login email</label><input required type="email" value={form.loginEmail} onChange={(e) => setForm((f) => ({ ...f, loginEmail: e.target.value }))} /></div>
               <div className="gv-field"><label>Password (min 8 characters)</label><input required type="password" value={form.password} onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))} /></div>
               <div className="gv-field">

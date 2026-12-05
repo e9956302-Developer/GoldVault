@@ -1,6 +1,8 @@
 'use client';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
+import { usePageShortcuts } from '@/components/use-page-shortcuts';
+import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
 
 // Gold / Cash Receive & Payment (spec sections 4/5A; conversion decision 21).
 // Documents are header-only: two gold/cash legs plus an optional conversion
@@ -365,6 +367,34 @@ export default function GoldCashPage() {
   const legAmountTotal = (d: DocRow) => Number(d.amount_1) + Number(d.amount_2);
   const returnSessions = returnFor ? openSessionsFor(returnFor.branch_id) : [];
 
+  // ---------- keyboard scheme (REQ-139, shared hook + strip) ----------
+  const formRef = useRef<HTMLFormElement>(null);
+  const branchRef = useRef<HTMLSelectElement>(null);
+  const kindRef = useRef<HTMLSelectElement>(null);
+  const partyRef = useRef<HTMLSelectElement>(null);
+  const dateRef = useRef<HTMLInputElement>(null);
+  const sessionRef = useRef<HTMLSelectElement>(null);
+  const gold1Ref = useRef<HTMLInputElement>(null);
+  const amount1Ref = useRef<HTMLInputElement>(null);
+  const gold2Ref = useRef<HTMLInputElement>(null);
+  const amount2Ref = useRef<HTMLInputElement>(null);
+  const convRef = useRef<HTMLSelectElement>(null);
+  const goldConvertRef = useRef<HTMLInputElement>(null);
+  const amountConvertRef = useRef<HTMLInputElement>(null);
+  const narrationRef = useRef<HTMLInputElement>(null);
+
+  function enterTo(next: React.RefObject<HTMLElement | null>) {
+    return (e: React.KeyboardEvent) => {
+      if (e.key === 'Enter') { e.preventDefault(); next.current?.focus(); }
+    };
+  }
+
+  usePageShortcuts({
+    onSave: panelOpen ? () => formRef.current?.requestSubmit() : undefined,
+    saveEnabled: !busy,
+    onF8: panelOpen ? () => { (editingId ? partyRef : branchRef).current?.focus(); } : undefined,
+  });
+
   return (
     <div>
       <h1 style={{ marginTop: 0 }}>Gold / Cash</h1>
@@ -400,21 +430,24 @@ export default function GoldCashPage() {
 
       {/* ---------- create / edit panel ---------- */}
       {panelOpen && !showDeleted && (
-        <form onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
+        <form ref={formRef} onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
           <h3 style={{ marginTop: 0 }}>{editingId ? `Edit draft — ${KIND_LABEL[fKind]}` : 'New Gold / Cash document'}</h3>
+          <ShortcutStrip keys={entryStripKeys({ f8Label: 'First field', enterLabel: 'Next field', escLabel: null })} />
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             {!editingId && (
               <>
                 <div className="gv-field">
                   <label>Branch</label>
-                  <select value={fBranchId} onChange={(e) => { setFBranchId(e.target.value); setFSessionId(''); }} style={selectStyle}>
+                  <select ref={branchRef} value={fBranchId} onChange={(e) => { setFBranchId(e.target.value); setFSessionId(''); }} style={selectStyle}
+                    onKeyDown={enterTo(kindRef)}>
                     <option value="">Select branch…</option>
                     {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
                   </select>
                 </div>
                 <div className="gv-field">
                   <label>Kind</label>
-                  <select value={fKind} onChange={(e) => setFKind(e.target.value as 'receive' | 'payment')} style={selectStyle}>
+                  <select ref={kindRef} value={fKind} onChange={(e) => setFKind(e.target.value as 'receive' | 'payment')} style={selectStyle}
+                    onKeyDown={enterTo(partyRef)}>
                     <option value="receive">Receive — party gives gold/cash to the shop (GR)</option>
                     <option value="payment">Payment — shop gives gold/cash to the party (GP)</option>
                   </select>
@@ -429,7 +462,8 @@ export default function GoldCashPage() {
             )}
             <div className="gv-field">
               <label>Party</label>
-              <select value={fPartyId} onChange={(e) => setFPartyId(e.target.value)} style={selectStyle}>
+              <select ref={partyRef} value={fPartyId} onChange={(e) => setFPartyId(e.target.value)} style={selectStyle}
+                onKeyDown={enterTo(dateRef)}>
                 <option value="">Select party…</option>
                 {parties.map((p) => (
                   <option key={p.id} value={p.id}>
@@ -445,12 +479,14 @@ export default function GoldCashPage() {
             </div>
             <div className="gv-field">
               <label>Date</label>
-              <input type="date" required value={fDate} onChange={(e) => setFDate(e.target.value)} />
+              <input ref={dateRef} type="date" required value={fDate} onChange={(e) => setFDate(e.target.value)}
+                onKeyDown={enterTo(effectiveSessions.length > 0 ? sessionRef : gold1Ref)} />
             </div>
             <div className="gv-field">
               <label>Counter session (physical settlement)</label>
               {effectiveSessions.length > 0 ? (
-                <select value={fSessionId} onChange={(e) => setFSessionId(e.target.value)} style={selectStyle}>
+                <select ref={sessionRef} value={fSessionId} onChange={(e) => setFSessionId(e.target.value)} style={selectStyle}
+                  onKeyDown={enterTo(gold1Ref)}>
                   <option value="">No counter movement</option>
                   {effectiveSessions.map((c) => (
                     <option key={c.open_session_id!} value={c.open_session_id!}>{c.name} — open since {c.opened_at ? fmtDate(c.opened_at) : ''}</option>
@@ -470,26 +506,31 @@ export default function GoldCashPage() {
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field">
               <label>Gold — leg 1 (g)</label>
-              <input inputMode="decimal" value={fGold1} onChange={(e) => setFGold1(e.target.value)} placeholder="0.000" />
+              <input ref={gold1Ref} inputMode="decimal" value={fGold1} onChange={(e) => setFGold1(e.target.value)} placeholder="0.000"
+                onKeyDown={enterTo(amount1Ref)} />
             </div>
             <div className="gv-field">
               <label>Cash — leg 1 (Rs)</label>
-              <input data-hotkey="received" inputMode="decimal" value={fAmount1} onChange={(e) => setFAmount1(e.target.value)} placeholder="0.00" />
+              <input ref={amount1Ref} data-hotkey="received" inputMode="decimal" value={fAmount1} onChange={(e) => setFAmount1(e.target.value)} placeholder="0.00"
+                onKeyDown={enterTo(gold2Ref)} />
             </div>
             <div className="gv-field">
               <label>Gold — leg 2 (g)</label>
-              <input inputMode="decimal" value={fGold2} onChange={(e) => setFGold2(e.target.value)} placeholder="0.000" />
+              <input ref={gold2Ref} inputMode="decimal" value={fGold2} onChange={(e) => setFGold2(e.target.value)} placeholder="0.000"
+                onKeyDown={enterTo(amount2Ref)} />
             </div>
             <div className="gv-field">
               <label>Cash — leg 2 (Rs)</label>
-              <input inputMode="decimal" value={fAmount2} onChange={(e) => setFAmount2(e.target.value)} placeholder="0.00" />
+              <input ref={amount2Ref} inputMode="decimal" value={fAmount2} onChange={(e) => setFAmount2(e.target.value)} placeholder="0.00"
+                onKeyDown={enterTo(convRef)} />
             </div>
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field">
               <label>Conversion</label>
-              <select value={fConvType} onChange={(e) => setFConvType(Number(e.target.value))} style={selectStyle}>
+              <select ref={convRef} value={fConvType} onChange={(e) => setFConvType(Number(e.target.value))} style={selectStyle}
+                onKeyDown={enterTo(fConvType !== 1 ? goldConvertRef : narrationRef)}>
                 <option value={1}>None</option>
                 <option value={2}>Gold → Amount (convert part of the gold balance into cash)</option>
                 <option value={3}>Amount → Gold (convert part of the cash balance into gold)</option>
@@ -499,11 +540,13 @@ export default function GoldCashPage() {
               <>
                 <div className="gv-field">
                   <label>Gold converted (g)</label>
-                  <input inputMode="decimal" value={fGoldConvert} onChange={(e) => setFGoldConvert(e.target.value)} placeholder="0.000" />
+                  <input ref={goldConvertRef} inputMode="decimal" value={fGoldConvert} onChange={(e) => setFGoldConvert(e.target.value)} placeholder="0.000"
+                    onKeyDown={enterTo(amountConvertRef)} />
                 </div>
                 <div className="gv-field">
                   <label>Amount converted (Rs)</label>
-                  <input inputMode="decimal" value={fAmountConvert} onChange={(e) => setFAmountConvert(e.target.value)} placeholder="0.00" />
+                  <input ref={amountConvertRef} inputMode="decimal" value={fAmountConvert} onChange={(e) => setFAmountConvert(e.target.value)} placeholder="0.00"
+                    onKeyDown={enterTo(narrationRef)} />
                   {(parseNum(fGoldConvert) ?? 0) > 0 && (parseNum(fAmountConvert) ?? 0) > 0 && (
                     <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
                       Implied rate: Rs {fmtRs((parseNum(fAmountConvert) ?? 0) / (parseNum(fGoldConvert) ?? 1))} per gram.
@@ -514,7 +557,7 @@ export default function GoldCashPage() {
             )}
             <div className="gv-field">
               <label>Narration</label>
-              <input value={fNarration} onChange={(e) => setFNarration(e.target.value)} placeholder="Optional note on this document" />
+              <input ref={narrationRef} value={fNarration} onChange={(e) => setFNarration(e.target.value)} placeholder="Optional note on this document" />
             </div>
           </div>
 

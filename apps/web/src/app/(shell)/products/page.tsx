@@ -1,7 +1,9 @@
 'use client';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { AttachmentsSection } from '@/components/attachments';
+import { focusField, formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
+import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
 
 interface Product {
   id: string;
@@ -49,6 +51,8 @@ export default function ProductsPage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
+  const searchRef = useRef<HTMLInputElement | null>(null);
+  const nameRef = useRef<HTMLInputElement | null>(null);
 
   const loadCategories = useCallback(async () => {
     try { setCategories(await api<Category[]>('/product-categories')); } catch (err: any) { setError(err.message); }
@@ -170,11 +174,35 @@ export default function ProductsPage() {
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
+  function cancelEdit() { setEditingId(null); setForm({ ...EMPTY }); }
+
+  // REQ-139 shortcuts: the product form card is always on the page, so F2
+  // saves it — except while an inline prompt (product delete, category
+  // rename/delete) is open; those keep their own buttons. F8 goes to
+  // Search, or to the form's first field while editing; Esc cancels the
+  // open inline prompt / the edit, else clears search + category filter.
+  const inlinePromptOpen = Boolean(deletingId || deletingCat || renamingCat);
+  usePageShortcuts({
+    onSave: inlinePromptOpen ? undefined : () => { void save({ preventDefault: () => {} } as React.FormEvent); },
+    saveEnabled: !busy,
+    onF8: () => focusField(editingId ? nameRef : searchRef),
+    onEsc: renamingCat
+      ? () => setRenamingCat(null)
+      : deletingCat
+        ? () => { setDeletingCat(null); setCatReason(''); }
+        : deletingId
+          ? () => { setDeletingId(null); setDeleteReason(''); }
+          : editingId
+            ? cancelEdit
+            : () => { setSearch(''); setCatFilter(''); },
+  });
+
   const num = (v: string | null, dp = 2) => (v === null || v === undefined ? '—' : Number(v).toFixed(dp));
 
   return (
     <div>
       <h1 style={{ marginTop: 0 }}>Products</h1>
+      <ShortcutStrip keys={masterStripKeys()} />
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
@@ -221,9 +249,9 @@ export default function ProductsPage() {
 
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
         <h3 style={{ marginTop: 0 }}>{editingId ? 'Edit product' : 'Add a product'}</h3>
-        <form onSubmit={save}>
+        <form onSubmit={save} onKeyDown={formEnterChain} data-enter-chain>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(13rem, 100%), 1fr))', gap: '0 1rem' }}>
-            <div className="gv-field"><label>Name</label><input required value={form.name} onChange={(e) => set('name', e.target.value)} /></div>
+            <div className="gv-field"><label>Name</label><input ref={nameRef} required value={form.name} onChange={(e) => set('name', e.target.value)} /></div>
             <div className="gv-field"><label>SKU</label><input value={form.sku} onChange={(e) => set('sku', e.target.value)} /></div>
             <div className="gv-field">
               <label>Category</label>
@@ -245,7 +273,7 @@ export default function ProductsPage() {
           </label>
           <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? 'Saving…' : editingId ? 'Save changes' : 'Add product'}</button>
-            {editingId && <button type="button" className="gv-btn-secondary" onClick={() => { setEditingId(null); setForm({ ...EMPTY }); }}>Cancel edit</button>}
+            {editingId && <button type="button" className="gv-btn-secondary" onClick={cancelEdit}>Cancel edit</button>}
           </div>
         </form>
         {editingId && (
@@ -256,7 +284,7 @@ export default function ProductsPage() {
       <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
         <div className="gv-field" style={{ flex: '1 1 16rem', maxWidth: '24rem' }}>
           <label>Search by name or SKU</label>
-          <input data-hotkey="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Start typing…" />
+          <input ref={searchRef} data-hotkey="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Start typing…" />
         </div>
         <div className="gv-field" style={{ flex: '0 1 14rem' }}>
           <label>Filter by category</label>

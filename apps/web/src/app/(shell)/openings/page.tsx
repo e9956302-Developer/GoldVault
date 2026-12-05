@@ -1,6 +1,8 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
+import { focusField, formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
+import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
 
 // Openings (spec 9.11, Gate 0): load a branch's starting position — party
 // gold/cash balances (Opening Balance, OB) and product stock (Opening Stock,
@@ -66,6 +68,9 @@ interface SectionShared {
   notify: (msg: string) => void;
   fail: (msg: string) => void;
   reload: () => Promise<Branch | undefined>;
+  /** REQ-139: sections report their draft-form panel opening/closing so
+   * the page-level F8 (branch picker) yields while a form is open. */
+  onFormOpenChange?: (delta: number) => void;
 }
 
 export default function OpeningsPage() {
@@ -82,6 +87,18 @@ export default function OpeningsPage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
+  const branchSelectRef = useRef<HTMLSelectElement | null>(null);
+  const [openForms, setOpenForms] = useState(0);
+  const reportFormOpen = useCallback((delta: number) => {
+    setOpenForms((n) => Math.max(0, n + delta));
+  }, []);
+
+  // REQ-139: this page has no search box; its only filter control is the
+  // branch picker, so F8 focuses it — but only while no section draft
+  // form is open (the open form's own F8 binding wins then).
+  usePageShortcuts({
+    onF8: openForms === 0 ? () => focusField(branchSelectRef) : undefined,
+  });
 
   const branch = useMemo(() => branches?.find((b) => b.id === branchId) ?? null, [branches, branchId]);
   const balDocs = useMemo(() => allBal.filter((d) => d.branch_id === branchId), [allBal, branchId]);
@@ -141,11 +158,12 @@ export default function OpeningsPage() {
   const hasPostedStock = stockDocs.some((d) => d.status === 'posted');
   const opened = hasPostedBal && hasPostedStock;
 
-  const shared: SectionShared | null = branch ? { branch, busy, setBusy, notify, fail, reload } : null;
+  const shared: SectionShared | null = branch ? { branch, busy, setBusy, notify, fail, reload, onFormOpenChange: reportFormOpen } : null;
 
   return (
     <div>
       <h1 style={{ marginTop: 0 }}>Openings</h1>
+      <ShortcutStrip keys={masterStripKeys()} />
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
@@ -156,7 +174,7 @@ export default function OpeningsPage() {
         <>
           <div className="gv-field" style={{ maxWidth: '28rem' }}>
             <label>Branch</label>
-            <select value={branchId} onChange={(e) => { setBranchId(e.target.value); setNotice(''); setError(''); }} style={selectStyle}>
+            <select ref={branchSelectRef} value={branchId} onChange={(e) => { setBranchId(e.target.value); setNotice(''); setError(''); }} style={selectStyle}>
               {branches!.map((b) => (
                 <option key={b.id} value={b.id}>{b.name} ({b.code}) — {b.is_opened ? 'Opened' : 'Not opened'}</option>
               ))}
@@ -255,6 +273,7 @@ function BalanceSection(props: SectionShared & {
 }) {
   const { branch, docs, busy, setBusy } = props;
   const keyRef = useRef(0);
+  const dateRef = useRef<HTMLInputElement | null>(null);
   const nextKey = () => ++keyRef.current;
   const blankLine = (): EditBalLine => ({ key: nextKey(), partyId: '', gold: '', amount: '' });
 
@@ -420,6 +439,35 @@ function BalanceSection(props: SectionShared & {
     } catch (err: any) { props.fail(err.message); } finally { setBusy(false); }
   }
 
+  function closePanel() { setPanelOpen(false); setEditingId(null); }
+
+  // REQ-139: while this section's draft form is open, F2 saves the draft
+  // (the same saveDraft the submit button runs), F8 focuses its first
+  // field, Esc closes it without saving. With the form closed, Esc closes
+  // the post-confirm / view / delete prompts instead. (F2 on the
+  // post-confirm panel stays with the shell's data-hotkey="post" click.)
+  useEffect(() => {
+    if (!panelOpen) return;
+    props.onFormOpenChange?.(1);
+    return () => { props.onFormOpenChange?.(-1); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [panelOpen]);
+
+  usePageShortcuts({
+    onSave: panelOpen ? () => { void saveDraft({ preventDefault: () => {} } as React.FormEvent); } : undefined,
+    saveEnabled: !busy,
+    onF8: panelOpen ? () => focusField(dateRef) : undefined,
+    onEsc: panelOpen
+      ? closePanel
+      : confirm
+        ? () => setConfirm(null)
+        : view
+          ? () => setView(null)
+          : deletingId
+            ? () => setDeletingId(null)
+            : undefined,
+  });
+
   return (
     <div className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
@@ -439,7 +487,7 @@ function BalanceSection(props: SectionShared & {
           )}
 
           {panelOpen && (
-            <form onSubmit={saveDraft} style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginBottom: '1rem' }}>
+            <form onSubmit={saveDraft} onKeyDown={formEnterChain} data-enter-chain style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginBottom: '1rem' }}>
               <h4 style={{ marginTop: 0 }}>{editingId ? 'Edit draft' : branchOpened ? 'New adjustment document' : 'New Opening Balance document'}</h4>
 
               {editingId === null && existingDrafts.length > 0 && (
@@ -457,7 +505,7 @@ function BalanceSection(props: SectionShared & {
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
                 <div className="gv-field">
                   <label>As-of date</label>
-                  <input type="date" required value={asOfDate} onChange={(e) => setAsOfDate(e.target.value)} />
+                  <input ref={dateRef} type="date" required value={asOfDate} onChange={(e) => setAsOfDate(e.target.value)} />
                 </div>
                 <div className="gv-field">
                   <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: branchOpened ? 'default' : 'pointer', color: 'var(--gv-ink)', fontSize: '1rem' }}>
@@ -527,7 +575,7 @@ function BalanceSection(props: SectionShared & {
                 <button className="gv-btn" type="submit" disabled={busy || complete.length === 0} style={{ width: 'auto' }}>
                   {busy ? 'Saving…' : editingId ? 'Save changes' : 'Create draft'}
                 </button>
-                <button type="button" className="gv-btn-secondary" onClick={() => { setPanelOpen(false); setEditingId(null); }}>Cancel</button>
+                <button type="button" className="gv-btn-secondary" onClick={closePanel}>Cancel</button>
               </div>
             </form>
           )}
@@ -665,6 +713,7 @@ function StockSection(props: SectionShared & {
 }) {
   const { branch, docs, busy, setBusy } = props;
   const keyRef = useRef(0);
+  const dateRef = useRef<HTMLInputElement | null>(null);
   const nextKey = () => ++keyRef.current;
   const blankLine = (): EditStockLine => ({ key: nextKey(), productId: '', qty: '', weight: '' });
 
@@ -833,6 +882,35 @@ function StockSection(props: SectionShared & {
     } catch (err: any) { props.fail(err.message); } finally { setBusy(false); }
   }
 
+  function closePanel() { setPanelOpen(false); setEditingId(null); }
+
+  // REQ-139: while this section's draft form is open, F2 saves the draft
+  // (the same saveDraft the submit button runs), F8 focuses its first
+  // field, Esc closes it without saving. With the form closed, Esc closes
+  // the post-confirm / view / delete prompts instead. (F2 on the
+  // post-confirm panel stays with the shell's data-hotkey="post" click.)
+  useEffect(() => {
+    if (!panelOpen) return;
+    props.onFormOpenChange?.(1);
+    return () => { props.onFormOpenChange?.(-1); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [panelOpen]);
+
+  usePageShortcuts({
+    onSave: panelOpen ? () => { void saveDraft({ preventDefault: () => {} } as React.FormEvent); } : undefined,
+    saveEnabled: !busy,
+    onF8: panelOpen ? () => focusField(dateRef) : undefined,
+    onEsc: panelOpen
+      ? closePanel
+      : confirm
+        ? () => setConfirm(null)
+        : view
+          ? () => setView(null)
+          : deletingId
+            ? () => setDeletingId(null)
+            : undefined,
+  });
+
   return (
     <div className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
@@ -851,7 +929,7 @@ function StockSection(props: SectionShared & {
           )}
 
           {panelOpen && (
-            <form onSubmit={saveDraft} style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginBottom: '1rem' }}>
+            <form onSubmit={saveDraft} onKeyDown={formEnterChain} data-enter-chain style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginBottom: '1rem' }}>
               <h4 style={{ marginTop: 0 }}>{editingId ? 'Edit draft' : branchOpened ? 'New adjustment document' : 'New Opening Stock document'}</h4>
 
               {editingId === null && existingDrafts.length > 0 && (
@@ -869,7 +947,7 @@ function StockSection(props: SectionShared & {
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
                 <div className="gv-field">
                   <label>As-of date</label>
-                  <input type="date" required value={asOfDate} onChange={(e) => setAsOfDate(e.target.value)} />
+                  <input ref={dateRef} type="date" required value={asOfDate} onChange={(e) => setAsOfDate(e.target.value)} />
                 </div>
                 <div className="gv-field">
                   <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: branchOpened ? 'default' : 'pointer', color: 'var(--gv-ink)', fontSize: '1rem' }}>
@@ -939,7 +1017,7 @@ function StockSection(props: SectionShared & {
                 <button className="gv-btn" type="submit" disabled={busy || complete.length === 0} style={{ width: 'auto' }}>
                   {busy ? 'Saving…' : editingId ? 'Save changes' : 'Create draft'}
                 </button>
-                <button type="button" className="gv-btn-secondary" onClick={() => { setPanelOpen(false); setEditingId(null); }}>Cancel</button>
+                <button type="button" className="gv-btn-secondary" onClick={closePanel}>Cancel</button>
               </div>
             </form>
           )}

@@ -1,6 +1,8 @@
 'use client';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
+import { focusField, formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
+import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
 
 interface Counter {
   id: string;
@@ -54,6 +56,7 @@ export default function CountersPage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
+  const nameRef = useRef<HTMLInputElement | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -157,6 +160,23 @@ export default function CountersPage() {
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
+  // REQ-139 shortcuts: this page has no search box, so F8 focuses the
+  // Add-counter form's name field (its first working field). F2 saves ONLY
+  // that create form — the per-counter open/close-session and verify
+  // panels are deliberately NOT bound (several can be open at once, and
+  // session close must never sit on a save key). Esc cancels an open
+  // rename / delete-reason prompt.
+  usePageShortcuts({
+    onSave: renamingId || deletingId ? undefined : () => { void create({ preventDefault: () => {} } as React.FormEvent); },
+    saveEnabled: !busy,
+    onF8: () => focusField(nameRef),
+    onEsc: renamingId
+      ? () => setRenamingId(null)
+      : deletingId
+        ? () => { setDeletingId(null); setDelReason(''); }
+        : undefined,
+  });
+
   const branchName = (id: string) => branches.find((b) => b.id === id)?.name ?? '';
   const stateBadge = (s: Session) => {
     if (s.state === 'open') return <span className="gv-badge gv-badge-gold">Open</span>;
@@ -167,12 +187,13 @@ export default function CountersPage() {
   return (
     <div>
       <h1 style={{ marginTop: 0 }}>Cash Counters</h1>
+      <ShortcutStrip keys={masterStripKeys()} />
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
         <h3 style={{ marginTop: 0 }}>Add a counter</h3>
-        <form onSubmit={create} style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'end' }}>
+        <form onSubmit={create} onKeyDown={formEnterChain} data-enter-chain style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'end' }}>
           <div className="gv-field" style={{ marginBottom: 0 }}>
             <label>Branch</label>
             <select value={newBranch} onChange={(e) => setNewBranch(e.target.value)} style={{ padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }}>
@@ -181,7 +202,7 @@ export default function CountersPage() {
           </div>
           <div className="gv-field" style={{ marginBottom: 0 }}>
             <label>Counter name</label>
-            <input required value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="e.g. Counter 1" />
+            <input ref={nameRef} required value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="e.g. Counter 1" />
           </div>
           <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>Add counter</button>
         </form>

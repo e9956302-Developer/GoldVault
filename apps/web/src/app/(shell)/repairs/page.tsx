@@ -1,7 +1,9 @@
 'use client';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { AttachmentsSection, uploadAttachment } from '@/components/attachments';
+import { formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
+import { ShortcutStrip, type StripKey } from '@/components/shortcut-strip';
 
 // Repair Jobs (spec section 9.7) + Return (section 5A) — RP / RPR.
 // A customer's own item taken in for repair. There is NO draft state: the
@@ -108,6 +110,7 @@ export default function RepairsPage() {
   const [fPhotoFile, setFPhotoFile] = useState<File | null>(null);
   const [photoKey, setPhotoKey] = useState(0);
   const [fNarration, setFNarration] = useState('');
+  const branchRef = useRef<HTMLSelectElement>(null);
 
   // view / action state
   const [view, setView] = useState<RepairDetail | null>(null);
@@ -195,8 +198,8 @@ export default function RepairsPage() {
     };
   }
 
-  async function doIntake(e: React.FormEvent) {
-    e.preventDefault();
+  async function doIntake(e?: React.FormEvent) {
+    e?.preventDefault();
     const body = validateIntake();
     if (!body) return;
     setBusy(true); fail(''); setNotice('');
@@ -309,6 +312,21 @@ export default function RepairsPage() {
     finally { setBusy(false); }
   }
 
+  // REQ-139 shortcuts: active only while the intake form is the open entry
+  // form (deliver/return panels keep their existing behaviour — F10 still
+  // focuses the deliver "Paid now" field via the shell's data-hotkey scheme).
+  const intakeActive = panelOpen && !showDeleted && !deliverFor && !returnFor;
+  const intakeKeys: StripKey[] = [
+    { kbd: 'Enter', label: 'Next field' },
+    { kbd: 'F2', label: 'Save Transaction' },
+    { kbd: 'F8', label: 'Branch' },
+  ];
+  usePageShortcuts(intakeActive ? {
+    onSave: () => { void doIntake(); },
+    saveEnabled: !busy,
+    onF8: () => { branchRef.current?.focus(); },
+  } : {});
+
   const deliverSessions = deliverFor ? openSessionsFor(deliverFor.branch_id) : [];
   const returnSessions = returnFor ? openSessionsFor(returnFor.branch_id) : [];
   const canReturn = (j: RepairRow) => !j.is_return && j.status !== 'cancelled';
@@ -316,6 +334,7 @@ export default function RepairsPage() {
   return (
     <div>
       <h1 style={{ marginTop: 0 }}>Repair Jobs</h1>
+      {intakeActive && <ShortcutStrip keys={intakeKeys} />}
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
@@ -338,7 +357,7 @@ export default function RepairsPage() {
 
       {/* ---------- intake panel ---------- */}
       {panelOpen && !showDeleted && (
-        <form onSubmit={doIntake} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
+        <form onSubmit={doIntake} onKeyDown={formEnterChain} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
           <h3 style={{ marginTop: 0 }}>New Repair Intake</h3>
           <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
             The job number is allocated on save — there is no draft.
@@ -346,7 +365,7 @@ export default function RepairsPage() {
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field">
               <label>Branch</label>
-              <select value={fBranchId} onChange={(e) => setFBranchId(e.target.value)} style={selectStyle}>
+              <select ref={branchRef} value={fBranchId} onChange={(e) => setFBranchId(e.target.value)} style={selectStyle}>
                 <option value="">Select branch…</option>
                 {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
               </select>

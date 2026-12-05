@@ -1,6 +1,8 @@
 'use client';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
+import { usePageShortcuts } from '@/components/use-page-shortcuts';
+import { ShortcutStrip, type StripKey } from '@/components/shortcut-strip';
 
 // Transfers (spec sections 9.3 + 9.5).
 // Inter-Branch Transfer (TR / TRR): draft -> dispatch -> receive. Dispatch
@@ -463,6 +465,79 @@ export default function TransfersPage() {
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
   }
 
+  // ---------- keyboard scheme (REQ-139, shared hook + strip) ----------
+  const fromBranchRef = useRef<HTMLElement | null>(null);
+  const toBranchRef = useRef<HTMLElement | null>(null);
+  const trDateRef = useRef<HTMLElement | null>(null);
+  const trNarrationRef = useRef<HTMLElement | null>(null);
+  const rowRefs = useRef<{ product: HTMLElement | null; qty: HTMLElement | null; weight: HTMLElement | null }[]>([]);
+  const ctBranchRef = useRef<HTMLElement | null>(null);
+  const ctDateRef = useRef<HTMLElement | null>(null);
+  const ctFromRef = useRef<HTMLElement | null>(null);
+  const ctToRef = useRef<HTMLElement | null>(null);
+  const ctGoldRef = useRef<HTMLElement | null>(null);
+  const ctCashRef = useRef<HTMLElement | null>(null);
+  const ctNarrationRef = useRef<HTMLElement | null>(null);
+
+  function enterTo(next: React.RefObject<HTMLElement | null>, fallback?: React.RefObject<HTMLElement | null>) {
+    return (e: React.KeyboardEvent) => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      const el = next.current as (HTMLElement & { disabled?: boolean }) | null;
+      if (el && !el.disabled) el.focus();
+      else fallback?.current?.focus();
+    };
+  }
+  const rowRef = (i: number, cell: 'product' | 'qty' | 'weight') => (el: HTMLElement | null) => {
+    const row = rowRefs.current[i] ?? { product: null, qty: null, weight: null };
+    row[cell] = el;
+    rowRefs.current[i] = row;
+  };
+  const focusRow = (i: number, cell: 'product' | 'qty' | 'weight') => { rowRefs.current[i]?.[cell]?.focus(); };
+  function enterToRow(i: number, cell: 'product' | 'qty' | 'weight') {
+    return (e: React.KeyboardEvent) => {
+      if (e.key === 'Enter') { e.preventDefault(); focusRow(i, cell); }
+    };
+  }
+  const addLineAndFocus = () => {
+    const idx = lines.length;
+    setLines((ls) => [...ls, newLine()]);
+    setTimeout(() => focusRow(idx, 'product'), 50);
+  };
+
+  const trFormOpen = panelOpen && !showDeleted;
+  const ctFormOpen = ctPanelOpen && !ctShowDeleted;
+  usePageShortcuts({
+    // F2 saves the open form's draft exactly as its Save button does — but
+    // only in the plain create/edit context: when a dispatch/receive/return/
+    // post/view panel is open, F2 keeps its previous meaning (the shell
+    // handler clicks the panel's Confirm button).
+    onSave: trFormOpen && !dispatchConfirm && !receiveFor && !returnFor && !view
+      ? () => { void saveDraft({ preventDefault: () => undefined } as unknown as React.FormEvent); }
+      : ctFormOpen && !ctPostConfirm && !ctView
+        ? () => { void saveCtDraft({ preventDefault: () => undefined } as unknown as React.FormEvent); }
+        : undefined,
+    saveEnabled: !busy,
+    onF8: trFormOpen
+      ? () => { fromBranchRef.current?.focus(); }
+      : ctFormOpen
+        ? () => { ctBranchRef.current?.focus(); }
+        : undefined,
+    // No F9/F10 (no discount or payment area on this page) and no Esc: the
+    // line rows ARE the cart here — there is no separate entry row to clear.
+  });
+
+  const trStripKeys: StripKey[] = [
+    { kbd: 'Enter', label: 'Next field · on the last line field, adds the line' },
+    { kbd: 'F2', label: 'Save Transaction' },
+    { kbd: 'F8', label: 'From branch' },
+  ];
+  const ctStripKeys: StripKey[] = [
+    { kbd: 'Enter', label: 'Next field' },
+    { kbd: 'F2', label: 'Save Transaction' },
+    { kbd: 'F8', label: 'Branch' },
+  ];
+
   return (
     <div>
       <h1 style={{ marginTop: 0 }}>Transfers</h1>
@@ -489,28 +564,29 @@ export default function TransfersPage() {
       {panelOpen && !showDeleted && (
         <form onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
           <h3 style={{ marginTop: 0 }}>{editingId ? 'Edit draft transfer' : 'New Inter-Branch Transfer'}</h3>
+          <ShortcutStrip keys={trStripKeys} />
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field">
               <label>From branch</label>
-              <select value={fFromBranchId} onChange={(e) => setFFromBranchId(e.target.value)} style={selectStyle}>
+              <select ref={(el) => { fromBranchRef.current = el; }} value={fFromBranchId} onChange={(e) => setFFromBranchId(e.target.value)} onKeyDown={enterTo(toBranchRef)} style={selectStyle}>
                 <option value="">Select branch…</option>
                 {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
               </select>
             </div>
             <div className="gv-field">
               <label>To branch</label>
-              <select value={fToBranchId} onChange={(e) => setFToBranchId(e.target.value)} style={selectStyle}>
+              <select ref={(el) => { toBranchRef.current = el; }} value={fToBranchId} onChange={(e) => setFToBranchId(e.target.value)} onKeyDown={enterTo(trDateRef)} style={selectStyle}>
                 <option value="">Select branch…</option>
                 {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
               </select>
             </div>
             <div className="gv-field">
               <label>Date</label>
-              <input type="date" required value={fDate} onChange={(e) => setFDate(e.target.value)} />
+              <input type="date" required ref={(el) => { trDateRef.current = el; }} value={fDate} onChange={(e) => setFDate(e.target.value)} onKeyDown={enterTo(trNarrationRef)} />
             </div>
             <div className="gv-field">
               <label>Narration</label>
-              <input value={fNarration} onChange={(e) => setFNarration(e.target.value)} placeholder="Optional note on this transfer" />
+              <input ref={(el) => { trNarrationRef.current = el; }} value={fNarration} onChange={(e) => setFNarration(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); focusRow(0, 'product'); } }} placeholder="Optional note on this transfer" />
             </div>
           </div>
 
@@ -523,13 +599,13 @@ export default function TransfersPage() {
                 {lines.map((l, i) => (
                   <tr key={l.key}>
                     <td>
-                      <select value={l.productId} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, productId: e.target.value } : x))} style={selectStyle}>
+                      <select ref={rowRef(i, 'product')} value={l.productId} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, productId: e.target.value } : x))} onKeyDown={enterToRow(i, 'qty')} style={selectStyle}>
                         <option value="">Select product…</option>
                         {products.map((p) => <option key={p.id} value={p.id}>{p.name}{p.sku ? ` (${p.sku})` : ''}</option>)}
                       </select>
                     </td>
-                    <td><input inputMode="decimal" value={l.qty} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, qty: e.target.value } : x))} style={inputStyle} placeholder="0.00" /></td>
-                    <td><input inputMode="decimal" value={l.weight} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, weight: e.target.value } : x))} style={inputStyle} placeholder="0.000" /></td>
+                    <td><input ref={rowRef(i, 'qty')} inputMode="decimal" value={l.qty} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, qty: e.target.value } : x))} onKeyDown={enterToRow(i, 'weight')} style={inputStyle} placeholder="0.00" /></td>
+                    <td><input ref={rowRef(i, 'weight')} inputMode="decimal" value={l.weight} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, weight: e.target.value } : x))} onKeyDown={(e) => { if (e.key !== 'Enter') return; e.preventDefault(); if (i < lines.length - 1) focusRow(i + 1, 'product'); else addLineAndFocus(); }} style={inputStyle} placeholder="0.000" /></td>
                     <td>
                       <button type="button" className="gv-btn-secondary" disabled={lines.length === 1} onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}>Remove</button>
                     </td>
@@ -823,6 +899,7 @@ export default function TransfersPage() {
           <h3 style={{ marginTop: 0 }}>
             {ctEditingId ? 'Edit draft counter transfer' : ctCorrectsId ? 'New counter transfer — transfer back' : 'New Counter Transfer'}
           </h3>
+          <ShortcutStrip keys={ctStripKeys} />
           {ctCorrectsId && (
             <p style={{ borderLeft: '0.25rem solid var(--gv-accent)', padding: '0.5rem 0.75rem', background: 'var(--gv-bg)' }}>
               This transfer corrects {ctCorrectsNo || 'the original counter transfer'} — counters and amounts are
@@ -832,19 +909,19 @@ export default function TransfersPage() {
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field">
               <label>Branch</label>
-              <select value={ctBranchId} onChange={(e) => { setCtBranchId(e.target.value); setCtFromSessionId(''); setCtToSessionId(''); }} style={selectStyle}>
+              <select ref={(el) => { ctBranchRef.current = el; }} value={ctBranchId} onChange={(e) => { setCtBranchId(e.target.value); setCtFromSessionId(''); setCtToSessionId(''); }} onKeyDown={enterTo(ctDateRef)} style={selectStyle}>
                 <option value="">Select branch…</option>
                 {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
               </select>
             </div>
             <div className="gv-field">
               <label>Date</label>
-              <input type="date" required value={ctDate} onChange={(e) => setCtDate(e.target.value)} />
+              <input type="date" required ref={(el) => { ctDateRef.current = el; }} value={ctDate} onChange={(e) => setCtDate(e.target.value)} onKeyDown={enterTo(ctFromRef, ctGoldRef)} />
             </div>
             <div className="gv-field">
               <label>From counter (open session)</label>
               {ctSessions.length > 0 ? (
-                <select value={ctFromSessionId} onChange={(e) => setCtFromSessionId(e.target.value)} style={selectStyle}>
+                <select ref={(el) => { ctFromRef.current = el; }} value={ctFromSessionId} onChange={(e) => setCtFromSessionId(e.target.value)} onKeyDown={enterTo(ctToRef)} style={selectStyle}>
                   <option value="">Select counter…</option>
                   {ctSessions.map((c) => (
                     <option key={c.open_session_id!} value={c.open_session_id!}>{c.name} — open since {c.opened_at ? fmtDate(c.opened_at) : ''}</option>
@@ -860,7 +937,7 @@ export default function TransfersPage() {
             <div className="gv-field">
               <label>To counter (open session)</label>
               {ctSessions.length > 0 ? (
-                <select value={ctToSessionId} onChange={(e) => setCtToSessionId(e.target.value)} style={selectStyle}>
+                <select ref={(el) => { ctToRef.current = el; }} value={ctToSessionId} onChange={(e) => setCtToSessionId(e.target.value)} onKeyDown={enterTo(ctGoldRef)} style={selectStyle}>
                   <option value="">Select counter…</option>
                   {ctSessions.map((c) => (
                     <option key={c.open_session_id!} value={c.open_session_id!}>{c.name} — open since {c.opened_at ? fmtDate(c.opened_at) : ''}</option>
@@ -875,15 +952,15 @@ export default function TransfersPage() {
             </div>
             <div className="gv-field">
               <label>Gold (g)</label>
-              <input inputMode="decimal" value={ctGold} onChange={(e) => setCtGold(e.target.value)} placeholder="0.000" />
+              <input ref={(el) => { ctGoldRef.current = el; }} inputMode="decimal" value={ctGold} onChange={(e) => setCtGold(e.target.value)} onKeyDown={enterTo(ctCashRef)} placeholder="0.000" />
             </div>
             <div className="gv-field">
               <label>Cash (Rs)</label>
-              <input inputMode="decimal" value={ctCash} onChange={(e) => setCtCash(e.target.value)} placeholder="0.00" />
+              <input ref={(el) => { ctCashRef.current = el; }} inputMode="decimal" value={ctCash} onChange={(e) => setCtCash(e.target.value)} onKeyDown={enterTo(ctNarrationRef)} placeholder="0.00" />
             </div>
             <div className="gv-field">
               <label>Narration</label>
-              <input value={ctNarration} onChange={(e) => setCtNarration(e.target.value)} placeholder="Optional note on this transfer" />
+              <input ref={(el) => { ctNarrationRef.current = el; }} value={ctNarration} onChange={(e) => setCtNarration(e.target.value)} placeholder="Optional note on this transfer" />
             </div>
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.5rem' }}>

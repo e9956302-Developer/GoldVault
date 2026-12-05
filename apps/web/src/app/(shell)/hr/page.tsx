@@ -1,6 +1,8 @@
 'use client';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
+import { formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
+import { ShortcutStrip, type StripKey } from '@/components/shortcut-strip';
 
 // HR & Payroll (spec sections 6.1-6.5). Employee accounts themselves are
 // managed under Company Admin -> Staff; this screen is the money side:
@@ -122,6 +124,18 @@ export default function HrPage() {
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
 
+  // REQ-139: this page has several independent entry forms and no tabs, so
+  // F2/F8 bind to the form the user last opened or focused (see the
+  // usePageShortcuts call below for the exact binding rules).
+  type HrForm = 'salary' | 'attendance' | 'advance' | 'bonus';
+  const [activeForm, setActiveForm] = useState<HrForm>('attendance');
+  const salEmpRef = useRef<HTMLSelectElement>(null);
+  const attEmpRef = useRef<HTMLSelectElement>(null);
+  const advBranchRef = useRef<HTMLSelectElement>(null);
+  const advEmpRef = useRef<HTMLSelectElement>(null);
+  const bonusBranchRef = useRef<HTMLSelectElement>(null);
+  const bonusDateRef = useRef<HTMLInputElement>(null);
+
   const fail = useCallback((msg: string) => { setNotice(''); setError(msg); }, []);
   const notify = useCallback((msg: string) => { setError(''); setNotice(msg); }, []);
 
@@ -190,8 +204,8 @@ export default function HrPage() {
     return salHistory.find((r) => String(r.effective_from).slice(0, 10) <= t) ?? null;
   }, [salHistory]);
 
-  async function saveSalary(e: React.FormEvent) {
-    e.preventDefault();
+  async function saveSalary(e?: React.FormEvent) {
+    e?.preventDefault();
     if (!salEmployeeId) { fail('Choose the employee.'); return; }
     const amt = parseNum(salAmount);
     if (amt === null || Number.isNaN(amt)) { fail('Enter the monthly salary (Rs).'); return; }
@@ -242,8 +256,8 @@ export default function HrPage() {
   }, [attBranchId, attMonth, fail]);
   useEffect(() => { loadAttSummary(); }, [loadAttSummary]);
 
-  async function saveAttEntry(e: React.FormEvent) {
-    e.preventDefault();
+  async function saveAttEntry(e?: React.FormEvent) {
+    e?.preventDefault();
     if (!attBranchId) { fail('Choose the branch.'); return; }
     if (!attEmpId) { fail('Choose the employee.'); return; }
     if (!attDate) { fail('Choose the date.'); return; }
@@ -336,18 +350,20 @@ export default function HrPage() {
   useEffect(() => { if (advShowDeleted) loadAdvDeleted(); }, [advShowDeleted, loadAdvDeleted]);
 
   function openAdvCreate() {
+    setActiveForm('advance');
     setAdvEditingId(null); setAdvEmpId(''); setAdvDate(today()); setAdvAmount(''); setAdvSessionId(''); setAdvReason('');
     setAdvPanel(true); setAdvPostConfirm(null);
   }
   function openAdvEdit(d: AdvanceRow) {
+    setActiveForm('advance');
     setAdvEditingId(d.id); setAdvBranchId(d.branch_id); setAdvEmpId(d.employee_id);
     setAdvDate(String(d.doc_date).slice(0, 10)); setAdvAmount(String(d.amount));
     setAdvSessionId(d.counter_session_id ?? ''); setAdvReason(d.reason ?? '');
     setAdvPanel(true); setAdvPostConfirm(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
-  async function saveAdvance(e: React.FormEvent) {
-    e.preventDefault();
+  async function saveAdvance(e?: React.FormEvent) {
+    e?.preventDefault();
     if (!advEditingId && !advBranchId) { fail('Choose the branch.'); return; }
     if (!advEmpId) { fail('Choose the employee.'); return; }
     const amt = parseNum(advAmount);
@@ -429,11 +445,13 @@ export default function HrPage() {
   useEffect(() => { if (bonusShowDeleted) loadBonusDeleted(); }, [bonusShowDeleted, loadBonusDeleted]);
 
   function openBonusCreate() {
+    setActiveForm('bonus');
     setBonusEditingId(null); setBonusEmpId(''); setBonusDate(today()); setBonusOccasion('');
     setBonusAmount(''); setBonusMode('with_salary'); setBonusSessionId('');
     setBonusPanel(true);
   }
   function openBonusEdit(d: BonusRow) {
+    setActiveForm('bonus');
     setBonusEditingId(d.id); setBonusBranchId(d.branch_id); setBonusEmpId(d.employee_id);
     setBonusDate(String(d.bonus_date).slice(0, 10)); setBonusOccasion(d.occasion ?? '');
     setBonusAmount(String(d.amount)); setBonusMode(d.pay_mode === 'immediate' ? 'immediate' : 'with_salary');
@@ -441,8 +459,8 @@ export default function HrPage() {
     setBonusPanel(true);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
-  async function saveBonus(e: React.FormEvent) {
-    e.preventDefault();
+  async function saveBonus(e?: React.FormEvent) {
+    e?.preventDefault();
     if (!bonusEditingId && !bonusBranchId) { fail('Choose the branch.'); return; }
     if (!bonusEditingId && !bonusEmpId) { fail('Choose the employee.'); return; }
     const amt = parseNum(bonusAmount);
@@ -637,12 +655,59 @@ export default function HrPage() {
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
   }
 
+  // REQ-139 shortcuts. This page has several independent entry forms and
+  // no tabs, so F2/F8 bind to ONE form at a time: the one the user last
+  // opened (New advance / New bonus buttons) or last focused into. When the
+  // bound form is not currently rendered (e.g. Salary before an employee is
+  // chosen, or a closed Advance/Bonus panel) the binding falls back to the
+  // always-visible Attendance entry form. While the advance post
+  // confirmation or a payroll document is open, nothing is bound here at
+  // all — those keep their existing behaviour exactly (in particular F2 on
+  // an open draft payroll still clicks Confirm finalise via the shell's
+  // data-hotkey="post" scheme, and the payroll lines are saved with their
+  // own Save lines button).
+  const formRendered: Record<HrForm, boolean> = {
+    salary: !!salEmployeeId,
+    attendance: true,
+    advance: advPanel,
+    bonus: bonusPanel,
+  };
+  const boundForm: HrForm | null = (advPostConfirm || payDetail)
+    ? null
+    : (formRendered[activeForm] ? activeForm : 'attendance');
+  const hrF8Label = boundForm === 'advance'
+    ? (advEditingId ? 'Employee' : 'Branch')
+    : boundForm === 'bonus'
+      ? (bonusEditingId ? 'Bonus date' : 'Branch')
+      : 'Employee';
+  const hrKeys: StripKey[] = [
+    { kbd: 'Enter', label: 'Next field' },
+    { kbd: 'F2', label: 'Save form' },
+    { kbd: 'F8', label: hrF8Label },
+  ];
+  usePageShortcuts({
+    onSave: boundForm ? () => {
+      if (boundForm === 'salary') void saveSalary();
+      else if (boundForm === 'advance') void saveAdvance();
+      else if (boundForm === 'bonus') void saveBonus();
+      else void saveAttEntry();
+    } : undefined,
+    saveEnabled: !busy,
+    onF8: boundForm ? () => {
+      if (boundForm === 'salary') salEmpRef.current?.focus();
+      else if (boundForm === 'advance') (advBranchRef.current ?? advEmpRef.current)?.focus();
+      else if (boundForm === 'bonus') (bonusBranchRef.current ?? bonusDateRef.current)?.focus();
+      else attEmpRef.current?.focus();
+    } : undefined,
+  });
+
   const attEmployees = attBranchId ? staffForBranch(attBranchId) : activeStaff;
   const paySessions = payDetail ? openSessionsFor(payDetail.branch_id) : [];
 
   return (
     <div>
       <h1 style={{ marginTop: 0 }}>HR &amp; Payroll</h1>
+      {boundForm && <ShortcutStrip keys={hrKeys} />}
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
@@ -652,7 +717,7 @@ export default function HrPage() {
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
           <div className="gv-field">
             <label>Employee</label>
-            <select value={salEmployeeId} onChange={(e) => setSalEmployeeId(e.target.value)} style={selectStyle}>
+            <select ref={salEmpRef} value={salEmployeeId} onFocus={() => setActiveForm('salary')} onChange={(e) => { setActiveForm('salary'); setSalEmployeeId(e.target.value); }} style={selectStyle}>
               <option value="">Select employee…</option>
               {activeStaff.map((s) => <option key={s.id} value={s.id}>{s.full_name}</option>)}
             </select>
@@ -687,7 +752,7 @@ export default function HrPage() {
                 </div>
               </div>
             )}
-            <form onSubmit={saveSalary} style={{ marginTop: '1rem' }}>
+            <form onSubmit={saveSalary} onFocus={() => setActiveForm('salary')} onKeyDown={formEnterChain} style={{ marginTop: '1rem' }}>
               <h4 style={{ margin: '0 0 0.5rem' }}>Add a salary entry (new salary / increment)</h4>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
                 <div className="gv-field">
@@ -793,12 +858,12 @@ export default function HrPage() {
           )
       )}
 
-      <form onSubmit={saveAttEntry} className="gv-card" style={{ padding: '1.25rem', marginTop: '1rem' }}>
+      <form onSubmit={saveAttEntry} onFocus={() => setActiveForm('attendance')} onKeyDown={formEnterChain} className="gv-card" style={{ padding: '1.25rem', marginTop: '1rem' }}>
         <h4 style={{ marginTop: 0 }}>Record / correct a day</h4>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
           <div className="gv-field">
             <label>Employee</label>
-            <select value={attEmpId} onChange={(e) => setAttEmpId(e.target.value)} style={selectStyle}>
+            <select ref={attEmpRef} value={attEmpId} onChange={(e) => setAttEmpId(e.target.value)} style={selectStyle}>
               <option value="">Select employee…</option>
               {attEmployees.map((s) => <option key={s.id} value={s.id}>{s.full_name}</option>)}
             </select>
@@ -882,13 +947,13 @@ export default function HrPage() {
       </div>
 
       {advPanel && !advShowDeleted && (
-        <form onSubmit={saveAdvance} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
+        <form onSubmit={saveAdvance} onFocus={() => setActiveForm('advance')} onKeyDown={formEnterChain} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
           <h3 style={{ marginTop: 0 }}>{advEditingId ? 'Edit draft advance' : 'New Advance (ADV)'}</h3>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             {!advEditingId && (
               <div className="gv-field">
                 <label>Branch</label>
-                <select value={advBranchId} onChange={(e) => { setAdvBranchId(e.target.value); setAdvSessionId(''); }} style={selectStyle}>
+                <select ref={advBranchRef} value={advBranchId} onChange={(e) => { setAdvBranchId(e.target.value); setAdvSessionId(''); }} style={selectStyle}>
                   <option value="">Select branch…</option>
                   {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
                 </select>
@@ -902,7 +967,7 @@ export default function HrPage() {
             )}
             <div className="gv-field">
               <label>Employee</label>
-              <select value={advEmpId} onChange={(e) => setAdvEmpId(e.target.value)} style={selectStyle}>
+              <select ref={advEmpRef} value={advEmpId} onChange={(e) => setAdvEmpId(e.target.value)} style={selectStyle}>
                 <option value="">Select employee…</option>
                 {staffForBranch(advBranchId).map((s) => <option key={s.id} value={s.id}>{s.full_name}</option>)}
               </select>
@@ -1033,14 +1098,14 @@ export default function HrPage() {
       </div>
 
       {bonusPanel && !bonusShowDeleted && (
-        <form onSubmit={saveBonus} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
+        <form onSubmit={saveBonus} onFocus={() => setActiveForm('bonus')} onKeyDown={formEnterChain} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
           <h3 style={{ marginTop: 0 }}>{bonusEditingId ? 'Edit bonus (unpaid)' : 'New Bonus'}</h3>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             {!bonusEditingId && (
               <>
                 <div className="gv-field">
                   <label>Branch</label>
-                  <select value={bonusBranchId} onChange={(e) => { setBonusBranchId(e.target.value); setBonusSessionId(''); }} style={selectStyle}>
+                  <select ref={bonusBranchRef} value={bonusBranchId} onChange={(e) => { setBonusBranchId(e.target.value); setBonusSessionId(''); }} style={selectStyle}>
                     <option value="">Select branch…</option>
                     {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
                   </select>
@@ -1062,7 +1127,7 @@ export default function HrPage() {
             )}
             <div className="gv-field">
               <label>Bonus date</label>
-              <input type="date" value={bonusDate} onChange={(e) => setBonusDate(e.target.value)} />
+              <input ref={bonusDateRef} type="date" value={bonusDate} onChange={(e) => setBonusDate(e.target.value)} />
             </div>
             <div className="gv-field">
               <label>Occasion</label>

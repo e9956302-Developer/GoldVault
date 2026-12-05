@@ -1,6 +1,8 @@
 'use client';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
+import { usePageShortcuts } from '@/components/use-page-shortcuts';
+import { ShortcutStrip, type StripKey } from '@/components/shortcut-strip';
 
 // Melting & Refining (spec section 9.6) + Return (section 5A) — ML / MLR.
 // The workshop pattern applied to a refiner party: issuing a job takes the
@@ -410,6 +412,60 @@ export default function MeltingPage() {
   const viewIsOpen = view && (view.status === 'open' || view.status === 'partially_received');
   const viewLoss = view ? Number(view.current_loss) : 0;
 
+  // ---------- keyboard scheme (REQ-139, shared hook + strip) ----------
+  const branchRef = useRef<HTMLElement | null>(null);
+  const refinerRef = useRef<HTMLElement | null>(null);
+  const dateRef = useRef<HTMLElement | null>(null);
+  const expectedRef = useRef<HTMLElement | null>(null);
+  const returnProductRef = useRef<HTMLElement | null>(null);
+  const chargeRef = useRef<HTMLElement | null>(null);
+  const narrationRef = useRef<HTMLElement | null>(null);
+  const rowRefs = useRef<{ product: HTMLElement | null; qty: HTMLElement | null; gross: HTMLElement | null; purity: HTMLElement | null }[]>([]);
+
+  function enterTo(next: React.RefObject<HTMLElement | null>) {
+    return (e: React.KeyboardEvent) => {
+      if (e.key === 'Enter') { e.preventDefault(); next.current?.focus(); }
+    };
+  }
+  const rowRef = (i: number, cell: 'product' | 'qty' | 'gross' | 'purity') => (el: HTMLElement | null) => {
+    const row = rowRefs.current[i] ?? { product: null, qty: null, gross: null, purity: null };
+    row[cell] = el;
+    rowRefs.current[i] = row;
+  };
+  const focusRow = (i: number, cell: 'product' | 'qty' | 'gross' | 'purity') => { rowRefs.current[i]?.[cell]?.focus(); };
+  function enterToRow(i: number, cell: 'product' | 'qty' | 'gross' | 'purity') {
+    return (e: React.KeyboardEvent) => {
+      if (e.key === 'Enter') { e.preventDefault(); focusRow(i, cell); }
+    };
+  }
+  const addLineAndFocus = () => {
+    const idx = lines.length;
+    setLines((ls) => [...ls, newLine()]);
+    setTimeout(() => focusRow(idx, 'product'), 50);
+  };
+
+  const formOpen = panelOpen && !showDeleted;
+  usePageShortcuts({
+    // F2 saves the draft exactly as the form's Save button does — but only in
+    // the plain create/edit context: when an issue/return/view panel is open,
+    // F2 keeps its previous meaning (the shell handler clicks Confirm issue).
+    onSave: formOpen && !issueConfirm && !returnFor && !view
+      ? () => { void saveDraft({ preventDefault: () => undefined } as unknown as React.FormEvent); }
+      : undefined,
+    saveEnabled: !busy,
+    // The Branch select only exists on a new job; on a draft the first
+    // editable field is the Refiner.
+    onF8: formOpen ? () => { (branchRef.current ?? refinerRef.current)?.focus(); } : undefined,
+    // No F9/F10 (no discount or payment area on this page) and no Esc: the
+    // line rows ARE the cart here — there is no separate entry row to clear.
+  });
+
+  const mlStripKeys: StripKey[] = [
+    { kbd: 'Enter', label: 'Next field · on the last line field, adds the line' },
+    { kbd: 'F2', label: 'Save Transaction' },
+    { kbd: 'F8', label: 'Branch' },
+  ];
+
   return (
     <div>
       <h1 style={{ marginTop: 0 }}>Melting &amp; Refining</h1>
@@ -440,11 +496,12 @@ export default function MeltingPage() {
       {panelOpen && !showDeleted && (
         <form onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
           <h3 style={{ marginTop: 0 }}>{editingId ? 'Edit draft melting job' : 'New Melting Job'}</h3>
+          <ShortcutStrip keys={mlStripKeys} />
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             {!editingId ? (
               <div className="gv-field">
                 <label>Branch</label>
-                <select value={fBranchId} onChange={(e) => setFBranchId(e.target.value)} style={selectStyle}>
+                <select ref={(el) => { branchRef.current = el; }} value={fBranchId} onChange={(e) => setFBranchId(e.target.value)} onKeyDown={enterTo(refinerRef)} style={selectStyle}>
                   <option value="">Select branch…</option>
                   {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
                 </select>
@@ -457,7 +514,7 @@ export default function MeltingPage() {
             )}
             <div className="gv-field">
               <label>Refiner (party)</label>
-              <select value={fPartyId} onChange={(e) => setFPartyId(e.target.value)} style={selectStyle}>
+              <select ref={(el) => { refinerRef.current = el; }} value={fPartyId} onChange={(e) => setFPartyId(e.target.value)} onKeyDown={enterTo(dateRef)} style={selectStyle}>
                 <option value="">Select refiner…</option>
                 {parties.map((p) => (
                   <option key={p.id} value={p.id}>
@@ -468,26 +525,26 @@ export default function MeltingPage() {
             </div>
             <div className="gv-field">
               <label>Issue date</label>
-              <input type="date" required value={fDate} onChange={(e) => setFDate(e.target.value)} />
+              <input type="date" required ref={(el) => { dateRef.current = el; }} value={fDate} onChange={(e) => setFDate(e.target.value)} onKeyDown={enterTo(expectedRef)} />
             </div>
             <div className="gv-field">
               <label>Expected return date (optional)</label>
-              <input type="date" value={fExpectedDate} onChange={(e) => setFExpectedDate(e.target.value)} />
+              <input type="date" ref={(el) => { expectedRef.current = el; }} value={fExpectedDate} onChange={(e) => setFExpectedDate(e.target.value)} onKeyDown={enterTo(returnProductRef)} />
             </div>
             <div className="gv-field">
               <label>Refined gold comes back as (default receipt product)</label>
-              <select value={fReturnProductId} onChange={(e) => setFReturnProductId(e.target.value)} style={selectStyle}>
+              <select ref={(el) => { returnProductRef.current = el; }} value={fReturnProductId} onChange={(e) => setFReturnProductId(e.target.value)} onKeyDown={enterTo(chargeRef)} style={selectStyle}>
                 <option value="">Decide at receipt time</option>
                 {products.map((p) => <option key={p.id} value={p.id}>{p.name}{p.sku ? ` (${p.sku})` : ''}</option>)}
               </select>
             </div>
             <div className="gv-field">
               <label>Charge basis (as agreed with the refiner)</label>
-              <input value={fChargeBasis} onChange={(e) => setFChargeBasis(e.target.value)} placeholder="e.g. Rs 150 per gram, or a lump sum" />
+              <input ref={(el) => { chargeRef.current = el; }} value={fChargeBasis} onChange={(e) => setFChargeBasis(e.target.value)} onKeyDown={enterTo(narrationRef)} placeholder="e.g. Rs 150 per gram, or a lump sum" />
             </div>
             <div className="gv-field">
               <label>Narration</label>
-              <input value={fNarration} onChange={(e) => setFNarration(e.target.value)} placeholder="Optional note on this job" />
+              <input ref={(el) => { narrationRef.current = el; }} value={fNarration} onChange={(e) => setFNarration(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); focusRow(0, 'product'); } }} placeholder="Optional note on this job" />
             </div>
           </div>
 
@@ -500,14 +557,14 @@ export default function MeltingPage() {
                 {lines.map((l, i) => (
                   <tr key={l.key}>
                     <td>
-                      <select value={l.productId} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, productId: e.target.value } : x))} style={selectStyle}>
+                      <select ref={rowRef(i, 'product')} value={l.productId} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, productId: e.target.value } : x))} onKeyDown={enterToRow(i, 'qty')} style={selectStyle}>
                         <option value="">Select product…</option>
                         {products.map((p) => <option key={p.id} value={p.id}>{p.name}{p.sku ? ` (${p.sku})` : ''}</option>)}
                       </select>
                     </td>
-                    <td><input inputMode="decimal" value={l.qty} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, qty: e.target.value } : x))} style={inputStyle} placeholder="0.00" /></td>
-                    <td><input inputMode="decimal" value={l.grossWeight} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, grossWeight: e.target.value } : x))} style={inputStyle} placeholder="0.000" /></td>
-                    <td><input inputMode="decimal" value={l.purity} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, purity: e.target.value } : x))} style={inputStyle} placeholder="e.g. 88" /></td>
+                    <td><input ref={rowRef(i, 'qty')} inputMode="decimal" value={l.qty} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, qty: e.target.value } : x))} onKeyDown={enterToRow(i, 'gross')} style={inputStyle} placeholder="0.00" /></td>
+                    <td><input ref={rowRef(i, 'gross')} inputMode="decimal" value={l.grossWeight} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, grossWeight: e.target.value } : x))} onKeyDown={enterToRow(i, 'purity')} style={inputStyle} placeholder="0.000" /></td>
+                    <td><input ref={rowRef(i, 'purity')} inputMode="decimal" value={l.purity} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, purity: e.target.value } : x))} onKeyDown={(e) => { if (e.key !== 'Enter') return; e.preventDefault(); if (i < lines.length - 1) focusRow(i + 1, 'product'); else addLineAndFocus(); }} style={inputStyle} placeholder="e.g. 88" /></td>
                     <td className="gv-num">{linePreviews[i] === null ? '—' : fmtGold4(linePreviews[i]!)}</td>
                     <td>
                       <button type="button" className="gv-btn-secondary" disabled={lines.length === 1} onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}>Remove</button>

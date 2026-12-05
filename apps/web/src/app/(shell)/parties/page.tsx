@@ -1,6 +1,8 @@
 'use client';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
+import { focusField, formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
+import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
 
 interface Party {
   id: string;
@@ -34,6 +36,8 @@ export default function PartiesPage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
+  const searchRef = useRef<HTMLInputElement | null>(null);
+  const nameRef = useRef<HTMLInputElement | null>(null);
 
   const load = useCallback(async (q: string, del = false) => {
     try {
@@ -95,19 +99,37 @@ export default function PartiesPage() {
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
+  function cancelEdit() { setEditingId(null); setForm({ ...EMPTY }); }
+
+  // REQ-139 shortcuts: the create/edit form card is always on the page, so
+  // F2 saves it (except while the inline delete-reason prompt is open);
+  // F8 goes to Search, or to the form's first field while editing; Esc
+  // cancels the delete prompt / the edit, else clears the search.
+  usePageShortcuts({
+    onSave: deletingId ? undefined : () => { void save({ preventDefault: () => {} } as React.FormEvent); },
+    saveEnabled: !busy,
+    onF8: () => focusField(editingId ? nameRef : searchRef),
+    onEsc: deletingId
+      ? () => { setDeletingId(null); setDeleteReason(''); }
+      : editingId
+        ? cancelEdit
+        : () => setSearch(''),
+  });
+
   const roles = (p: Party) => [p.is_customer && 'Customer', p.is_vendor && 'Vendor', p.is_refiner && 'Refiner', p.is_bullion_dealer && 'Bullion dealer'].filter(Boolean).join(', ') || '—';
 
   return (
     <div>
       <h1 style={{ marginTop: 0 }}>Parties</h1>
+      <ShortcutStrip keys={masterStripKeys()} />
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
         <h3 style={{ marginTop: 0 }}>{editingId ? 'Edit party' : 'Add a party'}</h3>
-        <form onSubmit={save}>
+        <form onSubmit={save} onKeyDown={formEnterChain} data-enter-chain>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(15rem, 100%), 1fr))', gap: '0 1rem' }}>
-            <div className="gv-field"><label>Name</label><input required value={form.name} onChange={(e) => set('name', e.target.value)} /></div>
+            <div className="gv-field"><label>Name</label><input ref={nameRef} required value={form.name} onChange={(e) => set('name', e.target.value)} /></div>
             <div className="gv-field"><label>Mobile</label><input value={form.mobile} onChange={(e) => set('mobile', e.target.value)} /></div>
             <div className="gv-field"><label>CNIC</label><input value={form.cnic} onChange={(e) => set('cnic', e.target.value)} /></div>
             <div className="gv-field"><label>Address</label><input value={form.address} onChange={(e) => set('address', e.target.value)} /></div>
@@ -121,7 +143,7 @@ export default function PartiesPage() {
           </div>
           <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? 'Saving…' : editingId ? 'Save changes' : 'Add party'}</button>
-            {editingId && <button type="button" className="gv-btn-secondary" onClick={() => { setEditingId(null); setForm({ ...EMPTY }); }}>Cancel edit</button>}
+            {editingId && <button type="button" className="gv-btn-secondary" onClick={cancelEdit}>Cancel edit</button>}
           </div>
         </form>
       </div>
@@ -129,7 +151,7 @@ export default function PartiesPage() {
       <div style={{ display: 'flex', gap: '1rem', alignItems: 'end', flexWrap: 'wrap' }}>
         <div className="gv-field" style={{ flex: '1 1 16rem', maxWidth: '24rem' }}>
           <label>Search by name or mobile</label>
-          <input data-hotkey="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Start typing…" />
+          <input ref={searchRef} data-hotkey="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Start typing…" />
         </div>
         <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer', paddingBottom: '0.6rem' }}>
           <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted

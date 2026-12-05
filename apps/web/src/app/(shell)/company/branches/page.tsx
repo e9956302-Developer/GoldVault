@@ -1,6 +1,8 @@
 'use client';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
+import { focusField, formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
+import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
 
 interface Branch {
   id: string;
@@ -54,6 +56,8 @@ export default function CompanyBranchesPage() {
   const [historyRows, setHistoryRows] = useState<RateEntry[] | null>(null);
   const [histFrom, setHistFrom] = useState('');
   const [histTo, setHistTo] = useState('');
+  const nameRef = useRef<HTMLInputElement | null>(null);
+  const histFromRef = useRef<HTMLInputElement | null>(null);
 
   const canSetRate = rights.includes('*') || rights.includes('gold_rate.set');
   const canViewRate = rights.includes('*') || rights.includes('gold_rate.view');
@@ -160,25 +164,49 @@ export default function CompanyBranchesPage() {
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
+  function cancelEdit() { setEditingId(null); setForm({ name: '', code: '' }); }
+
+  // REQ-139 shortcuts: this page has no search box. F2 saves the branch
+  // form (always on the page) — except while the inline rate form or
+  // delete-reason prompt is open. F8 focuses the rate-history From filter
+  // while that panel is open, else the form's name field (the page's
+  // first working field). Esc cancels, innermost first: rate form,
+  // delete prompt, edit, then the rate-history panel.
+  usePageShortcuts({
+    onSave: rateFormBranch || deletingId ? undefined : () => { void save({ preventDefault: () => {} } as React.FormEvent); },
+    saveEnabled: !busy,
+    onF8: () => focusField(historyBranch ? histFromRef : nameRef),
+    onEsc: rateFormBranch
+      ? () => setRateFormBranch(null)
+      : deletingId
+        ? () => { setDeletingId(null); setDeleteReason(''); }
+        : editingId
+          ? cancelEdit
+          : historyBranch
+            ? () => setHistoryBranch(null)
+            : undefined,
+  });
+
   return (
     <div>
       <h1 style={{ marginTop: 0 }}>Branches &amp; Outlets</h1>
+      <ShortcutStrip keys={masterStripKeys()} />
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
         <h3 style={{ marginTop: 0 }}>{editingId ? 'Edit branch' : 'Add a branch'}</h3>
-        <form onSubmit={save} style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'end' }}>
+        <form onSubmit={save} onKeyDown={formEnterChain} data-enter-chain style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'end' }}>
           <div className="gv-field" style={{ marginBottom: 0 }}>
             <label>Branch name</label>
-            <input required value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} placeholder="e.g. Saddar Branch" />
+            <input ref={nameRef} required value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} placeholder="e.g. Saddar Branch" />
           </div>
           <div className="gv-field" style={{ marginBottom: 0 }}>
             <label>Branch code (used in document numbers)</label>
             <input required value={form.code} onChange={(e) => setForm((f) => ({ ...f, code: e.target.value }))} placeholder="e.g. 02" />
           </div>
           <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? 'Saving…' : editingId ? 'Save changes' : 'Add branch'}</button>
-          {editingId && <button type="button" className="gv-btn-secondary" onClick={() => { setEditingId(null); setForm({ name: '', code: '' }); }}>Cancel edit</button>}
+          {editingId && <button type="button" className="gv-btn-secondary" onClick={cancelEdit}>Cancel edit</button>}
         </form>
       </div>
 
@@ -256,7 +284,7 @@ export default function CompanyBranchesPage() {
           <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'end', flexWrap: 'wrap', margin: '0.75rem 0' }}>
             <div className="gv-field" style={{ marginBottom: 0 }}>
               <label>From</label>
-              <input type="date" value={histFrom} onChange={(e) => setHistFrom(e.target.value)} />
+              <input ref={histFromRef} type="date" value={histFrom} onChange={(e) => setHistFrom(e.target.value)} />
             </div>
             <div className="gv-field" style={{ marginBottom: 0 }}>
               <label>To</label>

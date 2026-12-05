@@ -1,6 +1,8 @@
 'use client';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
+import { usePageShortcuts } from '@/components/use-page-shortcuts';
+import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
 
 // Expenses (EXP / EXPR) and Gold Expenses (GE / GER) — spec section 5.
 // Expenses are shop costs: posting moves cash (and/or gold) OUT of the
@@ -418,6 +420,29 @@ export default function ExpensesPage() {
 
   const returnSessions = returnFor ? openSessionsFor(returnFor.branch_id) : [];
 
+  // ---------- keyboard scheme (REQ-139, shared hook + strip) ----------
+  const formRef = useRef<HTMLFormElement>(null);
+  const branchRef = useRef<HTMLSelectElement>(null);
+  const dateRef = useRef<HTMLInputElement>(null);
+  const typeRef = useRef<HTMLSelectElement>(null);
+  const sessionRef = useRef<HTMLSelectElement>(null);
+  const amountRef = useRef<HTMLInputElement>(null);
+  const goldWeightRef = useRef<HTMLInputElement>(null);
+  const goldRateRef = useRef<HTMLInputElement>(null);
+  const descRef = useRef<HTMLInputElement>(null);
+
+  function enterTo(next: React.RefObject<HTMLElement | null>) {
+    return (e: React.KeyboardEvent) => {
+      if (e.key === 'Enter') { e.preventDefault(); next.current?.focus(); }
+    };
+  }
+
+  usePageShortcuts({
+    onSave: panelOpen ? () => formRef.current?.requestSubmit() : undefined,
+    saveEnabled: !busy,
+    onF8: panelOpen ? () => { (editingId ? dateRef : branchRef).current?.focus(); } : undefined,
+  });
+
   return (
     <div>
       <h1 style={{ marginTop: 0 }}>Expenses</h1>
@@ -453,13 +478,15 @@ export default function ExpensesPage() {
 
       {/* ---------- create / edit panel ---------- */}
       {panelOpen && !showDeleted && (
-        <form onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
+        <form ref={formRef} onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
           <h3 style={{ marginTop: 0 }}>{editingId ? `Edit draft — ${KIND_LABEL[kind]}` : `New ${KIND_LABEL[kind]}`}</h3>
+          <ShortcutStrip keys={entryStripKeys({ f8Label: 'First field', enterLabel: 'Next field', escLabel: null })} />
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             {!editingId && (
               <div className="gv-field">
                 <label>Branch</label>
-                <select value={fBranchId} onChange={(e) => { setFBranchId(e.target.value); setFSessionId(''); }} style={selectStyle}>
+                <select ref={branchRef} value={fBranchId} onChange={(e) => { setFBranchId(e.target.value); setFSessionId(''); }} style={selectStyle}
+                  onKeyDown={enterTo(dateRef)}>
                   <option value="">Select branch…</option>
                   {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
                 </select>
@@ -473,11 +500,13 @@ export default function ExpensesPage() {
             )}
             <div className="gv-field">
               <label>Date</label>
-              <input type="date" required value={fDate} onChange={(e) => setFDate(e.target.value)} />
+              <input ref={dateRef} type="date" required value={fDate} onChange={(e) => setFDate(e.target.value)}
+                onKeyDown={enterTo(typeRef)} />
             </div>
             <div className="gv-field">
               <label>Expense type</label>
-              <select value={fTypeId} onChange={(e) => setFTypeId(e.target.value)} style={selectStyle}>
+              <select ref={typeRef} value={fTypeId} onChange={(e) => setFTypeId(e.target.value)} style={selectStyle}
+                onKeyDown={enterTo(effectiveSessions.length > 0 ? sessionRef : kind === 'cash' ? amountRef : goldWeightRef)}>
                 <option value="">No type (uncategorised)</option>
                 {types.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
               </select>
@@ -485,7 +514,8 @@ export default function ExpensesPage() {
             <div className="gv-field">
               <label>Paid from — counter session</label>
               {effectiveSessions.length > 0 ? (
-                <select value={fSessionId} onChange={(e) => setFSessionId(e.target.value)} style={selectStyle}>
+                <select ref={sessionRef} value={fSessionId} onChange={(e) => setFSessionId(e.target.value)} style={selectStyle}
+                  onKeyDown={enterTo(kind === 'cash' ? amountRef : goldWeightRef)}>
                   <option value="">No counter movement</option>
                   {effectiveSessions.map((c) => (
                     <option key={c.open_session_id!} value={c.open_session_id!}>{c.name} — open since {c.opened_at ? fmtDate(c.opened_at) : ''}</option>
@@ -507,11 +537,13 @@ export default function ExpensesPage() {
               <>
                 <div className="gv-field">
                   <label>Amount paid out (Rs)</label>
-                  <input data-hotkey="received" inputMode="decimal" value={fAmount} onChange={(e) => setFAmount(e.target.value)} placeholder="0.00" />
+                  <input ref={amountRef} data-hotkey="received" inputMode="decimal" value={fAmount} onChange={(e) => setFAmount(e.target.value)} placeholder="0.00"
+                    onKeyDown={enterTo(goldWeightRef)} />
                 </div>
                 <div className="gv-field">
                   <label>Gold paid out (g, optional)</label>
-                  <input inputMode="decimal" value={fGoldWeight} onChange={(e) => setFGoldWeight(e.target.value)} placeholder="0.000" />
+                  <input ref={goldWeightRef} inputMode="decimal" value={fGoldWeight} onChange={(e) => setFGoldWeight(e.target.value)} placeholder="0.000"
+                    onKeyDown={enterTo(descRef)} />
                 </div>
               </>
             )}
@@ -519,11 +551,13 @@ export default function ExpensesPage() {
               <>
                 <div className="gv-field">
                   <label>Gold weight paid out (g)</label>
-                  <input inputMode="decimal" value={fGoldWeight} onChange={(e) => setFGoldWeight(e.target.value)} placeholder="0.000" />
+                  <input ref={goldWeightRef} inputMode="decimal" value={fGoldWeight} onChange={(e) => setFGoldWeight(e.target.value)} placeholder="0.000"
+                    onKeyDown={enterTo(goldRateRef)} />
                 </div>
                 <div className="gv-field">
                   <label>Gold rate (Rs per gram)</label>
-                  <input inputMode="decimal" value={fGoldRate} onChange={(e) => setFGoldRate(e.target.value)} placeholder="0.00" />
+                  <input ref={goldRateRef} inputMode="decimal" value={fGoldRate} onChange={(e) => setFGoldRate(e.target.value)} placeholder="0.00"
+                    onKeyDown={enterTo(descRef)} />
                   {equivalentPreview !== null && (
                     <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
                       Amount equivalent: <strong style={{ color: 'var(--gv-ink)' }}>Rs {fmtRs(equivalentPreview)}</strong>.
@@ -534,7 +568,7 @@ export default function ExpensesPage() {
             )}
             <div className="gv-field">
               <label>Description / narration</label>
-              <input value={fDescription} onChange={(e) => setFDescription(e.target.value)} placeholder="What was this expense for?" />
+              <input ref={descRef} value={fDescription} onChange={(e) => setFDescription(e.target.value)} placeholder="What was this expense for?" />
             </div>
           </div>
 

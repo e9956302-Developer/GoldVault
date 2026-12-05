@@ -1,6 +1,8 @@
 'use client';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
+import { usePageShortcuts } from '@/components/use-page-shortcuts';
+import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
 
 // Ready-made Sales (spec section 9.2) + Return (section 5A) — SL / SLR,
 // over TAGGED stock items. Tagging an item brings it into branch stock
@@ -569,6 +571,43 @@ export default function SalesPage() {
   const customerLabel = (d: DocRow) => d.party_name ?? d.customer_name ?? '—';
   const returnSessions = returnFor ? openSessionsFor(returnFor.branch_id) : [];
 
+  // ---------- keyboard scheme (REQ-139, shared hook + strip) ----------
+  const branchRef = useRef<HTMLElement | null>(null);
+  const customerRef = useRef<HTMLElement | null>(null);
+  const dateRef = useRef<HTMLElement | null>(null);
+  const sessionRef = useRef<HTMLElement | null>(null);
+  const receivedRef = useRef<HTMLInputElement>(null);
+  const rateRef = useRef<HTMLElement | null>(null);
+  const narrationRef = useRef<HTMLElement | null>(null);
+  const tagRef = useRef<HTMLInputElement>(null);
+  const discountRef = useRef<HTMLInputElement | null>(null);
+
+  function enterTo(next: React.RefObject<HTMLElement | null>, fallback?: React.RefObject<HTMLElement | null>) {
+    return (e: React.KeyboardEvent) => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      const el = next.current as (HTMLElement & { disabled?: boolean }) | null;
+      if (el && !el.disabled) el.focus();
+      else fallback?.current?.focus();
+    };
+  }
+
+  const formOpen = panelOpen && !showDeleted;
+  usePageShortcuts({
+    // F2 saves the draft exactly as the form's Save button does — but only in
+    // the plain create/edit context: when a post/return/view panel is open,
+    // F2 keeps its previous meaning (the shell handler clicks Confirm post).
+    onSave: formOpen && !postConfirm && !returnFor && !view
+      ? () => { void saveDraft({ preventDefault: () => undefined } as unknown as React.FormEvent); }
+      : undefined,
+    saveEnabled: !busy,
+    onF8: formOpen ? () => { tagRef.current?.focus(); tagRef.current?.select(); } : undefined,
+    onF9: formOpen ? () => { discountRef.current?.focus(); discountRef.current?.select(); } : undefined,
+    onF10: formOpen ? () => { receivedRef.current?.focus(); receivedRef.current?.select(); } : undefined,
+    // Esc clears the tag being typed (the line-entry row); header and cart stay.
+    onEsc: formOpen ? () => setTagInput('') : undefined,
+  });
+
   const itemTable = (rows: StockItem[], mode: 'live' | 'deleted') => (
     <div style={{ overflowX: 'auto' }}>
       <div className="gv-table-wrap">
@@ -721,11 +760,12 @@ export default function SalesPage() {
       {panelOpen && !showDeleted && (
         <form onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
           <h3 style={{ marginTop: 0 }}>{editingId ? 'Edit draft — Ready-made Sale (SL)' : 'New Ready-made Sale (SL)'}</h3>
+          <ShortcutStrip keys={entryStripKeys({ f8Label: 'Tag number', f9Label: 'Discount', f10Label: 'Payment' })} />
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             {!editingId && (
               <div className="gv-field">
                 <label>Branch</label>
-                <select value={fBranchId} onChange={(e) => { setFBranchId(e.target.value); setFSessionId(''); }} style={selectStyle}>
+                <select ref={(el) => { branchRef.current = el; }} value={fBranchId} onChange={(e) => { setFBranchId(e.target.value); setFSessionId(''); }} onKeyDown={enterTo(customerRef)} style={selectStyle}>
                   <option value="">Select branch…</option>
                   {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
                 </select>
@@ -745,7 +785,7 @@ export default function SalesPage() {
               </div>
               {customerMode === 'party' ? (
                 <>
-                  <select value={fPartyId} onChange={(e) => setFPartyId(e.target.value)} style={selectStyle}>
+                  <select ref={(el) => { customerRef.current = el; }} value={fPartyId} onChange={(e) => setFPartyId(e.target.value)} onKeyDown={enterTo(dateRef)} style={selectStyle}>
                     <option value="">Select party…</option>
                     {parties.map((p) => (
                       <option key={p.id} value={p.id}>
@@ -761,19 +801,19 @@ export default function SalesPage() {
                 </>
               ) : (
                 <>
-                  <input value={fCustomerName} onChange={(e) => setFCustomerName(e.target.value)} placeholder="Customer name (printed on the voucher)" />
+                  <input ref={(el) => { customerRef.current = el; }} value={fCustomerName} onChange={(e) => setFCustomerName(e.target.value)} onKeyDown={enterTo(dateRef)} placeholder="Customer name (printed on the voucher)" />
                   <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Walk-in — the sale must be paid in full at posting.</span>
                 </>
               )}
             </div>
             <div className="gv-field">
               <label>Date</label>
-              <input type="date" required value={fDate} onChange={(e) => setFDate(e.target.value)} />
+              <input type="date" required ref={(el) => { dateRef.current = el; }} value={fDate} onChange={(e) => setFDate(e.target.value)} onKeyDown={enterTo(sessionRef, receivedRef)} />
             </div>
             <div className="gv-field">
               <label>Counter session (cash received)</label>
               {effectiveSessions.length > 0 ? (
-                <select value={fSessionId} onChange={(e) => setFSessionId(e.target.value)} style={selectStyle}>
+                <select ref={(el) => { sessionRef.current = el; }} value={fSessionId} onChange={(e) => setFSessionId(e.target.value)} onKeyDown={enterTo(receivedRef)} style={selectStyle}>
                   <option value="">No counter movement</option>
                   {effectiveSessions.map((c) => (
                     <option key={c.open_session_id!} value={c.open_session_id!}>{c.name} — open since {c.opened_at ? fmtDate(c.opened_at) : ''}</option>
@@ -793,15 +833,15 @@ export default function SalesPage() {
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field">
               <label>Received from the customer (Rs)</label>
-              <input data-hotkey="received" inputMode="decimal" value={fReceivedAmount} onChange={(e) => setFReceivedAmount(e.target.value)} placeholder="0.00" />
+              <input ref={receivedRef} data-hotkey="received" inputMode="decimal" value={fReceivedAmount} onChange={(e) => setFReceivedAmount(e.target.value)} onKeyDown={enterTo(rateRef)} placeholder="0.00" />
             </div>
             <div className="gv-field">
               <label>Gold rate (Rs per gram)</label>
-              <input inputMode="decimal" value={fGoldRate} onChange={(e) => setFGoldRate(e.target.value)} placeholder="0.00" />
+              <input ref={(el) => { rateRef.current = el; }} inputMode="decimal" value={fGoldRate} onChange={(e) => setFGoldRate(e.target.value)} onKeyDown={enterTo(narrationRef)} placeholder="0.00" />
             </div>
             <div className="gv-field">
               <label>Narration</label>
-              <input value={fNarration} onChange={(e) => setFNarration(e.target.value)} placeholder="Optional note on this document" />
+              <input ref={(el) => { narrationRef.current = el; }} value={fNarration} onChange={(e) => setFNarration(e.target.value)} onKeyDown={enterTo(tagRef)} placeholder="Optional note on this document" />
             </div>
           </div>
 
@@ -811,6 +851,7 @@ export default function SalesPage() {
             <div className="gv-field" style={{ flex: '1 1 16rem', marginBottom: 0 }}>
               <label>Tag number</label>
               <input
+                ref={tagRef}
                 data-hotkey="search"
                 value={tagInput}
                 onChange={(e) => setTagInput(e.target.value)}
@@ -837,7 +878,7 @@ export default function SalesPage() {
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(13rem, 100%), 1fr))', gap: '0 1rem', marginTop: '0.5rem' }}>
                   <div className="gv-field">
                     <label>Discount (Rs)</label>
-                    <input data-hotkey="discount" inputMode="decimal" value={l.discount} onChange={(e) => setLine(i, { discount: e.target.value })} placeholder="0.00" style={inputStyle} />
+                    <input ref={i === 0 ? (el) => { discountRef.current = el; } : undefined} data-hotkey="discount" inputMode="decimal" value={l.discount} onChange={(e) => setLine(i, { discount: e.target.value })} placeholder="0.00" style={inputStyle} />
                   </div>
                 </div>
                 <span className="gv-muted" style={{ fontSize: '0.9rem' }}>

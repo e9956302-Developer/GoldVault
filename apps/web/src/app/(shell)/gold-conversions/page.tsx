@@ -1,6 +1,8 @@
 'use client';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
+import { usePageShortcuts } from '@/components/use-page-shortcuts';
+import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
 
 // Gold Conversion (CV / CVR) — spec section 5, decision 21's standalone
 // utility. A conversion reclassifies a party's OWN balances at a rate: gold
@@ -311,6 +313,27 @@ export default function GoldConversionsPage() {
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
   }
 
+  // ---------- keyboard scheme (REQ-139, shared hook + strip) ----------
+  const formRef = useRef<HTMLFormElement>(null);
+  const branchRef = useRef<HTMLSelectElement>(null);
+  const partyRef = useRef<HTMLSelectElement>(null);
+  const dateRef = useRef<HTMLInputElement>(null);
+  const givenRef = useRef<HTMLInputElement>(null);
+  const rateRef = useRef<HTMLInputElement>(null);
+  const narrationRef = useRef<HTMLInputElement>(null);
+
+  function enterTo(next: React.RefObject<HTMLElement | null>) {
+    return (e: React.KeyboardEvent) => {
+      if (e.key === 'Enter') { e.preventDefault(); next.current?.focus(); }
+    };
+  }
+
+  usePageShortcuts({
+    onSave: panelOpen ? () => formRef.current?.requestSubmit() : undefined,
+    saveEnabled: !busy,
+    onF8: panelOpen ? () => { (editingId ? partyRef : branchRef).current?.focus(); } : undefined,
+  });
+
   return (
     <div>
       <h1 style={{ marginTop: 0 }}>Gold Conversion</h1>
@@ -334,13 +357,15 @@ export default function GoldConversionsPage() {
 
       {/* ---------- create / edit panel ---------- */}
       {panelOpen && !showDeleted && (
-        <form onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
+        <form ref={formRef} onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
           <h3 style={{ marginTop: 0 }}>{editingId ? 'Edit draft — Gold Conversion' : 'New Gold Conversion'}</h3>
+          <ShortcutStrip keys={entryStripKeys({ f8Label: 'First field', enterLabel: 'Next field', escLabel: null })} />
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             {!editingId && (
               <div className="gv-field">
                 <label>Branch</label>
-                <select value={fBranchId} onChange={(e) => setFBranchId(e.target.value)} style={selectStyle}>
+                <select ref={branchRef} value={fBranchId} onChange={(e) => setFBranchId(e.target.value)} style={selectStyle}
+                  onKeyDown={enterTo(partyRef)}>
                   <option value="">Select branch…</option>
                   {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
                 </select>
@@ -354,7 +379,8 @@ export default function GoldConversionsPage() {
             )}
             <div className="gv-field">
               <label>Party</label>
-              <select value={fPartyId} onChange={(e) => setFPartyId(e.target.value)} style={selectStyle}>
+              <select ref={partyRef} value={fPartyId} onChange={(e) => setFPartyId(e.target.value)} style={selectStyle}
+                onKeyDown={enterTo(dateRef)}>
                 <option value="">Select party…</option>
                 {parties.map((p) => (
                   <option key={p.id} value={p.id}>
@@ -370,7 +396,8 @@ export default function GoldConversionsPage() {
             </div>
             <div className="gv-field">
               <label>Date</label>
-              <input type="date" required value={fDate} onChange={(e) => setFDate(e.target.value)} />
+              <input ref={dateRef} type="date" required value={fDate} onChange={(e) => setFDate(e.target.value)}
+                onKeyDown={enterTo(givenRef)} />
             </div>
           </div>
 
@@ -393,11 +420,13 @@ export default function GoldConversionsPage() {
             </div>
             <div className="gv-field">
               <label>{fDirection === 'G' ? 'Gold to convert (g)' : 'Amount to convert (Rs)'}</label>
-              <input inputMode="decimal" value={fGiven} onChange={(e) => setFGiven(e.target.value)} placeholder={fDirection === 'G' ? '0.000' : '0.00'} />
+              <input ref={givenRef} inputMode="decimal" value={fGiven} onChange={(e) => setFGiven(e.target.value)} placeholder={fDirection === 'G' ? '0.000' : '0.00'}
+                onKeyDown={enterTo(rateRef)} />
             </div>
             <div className="gv-field">
               <label>Gold rate (Rs per gram)</label>
-              <input inputMode="decimal" value={fRate} onChange={(e) => setFRate(e.target.value)} placeholder="0.00" />
+              <input ref={rateRef} inputMode="decimal" value={fRate} onChange={(e) => setFRate(e.target.value)} placeholder="0.00"
+                onKeyDown={enterTo(narrationRef)} />
               {preview && (
                 <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
                   {fDirection === 'G'
@@ -408,7 +437,7 @@ export default function GoldConversionsPage() {
             </div>
             <div className="gv-field">
               <label>Narration</label>
-              <input value={fNarration} onChange={(e) => setFNarration(e.target.value)} placeholder="Optional note on this document" />
+              <input ref={narrationRef} value={fNarration} onChange={(e) => setFNarration(e.target.value)} placeholder="Optional note on this document" />
             </div>
           </div>
 

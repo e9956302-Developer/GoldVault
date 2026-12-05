@@ -1,6 +1,8 @@
 'use client';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
+import { formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
+import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
 
 // Jewellery Workshop (spec section 7) — job cards (WJ) and returns (WR).
 // A job card issues gold/products to a karigar — an employee, or an outside
@@ -149,6 +151,9 @@ export default function WorkshopPage() {
   const [fOrderRef, setFOrderRef] = useState('');
   const [fNarration, setFNarration] = useState('');
   const [lines, setLines] = useState<EditLine[]>([newIssueLine()]);
+  const branchRef = useRef<HTMLSelectElement>(null);
+  const karigarTypeRef = useRef<HTMLSelectElement>(null);
+  const jobFormRef = useRef<HTMLFormElement>(null);
   const [view, setView] = useState<JobDetail | null>(null);
   const [postConfirm, setPostConfirm] = useState<JobRow | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -371,8 +376,8 @@ export default function WorkshopPage() {
     return body;
   }
 
-  async function saveDraft(e: React.FormEvent) {
-    e.preventDefault();
+  async function saveDraft(e?: React.FormEvent) {
+    e?.preventDefault();
     const body = validateForm();
     if (!body) return;
     setBusy(true); fail(''); setNotice('');
@@ -485,11 +490,42 @@ export default function WorkshopPage() {
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
   }
 
+  // REQ-139 shortcuts for the job card entry form. While the issue (post)
+  // confirmation is open nothing is registered here, so F2 keeps its
+  // existing meaning there (the shell clicks the Confirm issue button via
+  // data-hotkey="post"); the return/close panels are likewise untouched.
+  const jobFormActive = panelOpen && !showDeleted && !postConfirm && !returnFor && !closeFor;
+  function clearLastLine() {
+    setLines((ls) => {
+      if (ls.length === 0) return ls;
+      const next = [...ls];
+      next[next.length - 1] = { ...newIssueLine(), key: next[next.length - 1].key };
+      return next;
+    });
+  }
+  function lineSourceEnter(e: React.KeyboardEvent, isLast: boolean) {
+    if (e.key !== 'Enter' || !isLast) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setLines((ls) => [...ls, newIssueLine()]);
+    requestAnimationFrame(() => {
+      const els = jobFormRef.current?.querySelectorAll<HTMLElement>('[data-issue-product]');
+      els?.[els.length - 1]?.focus();
+    });
+  }
+  usePageShortcuts({
+    onSave: jobFormActive ? () => { void saveDraft(); } : undefined,
+    saveEnabled: !busy,
+    onF8: jobFormActive ? () => { (branchRef.current ?? karigarTypeRef.current)?.focus(); } : undefined,
+    onEsc: jobFormActive ? clearLastLine : undefined,
+  });
+
   const retUnaccountedAfter = returnFor ? Number(returnFor.figures.unsettled) - retTotal : 0;
 
   return (
     <div>
       <h1 style={{ marginTop: 0 }}>Workshop</h1>
+      {jobFormActive && <ShortcutStrip keys={entryStripKeys({ f8Label: editingId ? 'Karigar type' : 'Branch' })} />}
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
@@ -513,13 +549,13 @@ export default function WorkshopPage() {
       </div>
 
       {panelOpen && !showDeleted && (
-        <form onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
+        <form ref={jobFormRef} onSubmit={saveDraft} onKeyDown={formEnterChain} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
           <h3 style={{ marginTop: 0 }}>{editingId ? 'Edit draft job card (WJ)' : 'New Job Card (WJ)'}</h3>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             {!editingId && (
               <div className="gv-field">
                 <label>Branch</label>
-                <select value={fBranchId} onChange={(e) => setFBranchId(e.target.value)} style={selectStyle}>
+                <select ref={branchRef} value={fBranchId} onChange={(e) => setFBranchId(e.target.value)} style={selectStyle}>
                   <option value="">Select branch…</option>
                   {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
                 </select>
@@ -533,7 +569,7 @@ export default function WorkshopPage() {
             )}
             <div className="gv-field">
               <label>Karigar type</label>
-              <select value={fKarigarType} onChange={(e) => { setFKarigarType(e.target.value as 'employee' | 'party'); setFKarigarId(''); }} style={selectStyle}>
+              <select ref={karigarTypeRef} value={fKarigarType} onChange={(e) => { setFKarigarType(e.target.value as 'employee' | 'party'); setFKarigarId(''); }} style={selectStyle}>
                 <option value="employee">Employee (in-house karigar)</option>
                 <option value="party">Outside worker (party)</option>
               </select>
@@ -586,7 +622,7 @@ export default function WorkshopPage() {
                 {lines.map((l, i) => (
                   <tr key={l.key}>
                     <td>
-                      <select value={l.productId} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, productId: e.target.value } : x))} style={selectStyle}>
+                      <select data-issue-product value={l.productId} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, productId: e.target.value } : x))} style={selectStyle}>
                         <option value="">Select product…</option>
                         {products.map((p) => <option key={p.id} value={p.id}>{p.name}{p.sku ? ` (${p.sku})` : ''}</option>)}
                       </select>
@@ -595,7 +631,7 @@ export default function WorkshopPage() {
                     <td><input inputMode="decimal" value={l.qty} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, qty: e.target.value } : x))} style={inputStyle} placeholder="0.00" /></td>
                     <td><input inputMode="decimal" value={l.weight} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, weight: e.target.value } : x))} style={inputStyle} placeholder="0.000" /></td>
                     <td>
-                      <select value={l.source} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, source: e.target.value } : x))} style={selectStyle}>
+                      <select value={l.source} onKeyDown={(e) => lineSourceEnter(e, i === lines.length - 1)} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, source: e.target.value } : x))} style={selectStyle}>
                         <option value="stock">Branch stock</option>
                         <option value="customer">Customer material</option>
                       </select>

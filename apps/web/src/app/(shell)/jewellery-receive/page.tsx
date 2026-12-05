@@ -1,6 +1,8 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
+import { usePageShortcuts } from '@/components/use-page-shortcuts';
+import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
 
 // Jewellery Receive (spec section 4) + Jewellery Receive Return (section 5A,
 // decision 11) — JR / JRR. Finished jewellery comes back from the karigar /
@@ -739,19 +741,9 @@ export default function JewelleryReceivePage() {
     };
   }
 
-  useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      if (mode !== 'create') return;
-      if (e.key === 'F2' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) {
-        e.preventDefault();
-        void saveTransaction();
-      } else if (e.key === 'F8') {
-        e.preventDefault();
-        productRef.current?.focus();
-      }
-    }
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+  usePageShortcuts({
+    onSave: mode === 'create' ? () => { void saveTransaction(); } : undefined,
+    onF8: mode === 'create' ? () => { productRef.current?.focus(); } : undefined,
   });
 
   const updGoldTag = balanceView ? balanceTag(balanceView.updGold) : null;
@@ -768,9 +760,7 @@ export default function JewelleryReceivePage() {
         </div>
       </div>
       {mode === 'create' && !noBranch && (
-        <p className="gv-gc-strip">
-          <kbd>Enter</kbd> Next field · on the last line field, adds the line — <kbd>F2</kbd> Save Transaction — <kbd>F8</kbd> Product field — <kbd>Esc</kbd> Clear line
-        </p>
+        <ShortcutStrip keys={entryStripKeys({ f8Label: 'Product field' })} />
       )}
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}

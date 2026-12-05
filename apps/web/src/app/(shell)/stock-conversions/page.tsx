@@ -1,6 +1,8 @@
 'use client';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
+import { usePageShortcuts } from '@/components/use-page-shortcuts';
+import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
 
 // Stock Conversion (SC / SCR) — spec section 5, generalized by decision 24.
 // One document carries TWO line sets in a single branch: OUT lines (stock
@@ -350,24 +352,66 @@ export default function StockConversionsPage() {
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
   }
 
-  function lineEditor(title: string, lines: EditLine[], setter: React.Dispatch<React.SetStateAction<EditLine[]>>, totals: { qty: number; weight: number }) {
+  // ---------- keyboard scheme (REQ-139, shared hook + strip) ----------
+  const formRef = useRef<HTMLFormElement>(null);
+  const branchRef = useRef<HTMLSelectElement>(null);
+  const dateRef = useRef<HTMLInputElement>(null);
+  const narrationRef = useRef<HTMLInputElement>(null);
+  const firstOutProductRef = useRef<HTMLElement | null>(null);
+
+  function enterTo(next: React.RefObject<HTMLElement | null>) {
+    return (e: React.KeyboardEvent) => {
+      if (e.key === 'Enter') { e.preventDefault(); next.current?.focus(); }
+    };
+  }
+
+  /** Enter inside a line table: move to the next cell in field order; on the
+   *  last cell of the last row, add a line and focus its product select. */
+  function lineEnter(which: 'out' | 'in') {
+    return (e: React.KeyboardEvent<HTMLElement>) => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      const table = e.currentTarget.closest('table');
+      if (!table) return;
+      const cells = Array.from(table.querySelectorAll<HTMLElement>('tbody select, tbody input'));
+      const idx = cells.indexOf(e.currentTarget as HTMLElement);
+      const next = cells[idx + 1];
+      if (next) { next.focus(); if (next instanceof HTMLInputElement) next.select(); return; }
+      (which === 'out' ? setOutLines : setInLines)((rows) => [...rows, blankLine()]);
+      setTimeout(() => {
+        const selects = document.querySelectorAll<HTMLElement>(`[data-line-table="${which}"] tbody select`);
+        selects[selects.length - 1]?.focus();
+      }, 0);
+    };
+  }
+
+  usePageShortcuts({
+    onSave: panelOpen ? () => formRef.current?.requestSubmit() : undefined,
+    saveEnabled: !busy,
+    onF8: panelOpen ? () => { firstOutProductRef.current?.focus(); } : undefined,
+  });
+
+  function lineEditor(title: string, which: 'out' | 'in', lines: EditLine[], setter: React.Dispatch<React.SetStateAction<EditLine[]>>, totals: { qty: number; weight: number }) {
     return (
       <div>
         <h4 style={{ margin: '0.75rem 0 0.5rem' }}>{title}</h4>
         <div className="gv-table-wrap">
-          <table className="gv-table">
+          <table className="gv-table" data-line-table={which}>
             <thead><tr><th>Product</th><th className="gv-num">Qty</th><th className="gv-num">Weight (g)</th><th></th></tr></thead>
             <tbody>
-              {lines.map((l) => (
+              {lines.map((l, i) => (
                 <tr key={l.key}>
                   <td>
-                    <select value={l.productId} onChange={(e) => updateLine(setter, l.key, { productId: e.target.value })} style={selectStyle}>
+                    <select
+                      ref={which === 'out' && i === 0 ? (el) => { firstOutProductRef.current = el; } : undefined}
+                      value={l.productId} onChange={(e) => updateLine(setter, l.key, { productId: e.target.value })} style={selectStyle}
+                      onKeyDown={lineEnter(which)}>
                       <option value="">Select product…</option>
                       {products.map((p) => <option key={p.id} value={p.id}>{p.name}{p.sku ? ` — ${p.sku}` : ''}</option>)}
                     </select>
                   </td>
-                  <td><input inputMode="decimal" value={l.qty} onChange={(e) => updateLine(setter, l.key, { qty: e.target.value })} placeholder="0.000" style={cellInput} /></td>
-                  <td><input inputMode="decimal" value={l.weight} onChange={(e) => updateLine(setter, l.key, { weight: e.target.value })} placeholder="0.000" style={cellInput} /></td>
+                  <td><input inputMode="decimal" value={l.qty} onChange={(e) => updateLine(setter, l.key, { qty: e.target.value })} placeholder="0.000" style={cellInput} onKeyDown={lineEnter(which)} /></td>
+                  <td><input inputMode="decimal" value={l.weight} onChange={(e) => updateLine(setter, l.key, { weight: e.target.value })} placeholder="0.000" style={cellInput} onKeyDown={lineEnter(which)} /></td>
                   <td>
                     <button type="button" className="gv-btn-secondary" disabled={lines.length <= 1} onClick={() => removeLine(setter, l.key)}>Remove</button>
                   </td>
@@ -438,13 +482,15 @@ export default function StockConversionsPage() {
 
       {/* ---------- create / edit panel ---------- */}
       {panelOpen && !showDeleted && (
-        <form onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
+        <form ref={formRef} onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
           <h3 style={{ marginTop: 0 }}>{editingId ? 'Edit draft — Stock Conversion' : 'New Stock Conversion'}</h3>
+          <ShortcutStrip keys={entryStripKeys({ f8Label: 'Product field', escLabel: null })} />
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             {!editingId && (
               <div className="gv-field">
                 <label>Branch</label>
-                <select value={fBranchId} onChange={(e) => setFBranchId(e.target.value)} style={selectStyle}>
+                <select ref={branchRef} value={fBranchId} onChange={(e) => setFBranchId(e.target.value)} style={selectStyle}
+                  onKeyDown={enterTo(dateRef)}>
                   <option value="">Select branch…</option>
                   {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
                 </select>
@@ -458,16 +504,18 @@ export default function StockConversionsPage() {
             )}
             <div className="gv-field">
               <label>Date</label>
-              <input type="date" required value={fDate} onChange={(e) => setFDate(e.target.value)} />
+              <input ref={dateRef} type="date" required value={fDate} onChange={(e) => setFDate(e.target.value)}
+                onKeyDown={enterTo(narrationRef)} />
             </div>
             <div className="gv-field">
               <label>Narration</label>
-              <input value={fNarration} onChange={(e) => setFNarration(e.target.value)} placeholder="Why is this stock being converted?" />
+              <input ref={narrationRef} value={fNarration} onChange={(e) => setFNarration(e.target.value)} placeholder="Why is this stock being converted?"
+                onKeyDown={enterTo(firstOutProductRef)} />
             </div>
           </div>
 
-          {lineEditor('OUT — stock leaving', outLines, setOutLines, outTotals)}
-          {lineEditor('IN — stock entering', inLines, setInLines, inTotals)}
+          {lineEditor('OUT — stock leaving', 'out', outLines, setOutLines, outTotals)}
+          {lineEditor('IN — stock entering', 'in', inLines, setInLines, inTotals)}
           <p className="gv-muted" style={{ fontSize: '0.85rem' }}>
             OUT total {fmtGold(outTotals.weight)} g → IN total {fmtGold(inTotals.weight)} g. The difference is
             expected whenever metal is lost in melting or making — it is not an error.
