@@ -4,6 +4,7 @@ import { AuditService } from '../audit/audit.service';
 import { StorageService } from '../attachments/storage.service';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
+import { planFlagEnabled } from '../subscriptions/plan-flags';
 
 /**
  * Product Picture Sharing (spec section 9.10). A design card is a product
@@ -53,6 +54,11 @@ export class SharingService {
 
   async updateCompanySettings(user: AuthedUser, dto: { shareWithinCompany?: boolean; shareCrossCompany?: boolean; shareWatermark?: boolean }) {
     requireRight(user, 'sharing.manage');
+    // REQ-143: cross-company sharing is an Enterprise plan flag, on top of
+    // the platform grants the visibility query already requires.
+    if (dto.shareCrossCompany === true && !(await planFlagEnabled(this.db, user.companyId, 'cross_company_sharing'))) {
+      throw new BadRequestException('Design-card sharing with other companies is available on the Enterprise package.');
+    }
     await this.db.platformQuery(
       `UPDATE companies SET share_within_company = COALESCE($2, share_within_company),
               share_cross_company = COALESCE($3, share_cross_company),
@@ -65,6 +71,9 @@ export class SharingService {
   /** Flag/unflag one of the company's own products as a shared design card. */
   async flag(user: AuthedUser, dto: { productId: string; scope: 'within' | 'cross'; shared: boolean; category?: string }) {
     requireRight(user, 'sharing.share');
+    if (dto.scope === 'cross' && dto.shared && !(await planFlagEnabled(this.db, user.companyId, 'cross_company_sharing'))) {
+      throw new BadRequestException('Design-card sharing with other companies is available on the Enterprise package.');
+    }
     return this.db.withTenant(user.companyId, async (client) => {
       const col = dto.scope === 'cross' ? 'share_cross' : 'share_within';
       const res = await client.query(
@@ -151,6 +160,14 @@ export class SharingService {
 
   async setGrant(user: AuthedUser, dto: { companyId: string; canShareOut: boolean; canReceiveIn: boolean }) {
     this.requirePlatform(user);
+    // Cross-company sharing is an Enterprise-plan feature (REQ-147): the
+    // platform grant is necessary but not sufficient — the company's plan
+    // must also carry the cross_company_sharing flag (the company-side
+    // toggle is gated the same way, REQ-143). Turning a grant OFF is
+    // always allowed.
+    if ((dto.canShareOut || dto.canReceiveIn) && !(await planFlagEnabled(this.db, dto.companyId, 'cross_company_sharing'))) {
+      throw new BadRequestException('Design-card sharing with other companies is available on the Enterprise package.');
+    }
     await this.db.platformQuery(
       `INSERT INTO sharing_grants (company_id, can_share_out, can_receive_in, updated_by)
        VALUES ($1,$2,$3,$4)

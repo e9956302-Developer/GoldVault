@@ -20,6 +20,7 @@ interface SubscriptionPlan {
   price: string;
   branch_limit: number;
   employee_limit: number | null;
+  counter_limit: number | null;
   trial_days: number;
   grace_days: number;
   feature_flags: Record<string, unknown>;
@@ -39,6 +40,7 @@ interface PlanForm {
   price: string;
   branchLimit: string;
   employeeLimit: string;
+  counterLimit: string;
   trialDays: string;
   graceDays: string;
   featureFlags: string;
@@ -50,6 +52,7 @@ const emptyForm: PlanForm = {
   price: '',
   branchLimit: '1',
   employeeLimit: '',
+  counterLimit: '',
   trialDays: '14',
   graceDays: '7',
   featureFlags: '{}',
@@ -158,6 +161,7 @@ export default function AdminPlansPage() {
         price: String(detail.price),
         branchLimit: String(detail.branch_limit),
         employeeLimit: detail.employee_limit === null ? '' : String(detail.employee_limit),
+        counterLimit: detail.counter_limit === null || detail.counter_limit === undefined ? '' : String(detail.counter_limit),
         trialDays: String(detail.trial_days),
         graceDays: String(detail.grace_days),
         featureFlags: JSON.stringify(detail.feature_flags ?? {}, null, 2),
@@ -217,6 +221,7 @@ export default function AdminPlansPage() {
       price: Number(form.price),
       branchLimit: Number(form.branchLimit),
       employeeLimit: form.employeeLimit.trim() === '' ? null : Number(form.employeeLimit),
+      counterLimit: form.counterLimit.trim() === '' ? null : Number(form.counterLimit),
       trialDays: Number(form.trialDays),
       graceDays: Number(form.graceDays),
       moduleKeys: selectedModules,
@@ -343,6 +348,10 @@ export default function AdminPlansPage() {
             <div className="gv-field">
               <label>Employee limit (blank = no limit)</label>
               <input type="number" min="1" step="1" value={form.employeeLimit} onChange={(e) => set('employeeLimit', e.target.value)} />
+            </div>
+            <div className="gv-field">
+              <label>Counter limit per branch (blank = no limit)</label>
+              <input type="number" min="1" step="1" value={form.counterLimit} onChange={(e) => set('counterLimit', e.target.value)} />
             </div>
             <div className="gv-field">
               <label>Trial days</label>
@@ -477,6 +486,7 @@ export default function AdminPlansPage() {
             <div className="gv-muted" style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', marginTop: '0.5rem' }}>
               <span>Branches: {plan.branch_limit}</span>
               <span>Employees: {plan.employee_limit ?? 'No limit'}</span>
+              <span>Counters/branch: {plan.counter_limit ?? 'No limit'}</span>
               <span>Trial: {plan.trial_days} day(s)</span>
               <span>Grace: {plan.grace_days} day(s)</span>
               <span>Feature flags: {Object.keys(plan.feature_flags ?? {}).length}</span>

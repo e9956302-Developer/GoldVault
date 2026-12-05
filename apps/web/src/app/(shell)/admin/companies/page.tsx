@@ -450,6 +450,11 @@ export default function AdminCompaniesPage() {
                   <option key={p.id} value={p.id}>{p.name} — {p.duration_months} month(s), Rs {Number(p.price).toLocaleString()}</option>
                 ))}
               </select>
+              {(() => { const sel = plans.find((p) => p.id === form.planId); return sel?.name === 'Basic — Option 1'
+                ? <p className="gv-muted" style={{ margin: '0.35rem 0 0' }}>For bullion &amp; casting counters — Gold Cast and Gold/Cash, without Jewellery Orders.</p>
+                : sel?.name === 'Basic — Option 2'
+                ? <p className="gv-muted" style={{ margin: '0.35rem 0 0' }}>For jewellery retail — Jewellery Orders and tagged stock, without Gold Cast.</p>
+                : null; })()}
             </div>
           </div>
           <button className="gv-btn" type="submit" disabled={creating} style={{ width: 'auto' }}>

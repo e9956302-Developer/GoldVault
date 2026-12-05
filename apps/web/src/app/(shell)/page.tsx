@@ -9,7 +9,7 @@ import Reveal from '@/components/reveal';
 // Signed-in visitors get an "Open GoldVault" CTA to /home; everyone else
 // gets Login CTAs to /login. All colours come from the --gv-* tokens.
 // Structure: landing reorganisation (13 modules) + plans redesign
-// (three tiers, Monthly/Yearly toggle, 34-row comparison) — Dec 2026.
+// (four plans incl. two Basic options, Monthly/Yearly toggle, 38-row comparison) — Dec 2026.
 
 const wrap: React.CSSProperties = { maxWidth: '76rem', margin: '0 auto', padding: '0 1.25rem' };
 const sectionPad: React.CSSProperties = { paddingTop: '2.5rem', paddingBottom: '0.5rem' };
@@ -193,114 +193,121 @@ function TrialForm() {
   );
 }
 
-// ---- Subscription plans (plans redesign, Dec 2026) -----------------------
+// ---- Subscription plans (four plans, Dec 2026) ---------------------------
 // One data source: TIERS carries every price/limit once; the cards, the
 // comparison table headers and the mobile comparison blocks all render
-// from TIERS + MATRIX. No price is typed twice.
+// from TIERS + MATRIX. No price is typed twice. Column order everywhere:
+// Basic — Option 1, Basic — Option 2, Medium, Enterprise.
 type Billing = 'monthly' | 'yearly';
 
 const TIERS = [
   {
-    name: 'Basic', monthly: 2500, yearly: 25000, popular: false,
+    name: 'Basic — Option 1', monthly: 2500, yearly: 25000, popular: false,
     yearlyEq: 'Rs 2,083 per month, billed yearly — save Rs 5,000',
     limits: ['Branches: 1', 'Staff accounts: up to 5', 'Counters per branch: up to 2'],
-    fit: 'For a single shop starting out.',
+    caption: 'For bullion & casting counters — Gold Cast and Gold/Cash, without Jewellery Orders.',
+  },
+  {
+    name: 'Basic — Option 2', monthly: 2500, yearly: 25000, popular: false,
+    yearlyEq: 'Rs 2,083 per month, billed yearly — save Rs 5,000',
+    limits: ['Branches: 1', 'Staff accounts: up to 5', 'Counters per branch: up to 2'],
+    caption: 'For jewellery retail — Jewellery Orders and tagged stock, without Gold Cast.',
   },
   {
     name: 'Medium', monthly: 4000, yearly: 40000, popular: true,
     yearlyEq: 'Rs 3,333 per month, billed yearly — save Rs 8,000',
     limits: ['Branches: up to 3', 'Staff accounts: up to 20', 'Counters per branch: up to 4'],
-    fit: 'For growing shops with branches and a workshop.',
+    caption: 'For growing shops with branches and a workshop.',
   },
   {
     name: 'Enterprise', monthly: 6000, yearly: 60000, popular: false,
     yearlyEq: 'Rs 5,000 per month, billed yearly — save Rs 12,000',
     limits: ['Branches: up to 10', 'Staff accounts: unlimited', 'Counters per branch: unlimited'],
-    fit: 'For multi-branch businesses that need everything.',
+    caption: 'For multi-branch businesses that need everything.',
   },
 ] as const;
 
 type Cell = boolean | string;
-// 8 groups, 34 rows — exactly as specified; cells are Basic/Medium/Enterprise.
-const MATRIX: { group: string; rows: { name: string; cells: [Cell, Cell, Cell] }[] }[] = [
+// 8 groups, 38 rows — the owner's packages file (5 Dec 2026) exactly;
+// cells are Basic Option 1 / Basic Option 2 / Medium / Enterprise.
+const MATRIX: { group: string; rows: { name: string; cells: [Cell, Cell, Cell, Cell] }[] }[] = [
   {
     group: 'Limits',
     rows: [
-      { name: 'Branches', cells: ['1', 'Up to 3', 'Up to 10'] },
-      { name: 'Staff accounts', cells: ['Up to 5', 'Up to 20', 'Unlimited'] },
-      { name: 'Cash counters per branch', cells: ['Up to 2', 'Up to 4', 'Unlimited'] },
+      { name: 'Branches', cells: ['1', '1', 'Up to 3', 'Up to 10'] },
+      { name: 'Staff accounts', cells: ['Up to 5', 'Up to 5', 'Up to 20', 'Unlimited'] },
+      { name: 'Cash counters per branch', cells: ['Up to 2', 'Up to 2', 'Up to 4', 'Unlimited'] },
     ],
   },
   {
     group: 'Counter & Sales',
     rows: [
-      { name: 'Ready-made tag sales', cells: [true, true, true] },
-      { name: 'Multiple cash counters with counted open & close', cells: [true, true, true] },
-      { name: 'Old Gold Purchase', cells: [true, true, true] },
-      { name: 'Counter verification by manager', cells: [true, true, true] },
+      { name: 'Ready-made tag sales', cells: [true, true, true, true] },
+      { name: 'Multiple cash counters with counted open & close', cells: [true, true, true, true] },
+      { name: 'Old Gold Purchase', cells: [true, true, true, true] },
     ],
   },
   {
     group: 'Gold Work',
     rows: [
-      { name: 'Gold/Cash Receive & Payment with gold conversion', cells: [true, true, true] },
-      { name: 'Gold Cast', cells: [true, true, true] },
-      { name: 'Gold Cast Jewellery', cells: [false, true, true] },
-      { name: 'Jewellery Order & Jewellery Receive', cells: [false, true, true] },
-      { name: 'Melting & Refining', cells: [false, true, true] },
-      { name: 'Gold & Stock Conversions', cells: [false, true, true] },
+      { name: 'Gold/Cash Receive & Payment', cells: [true, false, true, true] },
+      { name: 'Gold Cast', cells: [true, false, true, true] },
+      { name: 'Gold Cast Jewellery', cells: [false, true, true, true] },
+      { name: 'Jewellery Order', cells: [false, true, true, true] },
+      { name: 'Jewellery Receive', cells: [true, true, true, true] },
+      { name: 'Melting & Refining', cells: [false, false, true, true] },
+      { name: 'Gold & Stock Conversions', cells: [false, false, true, true] },
     ],
   },
   {
     group: 'Workshop & Repairs',
     rows: [
-      { name: 'Karigar workshop job cards with partial returns', cells: [false, true, true] },
-      { name: 'Wastage/loss settlement by authorised decision', cells: [false, true, true] },
-      { name: 'Repair jobs with intake photo', cells: [false, true, true] },
-      { name: 'Ready notifications for repairs and orders (CRM)', cells: [false, true, true] },
+      { name: 'Karigar workshop job cards with partial returns', cells: [false, false, true, true] },
+      { name: 'Wastage/loss settlement by authorised decision', cells: [false, false, true, true] },
+      { name: 'Repair jobs with intake photo', cells: [false, false, true, true] },
+      { name: 'Ready notifications for repairs and orders (CRM)', cells: [false, false, true, true] },
     ],
   },
   {
     group: 'Parties & Stock',
     rows: [
-      { name: 'One unified Party master with dual gold + cash balances', cells: [true, true, true] },
-      { name: 'Products, categories and tagged stock', cells: [true, true, true] },
-      { name: 'Opening balances & stock', cells: [true, true, true] },
-      { name: 'Inter-branch stock transfers', cells: [false, true, true] },
-      { name: 'Photos & attachments on records', cells: [true, true, true] },
+      { name: 'One unified Party master with dual gold + cash balances', cells: [true, true, true, true] },
+      { name: 'Products, categories and tagged stock', cells: [false, true, true, true] },
+      { name: 'Opening balances & stock', cells: [true, true, true, true] },
+      { name: 'Inter-branch stock transfers', cells: [false, false, true, true] },
+      { name: 'Photos & attachments on records', cells: [false, false, true, true] },
     ],
   },
   {
     group: 'People',
     rows: [
-      { name: 'Employees and salary history', cells: [true, true, true] },
-      { name: 'Attendance — manual entry', cells: [true, true, true] },
-      { name: 'Attendance — biometric / machine import', cells: [false, false, true] },
-      { name: 'Advances and bonuses', cells: [true, true, true] },
-      { name: 'Monthly payroll', cells: [false, true, true] },
+      { name: 'Employees and salary history', cells: [false, false, true, true] },
+      { name: 'Attendance — manual entry', cells: [false, false, true, true] },
+      { name: 'Attendance — biometric / machine import', cells: [false, false, false, true] },
+      { name: 'Advances and bonuses', cells: [false, false, true, true] },
+      { name: 'Monthly payroll', cells: [false, false, true, true] },
     ],
   },
   {
     group: 'Business',
     rows: [
-      { name: 'Reports and party ledgers', cells: [true, true, true] },
-      { name: 'Standard print templates', cells: [true, true, true] },
-      { name: 'Custom per-company print templates', cells: [false, true, true] },
-      { name: 'CRM reminders', cells: [false, true, true] },
-      { name: 'Design-card sharing within your company', cells: [true, true, true] },
-      { name: 'Design-card sharing with other companies (platform-granted)', cells: [false, false, true] },
-      { name: 'Your own logo and branding', cells: [false, true, true] },
-      { name: 'Choice of the 5 company colour themes', cells: [true, true, true] },
+      { name: 'Reports and party ledgers', cells: [true, true, true, true] },
+      { name: 'Standard print templates', cells: [true, true, true, true] },
+      { name: 'Custom per-company print templates', cells: [false, false, true, true] },
+      { name: 'CRM reminders', cells: [false, false, true, true] },
+      { name: 'Design-card sharing within your company', cells: [false, false, true, true] },
+      { name: 'Design-card sharing with other companies (platform-granted)', cells: [false, false, false, true] },
+      { name: 'Your own logo and branding', cells: [false, false, true, true] },
+      { name: 'Choice of the 5 company colour themes', cells: [true, true, true, true] },
     ],
   },
   {
     group: 'Security & Platform',
     rows: [
-      { name: 'Authenticator (TOTP) two-factor sign-in', cells: [true, true, true] },
-      { name: 'Complete append-only audit log', cells: [true, true, true] },
-      { name: 'Nightly backups with point-in-time recovery', cells: [true, true, true] },
-      { name: 'Data export', cells: [true, true, true] },
-      { name: 'Support', cells: ['Standard', 'Standard', 'Priority'] },
+      { name: 'Authenticator (TOTP) two-factor sign-in', cells: [true, true, true, true] },
+      { name: 'Complete append-only audit log', cells: [true, true, true, true] },
+      { name: 'Nightly backups with point-in-time recovery', cells: [true, true, true, true] },
+      { name: 'Data export', cells: [true, true, true, true] },
     ],
   },
 ];
@@ -334,6 +341,17 @@ function PlansSection() {
 
   return (
     <>
+      {/* Four cards: globals.css caps .gv-plans-grid at 3 columns, so the
+          4-across wide layout (2×2 mid, stacked narrow) is set here. */}
+      <style>{`
+        .gv-plans-grid4 { grid-template-columns: minmax(0, 1fr); }
+        @media (min-width: 48.01rem) and (max-width: 64rem) {
+          .gv-plans-grid4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        }
+        @media (min-width: 64.01rem) {
+          .gv-plans-grid4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+        }
+      `}</style>
       <p style={{ marginTop: 0 }}>14 days free on every plan. No card required to start.</p>
       <div className="gv-plans-toggle-wrap" style={{ textAlign: 'center', marginBottom: '1.5rem' }}>
         <div className="gv-plans-toggle" role="group" aria-label="Billing period">
@@ -347,7 +365,7 @@ function PlansSection() {
         </div>
       </div>
 
-      <div className="gv-plans-grid">
+      <div className="gv-plans-grid gv-plans-grid4">
         {TIERS.map((t) => (
           <div key={t.name} className={`gv-card gv-plan-card${t.popular ? ' popular' : ''}`} style={{ paddingTop: '1.4rem' }}>
             {t.popular && <span className="gv-plan-badge">Most Popular</span>}
@@ -372,7 +390,7 @@ function PlansSection() {
                 <li key={line}>{line}</li>
               ))}
             </ul>
-            <p style={{ margin: '0.8rem 0 1rem' }}>{t.fit}</p>
+            {t.caption && <p style={{ margin: '0.8rem 0 1rem' }}>{t.caption}</p>}
             <a
               href="#trial"
               className="gv-btn"
@@ -387,7 +405,7 @@ function PlansSection() {
       <div className="gv-card" style={{ marginTop: '1.5rem', padding: '1rem' }}>
         <div className="gv-plans-table-wrap">
           <table className="gv-plans-table">
-            <caption>Compare plans in detail — feature comparison for Basic, Medium and Enterprise plans</caption>
+            <caption>Compare plans in detail — feature comparison for Basic — Option 1, Basic — Option 2, Medium and Enterprise plans</caption>
             <thead>
               <tr>
                 <th className="gv-feature-col" scope="col">Feature</th>
@@ -403,13 +421,13 @@ function PlansSection() {
               {MATRIX.map((g) => (
                 <Fragment key={g.group}>
                   <tr className="gv-group-row">
-                    <td className="gv-feature-col" colSpan={4}>{g.group}</td>
+                    <td className="gv-feature-col" colSpan={TIERS.length + 1}>{g.group}</td>
                   </tr>
                   {g.rows.map((row) => (
                     <tr key={row.name}>
                       <th className="gv-feature-col" scope="row">{row.name}</th>
                       {row.cells.map((cell, i) => (
-                        <td key={i} className={`gv-cell${i === 1 ? ' gv-medium-col' : ''}`}>
+                        <td key={i} className={`gv-cell${TIERS[i].popular ? ' gv-medium-col' : ''}`}>
                           <CellMark value={cell} />
                         </td>
                       ))}

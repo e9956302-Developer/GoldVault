@@ -82,6 +82,13 @@ export class AuthGuard implements CanActivate {
       'SELECT branch_id FROM employees WHERE id = $1',
       [payload.sub],
     );
+    // The company's module grants (build rule 7: access = company grant
+    // INTERSECT role right). Loaded once per request; requireRight uses it
+    // to refuse module rights the company's package does not include.
+    const moduleRows = await this.db.platformQuery<{ module_key: string }>(
+      'SELECT module_key FROM company_modules WHERE company_id = $1',
+      [payload.companyId],
+    );
     const user: AuthedUser = {
       employeeId: payload.sub,
       companyId: payload.companyId,
@@ -91,6 +98,7 @@ export class AuthGuard implements CanActivate {
       isPlatform: roleRows.some((r) => r.company_id === null),
       roles: roleRows.map((r) => r.name),
       rights: effectiveRights,
+      modules: moduleRows.map((r) => r.module_key),
       totpPending: !!payload.totpPending,
     };
     req.user = user;

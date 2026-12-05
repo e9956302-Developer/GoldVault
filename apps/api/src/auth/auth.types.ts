@@ -7,5 +7,6 @@ export interface AuthedUser {
   isPlatform: boolean; // holds a platform role (roles.company_id IS NULL), e.g. SaaS Admin
   roles: string[];
   rights: string[]; // right keys; '*' = all (platform admin)
+  modules: string[]; // the company's granted module keys (company_modules); empty = legacy/grandfathered company
   totpPending: boolean; // must complete TOTP enrollment before anything else (spec section 16)
 }

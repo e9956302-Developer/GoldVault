@@ -16,6 +16,7 @@ export interface PlanInput {
   price: number;
   branchLimit: number;
   employeeLimit?: number | null;
+  counterLimit?: number | null;
   trialDays?: number;
   graceDays?: number;
   moduleKeys: string[];
@@ -27,7 +28,7 @@ export type PlanPatchInput = Partial<PlanInput>;
 const ALLOWED_DURATION_MONTHS = [1, 2, 6, 12] as const;
 
 const PLAN_COLUMNS = `
-  p.id, p.name, p.duration_months, p.price, p.branch_limit, p.employee_limit,
+  p.id, p.name, p.duration_months, p.price, p.branch_limit, p.employee_limit, p.counter_limit,
   p.trial_days, p.grace_days, p.feature_flags, p.is_active, p.created_at,
   p.deleted_at, p.deleted_by, p.delete_reason
 `;
@@ -106,6 +107,9 @@ export class SubscriptionsService {
     if (!partial || dto.branchLimit !== undefined) this.assertPositiveInteger(dto.branchLimit, 'branchLimit');
     if (dto.employeeLimit !== undefined && dto.employeeLimit !== null) {
       this.assertPositiveInteger(dto.employeeLimit, 'employeeLimit');
+    }
+    if (dto.counterLimit !== undefined && dto.counterLimit !== null) {
+      this.assertPositiveInteger(dto.counterLimit, 'counterLimit');
     }
     if (dto.trialDays !== undefined) this.assertNonNegativeInteger(dto.trialDays, 'trialDays');
     if (dto.graceDays !== undefined) this.assertNonNegativeInteger(dto.graceDays, 'graceDays');
@@ -194,8 +198,8 @@ export class SubscriptionsService {
       const moduleKeys = await this.validateModuleKeys(client, dto.moduleKeys);
       const inserted = await client.query(
         `INSERT INTO subscription_plans
-           (name, duration_months, price, branch_limit, employee_limit, trial_days, grace_days, feature_flags)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb)
+           (name, duration_months, price, branch_limit, employee_limit, counter_limit, trial_days, grace_days, feature_flags)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb)
          RETURNING id`,
         [
           dto.name.trim(),
@@ -203,6 +207,7 @@ export class SubscriptionsService {
           String(dto.price),
           dto.branchLimit,
           dto.employeeLimit ?? null,
+          dto.counterLimit ?? null,
           dto.trialDays ?? 14,
           dto.graceDays ?? 7,
           JSON.stringify(dto.featureFlags ?? {}),
@@ -238,6 +243,7 @@ export class SubscriptionsService {
       if (dto.price !== undefined) updates.push({ column: 'price', value: String(dto.price) });
       if (dto.branchLimit !== undefined) updates.push({ column: 'branch_limit', value: dto.branchLimit });
       if (dto.employeeLimit !== undefined) updates.push({ column: 'employee_limit', value: dto.employeeLimit });
+      if (dto.counterLimit !== undefined) updates.push({ column: 'counter_limit', value: dto.counterLimit });
       if (dto.trialDays !== undefined) updates.push({ column: 'trial_days', value: dto.trialDays });
       if (dto.graceDays !== undefined) updates.push({ column: 'grace_days', value: dto.graceDays });
       if (dto.featureFlags !== undefined) updates.push({ column: 'feature_flags', value: JSON.stringify(dto.featureFlags) });

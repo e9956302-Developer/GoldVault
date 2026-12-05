@@ -10,7 +10,7 @@ interface Profile {
   device: { id: string; label: string | null } | null;
   canSetTheme?: boolean;
 }
-interface Me { employeeId: string; roles: string[]; totpPending: boolean; rights?: string[] }
+interface Me { employeeId: string; roles: string[]; totpPending: boolean; rights?: string[]; modules?: string[] }
 
 export default function ShellLayout({ children }: { children: ReactNode }) {
   const router = useRouter();
@@ -219,7 +219,26 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
       '/crm': ['crm'], '/sharing': ['sharing'],
     };
     const f = fam[href];
-    return f ? hasFam(...f) : true;
+    if (f && !hasFam(...f)) return false;
+    // Module cut (REQ-147): the link also needs its module in the
+    // company's package. Skipped for '*' and for companies with no
+    // module rows (platform / legacy), mirroring the API gate.
+    const mods = me?.modules ?? [];
+    if (myRights !== null && !myRights.includes('*') && mods.length > 0) {
+      const modMap: Record<string, string[]> = {
+        '/parties': ['party_accounts'], '/products': ['products'],
+        '/gold-cash': ['gold_cash'], '/gold-cast': ['gold_cast'], '/gold-cast-jewellery': ['gold_cast_jewellery'],
+        '/jewellery-order': ['jewellery_order'], '/jewellery-receive': ['jewellery_receive'],
+        '/old-gold-purchase': ['old_gold_purchase'], '/sales': ['ready_made_sales'], '/expenses': ['expenses'],
+        '/gold-conversions': ['gold_conversion'], '/stock-conversions': ['stock_conversion'],
+        '/transfers': ['inter_branch_transfer', 'counter_transfer'],
+        '/melting': ['melting_refining'], '/repairs': ['repair_jobs'], '/workshop': ['workshop'], '/hr': ['hr_payroll'],
+        '/reports': ['reports'], '/crm': ['crm_reminders'], '/sharing': ['sharing'],
+      };
+      const need = modMap[href];
+      if (need && !need.some((m) => mods.includes(m))) return false;
+    }
+    return true;
   };
   const visibleGroups = navGroups
     .map((g) => ({ ...g, links: g.links.filter(([href]) => linkVisible(href)) }))

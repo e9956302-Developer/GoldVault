@@ -4,6 +4,7 @@ import { AuditService } from '../audit/audit.service';
 import { AuthedUser } from '../auth/auth.types';
 import { hasRight, requireRight } from '../auth/rights';
 import { vNonNeg, vText } from '../common/validate';
+import { companyPlanSnapshot } from '../subscriptions/plan-flags';
 
 /**
  * Cash counters (spec section 8). Sessions open with a counted opening and
@@ -68,7 +69,39 @@ export class CountersService {
   async create(user: AuthedUser, dto: { branchId: string; name: string }) {
     requireRight(user, 'counters.manage');
     vText(dto.name, 'Counter name', { required: true, max: 80 });
+    // REQ-148: per-branch counter cap from the plan snapshot's
+    // counter_limit (Basic 2, Medium 4, Enterprise unlimited/null).
+    // Companies with no subscription snapshot are grandfathered (no cap).
+    const snapshot = await companyPlanSnapshot(this.db, user.companyId);
+    const counterLimit = snapshot?.counter_limit;
     return this.db.withTenant(user.companyId, async (client) => {
+      if (typeof counterLimit === 'number') {
+        const count = await client.query(
+          'SELECT count(*)::int AS n FROM cash_counters WHERE branch_id = $1 AND deleted_at IS NULL',
+          [dto.branchId],
+        );
+        if (count.rows[0].n >= counterLimit) {
+          throw new BadRequestException(`Your package allows up to ${counterLimit} counters per branch.`);
+        }
+      }
+      // Plan cap (REQ-147): counters per branch from the subscription
+      // snapshot; NULL/absent = unlimited (Enterprise, legacy companies).
+      const sub = await client.query(
+        'SELECT snapshot FROM company_subscriptions WHERE company_id = $1 ORDER BY created_at DESC LIMIT 1',
+        [user.companyId],
+      );
+      const snap = (sub.rows[0]?.snapshot ?? {}) as Record<string, any>;
+      const limitRaw = snap.counter_limit ?? snap.counterLimit ?? null;
+      const limit = limitRaw === null || limitRaw === undefined ? null : Number(limitRaw);
+      if (limit !== null && Number.isFinite(limit)) {
+        const count = await client.query(
+          'SELECT COUNT(*)::int AS n FROM cash_counters WHERE branch_id = $1 AND deleted_at IS NULL',
+          [dto.branchId],
+        );
+        if (count.rows[0].n >= limit) {
+          throw new BadRequestException(`Your package allows up to ${limit} cash counters per branch`);
+        }
+      }
       const res = await client.query(
         'INSERT INTO cash_counters (company_id, branch_id, name) VALUES ($1,$2,$3) RETURNING id',
         [user.companyId, dto.branchId, dto.name],

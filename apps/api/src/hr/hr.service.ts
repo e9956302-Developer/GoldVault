@@ -7,6 +7,7 @@ import { summarizeAttendance, AttendanceStatus } from '../posting/hr.formula';
 import { dNeg, MONEY_SCALE } from '../posting/dec';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
+import { planFlagEnabled } from '../subscriptions/plan-flags';
 import { vDocDate, vPositive } from '../common/validate';
 
 /**
@@ -107,6 +108,11 @@ export class HrService {
 
   async importAttendance(user: AuthedUser, dto: { branchId: string; rows: any[] }) {
     requireRight(user, 'hr_payroll.attendance');
+    // Biometric / machine import is an Enterprise-plan flag inside HR
+    // (REQ-147); manual attendance entry is not flag-gated.
+    if (!(await planFlagEnabled(this.db, user.companyId, 'biometric_import'))) {
+      throw new BadRequestException('Attendance import is available on the Enterprise package.');
+    }
     return this.db.withTenant(user.companyId, async (client) => {
       const entries: any[] = [];
       const unmatched: string[] = [];

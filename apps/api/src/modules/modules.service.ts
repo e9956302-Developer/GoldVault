@@ -130,7 +130,7 @@ export class ModulesService {
       // first invoice — no half-onboarded companies.
       if (dto.planId) {
         const planRes = await client.query(
-          `SELECT id, name, duration_months, price, branch_limit, employee_limit, trial_days, grace_days, feature_flags, is_active
+          `SELECT id, name, duration_months, price, branch_limit, employee_limit, counter_limit, trial_days, grace_days, feature_flags, is_active
              FROM subscription_plans WHERE id = $1 AND deleted_at IS NULL`,
           [dto.planId],
         );
@@ -149,7 +149,7 @@ export class ModulesService {
         // (Company Admin limits, lifecycle detail, SB2 gate) relies on.
         const snapshot = {
           plan_id: plan.id, plan_name: plan.name, duration_months: plan.duration_months,
-          price: String(plan.price), branch_limit: plan.branch_limit, employee_limit: plan.employee_limit,
+          price: String(plan.price), branch_limit: plan.branch_limit, employee_limit: plan.employee_limit, counter_limit: plan.counter_limit ?? null,
           trial_days: plan.trial_days, grace_days: plan.grace_days,
           modules: moduleKeys, feature_flags: plan.feature_flags ?? {},
         };

@@ -6,6 +6,7 @@ import { SAMPLE_TEMPLATES } from './sample-templates';
 import { dAdd, dSub } from '../posting/dec';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
+import { planFlagEnabled } from '../subscriptions/plan-flags';
 
 /**
  * Printing (spec section 10): per-company HTML/CSS templates over fixed
@@ -79,8 +80,21 @@ export class PrintingService {
   /** Soft-delete a company template (DC.4 leftover, added with TX.8).
    * Platform defaults (company_id NULL) belong to the platform and cannot
    * be deleted by a company user. */
+  /**
+   * REQ-143: creating/editing/deleting company templates is the "Custom
+   * per-company print templates" matrix row (Medium + Enterprise). Using
+   * templates and restoring the seeded sample stay open on every plan.
+   */
+  private async assertCustomTemplatesAllowed(user: AuthedUser) {
+    if (user.isPlatform) return;
+    if (!(await planFlagEnabled(this.db, user.companyId, 'custom_print_templates'))) {
+      throw new BadRequestException('Custom print templates are available on the Medium and Enterprise packages.');
+    }
+  }
+
   async deleteTemplate(user: AuthedUser, id: string, reason: string) {
     requireRight(user, 'reports.templates');
+    await this.assertCustomTemplatesAllowed(user);
     if (!reason?.trim()) throw new BadRequestException('A reason is required to delete a template');
     return this.db.withTenant(user.companyId, async (client) => {
       const existing = await client.query('SELECT company_id FROM print_templates WHERE id = $1 AND deleted_at IS NULL', [id]);
@@ -97,6 +111,7 @@ export class PrintingService {
 
   async restoreTemplate(user: AuthedUser, id: string) {
     requireRight(user, 'reports.templates');
+    await this.assertCustomTemplatesAllowed(user);
     return this.db.withTenant(user.companyId, async (client) => {
       const existing = await client.query('SELECT company_id FROM print_templates WHERE id = $1 AND deleted_at IS NOT NULL', [id]);
       if (!existing.rows[0]) throw new NotFoundException('Deleted template not found');
@@ -111,6 +126,7 @@ export class PrintingService {
 
   async saveTemplate(user: AuthedUser, dto: any) {
     requireRight(user, 'reports.templates');
+    await this.assertCustomTemplatesAllowed(user);
     return this.db.withTenant(user.companyId, async (client) => {
       if (dto.id) {
         const existing = await client.query('SELECT company_id FROM print_templates WHERE id = $1 AND deleted_at IS NULL', [dto.id]);
