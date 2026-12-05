@@ -37,6 +37,26 @@ Owner decision (5 Dec 2026, `docs/reference/three-part-application-structure.md`
 | Masters/transactions/reports within rights | Built for writes (server-side requireRight per operation); **menu now matches** — REQ-140 filters the sidebar by the employee's effective rights so pages outside both cuts no longer appear |
 | Reads | Family list/view reads are open to any signed-in company user by design (the server gates writes per operation); the menu follows the same posture for Reports |
 
+## DigitalMarkaz360 borrowings inside the structure (owner addition, 5 Dec 2026)
+
+| Borrowing | Part | State |
+|---|---|---|
+| Atomic onboarding (company + branch + admin + trial in one step) | 1 | Built (SB1) |
+| Lifecycle controls: activate/deactivate, suspend, cancel, manual extension | 1 | Built (SB1 lifecycle + SB2 branch-subscription ops) |
+| Subscription-health buckets on the dashboard | 1 | Built (SB4 overview: trialing/active/grace/expired + expiring within 30 days) |
+| Payment approval preserving remaining paid days, clears grace, audits + notifies | 1 | Built (SB2 settlement routine) |
+| Login-forensics view (IP, device, OS/browser, outcome) | 1 | **Data built, screen missing** — login_logs are written for every attempt (SB5a); no viewing screen yet → folded into REQ-141 |
+| Deleted-records restore console | 1 | Built (SB4) |
+| Executive portal page set (Dashboard, Reports, Branches, Staff, Roles, Profile & Branding) | 2 | Built |
+| Three-tier rights pipeline (role defaults → company role permissions → per-user overrides, package cut) | 2 | Built (SB3) |
+| Branding fields in headers and printouts | 2 | Built (shell header renders software name + code; voucher templates carry company name / receipt footer; logo on a printout depends on the branch's template) |
+| Branch-scoped Manager/Cashier/Technician templates as defaults | 3 | Built (seeded platform templates, copied into every new company) |
+| Branch dashboard scoped to the employee's branch; profit/cost restricted to admin levels | 3 | **Mostly built** — the dashboard carries no profit/cost figures at all (admin levels included) and is now right-gated (REQ-140); but the endpoint does not yet restrict the branch picker to the employee's assigned branches → REQ-145 |
+| Counter sessions: open → pending verification → manager-verified close (Expected = Opening + In − Out − Expenses) | 3 | Built (REQ-120 verification flow; movements and counted-vs-expected difference recorded at close) |
+| Shared counter keyboard scheme (F2/Ctrl+Enter, F8, F9, F10, Enter chain) | 3 | Built (REQ-122 shell scheme; REQ-139 shared strip rollout) |
+
+Not taken (adoption list §C still governs): manual CLI backups (GoldVault keeps PITR), text-only payment evidence (attachments stay), the shallower DM360 audit (GoldVault's append-only field-by-field log stays), Partners & Equity, app-code tenant scoping (RLS stays), IMEI logic, silent register auto-close.
+
 ## REQ-140 (this batch)
 
 - API: `GET /dashboard/branch` refuses callers without `*`, a `company_admin.*` right, or `dashboard.view` ("The company dashboard is not assigned to your account.").
