@@ -39,6 +39,7 @@ export default function CompanyStaffPage() {
   const [overrides, setOverrides] = useState<Override[]>([]);
   const [newOverride, setNewOverride] = useState({ right_key: '', effect: 'grant' });
   const [resetId, setResetId] = useState<string | null>(null);
+  const [resetTotpId, setResetTotpId] = useState<string | null>(null);
   const [resetPassword, setResetPassword] = useState('');
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteReason, setDeleteReason] = useState('');
@@ -132,6 +133,15 @@ export default function CompanyStaffPage() {
     try {
       await api(`/company/staff/${id}/reset-password`, { method: 'POST', body: JSON.stringify({ newPassword: resetPassword }) });
       setResetId(null); setResetPassword(''); setNotice('Password reset.');
+    } catch (err: any) { setError(err.message); } finally { setBusy(false); }
+  }
+
+  async function doResetTotp(id: string) {
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const res = await api<{ sessionsRevoked: number }>(`/company/staff/${id}/reset-totp`, { method: 'POST', body: '{}' });
+      setResetTotpId(null);
+      setNotice(`Authenticator reset — the employee enrols a new one at their next sign-in. ${res.sessionsRevoked} session(s) revoked.`);
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
@@ -305,6 +315,15 @@ export default function CompanyStaffPage() {
                         </>
                       ) : (
                         <button className="gv-btn-secondary" onClick={() => { setResetId(s.id); setResetPassword(''); }}>Reset password</button>
+                      )}{' '}
+                      {resetTotpId === s.id ? (
+                        <>
+                          <span>Reset the authenticator for {s.full_name}? </span>
+                          <button className="gv-btn-secondary" disabled={busy} onClick={() => doResetTotp(s.id)}>Confirm reset</button>{' '}
+                          <button className="gv-btn-secondary" onClick={() => setResetTotpId(null)}>Cancel</button>
+                        </>
+                      ) : (
+                        <button className="gv-btn-secondary" onClick={() => setResetTotpId(s.id)}>Reset authenticator</button>
                       )}{' '}
                       {deletingId === s.id ? (
                         <>

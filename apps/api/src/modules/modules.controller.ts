@@ -1,5 +1,5 @@
-import { Body, Controller, Get, Param, Patch, Post } from '@nestjs/common';
-import { IsArray, IsDateString, IsEmail, IsOptional, IsString, IsUUID, MinLength } from 'class-validator';
+import { Body, Controller, Delete, Get, Param, Patch, Post } from '@nestjs/common';
+import { IsArray, IsBoolean, IsDateString, IsEmail, IsOptional, IsString, IsUUID, MinLength } from 'class-validator';
 import { ModulesService } from './modules.service';
 import { CurrentUser } from '../auth/decorators';
 import { AuthedUser } from '../auth/auth.types';
@@ -18,6 +18,18 @@ class CreateCompanyDto {
 class SetModulesDto {
   @IsArray() modules: string[];
 }
+class CreateAdminAccountDto {
+  @IsString() @MinLength(1) name: string;
+  @IsEmail() email: string;
+  @IsString() @MinLength(8) password: string;
+}
+class ResetAdminPasswordDto {
+  @IsString() @MinLength(8) newPassword: string;
+  @IsOptional() @IsBoolean() resetTotp?: boolean;
+}
+class DeleteAdminAccountDto {
+  @IsString() @MinLength(3) reason: string;
+}
 class SetThemeDto {
   @IsString() @MinLength(1) themeKey: string;
 }
@@ -34,6 +46,26 @@ export class ModulesController {
   @Patch('company/theme')
   setTheme(@CurrentUser() user: AuthedUser, @Body() dto: SetThemeDto) {
     return this.modules.setTheme(user, dto.themeKey);
+  }
+
+  // ----- SaaS Admin accounts (Part 1, REQ-140) -----
+  @Get('admin/accounts')
+  listAdminAccounts(@CurrentUser() user: AuthedUser) { return this.modules.listAdminAccounts(user); }
+  @Post('admin/accounts')
+  createAdminAccount(@CurrentUser() user: AuthedUser, @Body() dto: CreateAdminAccountDto) {
+    return this.modules.createAdminAccount(user, dto);
+  }
+  @Post('admin/accounts/:id/reset-password')
+  resetAdminPassword(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: ResetAdminPasswordDto) {
+    return this.modules.resetAdminPassword(user, id, dto);
+  }
+  @Delete('admin/accounts/:id')
+  deleteAdminAccount(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: DeleteAdminAccountDto) {
+    return this.modules.deleteAdminAccount(user, id, dto.reason);
+  }
+  @Post('admin/accounts/:id/restore')
+  restoreAdminAccount(@CurrentUser() user: AuthedUser, @Param('id') id: string) {
+    return this.modules.restoreAdminAccount(user, id);
   }
 
   @Get('modules')

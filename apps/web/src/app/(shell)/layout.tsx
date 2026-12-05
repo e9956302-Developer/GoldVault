@@ -10,7 +10,7 @@ interface Profile {
   device: { id: string; label: string | null } | null;
   canSetTheme?: boolean;
 }
-interface Me { employeeId: string; roles: string[]; totpPending: boolean }
+interface Me { employeeId: string; roles: string[]; totpPending: boolean; rights?: string[] }
 
 export default function ShellLayout({ children }: { children: ReactNode }) {
   const router = useRouter();
@@ -171,6 +171,7 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
         ['/company/roles', 'Roles & Permissions'],
         ['/company/subscription', 'Subscription'],
         ['/company/sessions', 'Sessions'],
+        ['/company/audit-log', 'Audit Log'],
         ['/company/branding', 'Profile & Branding'],
       ],
     },
@@ -184,16 +185,50 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
             ['/admin/trial-requests', 'Trial Requests (Admin)'],
             ['/admin/payments', 'Payments (Admin)'],
             ['/admin/deleted', 'Deleted Records (Admin)'],
+            ['/admin/accounts', 'Admin Accounts'],
           ] as [string, string][],
         }]
       : []),
   ];
+  // Three-part structure (owner, 5 Dec 2026): the menu shows an employee
+  // only what survives both cuts — the package cut already shaped their
+  // rights, so a link appears when they hold any right in its family
+  // ('*' sees everything). The company dashboard appears for company
+  // admins, or for an employee only when dashboard.view is assigned.
+  // While /auth/me is still loading, the full menu renders (no flicker).
+  const myRights = me?.rights ?? null;
+  const hasFam = (...fams: string[]) =>
+    myRights === null || myRights.includes('*') || myRights.some((k) => fams.some((f) => k === f || k.startsWith(`${f}.`)));
+  const linkVisible = (href: string): boolean => {
+    if (myRights === null) return true;
+    if (href === '/home') return true;
+    if (href === '/company') return hasFam('dashboard') || hasFam('company_admin');
+    if (href.startsWith('/admin')) return true; // group only renders for SaaS Admin
+    if (href === '/company/branches' || href === '/company/staff' || href === '/company/roles') return hasFam('company_admin');
+    if (href.startsWith('/company/')) return true; // subscription, sessions, branding: self-service
+    if (href === '/reports') return myRights.includes('*') || myRights.length > 0;
+    const fam: Record<string, string[]> = {
+      '/parties': ['parties'], '/products': ['products'], '/counters': ['counters'], '/openings': ['openings'],
+      '/gold-cash': ['gold_cash'], '/gold-cast': ['gold_cast'], '/gold-cast-jewellery': ['gold_cast_jewellery'],
+      '/jewellery-order': ['jewellery_order'], '/jewellery-receive': ['jewellery_receive'],
+      '/old-gold-purchase': ['old_gold_purchase'], '/sales': ['ready_made_sales'], '/expenses': ['expenses'],
+      '/gold-conversions': ['gold_conversion'], '/stock-conversions': ['stock_conversion'],
+      '/transfers': ['inter_branch_transfer', 'counter_transfer'],
+      '/melting': ['melting_refining'], '/repairs': ['repair_jobs'], '/workshop': ['workshop'], '/hr': ['hr_payroll'],
+      '/crm': ['crm'], '/sharing': ['sharing'],
+    };
+    const f = fam[href];
+    return f ? hasFam(...f) : true;
+  };
+  const visibleGroups = navGroups
+    .map((g) => ({ ...g, links: g.links.filter(([href]) => linkVisible(href)) }))
+    .filter((g) => g.links.length > 0);
   const isActive = (href: string) =>
     pathname === href || (href !== '/' && href !== '/company' && pathname.startsWith(`${href}/`));
   // Sidebar sections stay collapsed to their headings; hovering (or tapping /
   // keyboard-toggling) a heading slides its pages open. The section holding
   // the current page is the resting state and its heading is tinted.
-  const activeGroup = navGroups.find((g) => g.links.some(([href]) => isActive(href)))?.title ?? navGroups[0].title;
+  const activeGroup = visibleGroups.find((g) => g.links.some(([href]) => isActive(href)))?.title ?? visibleGroups[0]?.title ?? '';
   const shownGroup = openGroup === null ? activeGroup : openGroup;
   return (
     <div>
@@ -210,7 +245,7 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
       </header>
       <div className="gv-shell">
         <aside className="gv-sidebar" onMouseLeave={() => setOpenGroup(null)}>
-          {navGroups.map((g) => {
+          {visibleGroups.map((g) => {
             const open = shownGroup === g.title;
             const hasActive = g.title === activeGroup;
             return (

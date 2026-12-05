@@ -239,6 +239,109 @@ export class ModulesService {
       return { ok: true, modules: moduleKeys };
     });
   }
+  // ---------------- SaaS Admin accounts (Part 1, REQ-140) ----------------
+  private async platformCompanyId(client: { query: (q: string, p?: any[]) => Promise<{ rows: any[] }> }): Promise<string> {
+    const res = await client.query(`SELECT id FROM companies WHERE name = 'GoldVault Platform'`);
+    if (!res.rows[0]) throw new NotFoundException('Platform company not found');
+    return res.rows[0].id;
+  }
+
+  async listAdminAccounts(user: AuthedUser) {
+    this.requirePlatform(user);
+    return this.db.platformQuery(
+      `SELECT e.id, e.full_name, e.login_email, e.created_at, e.deleted_at,
+              (e.totp_secret IS NOT NULL) AS totp_enrolled
+         FROM employees e
+         JOIN employee_roles er ON er.employee_id = e.id
+         JOIN roles r ON r.id = er.role_id AND r.company_id IS NULL AND r.name = 'SaaS Admin'
+        ORDER BY e.deleted_at NULLS FIRST, e.created_at`,
+    );
+  }
+
+  async createAdminAccount(user: AuthedUser, dto: { name: string; email: string; password: string }) {
+    this.requirePlatform(user);
+    const taken = await this.db.platformQuery(
+      'SELECT id FROM employees WHERE lower(login_email) = lower($1) AND deleted_at IS NULL', [dto.email]);
+    if (taken[0]) throw new ConflictException('A login account with this email already exists.');
+    const passwordHash = await this.auth.hashPassword(dto.password);
+    return this.db.withTransaction(async (client) => {
+      const companyId = await this.platformCompanyId(client);
+      const emp = await client.query(
+        'INSERT INTO employees (company_id, full_name, login_email, password_hash) VALUES ($1,$2,$3,$4) RETURNING id',
+        [companyId, dto.name, dto.email.toLowerCase(), passwordHash]);
+      const role = await client.query(`SELECT id FROM roles WHERE company_id IS NULL AND name = 'SaaS Admin'`);
+      if (!role.rows[0]) throw new NotFoundException('SaaS Admin role not found');
+      await client.query('INSERT INTO employee_roles (employee_id, role_id) VALUES ($1,$2)', [emp.rows[0].id, role.rows[0].id]);
+      await this.audit.log(client, {
+        companyId, employeeId: user.employeeId, entityTable: 'employees', entityId: emp.rows[0].id,
+        action: 'create', newValue: `SaaS Admin account ${dto.email.toLowerCase()}`,
+      });
+      return { id: emp.rows[0].id };
+    });
+  }
+
+  async resetAdminPassword(user: AuthedUser, id: string, dto: { newPassword: string; resetTotp?: boolean }) {
+    this.requirePlatform(user);
+    const passwordHash = await this.auth.hashPassword(dto.newPassword);
+    return this.db.withTransaction(async (client) => {
+      const companyId = await this.platformCompanyId(client);
+      const res = await client.query(
+        `UPDATE employees SET password_hash = $2, totp_secret = CASE WHEN $3 THEN NULL ELSE totp_secret END
+          WHERE id = $1 AND company_id = $4 AND deleted_at IS NULL RETURNING id`,
+        [id, passwordHash, dto.resetTotp === true, companyId]);
+      if (!res.rows[0]) throw new NotFoundException('SaaS Admin account not found');
+      if (dto.resetTotp) {
+        await client.query('DELETE FROM totp_recovery_codes WHERE employee_id = $1 AND used_at IS NULL', [id]);
+      }
+      const revoked = await client.query(
+        'UPDATE sessions SET revoked_at = now() WHERE employee_id = $1 AND revoked_at IS NULL RETURNING id', [id]);
+      await this.audit.log(client, {
+        companyId, employeeId: user.employeeId, entityTable: 'employees', entityId: id,
+        action: 'reset_password', newValue: `password reset by SaaS Admin${dto.resetTotp ? '; TOTP cleared for re-enrollment' : ''}; ${revoked.rowCount ?? 0} session(s) revoked`,
+      });
+      return { ok: true, sessionsRevoked: revoked.rowCount ?? 0, totpReset: dto.resetTotp === true };
+    });
+  }
+
+  async deleteAdminAccount(user: AuthedUser, id: string, reason: string) {
+    this.requirePlatform(user);
+    if (id === user.employeeId) throw new BadRequestException('You cannot deactivate your own SaaS Admin account');
+    if (!reason?.trim()) throw new BadRequestException('A reason is required to deactivate an account');
+    return this.db.withTransaction(async (client) => {
+      const companyId = await this.platformCompanyId(client);
+      const others = await client.query(
+        `SELECT COUNT(*)::int AS n FROM employees e
+           JOIN employee_roles er ON er.employee_id = e.id
+           JOIN roles r ON r.id = er.role_id AND r.company_id IS NULL AND r.name = 'SaaS Admin'
+          WHERE e.company_id = $1 AND e.deleted_at IS NULL AND e.id <> $2`, [companyId, id]);
+      if ((others.rows[0]?.n ?? 0) < 1) throw new BadRequestException('At least one active SaaS Admin account must remain');
+      const res = await client.query(
+        'UPDATE employees SET deleted_at = now(), deleted_by = $3, delete_reason = $4 WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL RETURNING id',
+        [id, companyId, user.employeeId, reason]);
+      if (!res.rows[0]) throw new NotFoundException('SaaS Admin account not found');
+      await client.query('UPDATE sessions SET revoked_at = now() WHERE employee_id = $1 AND revoked_at IS NULL', [id]);
+      await this.audit.log(client, {
+        companyId, employeeId: user.employeeId, entityTable: 'employees', entityId: id, action: 'delete', newValue: reason,
+      });
+      return { ok: true };
+    });
+  }
+
+  async restoreAdminAccount(user: AuthedUser, id: string) {
+    this.requirePlatform(user);
+    return this.db.withTransaction(async (client) => {
+      const companyId = await this.platformCompanyId(client);
+      const res = await client.query(
+        'UPDATE employees SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND company_id = $2 AND deleted_at IS NOT NULL RETURNING id',
+        [id, companyId]);
+      if (!res.rows[0]) throw new NotFoundException('Deleted SaaS Admin account not found');
+      await this.audit.log(client, {
+        companyId, employeeId: user.employeeId, entityTable: 'employees', entityId: id, action: 'restore',
+      });
+      return { ok: true };
+    });
+  }
+
   /** The five website colour themes a Company Admin may choose (0032). */
   static readonly THEMES = ['gold', 'emerald', 'royal', 'burgundy', 'midnight'];
 

@@ -100,6 +100,21 @@ export class CompanyAdminController {
   resetPassword(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: ResetPasswordDto) {
     return this.admin.resetStaffPassword(user, id, dto.newPassword);
   }
+  @Post('staff/:id/reset-totp')
+  resetTotp(@CurrentUser() user: AuthedUser, @Param('id') id: string) {
+    return this.admin.resetStaffTotp(user, id);
+  }
+  @Get('audit-log')
+  auditLog(@CurrentUser() user: AuthedUser,
+           @Query('branchId') branchId?: string, @Query('employeeId') employeeId?: string,
+           @Query('entityTable') entityTable?: string, @Query('action') action?: string,
+           @Query('from') from?: string, @Query('to') to?: string,
+           @Query('limit') limit?: string, @Query('offset') offset?: string) {
+    return this.admin.listAuditLog(user, {
+      branchId, employeeId, entityTable, action, from, to,
+      limit: limit ? Number(limit) : undefined, offset: offset ? Number(offset) : undefined,
+    });
+  }
   @Delete('staff/:id')
   deleteStaff(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: DeleteDto) {
     return this.admin.deleteStaff(user, id, dto.reason);

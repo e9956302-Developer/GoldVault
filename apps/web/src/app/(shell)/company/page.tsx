@@ -45,11 +45,16 @@ export default function CompanyDashboardPage() {
     })();
   }, []);
 
+  const [dashDenied, setDashDenied] = useState(false);
   const load = useCallback(async () => {
     if (!branchId) return;
     try {
       setDash(await api<Dash>(`/dashboard/branch?branchId=${branchId}`));
-    } catch (err: any) { setError(err.message); }
+      setDashDenied(false);
+    } catch (err: any) {
+      if ((err.message ?? '').includes('not assigned')) setDashDenied(true);
+      else setError(err.message);
+    }
   }, [branchId]);
 
   useEffect(() => { load(); }, [load]);
@@ -64,7 +69,8 @@ export default function CompanyDashboardPage() {
           {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
         </select>
       </div>
-      {!dash && <p className="gv-muted">Loading…</p>}
+      {dashDenied && <p className="gv-muted">The company dashboard is not assigned to your account.</p>}
+      {!dash && !dashDenied && <p className="gv-muted">Loading…</p>}
       {dash && (
         <>
           <p className="gv-muted">Position for {dash.date}</p>

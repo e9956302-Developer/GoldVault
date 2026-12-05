@@ -305,6 +305,61 @@ export class CompanyAdminService {
     });
   }
 
+  /** Part 2 (three-part structure): Company Admin resets an employee's
+   *  authenticator (MFA setup help). Clears the TOTP secret and any unused
+   *  recovery codes, revokes live sessions; the employee re-enrols at their
+   *  next sign-in. Audited; the secret itself is never logged. */
+  async resetStaffTotp(user: AuthedUser, id: string) {
+    requireRight(user, MANAGE);
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query(
+        'UPDATE employees SET totp_secret = NULL WHERE id = $1 AND deleted_at IS NULL RETURNING id', [id]);
+      if (!res.rows[0]) throw new NotFoundException('Staff member not found');
+      await client.query('DELETE FROM totp_recovery_codes WHERE employee_id = $1 AND used_at IS NULL', [id]);
+      const revoked = await client.query(
+        'UPDATE sessions SET revoked_at = now() WHERE employee_id = $1 AND revoked_at IS NULL RETURNING id', [id]);
+      await this.audit.log(client, { ...this.ctx(user, 'employees'), entityId: id, action: 'reset_totp', newValue: `${revoked.rowCount ?? 0} session(s) revoked` });
+      return { ok: true, sessionsRevoked: revoked.rowCount ?? 0 };
+    });
+  }
+
+  /** Part 2: the company's deletion/editing logs (audit log), filterable by
+   *  branch, employee, record type, action and date range. Read-only; the
+   *  log itself is append-only. Requires the audit.view right. */
+  async listAuditLog(user: AuthedUser, q: { branchId?: string; employeeId?: string; entityTable?: string; action?: string; from?: string; to?: string; limit?: number; offset?: number }) {
+    requireRight(user, 'audit.view');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const limit = Math.min(Math.max(q.limit ?? 100, 1), 500);
+      const offset = Math.max(q.offset ?? 0, 0);
+      const rows = await client.query(
+        `SELECT a.id, a.created_at, a.branch_id, b.name AS branch_name, a.employee_id,
+                e.full_name AS employee_name, a.entity_table, a.entity_id, a.document_no,
+                a.action, a.field_name, a.old_value, a.new_value, a.reason, a.ip_address
+           FROM audit_log a
+           LEFT JOIN employees e ON e.id = a.employee_id
+           LEFT JOIN branches b ON b.id = a.branch_id
+          WHERE ($1::uuid IS NULL OR a.branch_id = $1)
+            AND ($2::uuid IS NULL OR a.employee_id = $2)
+            AND ($3::text IS NULL OR a.entity_table = $3)
+            AND ($4::text IS NULL OR a.action = $4)
+            AND ($5::date IS NULL OR a.created_at::date >= $5)
+            AND ($6::date IS NULL OR a.created_at::date <= $6)
+          ORDER BY a.created_at DESC
+          LIMIT $7 OFFSET $8`,
+        [q.branchId ?? null, q.employeeId ?? null, q.entityTable ?? null, q.action ?? null, q.from ?? null, q.to ?? null, limit, offset]);
+      const total = await client.query(
+        `SELECT COUNT(*)::int AS n FROM audit_log a
+          WHERE ($1::uuid IS NULL OR a.branch_id = $1)
+            AND ($2::uuid IS NULL OR a.employee_id = $2)
+            AND ($3::text IS NULL OR a.entity_table = $3)
+            AND ($4::text IS NULL OR a.action = $4)
+            AND ($5::date IS NULL OR a.created_at::date >= $5)
+            AND ($6::date IS NULL OR a.created_at::date <= $6)`,
+        [q.branchId ?? null, q.employeeId ?? null, q.entityTable ?? null, q.action ?? null, q.from ?? null, q.to ?? null]);
+      return { rows: rows.rows, total: total.rows[0].n, limit, offset };
+    });
+  }
+
   async setStaffRoles(user: AuthedUser, id: string, roleIds: string[]) {
     requireRight(user, MANAGE);
     return this.db.withTenant(user.companyId, async (client) => {

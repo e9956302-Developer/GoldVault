@@ -16,7 +16,7 @@ SELECT NULL, 'Technician' WHERE NOT EXISTS (SELECT 1 FROM roles WHERE company_id
 INSERT INTO role_rights (role_id, right_key)
 SELECT r.id, k FROM roles r, unnest(ARRAY[
   'parties.manage','products.manage','counters.manage','counters.verify','openings.manage','openings.post',
-  'company_admin.manage','attachments.upload','crm.manage','crm.send','sharing.share',
+  'company_admin.manage','dashboard.view','attachments.upload','crm.manage','crm.send','sharing.share',
   'gold_cash.create','gold_cash.post','gold_cash.return',
   'gold_cast.create','gold_cast.post','gold_cast.return','gold_rate.set','gold_rate.view',
   'gold_cast_jewellery.create','gold_cast_jewellery.post','gold_cast_jewellery.return',
@@ -32,7 +32,8 @@ SELECT r.id, k FROM roles r, unnest(ARRAY[
   'inter_branch_transfer.create','inter_branch_transfer.dispatch','inter_branch_transfer.receive','inter_branch_transfer.return',
   'counter_transfer.create','counter_transfer.post',
   'melting_refining.create','melting_refining.post','melting_refining.receive','melting_refining.return','melting_refining.close',
-  'repair_jobs.create','repair_jobs.status','repair_jobs.deliver','repair_jobs.return'
+  'repair_jobs.create','repair_jobs.status','repair_jobs.deliver','repair_jobs.return',
+  'dashboard.view','audit.view'
 ]) AS k
 WHERE r.company_id IS NULL AND r.name = 'Manager'
 ON CONFLICT DO NOTHING;

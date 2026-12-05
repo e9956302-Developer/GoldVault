@@ -1,6 +1,15 @@
-import { Injectable } from '@nestjs/common';
+import { ForbiddenException, Injectable } from '@nestjs/common';
 import { DbService } from '../db/db.service';
 import { AuthedUser } from '../auth/auth.types';
+
+/** Three-part structure (owner, 5 Dec 2026): the company dashboard is the
+ *  Company Admin's home (Part 2) and reaches an Employee Account (Part 3)
+ *  only when the admin assigns the dashboard.view right. */
+export function assertDashboardAccess(user: AuthedUser): void {
+  const r = user.rights ?? [];
+  const ok = r.includes('*') || r.includes('dashboard.view') || r.some((k) => k.startsWith('company_admin.'));
+  if (!ok) throw new ForbiddenException('The company dashboard is not assigned to your account.');
+}
 
 /**
  * Branch dashboard (spec 9.9 internal reminders + section 10 feeds): one
@@ -12,6 +21,7 @@ export class DashboardService {
   constructor(private readonly db: DbService) {}
 
   async branch(user: AuthedUser, branchId: string) {
+    assertDashboardAccess(user);
     return this.db.withTenant(user.companyId, async (client) => {
       const today = new Date().toISOString().slice(0, 10);
       const one = async (sql: string, params: any[]) => (await client.query(sql, params)).rows[0];
