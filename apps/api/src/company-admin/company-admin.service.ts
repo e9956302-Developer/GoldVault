@@ -223,6 +223,11 @@ export class CompanyAdminService {
                            WHERE eb.employee_id = e.id), '[]') AS branches
            FROM employees e
           WHERE (CASE WHEN $1 THEN e.deleted_at IS NOT NULL ELSE e.deleted_at IS NULL END)
+            -- REQ-154: the company Admin (Owner account) is not staff — an
+            -- account holding the Owner role never appears in the employee
+            -- list (his account is managed from his own profile, not here).
+            AND NOT EXISTS (SELECT 1 FROM employee_roles er JOIN roles r ON r.id = er.role_id
+                             WHERE er.employee_id = e.id AND r.name = 'Owner' AND r.deleted_at IS NULL)
           ORDER BY e.full_name`,
         [deleted],
       );
@@ -242,7 +247,11 @@ export class CompanyAdminService {
     return this.db.withTenant(user.companyId, async (client) => {
       const { employeeLimit } = await this.planLimits(client, user.companyId);
       if (employeeLimit !== null) {
-        const count = await client.query('SELECT COUNT(*)::int AS n FROM employees WHERE deleted_at IS NULL');
+        const count = await client.query(
+          `SELECT COUNT(*)::int AS n FROM employees e WHERE e.deleted_at IS NULL
+             AND NOT EXISTS (SELECT 1 FROM employee_roles er JOIN roles r ON r.id = er.role_id
+                              WHERE er.employee_id = e.id AND r.name = 'Owner' AND r.deleted_at IS NULL)`,
+        );
         if (count.rows[0].n >= employeeLimit) {
           throw new ConflictException(`Employee limit reached: the company's plan allows ${employeeLimit} employee(s).`);
         }
