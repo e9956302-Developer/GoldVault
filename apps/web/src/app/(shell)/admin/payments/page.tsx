@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
 import { api, getToken } from '@/lib/api';
+import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 
@@ -332,6 +333,13 @@ export default function AdminPaymentsPage() {
     }
   }
 
+  const paymentText = (p: PaymentRow) => [
+    p.company_name, p.invoice_no, fmtMoney(p.amount), methodLabel(p.method), p.reference ?? '',
+    fmtDate(p.paid_on), p.status, p.is_reversal ? 'reversal' : '', p.review_note ?? '',
+  ].join(' ');
+  const queuePager = useRecordPager(queue ?? [], paymentText);
+  const ledgerPager = useRecordPager(ledger ?? [], paymentText);
+
   const statusBadge = (p: PaymentRow) =>
     p.status === 'verified' ? <Badge tone="ok">Verified</Badge> : p.status === 'rejected' ? <Badge tone="danger">Rejected</Badge> : <Badge tone="muted">Pending</Badge>;
 
@@ -348,8 +356,9 @@ export default function AdminPaymentsPage() {
       <h3>Approval queue</h3>
       {!queue && <p className="gv-muted">Loading…</p>}
       {queue && queue.length === 0 && <p className="gv-muted">No payments are waiting for verification.</p>}
+      {queue && queue.length > 0 && <RecordPagerBar pager={queuePager} noun="payments in queue" />}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', marginBottom: '1.5rem' }}>
-        {queue?.map((p) => (
+        {queuePager.pageRows.map((p) => (
           <div key={p.id} className="gv-card" style={{ padding: '1rem' }}>
             <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.75rem', flexWrap: 'wrap' }}>
               <strong>{p.company_name}</strong>
@@ -512,6 +521,8 @@ export default function AdminPaymentsPage() {
       {!ledger && <p className="gv-muted">Loading…</p>}
       {ledger && ledger.length === 0 && <p className="gv-muted">No payments match these filters.</p>}
       {ledger && ledger.length > 0 && (
+        <>
+        <RecordPagerBar pager={ledgerPager} noun="payments" />
         <div style={{ overflowX: 'auto' }}>
           <div className="gv-table-wrap">
           <table className="gv-table" style={{ width: '100%' }}>
@@ -527,7 +538,7 @@ export default function AdminPaymentsPage() {
               </tr>
             </thead>
             <tbody>
-              {ledger.map((p) => (
+              {ledgerPager.pageRows.map((p) => (
                 <tr key={p.id}>
                   <td>{p.company_name}</td>
                   <td>{p.invoice_no}</td>
@@ -558,6 +569,7 @@ export default function AdminPaymentsPage() {
           </table>
           </div>
         </div>
+        </>
       )}
       {ledger?.filter((p) => reversingId === p.id).map((p) => (
         <div key={`rev-${p.id}`} className="gv-card" style={{ padding: '1rem', marginTop: '0.75rem' }}>

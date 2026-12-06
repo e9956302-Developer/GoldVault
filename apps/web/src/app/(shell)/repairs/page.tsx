@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { AttachmentsSection, uploadAttachment } from '@/components/attachments';
+import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
 import { formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, type StripKey } from '@/components/shortcut-strip';
 
@@ -161,6 +162,14 @@ export default function RepairsPage() {
 
   const openSessionsFor = useCallback((branchId: string) =>
     counters.filter((c) => c.branch_id === branchId && c.open_session_id), [counters]);
+
+  const jobText = useCallback((j: RepairRow) => [
+    j.company_doc_no ?? '', j.branch_serial_no ?? '', fmtDate(j.doc_date), j.customer_name,
+    j.item_description, j.problem ?? '', fmtDate(j.promised_date), STATUS_LABEL[j.status] ?? j.status,
+    j.is_return ? 'Return' : '', j.is_overdue ? 'Overdue' : '', j.delete_reason ?? '',
+  ].join(' '), []);
+  const jobsPager = useRecordPager(jobs ?? [], jobText);
+  const deletedPager = useRecordPager(deletedJobs ?? [], jobText);
 
   const refreshView = useCallback(async (id: string) => {
     try { setView(await api<RepairDetail>(`/repairs/${id}`)); } catch (err: any) { fail(err.message); }
@@ -430,6 +439,8 @@ export default function RepairsPage() {
           {jobs === null && <p className="gv-muted">Loading…</p>}
           {jobs !== null && jobs.length === 0 && <p className="gv-muted">No repair jobs match this filter yet — take the first one in above.</p>}
           {jobs !== null && jobs.length > 0 && (
+            <>
+            <RecordPagerBar pager={jobsPager} noun="jobs" />
             <div style={{ overflowX: 'auto' }}>
               <div className="gv-table-wrap">
               <table className="gv-table">
@@ -437,7 +448,7 @@ export default function RepairsPage() {
                   <tr><th>Job no.</th><th>Date</th><th>Customer</th><th>Item</th><th>Promised</th><th>Status</th><th></th></tr>
                 </thead>
                 <tbody>
-                  {jobs.map((j) => (
+                  {jobsPager.pageRows.map((j) => (
                     <tr key={j.id} style={j.is_overdue ? { background: 'var(--gv-bg)' } : undefined}>
                       <td>
                         {j.company_doc_no ?? '—'}<br /><span className="gv-muted">{j.branch_serial_no ?? ''}</span>
@@ -475,6 +486,7 @@ export default function RepairsPage() {
               </table>
               </div>
             </div>
+            </>
           )}
         </>
       )}
@@ -485,12 +497,14 @@ export default function RepairsPage() {
           {deletedJobs === null && <p className="gv-muted">Loading…</p>}
           {deletedJobs !== null && deletedJobs.length === 0 && <p className="gv-muted">No deleted repair jobs.</p>}
           {deletedJobs !== null && deletedJobs.length > 0 && (
+            <>
+            <RecordPagerBar pager={deletedPager} noun="jobs" />
             <div style={{ overflowX: 'auto' }}>
               <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead><tr><th>Job no.</th><th>Date</th><th>Customer</th><th>Item</th><th>Delete reason</th></tr></thead>
                 <tbody>
-                  {deletedJobs.map((j) => (
+                  {deletedPager.pageRows.map((j) => (
                     <tr key={j.id}>
                       <td>{j.company_doc_no ?? '—'}</td>
                       <td>{fmtDate(j.doc_date)}</td>
@@ -503,6 +517,7 @@ export default function RepairsPage() {
               </table>
               </div>
             </div>
+            </>
           )}
           <p className="gv-muted" style={{ fontSize: '0.85rem' }}>
             Repair jobs cannot be deleted or restored from this screen — a job is cancelled with its Return (RPR).

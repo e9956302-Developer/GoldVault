@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
+import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 
 // Deleted-records console (SB4; adoption A18, Team Lead scope ruling):
 // soft-deleted PLATFORM + MASTER records across companies, with restore.
@@ -62,6 +63,11 @@ export default function DeletedRecordsPage() {
 
   useEffect(() => { load(); }, [load]);
 
+  const pager = useRecordPager(records, (r) => [
+    r.display_name, r.company_name ?? '', r.delete_reason ?? '',
+    new Date(r.deleted_at).toLocaleString(),
+  ].join(' '));
+
   async function restore(id: string) {
     setBusy(true);
     setError('');
@@ -103,6 +109,8 @@ export default function DeletedRecordsPage() {
       ) : records.length === 0 ? (
         <p className="gv-muted">No deleted records of this type.</p>
       ) : (
+        <>
+        <RecordPagerBar pager={pager} noun="deleted records" />
         <div className="gv-table-wrap">
         <table className="gv-table">
           <thead>
@@ -115,7 +123,7 @@ export default function DeletedRecordsPage() {
             </tr>
           </thead>
           <tbody>
-            {records.map((row) => (
+            {pager.pageRows.map((row) => (
               <tr key={row.id}>
                 <td>{row.display_name}</td>
                 <td>{row.company_name ?? <span className="gv-muted">—</span>}</td>
@@ -144,6 +152,7 @@ export default function DeletedRecordsPage() {
           </tbody>
         </table>
         </div>
+        </>
       )}
     </div>
   );

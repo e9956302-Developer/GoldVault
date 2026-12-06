@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
+import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
 import { formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
 
@@ -219,6 +220,24 @@ export default function WorkshopPage() {
   }, [loadJobs, loadBalances, loadCharges, loadLoss, loadDeleted, showDeleted]);
 
   const karigarName = useCallback((j: JobRow) => j.karigar_employee_name ?? j.karigar_party_name ?? '—', []);
+
+  const jobText = useCallback((d: JobRow) => [
+    d.company_doc_no ?? '', d.branch_serial_no ?? '', fmtDate(d.doc_date), karigarName(d),
+    d.karigar_employee_id ? 'Employee' : 'Outside worker', d.work_description ?? '',
+    d.total_issued, d.returned_total ?? '', d.settled_total ?? '', JOB_STATUS[d.status] ?? d.status,
+    d.is_overdue ? 'Overdue' : '', d.linked_order_ref ?? '', d.narration ?? '', d.delete_reason ?? '',
+  ].join(' '), [karigarName]);
+  const jobsPager = useRecordPager(jobs ?? [], jobText);
+  const deletedPager = useRecordPager(deletedJobs ?? [], jobText);
+  const balancesPager = useRecordPager(balances ?? [], (b: KarigarBalanceRow) => [
+    b.employee_name ?? '', b.party_name ?? '', b.employee_id ? 'Employee' : 'Outside worker', b.gold_balance,
+  ].join(' '));
+  const chargesPager = useRecordPager(charges ?? [], (c: ChargeRow) => [
+    c.full_name, c.job_no ?? '', c.amount, c.gold_rate ?? '', c.status, fmtDate(c.created_at),
+  ].join(' '));
+  const lossPager = useRecordPager(lossEntries ?? [], (l: LossEntryRow) => [
+    l.job_no ?? '', l.purity, l.loss_weight, l.excess_loss, DECISION_LABEL[l.decision] ?? l.decision, fmtDate(l.created_at),
+  ].join(' '));
   const issuedTotal = useMemo(() => lines.reduce((s, l) => s + (parseNum(l.weight) ?? 0), 0), [lines]);
   const retTotal = useMemo(() => retLines.reduce((s, l) => s + (parseNum(l.weight) ?? 0), 0), [retLines]);
 
@@ -665,6 +684,8 @@ export default function WorkshopPage() {
           {jobs === null && <p className="gv-muted">Loading…</p>}
           {jobs !== null && jobs.length === 0 && <p className="gv-muted">No job cards match this filter yet — create the first one above.</p>}
           {jobs !== null && jobs.length > 0 && (
+            <>
+            <RecordPagerBar pager={jobsPager} noun="job cards" />
             <div style={{ overflowX: 'auto' }}>
               <div className="gv-table-wrap">
               <table className="gv-table">
@@ -672,7 +693,7 @@ export default function WorkshopPage() {
                   <tr><th>Number</th><th>Date</th><th>Karigar</th><th>Work</th><th className="gv-num">Issued (g)</th><th className="gv-num">Returned (g)</th><th className="gv-num">Settled loss (g)</th><th className="gv-num">Unaccounted (g)</th><th>Status</th><th></th></tr>
                 </thead>
                 <tbody>
-                  {jobs.map((d) => {
+                  {jobsPager.pageRows.map((d) => {
                     const unaccounted = Number(d.total_issued) - Number(d.returned_total ?? 0) - Number(d.settled_total ?? 0);
                     return (
                       <tr key={d.id}>
@@ -720,6 +741,7 @@ export default function WorkshopPage() {
               </table>
               </div>
             </div>
+            </>
           )}
         </>
       )}
@@ -729,12 +751,14 @@ export default function WorkshopPage() {
           {deletedJobs === null && <p className="gv-muted">Loading…</p>}
           {deletedJobs !== null && deletedJobs.length === 0 && <p className="gv-muted">No deleted job cards.</p>}
           {deletedJobs !== null && deletedJobs.length > 0 && (
+            <>
+            <RecordPagerBar pager={deletedPager} noun="job cards" />
             <div style={{ overflowX: 'auto' }}>
               <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead><tr><th>Date</th><th>Karigar</th><th className="gv-num">Issued (g)</th><th>Delete reason</th><th></th></tr></thead>
                 <tbody>
-                  {deletedJobs.map((d) => (
+                  {deletedPager.pageRows.map((d) => (
                     <tr key={d.id}>
                       <td>{fmtDate(d.doc_date)}</td>
                       <td>{karigarName(d)}</td>
@@ -747,6 +771,7 @@ export default function WorkshopPage() {
               </table>
               </div>
             </div>
+            </>
           )}
         </>
       )}
@@ -983,12 +1008,14 @@ export default function WorkshopPage() {
       {balances === null && <p className="gv-muted">Loading…</p>}
       {balances !== null && balances.length === 0 && <p className="gv-muted">No karigar balances yet.</p>}
       {balances !== null && balances.length > 0 && (
+        <>
+        <RecordPagerBar pager={balancesPager} noun="balances" />
         <div style={{ overflowX: 'auto' }}>
           <div className="gv-table-wrap">
           <table className="gv-table">
             <thead><tr><th>Karigar</th><th>Type</th><th className="gv-num">Gold with karigar (g)</th></tr></thead>
             <tbody>
-              {balances.map((b) => (
+              {balancesPager.pageRows.map((b) => (
                 <tr key={b.id}>
                   <td>{b.employee_name ?? b.party_name ?? '—'}</td>
                   <td>{b.employee_id ? 'Employee' : 'Outside worker'}</td>
@@ -999,6 +1026,7 @@ export default function WorkshopPage() {
           </table>
           </div>
         </div>
+        </>
       )}
 
       {/* ================= PENDING CHARGES ================= */}
@@ -1006,12 +1034,14 @@ export default function WorkshopPage() {
       {charges === null && <p className="gv-muted">Loading…</p>}
       {charges !== null && charges.length === 0 && <p className="gv-muted">No pending charges.</p>}
       {charges !== null && charges.length > 0 && (
+        <>
+        <RecordPagerBar pager={chargesPager} noun="charges" />
         <div style={{ overflowX: 'auto' }}>
           <div className="gv-table-wrap">
           <table className="gv-table">
             <thead><tr><th>Employee</th><th>Job</th><th className="gv-num">Charge (Rs)</th><th className="gv-num">At gold rate (Rs/g)</th><th>Charged on</th></tr></thead>
             <tbody>
-              {charges.map((c) => (
+              {chargesPager.pageRows.map((c) => (
                 <tr key={c.id}>
                   <td>{c.full_name}</td>
                   <td>{c.job_no ?? '—'}</td>
@@ -1024,6 +1054,7 @@ export default function WorkshopPage() {
           </table>
           </div>
         </div>
+        </>
       )}
 
       {/* ================= LOSS ENTRIES ================= */}
@@ -1031,12 +1062,14 @@ export default function WorkshopPage() {
       {lossEntries === null && <p className="gv-muted">Loading…</p>}
       {lossEntries !== null && lossEntries.length === 0 && <p className="gv-muted">No loss has been settled yet.</p>}
       {lossEntries !== null && lossEntries.length > 0 && (
+        <>
+        <RecordPagerBar pager={lossPager} noun="loss entries" />
         <div style={{ overflowX: 'auto' }}>
           <div className="gv-table-wrap">
           <table className="gv-table">
             <thead><tr><th>Job</th><th className="gv-num">Purity /96</th><th className="gv-num">Loss (g)</th><th className="gv-num">Excess (g)</th><th>Decision</th><th>Settled on</th></tr></thead>
             <tbody>
-              {lossEntries.map((l) => (
+              {lossPager.pageRows.map((l) => (
                 <tr key={l.id}>
                   <td>{l.job_no ?? '—'}</td>
                   <td className="gv-num">{fmtGold(l.purity)}</td>
@@ -1050,6 +1083,7 @@ export default function WorkshopPage() {
           </table>
           </div>
         </div>
+        </>
       )}
     </div>
   );

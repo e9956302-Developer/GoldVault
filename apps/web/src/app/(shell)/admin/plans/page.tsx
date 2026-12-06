@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
+import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 
 interface RegistryModule {
   module_key: string;
@@ -300,6 +301,12 @@ export default function AdminPlansPage() {
 
   const moduleName = (key: string) => registry.find((item) => item.module_key === key)?.display_name ?? key;
 
+  const pager = useRecordPager(plans ?? [], (p) => [
+    p.name, `${p.duration_months} months`, formatPrice(p.price),
+    p.deleted_at ? 'Deleted' : p.is_active ? 'Active' : 'Inactive',
+    p.module_keys.map((key) => moduleName(key)).join(' '),
+  ].join(' '));
+
   return (
     <div>
       <h1 style={{ marginTop: 0 }}>Subscription Plans</h1>
@@ -430,8 +437,9 @@ export default function AdminPlansPage() {
         <p className="gv-muted">{showDeleted ? 'No deleted plans.' : 'No plans yet.'}</p>
       )}
 
+      {plans && plans.length > 0 && <RecordPagerBar pager={pager} noun="plans" />}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-        {plans?.map((plan) => (
+        {pager.pageRows.map((plan) => (
           <div key={plan.id} className="gv-card" style={{ padding: '1rem' }}>
             <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.75rem', flexWrap: 'wrap' }}>
               <strong>{plan.name}</strong>

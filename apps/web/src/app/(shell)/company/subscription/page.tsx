@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { listAttachments, uploadAttachment } from '@/components/attachments';
+import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 
 interface BranchSub {
   id: string;
@@ -190,6 +191,29 @@ function PaymentEvidence({ paymentId }: { paymentId: string }) {
   );
 }
 
+function InvoicePayments({ payments }: { payments: InvoicePayment[] }) {
+  const pager = useRecordPager(payments, (p) => [
+    p.amount, methodLabel(p.method), p.reference ?? '', p.status, fmtDate(p.paid_on),
+    p.is_reversal ? 'reversal' : '', p.review_note ?? '',
+  ].join(' '));
+  if (payments.length === 0) return null;
+  return (
+    <div style={{ marginTop: '0.6rem', borderTop: '1px solid var(--gv-line)', paddingTop: '0.6rem' }}>
+      <RecordPagerBar pager={pager} noun="payments" />
+      {pager.pageRows.map((p) => (
+        <div key={p.id} style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'baseline', padding: '0.2rem 0' }}>
+          <span>{fmtMoney(p.amount)}{p.is_reversal ? ' (reversal)' : ''}</span>
+          <span className="gv-muted">{methodLabel(p.method)}{p.reference ? ` — ${p.reference}` : ''}</span>
+          <span className="gv-muted">{fmtDate(p.paid_on)}</span>
+          <Badge tone={statusTone(p.status)}>{statusLabel(p.status)}</Badge>
+          {p.status === 'rejected' && p.review_note && <span className="gv-muted">Operator note: {p.review_note}</span>}
+          <PaymentEvidence paymentId={p.id} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 // Company Admin — my subscription (spec section 16.3/16.4). This page is
 // the renewal path: it stays reachable while the company is blocked, so it
 // renders the plan state, every invoice, and a payment form per open
@@ -284,6 +308,15 @@ export default function CompanySubscriptionPage() {
   const planName: string = snapshot.plan_name ?? snapshot.name ?? '—';
   const payable = (inv: CompanyInvoice) => ['unpaid', 'part_paid', 'overdue'].includes(inv.status);
 
+  const branchesPager = useRecordPager(view?.branches ?? [], (b) => [
+    b.branch_name, b.branch_code, statusLabel(b.derived_status ?? b.status),
+    fmtDate(b.current_period_end), fmtDate(b.trial_ends_on), fmtDate(b.grace_ends_on),
+  ].join(' '));
+  const invoicesPager = useRecordPager(invoices ?? [], (inv) => [
+    inv.invoice_no, inv.plan_name, statusLabel(inv.status), inv.amount, inv.paid_amount,
+    inv.outstanding, fmtDate(inv.period_from), fmtDate(inv.period_to), fmtDate(inv.due_date),
+  ].join(' '));
+
   return (
     <div>
       <h1 style={{ marginTop: 0 }}>My Subscription</h1>
@@ -314,6 +347,7 @@ export default function CompanySubscriptionPage() {
 
           {view.branches.length > 0 && (
             <div style={{ overflowX: 'auto', marginTop: '0.75rem' }}>
+              <RecordPagerBar pager={branchesPager} noun="branches" />
               <div className="gv-table-wrap">
               <table className="gv-table" style={{ width: '100%' }}>
                 <thead>
@@ -327,7 +361,7 @@ export default function CompanySubscriptionPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {view.branches.map((b) => {
+                  {branchesPager.pageRows.map((b) => {
                     const st = b.derived_status ?? b.status;
                     return (
                       <tr key={b.id}>
@@ -351,8 +385,9 @@ export default function CompanySubscriptionPage() {
       <h3>Invoices</h3>
       {!invoices && <p className="gv-muted">Loading…</p>}
       {invoices && invoices.length === 0 && <p className="gv-muted">No invoices yet.</p>}
+      {invoices && invoices.length > 0 && <RecordPagerBar pager={invoicesPager} noun="invoices" />}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-        {invoices?.map((inv) => {
+        {invoicesPager.pageRows.map((inv) => {
           const due = Number(inv.amount) + Number(inv.adjustment);
           return (
             <div key={inv.id} className="gv-card" style={{ padding: '1rem' }}>
@@ -375,20 +410,7 @@ export default function CompanySubscriptionPage() {
                 <span>Outstanding: <strong style={{ color: 'var(--gv-ink)' }}>{fmtMoney(inv.outstanding)}</strong></span>
               </div>
 
-              {inv.payments.length > 0 && (
-                <div style={{ marginTop: '0.6rem', borderTop: '1px solid var(--gv-line)', paddingTop: '0.6rem' }}>
-                  {inv.payments.map((p) => (
-                    <div key={p.id} style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'baseline', padding: '0.2rem 0' }}>
-                      <span>{fmtMoney(p.amount)}{p.is_reversal ? ' (reversal)' : ''}</span>
-                      <span className="gv-muted">{methodLabel(p.method)}{p.reference ? ` — ${p.reference}` : ''}</span>
-                      <span className="gv-muted">{fmtDate(p.paid_on)}</span>
-                      <Badge tone={statusTone(p.status)}>{statusLabel(p.status)}</Badge>
-                      {p.status === 'rejected' && p.review_note && <span className="gv-muted">Operator note: {p.review_note}</span>}
-                      <PaymentEvidence paymentId={p.id} />
-                    </div>
-                  ))}
-                </div>
-              )}
+              <InvoicePayments payments={inv.payments} />
 
               {payingId === inv.id && (
                 <div style={{ marginTop: '0.75rem', borderTop: '1px solid var(--gv-line)', paddingTop: '0.75rem' }}>

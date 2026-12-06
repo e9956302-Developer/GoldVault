@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { focusField, formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
+import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 
 interface Counter {
   id: string;
@@ -178,6 +179,14 @@ export default function CountersPage() {
   });
 
   const branchName = (id: string) => branches.find((b) => b.id === id)?.name ?? '';
+
+  const pager = useRecordPager(rows ?? [], (c) => [
+    c.name, branchName(c.branch_id), c.open_session_id ? 'Open' : 'Closed',
+  ].join(' '));
+  const pager2 = useRecordPager(sessions ?? [], (s) => [
+    s.counter_name, branchName(s.branch_id), s.opened_by_name ?? '', s.closed_by_name ?? '',
+    s.verified_by_name ?? '', s.state,
+  ].join(' '));
   const stateBadge = (s: Session) => {
     if (s.state === 'open') return <span className="gv-badge gv-badge-gold">Open</span>;
     if (s.state === 'pending_verification') return <span className="gv-badge gv-badge-warn">Pending verification</span>;
@@ -210,8 +219,9 @@ export default function CountersPage() {
 
       {!rows && <p className="gv-muted">Loading…</p>}
       {rows && rows.length === 0 && <p className="gv-muted">No counters yet.</p>}
+      {rows && rows.length > 0 && <RecordPagerBar pager={pager} noun="counters" />}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-        {rows?.map((c) => {
+        {pager.pageRows.map((c) => {
           const of = openForm[c.id] ?? { gold: '0', cash: '0' };
           const cf = closeForm[c.open_session_id ?? ''] ?? { gold: '', cash: '', note: '' };
           return (
@@ -267,8 +277,9 @@ export default function CountersPage() {
       <h2 style={{ margin: '1.5rem 0 0.75rem' }}>Sessions</h2>
       {!sessions && <p className="gv-muted">Loading…</p>}
       {sessions && sessions.length === 0 && <p className="gv-muted">No sessions yet.</p>}
+      {sessions && sessions.length > 0 && <RecordPagerBar pager={pager2} noun="sessions" />}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-        {sessions?.map((s) => {
+        {pager2.pageRows.map((s) => {
           const vf = verifyForm[s.id] ?? { note: '', reason: '' };
           return (
             <div key={s.id} className="gv-card" style={{ padding: '1rem' }}>

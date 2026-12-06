@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { focusField, formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
+import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 
 interface Branch {
   id: string;
@@ -166,6 +167,15 @@ export default function CompanyBranchesPage() {
 
   function cancelEdit() { setEditingId(null); setForm({ name: '', code: '' }); }
 
+  const pager = useRecordPager(rows ?? [], (b) => [
+    b.name, b.code, b.is_opened ? 'Opened' : 'Not opened',
+    showDeleted ? 'Deleted' : b.is_active ? 'Active' : 'Inactive',
+    currentRates[b.id]?.rate ?? '', b.delete_reason ?? '',
+  ].join(' '));
+  const pager2 = useRecordPager(historyRows ?? [], (h) => [
+    fmtSetAt(h.effective_at), h.rate, h.set_by_name ?? '', h.source,
+  ].join(' '));
+
   // REQ-139 shortcuts: this page has no search box. F2 saves the branch
   // form (always on the page) — except while the inline rate form or
   // delete-reason prompt is open. F8 focuses the rate-history From filter
@@ -216,11 +226,13 @@ export default function CompanyBranchesPage() {
       {!rows && <p className="gv-muted">Loading…</p>}
       {rows && rows.length === 0 && <p className="gv-muted">No branches found.</p>}
       {rows && rows.length > 0 && (
+        <>
+        <RecordPagerBar pager={pager} noun="branches" />
         <div className="gv-table-wrap">
         <table className="gv-table">
           <thead><tr><th>Name</th><th>Code</th><th>Opened</th><th>Status</th><th>Gold rate (Rs / g)</th><th></th></tr></thead>
           <tbody>
-            {rows.map((b) => (
+            {pager.pageRows.map((b) => (
               <tr key={b.id}>
                 <td>{b.name}</td>
                 <td>{b.code}</td>
@@ -273,6 +285,7 @@ export default function CompanyBranchesPage() {
           </tbody>
         </table>
         </div>
+        </>
       )}
 
       {historyBranch && (
@@ -296,11 +309,13 @@ export default function CompanyBranchesPage() {
           {!historyRows && <p className="gv-muted">Loading…</p>}
           {historyRows && historyRows.length === 0 && <p className="gv-muted">No rates recorded for this branch.</p>}
           {historyRows && historyRows.length > 0 && (
+            <>
+            <RecordPagerBar pager={pager2} noun="rate entries" />
             <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead><tr><th>Effective from</th><th className="gv-num">Rate (Rs / g)</th><th className="gv-num">Change</th><th>Set by</th><th>Source</th></tr></thead>
                 <tbody>
-                  {historyRows.map((h) => (
+                  {pager2.pageRows.map((h) => (
                     <tr key={h.id}>
                       <td>{fmtSetAt(h.effective_at)}</td>
                       <td className="gv-num" style={{ fontFamily: 'var(--gv-font-mono)' }}>{fmtRs(h.rate)}</td>
@@ -312,6 +327,7 @@ export default function CompanyBranchesPage() {
                 </tbody>
               </table>
             </div>
+            </>
           )}
         </div>
       )}

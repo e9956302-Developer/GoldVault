@@ -326,7 +326,7 @@ export class CompanyAdminService {
   /** Part 2: the company's deletion/editing logs (audit log), filterable by
    *  branch, employee, record type, action and date range. Read-only; the
    *  log itself is append-only. Requires the audit.view right. */
-  async listAuditLog(user: AuthedUser, q: { branchId?: string; employeeId?: string; entityTable?: string; action?: string; from?: string; to?: string; limit?: number; offset?: number }) {
+  async listAuditLog(user: AuthedUser, q: { branchId?: string; employeeId?: string; entityTable?: string; action?: string; from?: string; to?: string; search?: string; limit?: number; offset?: number }) {
     requireRight(user, 'audit.view');
     return this.db.withTenant(user.companyId, async (client) => {
       const limit = Math.min(Math.max(q.limit ?? 100, 1), 500);
@@ -344,18 +344,27 @@ export class CompanyAdminService {
             AND ($4::text IS NULL OR a.action = $4)
             AND ($5::date IS NULL OR a.created_at::date >= $5)
             AND ($6::date IS NULL OR a.created_at::date <= $6)
+            AND ($9::text IS NULL OR a.entity_table ILIKE '%' || $9 || '%' OR a.document_no ILIKE '%' || $9 || '%'
+                 OR a.action ILIKE '%' || $9 || '%' OR a.field_name ILIKE '%' || $9 || '%'
+                 OR a.old_value ILIKE '%' || $9 || '%' OR a.new_value ILIKE '%' || $9 || '%'
+                 OR a.reason ILIKE '%' || $9 || '%' OR e.full_name ILIKE '%' || $9 || '%')
           ORDER BY a.created_at DESC
           LIMIT $7 OFFSET $8`,
-        [q.branchId ?? null, q.employeeId ?? null, q.entityTable ?? null, q.action ?? null, q.from ?? null, q.to ?? null, limit, offset]);
+        [q.branchId ?? null, q.employeeId ?? null, q.entityTable ?? null, q.action ?? null, q.from ?? null, q.to ?? null, limit, offset, q.search?.trim() || null]);
       const total = await client.query(
         `SELECT COUNT(*)::int AS n FROM audit_log a
+           LEFT JOIN employees e ON e.id = a.employee_id
           WHERE ($1::uuid IS NULL OR a.branch_id = $1)
             AND ($2::uuid IS NULL OR a.employee_id = $2)
             AND ($3::text IS NULL OR a.entity_table = $3)
             AND ($4::text IS NULL OR a.action = $4)
             AND ($5::date IS NULL OR a.created_at::date >= $5)
-            AND ($6::date IS NULL OR a.created_at::date <= $6)`,
-        [q.branchId ?? null, q.employeeId ?? null, q.entityTable ?? null, q.action ?? null, q.from ?? null, q.to ?? null]);
+            AND ($6::date IS NULL OR a.created_at::date <= $6)
+            AND ($7::text IS NULL OR a.entity_table ILIKE '%' || $7 || '%' OR a.document_no ILIKE '%' || $7 || '%'
+                 OR a.action ILIKE '%' || $7 || '%' OR a.field_name ILIKE '%' || $7 || '%'
+                 OR a.old_value ILIKE '%' || $7 || '%' OR a.new_value ILIKE '%' || $7 || '%'
+                 OR a.reason ILIKE '%' || $7 || '%' OR e.full_name ILIKE '%' || $7 || '%')`,
+        [q.branchId ?? null, q.employeeId ?? null, q.entityTable ?? null, q.action ?? null, q.from ?? null, q.to ?? null, q.search?.trim() || null]);
       return { rows: rows.rows, total: total.rows[0].n, limit, offset };
     });
   }

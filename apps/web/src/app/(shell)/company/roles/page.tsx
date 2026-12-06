@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
+import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 
 interface Role { id: string; name: string; rights: string[]; employee_count: number; deleted_at?: string | null; delete_reason?: string | null }
 interface ModuleRow { module_key: string; display_name: string; granted_to_company: boolean }
@@ -109,6 +110,11 @@ export default function CompanyRolesPage() {
   const moduleKeys = new Set(modules.map((m) => m.module_key));
   const otherRights = rights.filter((r) => r !== '*' && !moduleKeys.has(r.split('.')[0]));
 
+  const pager = useRecordPager(roles ?? [], (r) => [
+    r.name, String(r.employee_count), r.rights.join(' '),
+  ].join(' '));
+  const pager2 = useRecordPager(deletedRoles, (r) => `${r.name} ${r.delete_reason ?? ''}`);
+
   return (
     <div>
       <h1 style={{ marginTop: 0 }}>Roles &amp; Permissions</h1>
@@ -126,11 +132,13 @@ export default function CompanyRolesPage() {
       {!roles && <p className="gv-muted">Loading…</p>}
       {roles && roles.length === 0 && <p className="gv-muted">No roles yet.</p>}
       {roles && roles.length > 0 && (
+        <>
+        <RecordPagerBar pager={pager} noun="roles" />
         <div className="gv-table-wrap">
         <table className="gv-table">
           <thead><tr><th>Role</th><th className="gv-num">Staff</th><th>Permissions</th><th></th></tr></thead>
           <tbody>
-            {roles.map((r) => (
+            {pager.pageRows.map((r) => (
               <tr key={r.id}>
                 <td>
                   {renamingId === r.id
@@ -164,6 +172,7 @@ export default function CompanyRolesPage() {
           </tbody>
         </table>
         </div>
+        </>
       )}
       <p className="gv-muted">A role can only be deleted once no staff member holds it.</p>
       <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
@@ -173,11 +182,13 @@ export default function CompanyRolesPage() {
         deletedRoles.length === 0
           ? <p className="gv-muted">No deleted roles.</p>
           : (
+            <>
+            <RecordPagerBar pager={pager2} noun="deleted roles" />
             <div className="gv-table-wrap">
             <table className="gv-table" style={{ marginTop: '0.5rem' }}>
               <thead><tr><th>Role</th><th>Reason</th><th></th></tr></thead>
               <tbody>
-                {deletedRoles.map((r) => (
+                {pager2.pageRows.map((r) => (
                   <tr key={r.id}>
                     <td>{r.name}</td>
                     <td className="gv-muted">{r.delete_reason ?? ''}</td>
@@ -189,6 +200,7 @@ export default function CompanyRolesPage() {
               </tbody>
             </table>
             </div>
+            </>
           )
       )}
 

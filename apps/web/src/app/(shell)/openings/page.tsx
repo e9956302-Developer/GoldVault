@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { focusField, formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
+import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 
 // Openings (spec 9.11, Gate 0): load a branch's starting position — party
 // gold/cash balances (Opening Balance, OB) and product stock (Opening Stock,
@@ -50,6 +51,12 @@ function fmtRs(v: string | number): string {
 }
 function fmtQty(v: string | number): string {
   return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+}
+function docText(d: DocRow): string {
+  return [
+    fmtDate(d.as_of_date), d.status, d.is_adjustment ? 'Adjustment' : '',
+    d.company_doc_no ?? '', d.branch_serial_no ?? '', String(d.line_count), d.delete_reason ?? '',
+  ].join(' ');
 }
 function today(): string {
   return new Date().toLocaleDateString('en-CA');
@@ -103,6 +110,7 @@ export default function OpeningsPage() {
   const branch = useMemo(() => branches?.find((b) => b.id === branchId) ?? null, [branches, branchId]);
   const balDocs = useMemo(() => allBal.filter((d) => d.branch_id === branchId), [allBal, branchId]);
   const stockDocs = useMemo(() => allStock.filter((d) => d.branch_id === branchId), [allStock, branchId]);
+  const branchPager = useRecordPager(branches ?? [], (b) => `${b.name} ${b.code} ${b.is_opened ? 'Opened' : 'Not opened'}`);
 
   const loadAll = useCallback(async (keepBranch?: string): Promise<Branch | undefined> => {
     try {
@@ -200,11 +208,12 @@ export default function OpeningsPage() {
 
           {branches!.length > 1 && (
             <div style={{ overflowX: 'auto', marginBottom: '1.25rem' }}>
+              <RecordPagerBar pager={branchPager} noun="branches" />
               <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead><tr><th>Branch</th><th>Opening Balances posted?</th><th>Opening Stock posted?</th><th>State</th></tr></thead>
                 <tbody>
-                  {branches!.map((b) => {
+                  {branchPager.pageRows.map((b) => {
                     const ob = allBal.some((d) => d.branch_id === b.id && d.status === 'posted');
                     const os = allStock.some((d) => d.branch_id === b.id && d.status === 'posted');
                     return (
@@ -288,6 +297,8 @@ function BalanceSection(props: SectionShared & {
   const [confirm, setConfirm] = useState<{ doc: DocRow; detail: BalanceDetail } | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteReason, setDeleteReason] = useState('');
+  const pager = useRecordPager(docs, docText);
+  const pagerDel = useRecordPager(props.deletedDocs ?? [], docText);
 
   const branchOpened = branch.is_opened;
   const effectiveAdjustment = branchOpened ? true : isAdjustment;
@@ -583,11 +594,12 @@ function BalanceSection(props: SectionShared & {
           {docs.length === 0 && <p className="gv-muted">No opening balance documents for this branch yet.</p>}
           {docs.length > 0 && (
             <div style={{ overflowX: 'auto' }}>
+              <RecordPagerBar pager={pager} noun="documents" />
               <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead><tr><th>As-of date</th><th>Status</th><th className="gv-num">Lines</th><th>Document numbers</th><th></th></tr></thead>
                 <tbody>
-                  {docs.map((d) => (
+                  {pager.pageRows.map((d) => (
                     <tr key={d.id}>
                       <td>{fmtDate(d.as_of_date)}</td>
                       <td><StatusBadge doc={d} /></td>
@@ -676,11 +688,12 @@ function BalanceSection(props: SectionShared & {
           {props.deletedDocs && props.deletedDocs.length === 0 && <p className="gv-muted">No deleted opening balance documents for this branch.</p>}
           {props.deletedDocs && props.deletedDocs.length > 0 && (
             <div style={{ overflowX: 'auto' }}>
+              <RecordPagerBar pager={pagerDel} noun="documents" />
               <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead><tr><th>As-of date</th><th>Status</th><th className="gv-num">Lines</th><th>Delete reason</th><th></th></tr></thead>
                 <tbody>
-                  {props.deletedDocs.map((d) => (
+                  {pagerDel.pageRows.map((d) => (
                     <tr key={d.id}>
                       <td>{fmtDate(d.as_of_date)}</td>
                       <td><StatusBadge doc={d} /></td>
@@ -728,6 +741,8 @@ function StockSection(props: SectionShared & {
   const [confirm, setConfirm] = useState<{ doc: DocRow; detail: StockDetail } | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteReason, setDeleteReason] = useState('');
+  const pager = useRecordPager(docs, docText);
+  const pagerDel = useRecordPager(props.deletedDocs ?? [], docText);
 
   const branchOpened = branch.is_opened;
   const effectiveAdjustment = branchOpened ? true : isAdjustment;
@@ -1025,11 +1040,12 @@ function StockSection(props: SectionShared & {
           {docs.length === 0 && <p className="gv-muted">No opening stock documents for this branch yet.</p>}
           {docs.length > 0 && (
             <div style={{ overflowX: 'auto' }}>
+              <RecordPagerBar pager={pager} noun="documents" />
               <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead><tr><th>As-of date</th><th>Status</th><th className="gv-num">Lines</th><th>Document numbers</th><th></th></tr></thead>
                 <tbody>
-                  {docs.map((d) => (
+                  {pager.pageRows.map((d) => (
                     <tr key={d.id}>
                       <td>{fmtDate(d.as_of_date)}</td>
                       <td><StatusBadge doc={d} /></td>
@@ -1118,11 +1134,12 @@ function StockSection(props: SectionShared & {
           {props.deletedDocs && props.deletedDocs.length === 0 && <p className="gv-muted">No deleted opening stock documents for this branch.</p>}
           {props.deletedDocs && props.deletedDocs.length > 0 && (
             <div style={{ overflowX: 'auto' }}>
+              <RecordPagerBar pager={pagerDel} noun="documents" />
               <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead><tr><th>As-of date</th><th>Status</th><th className="gv-num">Lines</th><th>Delete reason</th><th></th></tr></thead>
                 <tbody>
-                  {props.deletedDocs.map((d) => (
+                  {pagerDel.pageRows.map((d) => (
                     <tr key={d.id}>
                       <td>{fmtDate(d.as_of_date)}</td>
                       <td><StatusBadge doc={d} /></td>

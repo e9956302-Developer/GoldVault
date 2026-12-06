@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
+import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 
 // Login Logs (three-part structure Part 1; REQ-141): the platform's
 // login-forensics view over the append-only login_logs — every sign-in
@@ -43,6 +44,11 @@ export default function LoginLogsPage() {
 
   useEffect(() => { void load(); }, [load]);
 
+  const pager = useRecordPager(rows ?? [], (r) => [
+    r.email_attempted, r.employee_name ?? '', r.company_name ?? '',
+    r.success ? 'Signed in' : 'Failed', r.reason ?? '', r.ip_address ?? '', fmtWhen(r.created_at),
+  ].join(' '));
+
   return (
     <div>
       <h2 style={{ marginTop: 0 }}>Login Logs</h2>
@@ -75,11 +81,13 @@ export default function LoginLogsPage() {
       {busy && <p className="gv-muted">Loading…</p>}
       {rows && rows.length === 0 && <p className="gv-muted">No login attempts match these filters.</p>}
       {rows && rows.length > 0 && (
+        <>
+        <RecordPagerBar pager={pager} noun="login attempts" />
         <div className="gv-table-wrap">
           <table className="gv-table" style={{ width: '100%' }}>
             <thead><tr><th>When</th><th>Email</th><th>Account</th><th>Company</th><th>Outcome</th><th>Reason</th><th>IP</th><th>Device</th></tr></thead>
             <tbody>
-              {rows.map((r) => (
+              {pager.pageRows.map((r) => (
                 <tr key={r.id}>
                   <td style={{ whiteSpace: 'nowrap' }}>{fmtWhen(r.created_at)}</td>
                   <td>{r.email_attempted}</td>
@@ -94,6 +102,7 @@ export default function LoginLogsPage() {
             </tbody>
           </table>
         </div>
+        </>
       )}
     </div>
   );

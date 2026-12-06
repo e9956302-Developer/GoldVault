@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
+import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
 
@@ -155,6 +156,14 @@ export default function GoldConversionsPage() {
     return (id: string) => m.get(id) ?? '—';
   }, [branches]);
   const selectedParty = fPartyId ? partyById.get(fPartyId) : undefined;
+
+  const docText = useCallback((d: DocRow) => [
+    d.company_doc_no ?? '', d.branch_serial_no ?? '', fmtDate(d.doc_date), partyName(d.party_id),
+    DIR_LABEL[d.direction], d.conv_gold, d.conv_amount, d.gold_rate, d.status, d.is_return ? 'Return' : '',
+    d.narration ?? '', d.delete_reason ?? '',
+  ].join(' '), [partyName]);
+  const docsPager = useRecordPager(docs ?? [], docText);
+  const deletedPager = useRecordPager(deletedDocs ?? [], docText);
 
   /** Live mirror of cvComplete + cvDeltas for the values currently in the form. */
   const preview = useMemo(() => {
@@ -464,13 +473,15 @@ export default function GoldConversionsPage() {
           {docs === null && <p className="gv-muted">Loading…</p>}
           {docs !== null && docs.length === 0 && <p className="gv-muted">No conversions match this filter yet — create the first one above.</p>}
           {docs !== null && docs.length > 0 && (
+            <>
+            <RecordPagerBar pager={docsPager} noun="documents" />
             <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead>
                   <tr><th>Number</th><th>Date</th><th>Party</th><th>Direction</th><th className="gv-num">Gold (g)</th><th className="gv-num">Amount (Rs)</th><th className="gv-num">Rate (Rs/g)</th><th>Status</th><th></th></tr>
                 </thead>
                 <tbody>
-                  {docs.map((d) => (
+                  {docsPager.pageRows.map((d) => (
                     <tr key={d.id}>
                       <td>
                         {d.status === 'posted'
@@ -511,6 +522,7 @@ export default function GoldConversionsPage() {
                 </tbody>
               </table>
             </div>
+            </>
           )}
         </>
       )}
@@ -521,11 +533,13 @@ export default function GoldConversionsPage() {
           {deletedDocs === null && <p className="gv-muted">Loading…</p>}
           {deletedDocs !== null && deletedDocs.length === 0 && <p className="gv-muted">No deleted conversions.</p>}
           {deletedDocs !== null && deletedDocs.length > 0 && (
+            <>
+            <RecordPagerBar pager={deletedPager} noun="documents" />
             <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead><tr><th>Date</th><th>Party</th><th>Direction</th><th className="gv-num">Gold (g)</th><th className="gv-num">Amount (Rs)</th><th>Delete reason</th><th></th></tr></thead>
                 <tbody>
-                  {deletedDocs.map((d) => (
+                  {deletedPager.pageRows.map((d) => (
                     <tr key={d.id}>
                       <td>{fmtDate(d.doc_date)}</td>
                       <td>{partyName(d.party_id)}</td>
@@ -539,6 +553,7 @@ export default function GoldConversionsPage() {
                 </tbody>
               </table>
             </div>
+            </>
           )}
         </>
       )}

@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
+import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 
 // CRM — Reminders & Messages (spec 9.9). Everything is generated from data
 // the system already holds. Until the company connects its own WhatsApp/SMS
@@ -232,8 +233,32 @@ export default function CrmPage() {
 
   const kindLabel = (k: string) => TEMPLATE_KINDS.find((t) => t.key === k)?.label ?? k;
   // The service always uses the newest active template of a kind — list order
-  // is kind, then newest first, so the first row per kind is the one in use.
-  const seenKinds = new Set<string>();
+  // is kind, then newest first, so the first active row per kind is the one
+  // in use. Precomputed over the FULL list so paging cannot change it.
+  const inUseIds = new Set<string>();
+  {
+    const seen = new Set<string>();
+    for (const t of templates ?? []) {
+      if (t.is_active && !seen.has(t.kind)) inUseIds.add(t.id);
+      if (t.is_active) seen.add(t.kind);
+    }
+  }
+
+  const tplPager = useRecordPager(templates ?? [], (t) => [
+    kindLabel(t.kind), t.body, t.is_active ? 'In use Active' : 'Off',
+  ].join(' '));
+  const fuPager = useRecordPager(followups ?? [], (f) => [
+    f.name, f.mobile ?? '', f.gold_balance, f.amount_balance, fmtDate(f.last_movement),
+  ].join(' '));
+  const occPager = useRecordPager(occasions ?? [], (o) => [
+    o.name, o.occasion === 'birthday' ? 'Birthday' : 'Anniversary', o.mobile ?? '',
+  ].join(' '));
+  const rpPager = useRecordPager(repairs ?? [], (r) => [
+    r.company_doc_no ?? '', r.customer_name, r.item_description, fmtDate(r.promised_date),
+  ].join(' '));
+  const logPager = useRecordPager(log ?? [], (m) => [
+    m.recipient, m.channel, kindLabel(m.template_kind), m.status, m.body,
+  ].join(' '));
 
   return (
     <div>
@@ -276,13 +301,14 @@ export default function CrmPage() {
         {!templates && <p className="gv-muted">Loading templates…</p>}
         {templates && templates.length === 0 && <p className="gv-muted">No templates yet.</p>}
         {templates && templates.length > 0 && (
+          <>
+          <RecordPagerBar pager={tplPager} noun="templates" />
           <div className="gv-table-wrap">
           <table className="gv-table" style={{ marginTop: '1rem' }}>
             <thead><tr><th>Type</th><th>Text</th><th>Saved</th><th></th></tr></thead>
             <tbody>
-              {templates.map((t) => {
-                const inUse = t.is_active && !seenKinds.has(t.kind);
-                if (t.is_active) seenKinds.add(t.kind);
+              {tplPager.pageRows.map((t) => {
+                const inUse = inUseIds.has(t.id);
                 return (
                   <tr key={t.id}>
                     <td>{kindLabel(t.kind)}{inUse && <> <span style={{ border: '1px solid var(--gv-accent)', color: 'var(--gv-accent)', borderRadius: '999px', padding: '0.05rem 0.5rem', fontSize: '0.8rem' }}>In use</span></>}{!t.is_active && <> <span className="gv-muted" style={{ border: '1px solid var(--gv-border)', borderRadius: '999px', padding: '0.05rem 0.5rem', fontSize: '0.8rem' }}>Off</span></>}</td>
@@ -298,6 +324,7 @@ export default function CrmPage() {
             </tbody>
           </table>
           </div>
+          </>
         )}
       </div>
 
@@ -314,12 +341,14 @@ export default function CrmPage() {
         {!followups && <p className="gv-muted">Loading…</p>}
         {followups && followups.length === 0 && <p className="gv-muted">Nobody to follow up.</p>}
         {followups && followups.length > 0 && (
+          <>
+          <RecordPagerBar pager={fuPager} noun="parties" />
           <div style={{ overflowX: 'auto' }}>
             <div className="gv-table-wrap">
             <table className="gv-table">
               <thead><tr><th>Party</th><th>Mobile</th><th className="gv-num">Gold (g)</th><th className="gv-num">Cash (Rs)</th><th>Last movement</th><th>Send reminder</th></tr></thead>
               <tbody>
-                {followups.map((f) => (
+                {fuPager.pageRows.map((f) => (
                   <tr key={f.id}>
                     <td>{f.name}</td>
                     <td>{f.mobile ?? '—'}</td>
@@ -344,6 +373,7 @@ export default function CrmPage() {
             </table>
             </div>
           </div>
+          </>
         )}
       </div>
 
@@ -360,12 +390,14 @@ export default function CrmPage() {
         {!occasions && <p className="gv-muted">Loading…</p>}
         {occasions && occasions.length === 0 && <p className="gv-muted">No birthdays or anniversaries on {fmtDate(occDate)}.</p>}
         {occasions && occasions.length > 0 && (
+          <>
+          <RecordPagerBar pager={occPager} noun="occasions" />
           <div className="gv-table-wrap">
           <table className="gv-table">
             <thead><tr><th>Party</th><th>Occasion</th><th>Mobile</th><th>Send greeting</th></tr></thead>
             <tbody>
-              {occasions.map((o, i) => {
-                const rowKey = `${o.id}-${o.occasion}-${i}`;
+              {occPager.pageRows.map((o) => {
+                const rowKey = `${o.id}-${o.occasion}-${occasions.indexOf(o)}`;
                 return (
                   <tr key={rowKey}>
                     <td>{o.name}</td>
@@ -390,6 +422,7 @@ export default function CrmPage() {
             </tbody>
           </table>
           </div>
+          </>
         )}
       </div>
 
@@ -399,11 +432,13 @@ export default function CrmPage() {
         {!repairs && <p className="gv-muted">Loading…</p>}
         {repairs && repairs.length === 0 && <p className="gv-muted">No repair jobs are waiting at “ready” right now.</p>}
         {repairs && repairs.length > 0 && (
+          <>
+          <RecordPagerBar pager={rpPager} noun="repair jobs" />
           <div className="gv-table-wrap">
           <table className="gv-table">
             <thead><tr><th>Job no.</th><th>Customer</th><th>Item</th><th>Promised</th><th>Tell the customer</th></tr></thead>
             <tbody>
-              {repairs.map((r) => (
+              {rpPager.pageRows.map((r) => (
                 <tr key={r.id}>
                   <td>{r.company_doc_no ?? '—'}</td>
                   <td>{r.customer_name}</td>
@@ -426,6 +461,7 @@ export default function CrmPage() {
             </tbody>
           </table>
           </div>
+          </>
         )}
       </div>
 
@@ -489,12 +525,14 @@ export default function CrmPage() {
         {!log && <p className="gv-muted">Loading…</p>}
         {log && log.length === 0 && <p className="gv-muted">No messages yet.</p>}
         {log && log.length > 0 && (
+          <>
+          <RecordPagerBar pager={logPager} noun="messages" />
           <div style={{ overflowX: 'auto' }}>
             <div className="gv-table-wrap">
             <table className="gv-table">
               <thead><tr><th>When</th><th>To</th><th>Channel</th><th>Type</th><th>Status</th><th>Message</th></tr></thead>
               <tbody>
-                {log.map((m) => (
+                {logPager.pageRows.map((m) => (
                   <tr key={m.id}>
                     <td className="gv-muted">{new Date(m.created_at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</td>
                     <td>{m.recipient}</td>
@@ -508,6 +546,7 @@ export default function CrmPage() {
             </table>
             </div>
           </div>
+          </>
         )}
       </div>
     </div>

@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
+import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 
 interface Company {
   id: string;
@@ -159,6 +160,10 @@ export default function AdminCompaniesPage() {
   }, []);
 
   useEffect(() => { load(); }, [load]);
+
+  const pager = useRecordPager(companies ?? [], (c) => [
+    c.name, c.status, `${c.branch_count} branches`, new Date(c.created_at).toLocaleDateString(),
+  ].join(' '));
 
   function set<K extends keyof typeof form>(key: K, value: string) {
     setForm((f) => ({ ...f, [key]: value }));
@@ -466,8 +471,9 @@ export default function AdminCompaniesPage() {
       <h3>Existing companies</h3>
       {!companies && <p className="gv-muted">Loading…</p>}
       {companies && companies.length === 0 && <p className="gv-muted">No companies yet.</p>}
+      {companies && companies.length > 0 && <RecordPagerBar pager={pager} noun="companies" />}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-        {companies?.map((c) => (
+        {pager.pageRows.map((c) => (
           <div key={c.id} className="gv-card" style={{ padding: '1rem' }}>
             <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.75rem', flexWrap: 'wrap' }}>
               <strong>{c.name}</strong>

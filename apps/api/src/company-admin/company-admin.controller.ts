@@ -109,9 +109,10 @@ export class CompanyAdminController {
            @Query('branchId') branchId?: string, @Query('employeeId') employeeId?: string,
            @Query('entityTable') entityTable?: string, @Query('action') action?: string,
            @Query('from') from?: string, @Query('to') to?: string,
+           @Query('search') search?: string,
            @Query('limit') limit?: string, @Query('offset') offset?: string) {
     return this.admin.listAuditLog(user, {
-      branchId, employeeId, entityTable, action, from, to,
+      branchId, employeeId, entityTable, action, from, to, search,
       limit: limit ? Number(limit) : undefined, offset: offset ? Number(offset) : undefined,
     });
   }

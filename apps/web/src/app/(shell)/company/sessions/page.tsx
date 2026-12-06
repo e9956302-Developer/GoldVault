@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { api, setToken } from '@/lib/api';
+import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 
 // Sessions screen (SB5b): every live sign-in for YOUR account, with the
 // device, IP and activity the audit design calls for. Revoking another
@@ -38,6 +39,11 @@ export default function SessionsPage() {
 
   useEffect(() => { load(); }, [load]);
 
+  const pager = useRecordPager(rows, (r) => [
+    r.device_label ?? 'Unnamed device', r.ip_address ?? '', r.user_agent ?? '',
+    r.current ? 'This device' : '',
+  ].join(' '));
+
   async function revoke(row: SessionRow) {
     setError(''); setNotice('');
     try {
@@ -60,13 +66,14 @@ export default function SessionsPage() {
       </p>
       {error && <p className="gv-error">{error}</p>}
       {notice && <p className="gv-muted">{notice}</p>}
+      {rows.length > 0 && <RecordPagerBar pager={pager} noun="sessions" />}
       <div className="gv-table-wrap">
       <table className="gv-table">
         <thead>
           <tr><th>Device</th><th>IP address</th><th>Browser / system</th><th>Signed in</th><th>Last active</th><th></th></tr>
         </thead>
         <tbody>
-          {rows.map((r) => (
+          {pager.pageRows.map((r) => (
             <tr key={r.id}>
               <td>{r.device_label ?? 'Unnamed device'}{r.current && <> <span className="gv-badge">This device</span></>}</td>
               <td>{r.ip_address ?? '—'}</td>

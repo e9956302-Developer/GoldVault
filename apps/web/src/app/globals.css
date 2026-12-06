@@ -454,3 +454,12 @@ html { scroll-behavior: smooth; }
 .gv-gc-popwrap { position: relative; }
 .gv-gc-popover { position: absolute; z-index: 30; top: 100%; left: 0; margin-top: 0.35rem; min-width: min(22rem, 90vw); background: var(--gv-surface); border: 1px solid var(--gv-line); border-radius: var(--gv-radius); box-shadow: 0 0.5rem 1.5rem rgba(0,0,0,0.12); padding: 0.75rem 1rem; }
 .gv-gc-warnline { display: flex; gap: 0.45rem; align-items: center; color: var(--gv-warn); font-size: 0.92rem; margin: 0.25rem 0 0.75rem; }
+
+/* RecordPager (REQ-151): one bar above every records list — universal
+   search, count, page-size select and page navigation. */
+.gv-pager { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; margin: 0.5rem 0; }
+.gv-pager-search { flex: 1 1 12rem; max-width: 22rem; }
+.gv-pager-count { color: var(--gv-muted, #5f6b7a); font-size: 0.85rem; white-space: nowrap; }
+.gv-pager-size { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.85rem; color: var(--gv-muted, #5f6b7a); }
+.gv-pager-nav { display: inline-flex; gap: 0.25rem; align-items: center; }
+.gv-pager-nav .gv-btn-secondary, .gv-pager-nav .gv-btn-primary { min-width: 2rem; padding-inline: 0.45rem; }

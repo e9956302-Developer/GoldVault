@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
+import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
 
@@ -270,6 +271,8 @@ export default function JewelleryReceivePage() {
   }, [loadDocs, loadDeleted, showDeleted]);
 
   const partyById = useMemo(() => new Map(parties.map((p) => [p.id, p])), [parties]);
+  const docsPager = useRecordPager(docs ?? []);
+  const deletedPager = useRecordPager(deletedDocs ?? []);
   const productById = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
   const selectedParty = fPartyId ? partyById.get(fPartyId) : undefined;
 
@@ -1057,12 +1060,13 @@ export default function JewelleryReceivePage() {
             {docs !== null && docs.length === 0 && <p className="gv-muted">No Jewellery Receive documents match this filter yet.</p>}
             {docs !== null && docs.length > 0 && (
               <div className="gv-table-wrap">
+                <RecordPagerBar pager={docsPager} noun="documents" />
                 <table className="gv-table">
                   <thead>
                     <tr><th>Number</th><th>Date</th><th>Party</th><th className="gv-num">Lines</th><th className="gv-num">Net (g)</th><th className="gv-num">Paid gold (g)</th><th className="gv-num">Paid labour (Rs)</th><th>Status</th><th></th></tr>
                   </thead>
                   <tbody>
-                    {docs.map((d) => (
+                    {docsPager.pageRows.map((d) => (
                       <tr key={d.id}>
                         <td>
                           {d.status === 'posted'
@@ -1115,10 +1119,11 @@ export default function JewelleryReceivePage() {
             {deletedDocs !== null && deletedDocs.length === 0 && <p className="gv-muted">No deleted Jewellery Receive documents.</p>}
             {deletedDocs !== null && deletedDocs.length > 0 && (
               <div className="gv-table-wrap">
+                <RecordPagerBar pager={deletedPager} noun="documents" />
                 <table className="gv-table">
                   <thead><tr><th>Date</th><th>Party</th><th className="gv-num">Lines</th><th className="gv-num">Net (g)</th><th>Delete reason</th><th></th></tr></thead>
                   <tbody>
-                    {deletedDocs.map((d) => (
+                    {deletedPager.pageRows.map((d) => (
                       <tr key={d.id}>
                         <td>{fmtDate(d.doc_date)}</td>
                         <td>{d.party_name}</td>

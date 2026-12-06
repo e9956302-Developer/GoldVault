@@ -4,6 +4,7 @@ import { api } from '@/lib/api';
 import { AttachmentsSection } from '@/components/attachments';
 import { focusField, formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
+import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 
 interface Product {
   id: string;
@@ -36,7 +37,6 @@ const selectStyle: React.CSSProperties = { padding: '0.55rem 0.7rem', border: '1
 export default function ProductsPage() {
   const [rows, setRows] = useState<Product[] | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
-  const [search, setSearch] = useState('');
   const [catFilter, setCatFilter] = useState('');
   const [showDeleted, setShowDeleted] = useState(false);
   const [form, setForm] = useState({ ...EMPTY });
@@ -51,31 +51,37 @@ export default function ProductsPage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
-  const searchRef = useRef<HTMLInputElement | null>(null);
   const nameRef = useRef<HTMLInputElement | null>(null);
 
   const loadCategories = useCallback(async () => {
     try { setCategories(await api<Category[]>('/product-categories')); } catch (err: any) { setError(err.message); }
   }, []);
 
-  const load = useCallback(async (q: string, cat: string, del = false) => {
+  const load = useCallback(async (cat: string, del = false) => {
     try {
-      const qs = new URLSearchParams({ search: q, limit: '100' });
+      const qs = new URLSearchParams({ limit: '500' });
       if (cat) qs.set('categoryId', cat);
       if (del) qs.set('deleted', '1');
       setRows(await api<Product[]>(`/products?${qs.toString()}`));
     } catch (err: any) { setError(err.message); }
   }, []);
 
-  useEffect(() => { load('', '', showDeleted); loadCategories(); }, [load, loadCategories, showDeleted]);
-  useEffect(() => { const t = setTimeout(() => load(search, catFilter, showDeleted), 300); return () => clearTimeout(t); }, [search, catFilter, showDeleted, load]);
+  useEffect(() => { load(catFilter, showDeleted); }, [load, catFilter, showDeleted]);
+  useEffect(() => { loadCategories(); }, [loadCategories]);
+
+  const pager = useRecordPager(rows ?? [], (p) => [
+    p.name, p.sku ?? '', p.category_name ?? '',
+    p.waste ?? '', p.impurity ?? '', p.per_gram_lab ?? '',
+    p.stock_qty, p.stock_weight, p.is_scrap ? 'scrap' : '',
+  ].join(' '));
+  const catPager = useRecordPager(categories, (c) => `${c.name} ${c.product_count}`);
 
   async function restore(id: string) {
     setBusy(true); setError(''); setNotice('');
     try {
       await api(`/products/${id}/restore`, { method: 'POST', body: '{}' });
       setNotice('Product restored.');
-      load(search, catFilter, showDeleted); loadCategories();
+      load(catFilter, showDeleted); loadCategories();
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
@@ -109,7 +115,7 @@ export default function ProductsPage() {
     try {
       if (editingId) { await api(`/products/${editingId}`, { method: 'PATCH', body: JSON.stringify(payload()) }); setNotice('Product updated.'); }
       else { await api('/products', { method: 'POST', body: JSON.stringify(payload()) }); setNotice('Product created.'); }
-      setForm({ ...EMPTY }); setEditingId(null); load(search, catFilter, showDeleted);
+      setForm({ ...EMPTY }); setEditingId(null); load(catFilter, showDeleted);
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
@@ -129,7 +135,7 @@ export default function ProductsPage() {
     try {
       await api(`/products/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: deleteReason.trim() }) });
       setDeletingId(null); setDeleteReason(''); setNotice('Product deleted.');
-      load(search, catFilter, showDeleted); loadCategories();
+      load(catFilter, showDeleted); loadCategories();
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
@@ -159,7 +165,7 @@ export default function ProductsPage() {
     try {
       await api(`/product-categories/${id}`, { method: 'PATCH', body: JSON.stringify({ name: renameText }) });
       setRenamingCat(null); setNotice('Category renamed.');
-      loadCategories(); load(search, catFilter, showDeleted);
+      loadCategories(); load(catFilter, showDeleted);
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
@@ -170,7 +176,7 @@ export default function ProductsPage() {
       await api(`/product-categories/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: catReason.trim() }) });
       setDeletingCat(null); setCatReason(''); setNotice('Category deleted; its products are now uncategorised.');
       if (catFilter === id) setCatFilter('');
-      loadCategories(); load(search, catFilter === id ? '' : catFilter, showDeleted);
+      loadCategories(); load(catFilter === id ? '' : catFilter, showDeleted);
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
@@ -185,7 +191,12 @@ export default function ProductsPage() {
   usePageShortcuts({
     onSave: inlinePromptOpen ? undefined : () => { void save({ preventDefault: () => {} } as React.FormEvent); },
     saveEnabled: !busy,
-    onF8: () => focusField(editingId ? nameRef : searchRef),
+    onF8: () => {
+      if (editingId) { focusField(nameRef); return; }
+      const els = document.querySelectorAll<HTMLInputElement>('[data-hotkey="search"]');
+      const el = els[els.length - 1];
+      el?.focus(); el?.select();
+    },
     onEsc: renamingCat
       ? () => setRenamingCat(null)
       : deletingCat
@@ -194,7 +205,7 @@ export default function ProductsPage() {
           ? () => { setDeletingId(null); setDeleteReason(''); }
           : editingId
             ? cancelEdit
-            : () => { setSearch(''); setCatFilter(''); },
+            : () => { pager.setQuery(''); setCatFilter(''); },
   });
 
   const num = (v: string | null, dp = 2) => (v === null || v === undefined ? '—' : Number(v).toFixed(dp));
@@ -215,10 +226,12 @@ export default function ProductsPage() {
           <button className="gv-btn-secondary" disabled={busy} onClick={seedStandard}>Add standard categories</button>
         </div>
         {categories.length > 0 && (
+          <>
+          <RecordPagerBar pager={catPager} noun="categories" />
           <div className="gv-table-wrap">
           <table className="gv-table">
             <tbody>
-              {categories.map((c) => (
+              {catPager.pageRows.map((c) => (
                 <tr key={c.id}>
                   <td>
                     {renamingCat === c.id
@@ -244,6 +257,7 @@ export default function ProductsPage() {
             </tbody>
           </table>
           </div>
+          </>
         )}
       </div>
 
@@ -282,10 +296,6 @@ export default function ProductsPage() {
       </div>
 
       <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
-        <div className="gv-field" style={{ flex: '1 1 16rem', maxWidth: '24rem' }}>
-          <label>Search by name or SKU</label>
-          <input ref={searchRef} data-hotkey="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Start typing…" />
-        </div>
         <div className="gv-field" style={{ flex: '0 1 14rem' }}>
           <label>Filter by category</label>
           <select value={catFilter} onChange={(e) => setCatFilter(e.target.value)} style={selectStyle}>
@@ -300,11 +310,13 @@ export default function ProductsPage() {
       {!rows && <p className="gv-muted">Loading…</p>}
       {rows && rows.length === 0 && <p className="gv-muted">No products found.</p>}
       {rows && rows.length > 0 && (
+        <>
+        <RecordPagerBar pager={pager} noun="products" />
         <div className="gv-table-wrap">
         <table className="gv-table">
           <thead><tr><th>Name</th><th>Category</th><th className="gv-num">Waste /10g</th><th className="gv-num">Purity</th><th className="gv-num">Labour /g</th><th className="gv-num">Stock qty</th><th className="gv-num">Stock wt (g)</th><th></th></tr></thead>
           <tbody>
-            {rows.map((p) => (
+            {pager.pageRows.map((p) => (
               <tr key={p.id}>
                 <td>{p.name}{p.is_scrap ? ' (scrap)' : ''}</td>
                 <td>{p.category_name ?? '—'}</td>
@@ -337,6 +349,7 @@ export default function ProductsPage() {
           </tbody>
         </table>
         </div>
+        </>
       )}
     </div>
   );

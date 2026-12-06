@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
+import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 
 interface TrialRequest {
   id: string;
@@ -112,6 +113,11 @@ export default function TrialRequestsPage() {
     finally { setBusy(false); }
   }
 
+  const pager = useRecordPager(rows, (r) => [
+    r.shop_name, r.full_name, r.email, r.phone, r.whatsapp, r.city ?? '',
+    STATUS_LABEL[r.status], r.converted_company_name ?? '', r.notes ?? '', r.address ?? '',
+  ].join(' '));
+
   const input: React.CSSProperties = { padding: '0.5rem 0.65rem', border: '1px solid var(--gv-line)', borderRadius: '0.5rem', width: '100%' };
 
   return (
@@ -135,8 +141,9 @@ export default function TrialRequestsPage() {
       {error && <p role="alert" style={{ color: 'var(--gv-danger, #b3261e)' }}>{error}</p>}
       {notice && <p role="status" style={{ color: 'var(--gv-gold, #8a6d1f)' }}>{notice}</p>}
       {rows.length === 0 && !error && <p className="gv-muted">No trial requests yet. New requests from the landing page form appear here.</p>}
+      {rows.length > 0 && <RecordPagerBar pager={pager} noun="trial requests" />}
       <div style={{ display: 'grid', gap: '0.75rem' }}>
-        {rows.map((r) => (
+        {pager.pageRows.map((r) => (
           <div key={r.id} className="gv-card" style={r.deleted_at ? { opacity: 0.65 } : undefined}>
             <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'baseline' }}>
               <strong>{r.shop_name}</strong>

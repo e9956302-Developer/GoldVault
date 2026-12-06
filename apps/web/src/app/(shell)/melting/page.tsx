@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
+import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, type StripKey } from '@/components/shortcut-strip';
 
@@ -204,6 +205,15 @@ export default function MeltingPage() {
   const refreshView = useCallback(async (id: string) => {
     try { setView(await api<JobDetail>(`/melting/${id}`)); } catch (err: any) { fail(err.message); }
   }, [fail]);
+
+  const jobText = useCallback((j: JobRow) => [
+    j.company_doc_no ?? '', j.branch_serial_no ?? '', fmtDate(j.doc_date), j.refiner_name,
+    j.total_issued_pure, j.returned_pure, j.current_loss, STATUS_LABEL[j.status] ?? j.status,
+    j.close_decision ? (DECISION_LABEL[j.close_decision] ?? j.close_decision) : '',
+    j.is_return ? 'Return' : '', j.narration ?? '', j.delete_reason ?? '',
+  ].join(' '), []);
+  const jobsPager = useRecordPager(jobs ?? [], jobText);
+  const deletedPager = useRecordPager(deletedJobs ?? [], jobText);
 
   const linePreviews = useMemo(() => lines.map((l) => purePreview(l.grossWeight, l.purity)), [lines]);
   const formTotals = useMemo(() => ({
@@ -600,6 +610,8 @@ export default function MeltingPage() {
           {jobs === null && <p className="gv-muted">Loading…</p>}
           {jobs !== null && jobs.length === 0 && <p className="gv-muted">No melting jobs match these filters yet — create the first one above.</p>}
           {jobs !== null && jobs.length > 0 && (
+            <>
+            <RecordPagerBar pager={jobsPager} noun="jobs" />
             <div style={{ overflowX: 'auto' }}>
               <div className="gv-table-wrap">
               <table className="gv-table">
@@ -607,7 +619,7 @@ export default function MeltingPage() {
                   <tr><th>Number</th><th>Date</th><th>Refiner</th><th className="gv-num">Issued pure (g)</th><th className="gv-num">Returned (g)</th><th className="gv-num">Loss now (g)</th><th>Status</th><th></th></tr>
                 </thead>
                 <tbody>
-                  {jobs.map((j) => (
+                  {jobsPager.pageRows.map((j) => (
                     <tr key={j.id}>
                       <td>
                         {j.status === 'draft'
@@ -653,6 +665,7 @@ export default function MeltingPage() {
               </table>
               </div>
             </div>
+            </>
           )}
         </>
       )}
@@ -663,12 +676,14 @@ export default function MeltingPage() {
           {deletedJobs === null && <p className="gv-muted">Loading…</p>}
           {deletedJobs !== null && deletedJobs.length === 0 && <p className="gv-muted">No deleted melting jobs.</p>}
           {deletedJobs !== null && deletedJobs.length > 0 && (
+            <>
+            <RecordPagerBar pager={deletedPager} noun="jobs" />
             <div style={{ overflowX: 'auto' }}>
               <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead><tr><th>Date</th><th>Refiner</th><th className="gv-num">Issued pure (g)</th><th>Delete reason</th><th></th></tr></thead>
                 <tbody>
-                  {deletedJobs.map((j) => (
+                  {deletedPager.pageRows.map((j) => (
                     <tr key={j.id}>
                       <td>{fmtDate(j.doc_date)}</td>
                       <td>{j.refiner_name}</td>
@@ -681,6 +696,7 @@ export default function MeltingPage() {
               </table>
               </div>
             </div>
+            </>
           )}
         </>
       )}

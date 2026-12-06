@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
+import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
 import { formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, type StripKey } from '@/components/shortcut-strip';
 
@@ -704,6 +705,39 @@ export default function HrPage() {
   const attEmployees = attBranchId ? staffForBranch(attBranchId) : activeStaff;
   const paySessions = payDetail ? openSessionsFor(payDetail.branch_id) : [];
 
+  const salPager = useRecordPager(salHistory ?? [], (r: SalaryRow) => [
+    fmtDate(r.effective_from), r.monthly_salary, r.note ?? '', fmtDate(r.created_at),
+  ].join(' '));
+  const attSummaryPager = useRecordPager(attSummary ?? [], (r: AttSummaryRow) => [
+    r.fullName, r.present, r.absent, r.leavePaid, r.leaveUnpaid, r.halfDays, r.payableDays,
+  ].join(' '));
+  const attDailyPager = useRecordPager(attDaily ?? [], (r: AttDailyRow) => [
+    r.full_name, fmtDate(r.att_date), ATT_STATUSES.find((s) => s.value === r.status)?.label ?? r.status,
+    r.in_time ?? '', r.out_time ?? '', r.note ?? '', r.source,
+  ].join(' '));
+  const outstandingPager = useRecordPager(outstanding ?? [], (r: OutstandingRow) => [
+    r.full_name, r.outstanding,
+  ].join(' '));
+  const advText = useCallback((d: AdvanceRow) => [
+    d.company_doc_no ?? '', d.branch_serial_no ?? '', fmtDate(d.doc_date), d.employee_name,
+    d.amount, d.reason ?? '', d.status, d.delete_reason ?? '',
+  ].join(' '), []);
+  const advPager = useRecordPager(advRows ?? [], advText);
+  const advDeletedPager = useRecordPager(advDeleted ?? [], advText);
+  const bonusText = useCallback((d: BonusRow) => [
+    fmtDate(d.bonus_date), d.employee_name, d.occasion ?? '', d.amount,
+    d.pay_mode === 'immediate' ? 'Immediate' : 'With salary', d.is_posted ? 'Paid / locked' : 'Unpaid',
+    d.delete_reason ?? '',
+  ].join(' '), []);
+  const bonusPager = useRecordPager(bonusRows ?? [], bonusText);
+  const bonusDeletedPager = useRecordPager(bonusDeleted ?? [], bonusText);
+  const payText = useCallback((d: PayrollRow) => [
+    d.company_doc_no ?? '', d.branch_serial_no ?? '', d.branch_name, monthLabel(d.month),
+    d.total_gross, d.total_bonuses, d.total_deductions, d.total_net, d.status, d.delete_reason ?? '',
+  ].join(' '), []);
+  const payPager = useRecordPager(payRows ?? [], payText);
+  const payDeletedPager = useRecordPager(payDeleted ?? [], payText);
+
   return (
     <div>
       <h1 style={{ marginTop: 0 }}>HR &amp; Payroll</h1>
@@ -734,12 +768,14 @@ export default function HrPage() {
             {salHistory === null && <p className="gv-muted">Loading…</p>}
             {salHistory !== null && salHistory.length === 0 && <p className="gv-muted">No salary entries yet for this employee.</p>}
             {salHistory !== null && salHistory.length > 0 && (
+              <>
+              <RecordPagerBar pager={salPager} noun="entries" />
               <div style={{ overflowX: 'auto' }}>
                 <div className="gv-table-wrap">
                 <table className="gv-table">
                   <thead><tr><th>Effective from</th><th className="gv-num">Monthly salary (Rs)</th><th>Note</th><th>Recorded</th></tr></thead>
                   <tbody>
-                    {salHistory.map((r) => (
+                    {salPager.pageRows.map((r) => (
                       <tr key={r.id}>
                         <td>{fmtDate(r.effective_from)}{currentSalary?.id === r.id && <> <span style={badgeStyle}>Current</span></>}</td>
                         <td className="gv-num">{fmtRs(r.monthly_salary)}</td>
@@ -751,6 +787,7 @@ export default function HrPage() {
                 </table>
                 </div>
               </div>
+              </>
             )}
             <form onSubmit={saveSalary} onFocus={() => setActiveForm('salary')} onKeyDown={formEnterChain} style={{ marginTop: '1rem' }}>
               <h4 style={{ margin: '0 0 0.5rem' }}>Add a salary entry (new salary / increment)</h4>
@@ -803,6 +840,8 @@ export default function HrPage() {
       {attSummary === null && <p className="gv-muted">Loading…</p>}
       {attSummary !== null && attSummary.length === 0 && <p className="gv-muted">No active employees in this branch yet.</p>}
       {attSummary !== null && attSummary.length > 0 && (
+        <>
+        <RecordPagerBar pager={attSummaryPager} noun="employees" />
         <div style={{ overflowX: 'auto' }}>
           <div className="gv-table-wrap">
           <table className="gv-table">
@@ -810,7 +849,7 @@ export default function HrPage() {
               <tr><th>Employee</th><th className="gv-num">Present</th><th className="gv-num">Absent</th><th className="gv-num">Paid leave</th><th className="gv-num">Unpaid leave</th><th className="gv-num">Half days</th><th className="gv-num">Payable days</th></tr>
             </thead>
             <tbody>
-              {attSummary.map((r) => (
+              {attSummaryPager.pageRows.map((r) => (
                 <tr key={r.employeeId}>
                   <td>{r.fullName}</td>
                   <td className="gv-num">{r.present}</td>
@@ -825,6 +864,7 @@ export default function HrPage() {
           </table>
           </div>
         </div>
+        </>
       )}
       <p>
         <button className="gv-btn-secondary" onClick={() => setShowDaily((v) => !v)}>{showDaily ? 'Hide day-by-day entries' : 'Show day-by-day entries'}</button>
@@ -833,6 +873,8 @@ export default function HrPage() {
         attDaily.length === 0
           ? <p className="gv-muted">No attendance entries recorded for this branch and month yet.</p>
           : (
+            <>
+            <RecordPagerBar pager={attDailyPager} noun="entries" />
             <div style={{ overflowX: 'auto' }}>
               <div className="gv-table-wrap">
               <table className="gv-table">
@@ -840,7 +882,7 @@ export default function HrPage() {
                   <tr><th>Employee</th><th>Date</th><th>Status</th><th>In</th><th>Out</th><th>Note</th><th>Source</th></tr>
                 </thead>
                 <tbody>
-                  {attDaily.map((r, ix) => (
+                  {attDailyPager.pageRows.map((r, ix) => (
                     <tr key={`${r.employee_id}-${r.att_date}-${ix}`}>
                       <td>{r.full_name}</td>
                       <td>{fmtDate(r.att_date)}</td>
@@ -855,6 +897,7 @@ export default function HrPage() {
               </table>
               </div>
             </div>
+            </>
           )
       )}
 
@@ -917,18 +960,21 @@ export default function HrPage() {
         instalment schedule. A posted advance has no Return document.
       </p>
       {outstanding !== null && outstanding.length > 0 && (
+        <>
+        <RecordPagerBar pager={outstandingPager} noun="employees" />
         <div style={{ overflowX: 'auto', marginBottom: '1rem' }}>
           <div className="gv-table-wrap">
           <table className="gv-table">
             <thead><tr><th>Employee</th><th className="gv-num">Outstanding advance (Rs)</th></tr></thead>
             <tbody>
-              {outstanding.map((r) => (
+              {outstandingPager.pageRows.map((r) => (
                 <tr key={r.employee_id}><td>{r.full_name}</td><td className="gv-num">{fmtRs(r.outstanding)}</td></tr>
               ))}
             </tbody>
           </table>
           </div>
         </div>
+        </>
       )}
       {outstanding !== null && outstanding.length === 0 && <p className="gv-muted">No outstanding advances.</p>}
 
@@ -1001,12 +1047,14 @@ export default function HrPage() {
           {advRows === null && <p className="gv-muted">Loading…</p>}
           {advRows !== null && advRows.length === 0 && <p className="gv-muted">No advances match this filter yet.</p>}
           {advRows !== null && advRows.length > 0 && (
+            <>
+            <RecordPagerBar pager={advPager} noun="advances" />
             <div style={{ overflowX: 'auto' }}>
               <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead><tr><th>Number</th><th>Date</th><th>Employee</th><th className="gv-num">Amount (Rs)</th><th>Reason</th><th>Status</th><th></th></tr></thead>
                 <tbody>
-                  {advRows.map((d) => (
+                  {advPager.pageRows.map((d) => (
                     <tr key={d.id}>
                       <td>{d.status === 'posted' ? <>{d.company_doc_no ?? '—'}<br /><span className="gv-muted">{d.branch_serial_no ?? ''}</span></> : <span className="gv-muted">Draft</span>}</td>
                       <td>{fmtDate(d.doc_date)}</td>
@@ -1037,6 +1085,7 @@ export default function HrPage() {
               </table>
               </div>
             </div>
+            </>
           )}
         </>
       )}
@@ -1045,12 +1094,14 @@ export default function HrPage() {
           {advDeleted === null && <p className="gv-muted">Loading…</p>}
           {advDeleted !== null && advDeleted.length === 0 && <p className="gv-muted">No deleted advances.</p>}
           {advDeleted !== null && advDeleted.length > 0 && (
+            <>
+            <RecordPagerBar pager={advDeletedPager} noun="advances" />
             <div style={{ overflowX: 'auto' }}>
               <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead><tr><th>Date</th><th>Employee</th><th className="gv-num">Amount (Rs)</th><th>Delete reason</th><th></th></tr></thead>
                 <tbody>
-                  {advDeleted.map((d) => (
+                  {advDeletedPager.pageRows.map((d) => (
                     <tr key={d.id}>
                       <td>{fmtDate(d.doc_date)}</td><td>{d.employee_name}</td>
                       <td className="gv-num">{fmtRs(d.amount)}</td>
@@ -1062,6 +1113,7 @@ export default function HrPage() {
               </table>
               </div>
             </div>
+            </>
           )}
         </>
       )}
@@ -1163,12 +1215,14 @@ export default function HrPage() {
           {bonusRows === null && <p className="gv-muted">Loading…</p>}
           {bonusRows !== null && bonusRows.length === 0 && <p className="gv-muted">No bonuses recorded yet.</p>}
           {bonusRows !== null && bonusRows.length > 0 && (
+            <>
+            <RecordPagerBar pager={bonusPager} noun="bonuses" />
             <div style={{ overflowX: 'auto' }}>
               <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead><tr><th>Date</th><th>Employee</th><th>Occasion</th><th className="gv-num">Amount (Rs)</th><th>Pay mode</th><th>State</th><th></th></tr></thead>
                 <tbody>
-                  {bonusRows.map((d) => (
+                  {bonusPager.pageRows.map((d) => (
                     <tr key={d.id}>
                       <td>{fmtDate(d.bonus_date)}</td>
                       <td>{d.employee_name}</td>
@@ -1198,6 +1252,7 @@ export default function HrPage() {
               </table>
               </div>
             </div>
+            </>
           )}
         </>
       )}
@@ -1206,12 +1261,14 @@ export default function HrPage() {
           {bonusDeleted === null && <p className="gv-muted">Loading…</p>}
           {bonusDeleted !== null && bonusDeleted.length === 0 && <p className="gv-muted">No deleted bonuses.</p>}
           {bonusDeleted !== null && bonusDeleted.length > 0 && (
+            <>
+            <RecordPagerBar pager={bonusDeletedPager} noun="bonuses" />
             <div style={{ overflowX: 'auto' }}>
               <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead><tr><th>Date</th><th>Employee</th><th className="gv-num">Amount (Rs)</th><th>Delete reason</th><th></th></tr></thead>
                 <tbody>
-                  {bonusDeleted.map((d) => (
+                  {bonusDeletedPager.pageRows.map((d) => (
                     <tr key={d.id}>
                       <td>{fmtDate(d.bonus_date)}</td><td>{d.employee_name}</td>
                       <td className="gv-num">{fmtRs(d.amount)}</td>
@@ -1223,6 +1280,7 @@ export default function HrPage() {
               </table>
               </div>
             </div>
+            </>
           )}
         </>
       )}
@@ -1257,12 +1315,14 @@ export default function HrPage() {
           {payRows === null && <p className="gv-muted">Loading…</p>}
           {payRows !== null && payRows.length === 0 && <p className="gv-muted">No payrolls yet — prepare the first one above.</p>}
           {payRows !== null && payRows.length > 0 && (
+            <>
+            <RecordPagerBar pager={payPager} noun="payrolls" />
             <div style={{ overflowX: 'auto' }}>
               <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead><tr><th>Number</th><th>Branch</th><th>Month</th><th className="gv-num">Gross (Rs)</th><th className="gv-num">Bonuses (Rs)</th><th className="gv-num">Deductions (Rs)</th><th className="gv-num">Net (Rs)</th><th>Status</th><th></th></tr></thead>
                 <tbody>
-                  {payRows.map((d) => (
+                  {payPager.pageRows.map((d) => (
                     <tr key={d.id}>
                       <td>{d.status === 'finalised' ? <>{d.company_doc_no ?? '—'}<br /><span className="gv-muted">{d.branch_serial_no ?? ''}</span></> : <span className="gv-muted">Draft</span>}</td>
                       <td>{d.branch_name}</td>
@@ -1292,6 +1352,7 @@ export default function HrPage() {
               </table>
               </div>
             </div>
+            </>
           )}
         </>
       )}
@@ -1300,12 +1361,14 @@ export default function HrPage() {
           {payDeleted === null && <p className="gv-muted">Loading…</p>}
           {payDeleted !== null && payDeleted.length === 0 && <p className="gv-muted">No deleted payrolls.</p>}
           {payDeleted !== null && payDeleted.length > 0 && (
+            <>
+            <RecordPagerBar pager={payDeletedPager} noun="payrolls" />
             <div style={{ overflowX: 'auto' }}>
               <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead><tr><th>Branch</th><th>Month</th><th className="gv-num">Net (Rs)</th><th>Delete reason</th><th></th></tr></thead>
                 <tbody>
-                  {payDeleted.map((d) => (
+                  {payDeletedPager.pageRows.map((d) => (
                     <tr key={d.id}>
                       <td>{d.branch_name}</td><td>{monthLabel(d.month)}</td>
                       <td className="gv-num">{fmtRs(d.total_net)}</td>
@@ -1317,6 +1380,7 @@ export default function HrPage() {
               </table>
               </div>
             </div>
+            </>
           )}
         </>
       )}

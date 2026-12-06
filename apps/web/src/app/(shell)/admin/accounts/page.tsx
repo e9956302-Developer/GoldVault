@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
+import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 
 // SaaS Admin accounts (three-part structure Part 1; REQ-140): the platform's
 // own admin accounts — create, reset password / authenticator, deactivate
@@ -31,6 +32,11 @@ export default function AdminAccountsPage() {
     catch (err: any) { fail(err); }
   }, []);
   useEffect(() => { void load(); }, [load]);
+
+  const pager = useRecordPager(accounts ?? [], (a) => [
+    a.full_name, a.login_email, a.totp_enrolled ? 'Enrolled' : 'Not enrolled',
+    a.deleted_at ? 'Deactivated' : 'Active',
+  ].join(' '));
 
   async function create() {
     setBusy(true);
@@ -104,11 +110,13 @@ export default function AdminAccountsPage() {
       {accounts === null && <p className="gv-muted">Loading…</p>}
       {accounts && accounts.length === 0 && <p className="gv-muted">No SaaS Admin accounts.</p>}
       {accounts && accounts.length > 0 && (
+        <>
+        <RecordPagerBar pager={pager} noun="accounts" />
         <div className="gv-table-wrap">
           <table className="gv-table" style={{ width: '100%' }}>
             <thead><tr><th>Name</th><th>Email</th><th>Authenticator</th><th>Status</th><th></th></tr></thead>
             <tbody>
-              {accounts.map((a) => (
+              {pager.pageRows.map((a) => (
                 <tr key={a.id}>
                   <td>{a.full_name}</td>
                   <td>{a.login_email}</td>
@@ -144,6 +152,7 @@ export default function AdminAccountsPage() {
             </tbody>
           </table>
         </div>
+        </>
       )}
     </div>
   );

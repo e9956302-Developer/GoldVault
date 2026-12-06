@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
+import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
 
@@ -175,6 +176,11 @@ export default function ExpensesPage() {
     const m = new Map(branches.map((b) => [b.id, `${b.name} (${b.code})`]));
     return (id: string) => m.get(id) ?? '—';
   }, [branches]);
+  const docText = (d: DocRow) => [d.company_doc_no ?? '', d.branch_serial_no ?? '', d.doc_date, branchName(d.branch_id), d.expense_type_name ?? '', d.description ?? '', d.delete_reason ?? '', d.status].join(' ');
+  const docsPager = useRecordPager(docs ?? [], docText);
+  const deletedPager = useRecordPager(deletedDocs ?? [], docText);
+  const typesPager = useRecordPager(types);
+  const deletedTypesPager = useRecordPager(deletedTypes);
 
   const openSessionsFor = useCallback((branchId: string) =>
     counters.filter((c) => c.branch_id === branchId && c.open_session_id), [counters]);
@@ -588,12 +594,13 @@ export default function ExpensesPage() {
           {docs !== null && docs.length === 0 && <p className="gv-muted">No {kind} expenses match this filter yet — create the first one above.</p>}
           {docs !== null && docs.length > 0 && (
             <div className="gv-table-wrap">
+              <RecordPagerBar pager={docsPager} noun="documents" />
               <table className="gv-table">
                 <thead>
                   <tr><th>Number</th><th>Date</th><th>Branch</th><th>Type</th><th>Description</th><th className="gv-num">{kind === 'cash' ? 'Amount' : 'Gold / Equivalent'}</th><th>Status</th><th></th></tr>
                 </thead>
                 <tbody>
-                  {docs.map((d) => (
+                  {docsPager.pageRows.map((d) => (
                     <tr key={d.id}>
                       <td>
                         {d.status === 'posted'
@@ -644,10 +651,11 @@ export default function ExpensesPage() {
           {deletedDocs !== null && deletedDocs.length === 0 && <p className="gv-muted">No deleted {kind} expenses.</p>}
           {deletedDocs !== null && deletedDocs.length > 0 && (
             <div className="gv-table-wrap">
+              <RecordPagerBar pager={deletedPager} noun="documents" />
               <table className="gv-table">
                 <thead><tr><th>Date</th><th>Type</th><th>Description</th><th className="gv-num">{kind === 'cash' ? 'Amount' : 'Gold / Equivalent'}</th><th>Delete reason</th><th></th></tr></thead>
                 <tbody>
-                  {deletedDocs.map((d) => (
+                  {deletedPager.pageRows.map((d) => (
                     <tr key={d.id}>
                       <td>{fmtDate(d.doc_date)}</td>
                       <td>{d.expense_type_name ?? <span className="gv-muted">—</span>}</td>
@@ -783,9 +791,10 @@ export default function ExpensesPage() {
         {types.length === 0 && <p className="gv-muted">No expense types yet.</p>}
         {types.length > 0 && (
           <div className="gv-table-wrap">
+            <RecordPagerBar pager={typesPager} noun="types" />
           <table className="gv-table" style={{ marginBottom: '0.75rem' }}>
             <tbody>
-              {types.map((t) => (
+              {typesPager.pageRows.map((t) => (
                 <tr key={t.id}>
                   <td>
                     {renamingType === t.id
@@ -826,9 +835,10 @@ export default function ExpensesPage() {
             ? <p className="gv-muted" style={{ marginBottom: 0 }}>No deleted expense types.</p>
             : (
               <div className="gv-table-wrap">
+                <RecordPagerBar pager={deletedTypesPager} noun="types" />
               <table className="gv-table" style={{ marginTop: '0.5rem' }}>
                 <tbody>
-                  {deletedTypes.map((t) => (
+                  {deletedTypesPager.pageRows.map((t) => (
                     <tr key={t.id}>
                       <td>{t.name}</td>
                       <td className="gv-muted">{t.delete_reason ?? ''}</td>

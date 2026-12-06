@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
+import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
 
@@ -272,6 +273,11 @@ export default function SalesPage() {
 
   const partyById = useMemo(() => new Map(parties.map((p) => [p.id, p])), [parties]);
   const branchById = useMemo(() => new Map(branches.map((b) => [b.id, b])), [branches]);
+  const itemText = (i: StockItem) => [i.tag_no, i.product_name, branchById.get(i.branch_id)?.name ?? '', i.status, i.gross_weight, i.net_weight, i.purity, i.labour, i.stone_charges].join(' ');
+  const itemsPager = useRecordPager(items ?? [], itemText);
+  const deletedItemsPager = useRecordPager(deletedItems ?? [], itemText);
+  const docsPager = useRecordPager(docs ?? []);
+  const deletedPager = useRecordPager(deletedDocs ?? []);
   const selectedParty = fPartyId ? partyById.get(fPartyId) : undefined;
 
   const openSessionsFor = useCallback((branchId: string) =>
@@ -728,14 +734,14 @@ export default function SalesPage() {
         <>
           {items === null && <p className="gv-muted">Loading…</p>}
           {items !== null && items.length === 0 && <p className="gv-muted">No stock items match this filter yet — tag the first one above.</p>}
-          {items !== null && items.length > 0 && itemTable(items, 'live')}
+          {items !== null && items.length > 0 && (<><RecordPagerBar pager={itemsPager} noun="items" />{itemTable(itemsPager.pageRows, 'live')}</>)}
         </>
       )}
       {showDeletedItems && (
         <>
           {deletedItems === null && <p className="gv-muted">Loading…</p>}
           {deletedItems !== null && deletedItems.length === 0 && <p className="gv-muted">No deleted stock items.</p>}
-          {deletedItems !== null && deletedItems.length > 0 && itemTable(deletedItems, 'deleted')}
+          {deletedItems !== null && deletedItems.length > 0 && (<><RecordPagerBar pager={deletedItemsPager} noun="items" />{itemTable(deletedItemsPager.pageRows, 'deleted')}</>)}
           <p className="gv-muted" style={{ fontSize: '0.85rem' }}>A sold tag cannot be deleted or restored — its correction is the sale&apos;s Return.</p>
         </>
       )}
@@ -929,12 +935,13 @@ export default function SalesPage() {
           {docs !== null && docs.length > 0 && (
             <div style={{ overflowX: 'auto' }}>
               <div className="gv-table-wrap">
+                <RecordPagerBar pager={docsPager} noun="documents" />
               <table className="gv-table">
                 <thead>
                   <tr><th>Number</th><th>Date</th><th>Customer</th><th className="gv-num">Items</th><th className="gv-num">Discount (Rs)</th><th className="gv-num">Received (Rs)</th><th className="gv-num">Total (Rs)</th><th>Status</th><th></th></tr>
                 </thead>
                 <tbody>
-                  {docs.map((d) => (
+                  {docsPager.pageRows.map((d) => (
                     <tr key={d.id}>
                       <td>
                         {d.status === 'posted'
@@ -988,10 +995,11 @@ export default function SalesPage() {
           {deletedDocs !== null && deletedDocs.length > 0 && (
             <div style={{ overflowX: 'auto' }}>
               <div className="gv-table-wrap">
+                <RecordPagerBar pager={deletedPager} noun="documents" />
               <table className="gv-table">
                 <thead><tr><th>Date</th><th>Customer</th><th className="gv-num">Items</th><th className="gv-num">Total (Rs)</th><th>Delete reason</th><th></th></tr></thead>
                 <tbody>
-                  {deletedDocs.map((d) => (
+                  {deletedPager.pageRows.map((d) => (
                     <tr key={d.id}>
                       <td>{fmtDate(d.doc_date)}</td>
                       <td>{customerLabel(d)}</td>

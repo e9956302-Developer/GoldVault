@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
+import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, type StripKey } from '@/components/shortcut-strip';
 
@@ -195,6 +196,21 @@ export default function TransfersPage() {
     qty: lines.reduce((s, l) => s + (parseNum(l.qty) ?? 0), 0),
     weight: lines.reduce((s, l) => s + (parseNum(l.weight) ?? 0), 0),
   }), [lines]);
+
+  const trText = useCallback((d: TransferRow) => [
+    d.company_doc_no ?? '', d.branch_serial_no ?? '', fmtDate(d.doc_date), d.from_branch_name, d.to_branch_name,
+    String(d.line_count), TR_STATUS[d.status] ?? d.status, d.is_return ? 'Return' : '',
+    d.narration ?? '', d.delete_reason ?? '',
+  ].join(' '), []);
+  const ctText = useCallback((d: CTRow) => [
+    d.company_doc_no ?? '', d.branch_serial_no ?? '', fmtDate(d.doc_date), d.from_counter_name, d.to_counter_name,
+    d.gold_weight, d.cash_amount, d.status, d.corrects_document_id ? 'Transfer back' : '',
+    d.narration ?? '', d.delete_reason ?? '',
+  ].join(' '), []);
+  const docsPager = useRecordPager(docs ?? [], trText);
+  const deletedPager = useRecordPager(deletedDocs ?? [], trText);
+  const ctPager = useRecordPager(ctDocs ?? [], ctText);
+  const ctDeletedPager = useRecordPager(ctDeleted ?? [], ctText);
 
   const receiveShortage = useMemo(() => {
     if (!receiveFor) return false;
@@ -637,6 +653,8 @@ export default function TransfersPage() {
           {docs === null && <p className="gv-muted">Loading…</p>}
           {docs !== null && docs.length === 0 && <p className="gv-muted">No inter-branch transfers match this filter yet.</p>}
           {docs !== null && docs.length > 0 && (
+            <>
+            <RecordPagerBar pager={docsPager} noun="transfers" />
             <div style={{ overflowX: 'auto' }}>
               <div className="gv-table-wrap">
               <table className="gv-table">
@@ -644,7 +662,7 @@ export default function TransfersPage() {
                   <tr><th>Number</th><th>Date</th><th>From → To</th><th className="gv-num">Lines</th><th>Status</th><th></th></tr>
                 </thead>
                 <tbody>
-                  {docs.map((d) => (
+                  {docsPager.pageRows.map((d) => (
                     <tr key={d.id}>
                       <td>
                         {d.status === 'draft'
@@ -689,6 +707,7 @@ export default function TransfersPage() {
               </table>
               </div>
             </div>
+            </>
           )}
         </>
       )}
@@ -698,12 +717,14 @@ export default function TransfersPage() {
           {deletedDocs === null && <p className="gv-muted">Loading…</p>}
           {deletedDocs !== null && deletedDocs.length === 0 && <p className="gv-muted">No deleted inter-branch transfers.</p>}
           {deletedDocs !== null && deletedDocs.length > 0 && (
+            <>
+            <RecordPagerBar pager={deletedPager} noun="transfers" />
             <div style={{ overflowX: 'auto' }}>
               <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead><tr><th>Date</th><th>From → To</th><th>Delete reason</th><th></th></tr></thead>
                 <tbody>
-                  {deletedDocs.map((d) => (
+                  {deletedPager.pageRows.map((d) => (
                     <tr key={d.id}>
                       <td>{fmtDate(d.doc_date)}</td>
                       <td>{d.from_branch_name} → {d.to_branch_name}</td>
@@ -715,6 +736,7 @@ export default function TransfersPage() {
               </table>
               </div>
             </div>
+            </>
           )}
         </>
       )}
@@ -977,6 +999,8 @@ export default function TransfersPage() {
           {ctDocs === null && <p className="gv-muted">Loading…</p>}
           {ctDocs !== null && ctDocs.length === 0 && <p className="gv-muted">No counter transfers match this filter yet.</p>}
           {ctDocs !== null && ctDocs.length > 0 && (
+            <>
+            <RecordPagerBar pager={ctPager} noun="transfers" />
             <div style={{ overflowX: 'auto' }}>
               <div className="gv-table-wrap">
               <table className="gv-table">
@@ -984,7 +1008,7 @@ export default function TransfersPage() {
                   <tr><th>Number</th><th>Date</th><th>From → To counter</th><th className="gv-num">Gold (g)</th><th className="gv-num">Cash (Rs)</th><th>Status</th><th></th></tr>
                 </thead>
                 <tbody>
-                  {ctDocs.map((d) => (
+                  {ctPager.pageRows.map((d) => (
                     <tr key={d.id}>
                       <td>
                         {d.status === 'posted'
@@ -1024,6 +1048,7 @@ export default function TransfersPage() {
               </table>
               </div>
             </div>
+            </>
           )}
         </>
       )}
@@ -1033,12 +1058,14 @@ export default function TransfersPage() {
           {ctDeleted === null && <p className="gv-muted">Loading…</p>}
           {ctDeleted !== null && ctDeleted.length === 0 && <p className="gv-muted">No deleted counter transfers.</p>}
           {ctDeleted !== null && ctDeleted.length > 0 && (
+            <>
+            <RecordPagerBar pager={ctDeletedPager} noun="transfers" />
             <div style={{ overflowX: 'auto' }}>
               <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead><tr><th>Date</th><th>From → To counter</th><th className="gv-num">Gold (g)</th><th className="gv-num">Cash (Rs)</th><th>Delete reason</th><th></th></tr></thead>
                 <tbody>
-                  {ctDeleted.map((d) => (
+                  {ctDeletedPager.pageRows.map((d) => (
                     <tr key={d.id}>
                       <td>{fmtDate(d.doc_date)}</td>
                       <td>{d.from_counter_name} → {d.to_counter_name}</td>
@@ -1052,6 +1079,7 @@ export default function TransfersPage() {
               </table>
               </div>
             </div>
+            </>
           )}
         </>
       )}

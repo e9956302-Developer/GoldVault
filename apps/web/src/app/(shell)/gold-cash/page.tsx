@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
+import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
 
@@ -175,6 +176,8 @@ export default function GoldCashPage() {
   }, [loadDocs, loadDeleted, showDeleted]);
 
   const partyById = useMemo(() => new Map(parties.map((p) => [p.id, p])), [parties]);
+  const docsPager = useRecordPager(docs ?? []);
+  const deletedPager = useRecordPager(deletedDocs ?? []);
   const selectedParty = fPartyId ? partyById.get(fPartyId) : undefined;
 
   const openSessionsFor = useCallback((branchId: string) =>
@@ -585,12 +588,13 @@ export default function GoldCashPage() {
           {docs !== null && docs.length === 0 && <p className="gv-muted">No documents match these filters yet — create the first one above.</p>}
           {docs !== null && docs.length > 0 && (
             <div className="gv-table-wrap">
+              <RecordPagerBar pager={docsPager} noun="documents" />
               <table className="gv-table">
                 <thead>
                   <tr><th>Number</th><th>Date</th><th>Party</th><th className="gv-num">Gold (g)</th><th className="gv-num">Cash (Rs)</th><th>Conversion</th><th>Status</th><th></th></tr>
                 </thead>
                 <tbody>
-                  {docs.map((d) => (
+                  {docsPager.pageRows.map((d) => (
                     <tr key={d.id}>
                       <td>
                         {d.status === 'posted'
@@ -645,10 +649,11 @@ export default function GoldCashPage() {
           {deletedDocs !== null && deletedDocs.length === 0 && <p className="gv-muted">No deleted Gold / Cash documents.</p>}
           {deletedDocs !== null && deletedDocs.length > 0 && (
             <div className="gv-table-wrap">
+              <RecordPagerBar pager={deletedPager} noun="documents" />
               <table className="gv-table">
                 <thead><tr><th>Date</th><th>Kind</th><th>Party</th><th className="gv-num">Gold (g)</th><th className="gv-num">Cash (Rs)</th><th>Delete reason</th><th></th></tr></thead>
                 <tbody>
-                  {deletedDocs.map((d) => (
+                  {deletedPager.pageRows.map((d) => (
                     <tr key={d.id}>
                       <td>{fmtDate(d.doc_date)}</td>
                       <td>{d.kind === 'receive' ? 'Receive' : 'Payment'}</td>

@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
 import { api, apiRaw } from '@/lib/api';
+import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 
 
 // Reports & printing (spec section 10): the API returns fixed report DATA;
@@ -354,6 +355,33 @@ export default function ReportsPage() {
     ? regRows.filter((r) => r.status === regStatus)
     : regRows;
 
+  const balPager = useRecordPager(balances ?? [], (r) => [
+    r.name, r.mobile ?? '',
+    [r.is_customer && 'Customer', r.is_vendor && 'Vendor', r.is_refiner && 'Refiner', r.is_bullion_dealer && 'Bullion dealer'].filter(Boolean).join(' '),
+    r.gold_balance, r.amount_balance,
+  ].join(' '));
+  const ledgerPager = useRecordPager(ledger?.entries ?? [], (e) => [
+    e.document_no ?? '', e.entity_table, fmtDate(e.doc_date), e.d_gold, e.d_amount,
+  ].join(' '));
+  const stockPager = useRecordPager(stock?.stock ?? [], (r) => r.product_name);
+  const transitPager = useRecordPager(stock?.inTransit ?? [], (r) => r.product_name);
+  const cashPager = useRecordPager(cash?.counters ?? [], (c) => c.counter_name);
+  const dailyPager = useRecordPager(daily?.families ?? [], (f) => f.family);
+  const regPager = useRecordPager(regRows ?? []);
+  const repairPager = useRecordPager(repairRows ?? [], (r: any) => [
+    docNo(r), r.customer_name ?? '', r.item_description ?? '', statusLabel(r.status), fmtDate(r.doc_date),
+  ].join(' '));
+  const expSummaryPager = useRecordPager(regExpenses?.summary ?? [], (s) => s.expense_type_name ?? '');
+  const expDetailPager = useRecordPager(regExpenses?.detail ?? [], (r: any) => [
+    docNo(r), r.expense_type_name ?? '', r.description ?? '', fmtDate(r.doc_date),
+  ].join(' '));
+  const tplPager = useRecordPager(templates ?? [], (t) => [
+    voucherLabel(t.doc_type), t.name, t.paper_size, t.branch_name ?? '', t.company_id === null ? 'Platform default' : 'Your company',
+  ].join(' '));
+  const delTplPager = useRecordPager(deletedTemplates ?? [], (t) => [
+    voucherLabel(t.doc_type), t.name, (t as any).delete_reason ?? '',
+  ].join(' '));
+
   const branchOptions = (includeAll: boolean) => (
     <>
       {includeAll && <option value="">All branches</option>}
@@ -393,12 +421,14 @@ export default function ReportsPage() {
         {!balances && <p className="gv-muted">Loading…</p>}
         {balances && balances.length === 0 && <p className="gv-muted">No parties match this filter.</p>}
         {balances && balances.length > 0 && (
+          <>
+          <RecordPagerBar pager={balPager} noun="parties" />
           <div style={{ overflowX: 'auto' }}>
             <div className="gv-table-wrap">
             <table className="gv-table" style={{ width: '100%' }}>
               <thead><tr><th>Party</th><th>Roles</th><th>Mobile</th><th className="gv-num">Gold (g)</th><th className="gv-num">Cash (Rs)</th></tr></thead>
               <tbody>
-                {balances.map((r) => (
+                {balPager.pageRows.map((r) => (
                   <tr key={r.id}>
                     <td>{r.name}</td>
                     <td className="gv-muted">
@@ -418,6 +448,7 @@ export default function ReportsPage() {
             </table>
             </div>
           </div>
+          </>
         )}
       </div>
 
@@ -455,12 +486,14 @@ export default function ReportsPage() {
             </p>
             {ledger.entries.length === 0 && <p className="gv-muted">No movements in this period.</p>}
             {ledger.entries.length > 0 && (
+              <>
+              <RecordPagerBar pager={ledgerPager} noun="entries" />
               <div style={{ overflowX: 'auto' }}>
                 <div className="gv-table-wrap">
                 <table className="gv-table" style={{ width: '100%' }}>
                   <thead><tr><th>Date</th><th>Document</th><th className="gv-num">Gold Δ (g)</th><th className="gv-num">Amount Δ (Rs)</th><th className="gv-num">Balance gold (g)</th><th className="gv-num">Balance cash (Rs)</th></tr></thead>
                   <tbody>
-                    {ledger.entries.map((e) => (
+                    {ledgerPager.pageRows.map((e) => (
                       <tr key={e.id}>
                         <td>{fmtDate(e.doc_date)}</td>
                         <td>{e.document_no ?? '—'} <span className="gv-muted">({e.entity_table.replace(/_documents$/, '').replace(/_/g, ' ')})</span></td>
@@ -474,6 +507,7 @@ export default function ReportsPage() {
                 </table>
                 </div>
               </div>
+              </>
             )}
           </>
         )}
@@ -495,12 +529,14 @@ export default function ReportsPage() {
         </div>
         {stock && stock.stock.length === 0 && <p className="gv-muted">No stock recorded for this branch.</p>}
         {stock && stock.stock.length > 0 && (
+          <>
+          <RecordPagerBar pager={stockPager} noun="products" />
           <div style={{ overflowX: 'auto' }}>
             <div className="gv-table-wrap">
             <table className="gv-table" style={{ width: '100%' }}>
               <thead><tr><th>Product</th><th className="gv-num">Qty</th><th className="gv-num">Weight (g)</th></tr></thead>
               <tbody>
-                {stock.stock.map((r) => (
+                {stockPager.pageRows.map((r) => (
                   <tr key={r.product_id}><td>{r.product_name}</td><td className="gv-num">{fmtQty(r.qty)}</td><td className="gv-num">{fmtGold(r.weight)}</td></tr>
                 ))}
                 <tr>
@@ -512,16 +548,18 @@ export default function ReportsPage() {
             </table>
             </div>
           </div>
+          </>
         )}
         {stock && stock.inTransit.length > 0 && (
           <>
             <h4 style={{ marginBottom: '0.25rem' }}>In transit (all branches)</h4>
+            <RecordPagerBar pager={transitPager} noun="products" />
             <div style={{ overflowX: 'auto' }}>
               <div className="gv-table-wrap">
               <table className="gv-table" style={{ width: '100%' }}>
                 <thead><tr><th>Product</th><th className="gv-num">Qty</th><th className="gv-num">Weight (g)</th></tr></thead>
                 <tbody>
-                  {stock.inTransit.map((r) => (
+                  {transitPager.pageRows.map((r) => (
                     <tr key={r.product_id}><td>{r.product_name}</td><td className="gv-num">{fmtQty(r.qty)}</td><td className="gv-num">{fmtGold(r.weight)}</td></tr>
                   ))}
                 </tbody>
@@ -548,12 +586,14 @@ export default function ReportsPage() {
         </div>
         {cash && cash.counters.length === 0 && <p className="gv-muted">No counter session is open at this branch.</p>}
         {cash && cash.counters.length > 0 && (
+          <>
+          <RecordPagerBar pager={cashPager} noun="counters" />
           <div style={{ overflowX: 'auto' }}>
             <div className="gv-table-wrap">
             <table className="gv-table" style={{ width: '100%' }}>
               <thead><tr><th>Counter</th><th>Opened</th><th className="gv-num">Opening gold (g)</th><th className="gv-num">Opening cash (Rs)</th><th className="gv-num">Movements gold (g)</th><th className="gv-num">Movements cash (Rs)</th><th className="gv-num">Expected gold (g)</th><th className="gv-num">Expected cash (Rs)</th></tr></thead>
               <tbody>
-                {cash.counters.map((c) => (
+                {cashPager.pageRows.map((c) => (
                   <tr key={c.session_id}>
                     <td>{c.counter_name}</td>
                     <td>{fmtDateTime(c.opened_at)}</td>
@@ -574,6 +614,7 @@ export default function ReportsPage() {
             </table>
             </div>
           </div>
+          </>
         )}
       </div>
 
@@ -597,12 +638,14 @@ export default function ReportsPage() {
         </div>
         {daily && daily.families.length === 0 && <p className="gv-muted">Nothing was posted at this branch on {fmtDate(daily.date)}.</p>}
         {daily && daily.families.length > 0 && (
+          <>
+          <RecordPagerBar pager={dailyPager} noun="families" />
           <div style={{ overflowX: 'auto' }}>
             <div className="gv-table-wrap">
             <table className="gv-table" style={{ width: '100%' }}>
               <thead><tr><th>Family</th><th className="gv-num">Documents</th><th className="gv-num">Gold Δ (g)</th><th className="gv-num">Amount Δ (Rs)</th></tr></thead>
               <tbody>
-                {daily.families.map((f) => (
+                {dailyPager.pageRows.map((f) => (
                   <tr key={f.family}>
                     <td>{f.family}</td>
                     <td className="gv-num">{Number(f.n)}</td>
@@ -614,6 +657,7 @@ export default function ReportsPage() {
             </table>
             </div>
           </div>
+          </>
         )}
       </div>
 
@@ -667,12 +711,14 @@ export default function ReportsPage() {
         {regRows && regRows.length === 0 && <p className="gv-muted">No rows for these filters.</p>}
 
         {register === 'old-gold' && regRows && regRows.length > 0 && (
+          <>
+          <RecordPagerBar pager={regPager} noun="rows" />
           <div style={{ overflowX: 'auto' }}>
             <div className="gv-table-wrap">
             <table className="gv-table" style={{ width: '100%' }}>
               <thead><tr><th>Date</th><th>Doc no.</th><th>Seller</th><th>Status</th><th className="gv-num">Pure weight (g)</th><th className="gv-num">Total (Rs)</th><th className="gv-num">Paid (Rs)</th></tr></thead>
               <tbody>
-                {regRows.map((r) => (
+                {regPager.pageRows.map((r) => (
                   <tr key={r.id}>
                     <td>{fmtDate(r.doc_date)}</td>
                     <td>{docNo(r)}{r.is_return ? ' (return)' : ''}<br /><span className="gv-muted">{r.branch_serial_no ?? ''}</span></td>
@@ -687,15 +733,18 @@ export default function ReportsPage() {
             </table>
             </div>
           </div>
+          </>
         )}
 
         {register === 'sales' && regRows && regRows.length > 0 && (
+          <>
+          <RecordPagerBar pager={regPager} noun="rows" />
           <div style={{ overflowX: 'auto' }}>
             <div className="gv-table-wrap">
             <table className="gv-table" style={{ width: '100%' }}>
               <thead><tr><th>Date</th><th>Doc no.</th><th>Customer</th><th>Status</th><th className="gv-num">Total (Rs)</th><th className="gv-num">Discount (Rs)</th><th className="gv-num">Received (Rs)</th><th className="gv-num">Balance (Rs)</th></tr></thead>
               <tbody>
-                {regRows.map((r) => (
+                {regPager.pageRows.map((r) => (
                   <tr key={r.id}>
                     <td>{fmtDate(r.doc_date)}</td>
                     <td>{docNo(r)}{r.is_return ? ' (return)' : ''}<br /><span className="gv-muted">{r.branch_serial_no ?? ''}</span></td>
@@ -711,15 +760,18 @@ export default function ReportsPage() {
             </table>
             </div>
           </div>
+          </>
         )}
 
         {register === 'transfers' && regRows && regRows.length > 0 && (
+          <>
+          <RecordPagerBar pager={regPager} noun="rows" />
           <div style={{ overflowX: 'auto' }}>
             <div className="gv-table-wrap">
             <table className="gv-table" style={{ width: '100%' }}>
               <thead><tr><th>Date</th><th>Doc no.</th><th>From</th><th>To</th><th>Status</th><th className="gv-num">Sent qty</th><th className="gv-num">Sent wt (g)</th><th className="gv-num">Received qty</th><th className="gv-num">Received wt (g)</th><th className="gv-num">Shortage qty</th><th className="gv-num">Shortage wt (g)</th></tr></thead>
               <tbody>
-                {regRows.map((r) => (
+                {regPager.pageRows.map((r) => (
                   <tr key={r.id}>
                     <td>{fmtDate(r.doc_date)}</td>
                     <td>{docNo(r)}{r.is_return ? ' (return)' : ''}</td>
@@ -738,15 +790,18 @@ export default function ReportsPage() {
             </table>
             </div>
           </div>
+          </>
         )}
 
         {register === 'melting' && regRows && regRows.length > 0 && (
+          <>
+          <RecordPagerBar pager={regPager} noun="rows" />
           <div style={{ overflowX: 'auto' }}>
             <div className="gv-table-wrap">
             <table className="gv-table" style={{ width: '100%' }}>
               <thead><tr><th>Refiner</th><th className="gv-num">Jobs</th><th className="gv-num">Issued pure (g)</th><th className="gv-num">Returned pure (g)</th><th className="gv-num">Charges gold (g)</th><th className="gv-num">Charges cash (Rs)</th><th className="gv-num">Loss (g)</th></tr></thead>
               <tbody>
-                {regRows.map((r) => (
+                {regPager.pageRows.map((r) => (
                   <tr key={r.refiner_id}>
                     <td>{r.refiner_name}</td>
                     <td className="gv-num">{Number(r.jobs)}</td>
@@ -761,15 +816,18 @@ export default function ReportsPage() {
             </table>
             </div>
           </div>
+          </>
         )}
 
         {register === 'repairs' && repairRows && repairRows.length > 0 && (
+          <>
+          <RecordPagerBar pager={repairPager} noun="repair jobs" />
           <div style={{ overflowX: 'auto' }}>
             <div className="gv-table-wrap">
             <table className="gv-table" style={{ width: '100%' }}>
               <thead><tr><th>Claim no.</th><th>Date</th><th>Customer</th><th>Item</th><th>Status</th><th>Promised</th><th className="gv-num">Est. charges (Rs)</th><th className="gv-num">Final charges (Rs)</th><th className="gv-num">Paid (Rs)</th></tr></thead>
               <tbody>
-                {repairRows.map((r) => (
+                {repairPager.pageRows.map((r) => (
                   <tr key={r.id}>
                     <td>{docNo(r)}</td>
                     <td>{fmtDate(r.doc_date)}</td>
@@ -786,6 +844,7 @@ export default function ReportsPage() {
             </table>
             </div>
           </div>
+          </>
         )}
         {register === 'repairs' && regRows && regRows.length > 0 && repairRows && repairRows.length === 0 && (
           <p className="gv-muted">No repair jobs with this status in the loaded rows.</p>
@@ -796,12 +855,13 @@ export default function ReportsPage() {
             {regExpenses.summary.length > 0 && (
               <>
                 <h4 style={{ marginBottom: '0.25rem' }}>By type</h4>
+                <RecordPagerBar pager={expSummaryPager} noun="expense types" />
                 <div style={{ overflowX: 'auto', marginBottom: '0.75rem' }}>
                   <div className="gv-table-wrap">
                   <table className="gv-table" style={{ width: '100%' }}>
                     <thead><tr><th>Expense type</th><th className="gv-num">Count</th><th className="gv-num">Total amount (Rs)</th><th className="gv-num">Total gold (g)</th></tr></thead>
                     <tbody>
-                      {regExpenses.summary.map((s, i) => (
+                      {expSummaryPager.pageRows.map((s, i) => (
                         <tr key={i}>
                           <td>{s.expense_type_name ?? '—'}</td>
                           <td className="gv-num">{Number(s.n)}</td>
@@ -819,12 +879,13 @@ export default function ReportsPage() {
             {regExpenses.detail.length > 0 && (
               <>
                 <h4 style={{ marginBottom: '0.25rem' }}>Detail</h4>
+                <RecordPagerBar pager={expDetailPager} noun="expenses" />
                 <div style={{ overflowX: 'auto' }}>
                   <div className="gv-table-wrap">
                   <table className="gv-table" style={{ width: '100%' }}>
                     <thead><tr><th>Date</th><th>Doc no.</th><th>Type</th><th>Description</th><th className="gv-num">Amount (Rs)</th><th className="gv-num">Gold (g)</th></tr></thead>
                     <tbody>
-                      {regExpenses.detail.map((r) => (
+                      {expDetailPager.pageRows.map((r) => (
                         <tr key={r.id}>
                           <td>{fmtDate(r.doc_date)}</td>
                           <td>{docNo(r)}</td>
@@ -903,12 +964,14 @@ export default function ReportsPage() {
         {tplBusy && <p className="gv-muted">Loading…</p>}
         {templates && templates.length === 0 && <p className="gv-muted">No templates for this filter.</p>}
         {templates && templates.length > 0 && (
+          <>
+          <RecordPagerBar pager={tplPager} noun="templates" />
           <div style={{ overflowX: 'auto', marginBottom: tplForm ? '1rem' : 0 }}>
             <div className="gv-table-wrap">
             <table className="gv-table" style={{ width: '100%' }}>
               <thead><tr><th>Document type</th><th>Name</th><th>Owner</th><th>Branch</th><th>Paper</th><th>Active</th><th>Updated</th><th></th></tr></thead>
               <tbody>
-                {templates.map((t) => (
+                {tplPager.pageRows.map((t) => (
                   <tr key={t.id}>
                     <td>{voucherLabel(t.doc_type)}</td>
                     <td>{t.name}</td>
@@ -962,6 +1025,7 @@ export default function ReportsPage() {
             </table>
             </div>
           </div>
+          </>
         )}
 
         <p>
@@ -973,12 +1037,14 @@ export default function ReportsPage() {
           deletedTemplates.length === 0
             ? <p className="gv-muted">No deleted templates.</p>
             : (
+              <>
+              <RecordPagerBar pager={delTplPager} noun="deleted templates" />
               <div style={{ overflowX: 'auto', marginBottom: '1rem' }}>
                 <div className="gv-table-wrap">
                 <table className="gv-table" style={{ width: '100%' }}>
                   <thead><tr><th>Document type</th><th>Name</th><th>Delete reason</th><th></th></tr></thead>
                   <tbody>
-                    {deletedTemplates.map((t) => (
+                    {delTplPager.pageRows.map((t) => (
                       <tr key={t.id}>
                         <td>{voucherLabel(t.doc_type)}</td>
                         <td>{t.name}</td>
@@ -990,6 +1056,7 @@ export default function ReportsPage() {
                 </table>
                 </div>
               </div>
+              </>
             )
         )}
 

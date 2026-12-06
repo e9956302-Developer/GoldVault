@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { focusField, formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
+import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 
 interface StaffBranch { id: string; name: string; is_primary?: boolean }
 interface StaffRole { id: string; name: string }
@@ -63,6 +64,12 @@ export default function CompanyStaffPage() {
   useEffect(() => { load(showDeleted); }, [load, showDeleted]);
 
   const branchName = (id: string | null) => branches.find((b) => b.id === id)?.name ?? '—';
+
+  const pager = useRecordPager(rows ?? [], (s) => [
+    s.full_name, s.login_email ?? '', s.roles.map((r) => r.name).join(' '),
+    s.branches.map((b) => b.name).join(' '), branchName(s.home_branch_id),
+    showDeleted ? 'Deleted' : s.is_active ? 'Active' : 'Inactive', s.delete_reason ?? '',
+  ].join(' '));
   const toggleIn = (list: string[], id: string, apply: (v: string[]) => void) =>
     apply(list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
 
@@ -287,11 +294,13 @@ export default function CompanyStaffPage() {
       {!rows && <p className="gv-muted">Loading…</p>}
       {rows && rows.length === 0 && <p className="gv-muted">No staff accounts found.</p>}
       {rows && rows.length > 0 && (
+        <>
+        <RecordPagerBar pager={pager} noun="staff accounts" />
         <div className="gv-table-wrap">
         <table className="gv-table">
           <thead><tr><th>Name</th><th>Login email</th><th>Roles</th><th>Home branch</th><th>Status</th><th></th></tr></thead>
           <tbody>
-            {rows.map((s) => (
+            {pager.pageRows.map((s) => (
               <tr key={s.id}>
                 <td>{s.full_name}</td>
                 <td>{s.login_email ?? '—'}</td>
@@ -342,6 +351,7 @@ export default function CompanyStaffPage() {
           </tbody>
         </table>
         </div>
+        </>
       )}
     </div>
   );

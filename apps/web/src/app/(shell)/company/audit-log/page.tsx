@@ -49,7 +49,13 @@ export default function AuditLogPage() {
   const [offset, setOffset] = useState(0);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const LIMIT = 100;
+  const [search, setSearch] = useState('');
+  const [pageSize, setPageSize] = useState<number>(() => {
+    if (typeof window === 'undefined') return 20;
+    const saved = Number(window.localStorage.getItem('gv-page-size'));
+    return [10, 20, 50, 100].includes(saved) ? saved : 20;
+  });
+  const LIMIT = pageSize;
 
   useEffect(() => {
     (async () => {
@@ -74,6 +80,7 @@ export default function AuditLogPage() {
       if (action) qs.set('action', action);
       if (from) qs.set('from', from);
       if (to) qs.set('to', to);
+      if (search.trim()) qs.set('search', search.trim());
       qs.set('limit', String(LIMIT));
       qs.set('offset', String(off));
       const res = await api<{ rows: AuditRow[]; total: number }>(`/company/audit-log?${qs.toString()}`);
@@ -83,7 +90,7 @@ export default function AuditLogPage() {
       setError('');
     } catch (err: any) { setError(err.message ?? String(err)); }
     finally { setBusy(false); }
-  }, [branchId, employeeId, entityTable, action, from, to]);
+  }, [branchId, employeeId, entityTable, action, from, to, search, LIMIT]);
 
   useEffect(() => { void load(0); }, [load]);
 
@@ -130,6 +137,33 @@ export default function AuditLogPage() {
             <input type="date" value={to} onChange={(e) => setTo(e.target.value)} style={inputStyle} />
           </div>
         </div>
+      </div>
+
+      <div className="gv-pager">
+        <input
+          className="gv-pager-search"
+          type="search"
+          data-hotkey="search"
+          placeholder="Search…"
+          aria-label="Search records"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+        <span className="spacer" />
+        <label className="gv-pager-size">
+          Per page{' '}
+          <select
+            value={pageSize}
+            aria-label="Records per page"
+            onChange={(e) => {
+              const n = Number(e.target.value);
+              setPageSize(n);
+              try { window.localStorage.setItem('gv-page-size', String(n)); } catch { /* private mode */ }
+            }}
+          >
+            {[10, 20, 50, 100].map((n) => <option key={n} value={n}>{n}</option>)}
+          </select>
+        </label>
       </div>
 
       {busy && <p className="gv-muted">Loading…</p>}

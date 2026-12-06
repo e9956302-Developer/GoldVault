@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
 import { api, getToken } from '@/lib/api';
+import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 
 // Design Library — product picture sharing (spec 9.10). A design card is a
 // product plus its photos and design details (wastage, impurity, labour) —
@@ -169,6 +170,11 @@ export default function SharingPage() {
 
   const ownCards = (cards ?? []).filter((c) => myCompanyId && c.company_id === myCompanyId);
   const crossCards = (cards ?? []).filter((c) => myCompanyId && c.company_id !== myCompanyId);
+  const cardText = (c: Card) => [
+    c.name, c.category ?? '', c.source_company_name, c.waste ?? '', c.impurity ?? '', c.per_gram_lab ?? '',
+  ].join(' ');
+  const ownPager = useRecordPager(ownCards, cardText);
+  const crossPager = useRecordPager(crossCards, cardText);
   const categories = Array.from(new Set((cards ?? []).map((c) => c.category).filter(Boolean) as string[])).sort();
 
   function cardGrid(list: Card[], own: boolean) {
@@ -288,13 +294,23 @@ export default function SharingPage() {
       {cards && ownCards.length === 0 && (
         <p className="gv-muted">No designs shared yet.</p>
       )}
-      {cards && ownCards.length > 0 && cardGrid(ownCards, true)}
+      {cards && ownCards.length > 0 && (
+        <>
+          <RecordPagerBar pager={ownPager} noun="designs" />
+          {cardGrid(ownPager.pageRows, true)}
+        </>
+      )}
 
       <h2 style={{ marginTop: '2rem' }}>Designs from other companies</h2>
       {cards && crossCards.length === 0 && (
         <p className="gv-muted">Nothing here yet.</p>
       )}
-      {cards && crossCards.length > 0 && cardGrid(crossCards, false)}
+      {cards && crossCards.length > 0 && (
+        <>
+          <RecordPagerBar pager={crossPager} noun="designs" />
+          {cardGrid(crossPager.pageRows, false)}
+        </>
+      )}
     </div>
   );
 }

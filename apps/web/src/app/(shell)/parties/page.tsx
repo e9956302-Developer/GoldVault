@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { focusField, formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
+import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 
 interface Party {
   id: string;
@@ -27,7 +28,6 @@ const EMPTY = { name: '', mobile: '', cnic: '', address: '', is_customer: true, 
 // ONE cash balance that only documents can move.
 export default function PartiesPage() {
   const [rows, setRows] = useState<Party[] | null>(null);
-  const [search, setSearch] = useState('');
   const [showDeleted, setShowDeleted] = useState(false);
   const [form, setForm] = useState({ ...EMPTY });
   const [opening, setOpening] = useState({ amount: '', gold: '', direction: 'party_owes' as 'party_owes' | 'we_owe' });
@@ -37,24 +37,29 @@ export default function PartiesPage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
-  const searchRef = useRef<HTMLInputElement | null>(null);
   const nameRef = useRef<HTMLInputElement | null>(null);
 
-  const load = useCallback(async (q: string, del = false) => {
+  const load = useCallback(async (del = false) => {
     try {
-      setRows(await api<Party[]>(`/parties?search=${encodeURIComponent(q)}&limit=100${del ? '&deleted=1' : ''}`));
+      setRows(await api<Party[]>(`/parties?limit=500${del ? '&deleted=1' : ''}`));
     } catch (err: any) { setError(err.message); }
   }, []);
 
-  useEffect(() => { load('', showDeleted); }, [load, showDeleted]);
-  useEffect(() => { const t = setTimeout(() => load(search, showDeleted), 300); return () => clearTimeout(t); }, [search, showDeleted, load]);
+  useEffect(() => { load(showDeleted); }, [load, showDeleted]);
+
+  const pager = useRecordPager(rows ?? [], (p) => [
+    p.name, p.mobile ?? '', p.cnic ?? '', p.address ?? '',
+    p.is_customer ? 'Customer' : '', p.is_vendor ? 'Vendor' : '',
+    p.is_refiner ? 'Refiner' : '', p.is_bullion_dealer ? 'Bullion dealer' : '',
+    p.gold_balance, p.amount_balance,
+  ].join(' '));
 
   async function restore(id: string) {
     setBusy(true); setError(''); setNotice('');
     try {
       await api(`/parties/${id}/restore`, { method: 'POST', body: '{}' });
       setNotice('Party restored.');
-      load(search, showDeleted);
+      load(showDeleted);
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
@@ -86,7 +91,7 @@ export default function PartiesPage() {
         setNotice(created.openingDoc ? `Party created. Opening balance posted as ${created.openingDoc.companyDocNo}.` : 'Party created.');
       }
       setForm({ ...EMPTY }); setOpening({ amount: '', gold: '', direction: 'party_owes' }); setEditingId(null);
-      load(search, showDeleted);
+      load(showDeleted);
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
@@ -105,7 +110,7 @@ export default function PartiesPage() {
     try {
       await api(`/parties/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: deleteReason.trim() }) });
       setDeletingId(null); setDeleteReason(''); setNotice('Party deleted.');
-      load(search, showDeleted);
+      load(showDeleted);
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
@@ -118,12 +123,16 @@ export default function PartiesPage() {
   usePageShortcuts({
     onSave: deletingId ? undefined : () => { void save({ preventDefault: () => {} } as React.FormEvent); },
     saveEnabled: !busy,
-    onF8: () => focusField(editingId ? nameRef : searchRef),
+    onF8: () => {
+      if (editingId) { focusField(nameRef); return; }
+      const el = document.querySelector<HTMLInputElement>('[data-hotkey="search"]');
+      el?.focus(); el?.select();
+    },
     onEsc: deletingId
       ? () => { setDeletingId(null); setDeleteReason(''); }
       : editingId
         ? cancelEdit
-        : () => setSearch(''),
+        : () => pager.setQuery(''),
   });
 
   const roles = (p: Party) => [p.is_customer && 'Customer', p.is_vendor && 'Vendor', p.is_refiner && 'Refiner', p.is_bullion_dealer && 'Bullion dealer'].filter(Boolean).join(', ') || '—';
@@ -176,10 +185,6 @@ export default function PartiesPage() {
       </div>
 
       <div style={{ display: 'flex', gap: '1rem', alignItems: 'end', flexWrap: 'wrap' }}>
-        <div className="gv-field" style={{ flex: '1 1 16rem', maxWidth: '24rem' }}>
-          <label>Search by name or mobile</label>
-          <input ref={searchRef} data-hotkey="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Start typing…" />
-        </div>
         <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer', paddingBottom: '0.6rem' }}>
           <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted
         </label>
@@ -187,11 +192,13 @@ export default function PartiesPage() {
       {!rows && <p className="gv-muted">Loading…</p>}
       {rows && rows.length === 0 && <p className="gv-muted">No parties found.</p>}
       {rows && rows.length > 0 && (
+        <>
+        <RecordPagerBar pager={pager} noun="parties" />
         <div className="gv-table-wrap">
         <table className="gv-table">
           <thead><tr><th>Name</th><th>Mobile</th><th>Roles</th><th className="gv-num">Gold (g)</th><th className="gv-num">Cash (Rs)</th><th></th></tr></thead>
           <tbody>
-            {rows.map((p) => (
+            {pager.pageRows.map((p) => (
               <tr key={p.id}>
                 <td>{p.name}</td><td>{p.mobile ?? '—'}</td><td>{roles(p)}</td>
                 <td className="gv-num">{Number(p.gold_balance).toFixed(3)}</td>
@@ -220,6 +227,7 @@ export default function PartiesPage() {
           </tbody>
         </table>
         </div>
+        </>
       )}
     </div>
   );
