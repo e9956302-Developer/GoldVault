@@ -281,7 +281,7 @@ export class OpeningsService {
       const lines = await client.query(
         `SELECT l.id, l.party_id, p.name AS party_name, l.gold, l.amount
            FROM opening_balance_lines l JOIN parties p ON p.id = l.party_id
-          WHERE l.document_id = $1 ORDER BY l.created_at, l.id`,
+          WHERE l.document_id = $1 ORDER BY l.id`,
         [id],
       );
       const totals = await client.query(
@@ -299,7 +299,7 @@ export class OpeningsService {
       const lines = await client.query(
         `SELECT l.id, l.product_id, p.name AS product_name, p.sku AS product_sku, l.qty, l.weight
            FROM opening_stock_lines l JOIN products p ON p.id = l.product_id
-          WHERE l.document_id = $1 ORDER BY l.created_at, l.id`,
+          WHERE l.document_id = $1 ORDER BY l.id`,
         [id],
       );
       const totals = await client.query(
