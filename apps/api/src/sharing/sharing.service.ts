@@ -54,7 +54,7 @@ export class SharingService {
 
   async updateCompanySettings(user: AuthedUser, dto: { shareWithinCompany?: boolean; shareCrossCompany?: boolean; shareWatermark?: boolean }) {
     requireRight(user, 'sharing.manage');
-    // REQ-143: cross-company sharing is an Enterprise plan flag, on top of
+    // REQ-148: cross-company sharing is an Enterprise plan flag, on top of
     // the platform grants the visibility query already requires.
     if (dto.shareCrossCompany === true && !(await planFlagEnabled(this.db, user.companyId, 'cross_company_sharing'))) {
       throw new BadRequestException('Design-card sharing with other companies is available on the Enterprise package.');

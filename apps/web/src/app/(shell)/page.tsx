@@ -250,7 +250,7 @@ const MATRIX: { group: string; rows: { name: string; cells: [Cell, Cell, Cell, C
   {
     group: 'Gold Work',
     rows: [
-      { name: 'Gold/Cash Receive & Payment', cells: [true, false, true, true] },
+      { name: 'Gold/Cash Receive & Payment', cells: [true, true, true, true] },
       { name: 'Gold Cast', cells: [true, false, true, true] },
       { name: 'Gold Cast Jewellery', cells: [false, true, true, true] },
       { name: 'Jewellery Order', cells: [false, true, true, true] },
@@ -272,7 +272,7 @@ const MATRIX: { group: string; rows: { name: string; cells: [Cell, Cell, Cell, C
     group: 'Parties & Stock',
     rows: [
       { name: 'One unified Party master with dual gold + cash balances', cells: [true, true, true, true] },
-      { name: 'Products, categories and tagged stock', cells: [false, true, true, true] },
+      { name: 'Products, categories and tagged stock', cells: [true, true, true, true] },
       { name: 'Opening balances & stock', cells: [true, true, true, true] },
       { name: 'Inter-branch stock transfers', cells: [false, false, true, true] },
       { name: 'Photos & attachments on records', cells: [false, false, true, true] },

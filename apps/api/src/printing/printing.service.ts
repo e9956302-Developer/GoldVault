@@ -81,7 +81,7 @@ export class PrintingService {
    * Platform defaults (company_id NULL) belong to the platform and cannot
    * be deleted by a company user. */
   /**
-   * REQ-143: creating/editing/deleting company templates is the "Custom
+   * REQ-148: creating/editing/deleting company templates is the "Custom
    * per-company print templates" matrix row (Medium + Enterprise). Using
    * templates and restoring the seeded sample stay open on every plan.
    */

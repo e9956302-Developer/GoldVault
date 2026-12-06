@@ -14,7 +14,7 @@ export async function companyPlanSnapshot(
 }
 
 /**
- * REQ-143: plan feature flags for the running company, read from the latest
+ * REQ-148: plan feature flags for the running company, read from the latest
  * company subscription's snapshot (terms are captured at purchase, so plan
  * edits never change a live subscriber). Returns null when the company has
  * no subscription snapshot at all — grandfathered companies (onboarded

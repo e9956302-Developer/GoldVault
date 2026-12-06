@@ -3,7 +3,7 @@ import { DbService } from '../db/db.service';
 import { deriveBranchStatus, BranchSubRow } from './subscription-status';
 
 /**
- * REQ-143: operational route -> module key. When a subscribed company does
+ * REQ-148: operational route -> module key. When a subscribed company does
  * not hold the module in company_modules, the API refuses with
  * MODULE_NOT_IN_PLAN (the menu hiding alone is not enforcement). Ordered:
  * longer prefixes first. /api/attachments is deliberately absent — it is on
@@ -106,7 +106,7 @@ export class SubscriptionGuard implements CanActivate {
     const sub = subs[0];
     if (!sub) return true; // grandfathered: no subscription record, no gate
 
-    // REQ-143 module gate: a subscribed company's API access follows its
+    // REQ-148 module gate: a subscribed company's API access follows its
     // granted modules (company_modules), so a plan change (e.g. Basic
     // Option 1 <-> Option 2) changes reachability from the change, even
     // where role rights were assigned earlier.
@@ -121,16 +121,6 @@ export class SubscriptionGuard implements CanActivate {
           throw new ForbiddenException({
             code: 'MODULE_NOT_IN_PLAN',
             message: 'This feature is not part of your current package.',
-          });
-        }
-      }
-      // Biometric attendance import is a plan flag inside HR (Enterprise).
-      if (req.method === 'POST' && path === '/api/hr/attendance/import') {
-        const flags = (sub.snapshot as { feature_flags?: Record<string, unknown> } | null)?.feature_flags ?? {};
-        if (flags.biometric_import !== true) {
-          throw new ForbiddenException({
-            code: 'FEATURE_NOT_IN_PLAN',
-            message: 'Biometric attendance import is available on the Enterprise package.',
           });
         }
       }
