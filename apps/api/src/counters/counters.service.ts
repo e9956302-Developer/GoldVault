@@ -4,7 +4,6 @@ import { AuditService } from '../audit/audit.service';
 import { AuthedUser } from '../auth/auth.types';
 import { hasRight, requireRight } from '../auth/rights';
 import { vNonNeg, vText } from '../common/validate';
-import { companyPlanSnapshot } from '../subscriptions/plan-flags';
 
 /**
  * Cash counters (spec section 8). Sessions open with a counted opening and
@@ -69,21 +68,7 @@ export class CountersService {
   async create(user: AuthedUser, dto: { branchId: string; name: string }) {
     requireRight(user, 'counters.manage');
     vText(dto.name, 'Counter name', { required: true, max: 80 });
-    // REQ-148: per-branch counter cap from the plan snapshot's
-    // counter_limit (Basic 2, Medium 4, Enterprise unlimited/null).
-    // Companies with no subscription snapshot are grandfathered (no cap).
-    const snapshot = await companyPlanSnapshot(this.db, user.companyId);
-    const counterLimit = snapshot?.counter_limit;
     return this.db.withTenant(user.companyId, async (client) => {
-      if (typeof counterLimit === 'number') {
-        const count = await client.query(
-          'SELECT count(*)::int AS n FROM cash_counters WHERE branch_id = $1 AND deleted_at IS NULL',
-          [dto.branchId],
-        );
-        if (count.rows[0].n >= counterLimit) {
-          throw new BadRequestException(`Your package allows up to ${counterLimit} counters per branch.`);
-        }
-      }
       // Plan cap (REQ-147): counters per branch from the subscription
       // snapshot; NULL/absent = unlimited (Enterprise, legacy companies).
       const sub = await client.query(
