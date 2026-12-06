@@ -40,21 +40,20 @@ export class DashboardService {
            LEFT JOIN (SELECT session_id, SUM(amount_delta) AS cash_sum, SUM(gold_delta) AS gold_sum
                         FROM counter_movements GROUP BY session_id) m ON m.session_id = s.id
           WHERE s.branch_id = $1 AND s.closed_at IS NULL`, [branchId]);
-      const overdueRepairs = await many(
-        `SELECT id, company_doc_no, promised_date FROM repair_documents
+      // Counts, matching the company dashboard page's shape (REQ-149).
+      // Melting dates live in doc_date — there is no issue_date column.
+      const overdueRepairs = (await one(
+        `SELECT COUNT(*)::int AS n FROM repair_documents
           WHERE branch_id = $1 AND deleted_at IS NULL AND is_return = false
-            AND status IN ('received','in_workshop') AND promised_date < CURRENT_DATE
-          ORDER BY promised_date LIMIT 10`, [branchId]);
-      const overdueWorkshop = await many(
-        `SELECT id, company_doc_no, expected_return_date FROM workshop_documents
+            AND status IN ('received','in_workshop') AND promised_date < CURRENT_DATE`, [branchId])).n;
+      const overdueWorkshop = (await one(
+        `SELECT COUNT(*)::int AS n FROM workshop_documents
           WHERE branch_id = $1 AND deleted_at IS NULL AND status = 'open'
-            AND expected_return_date IS NOT NULL AND expected_return_date < CURRENT_DATE
-          ORDER BY expected_return_date LIMIT 10`, [branchId]);
-      const overdueMelting = await many(
-        `SELECT id, company_doc_no, issue_date FROM melting_documents
+            AND expected_return_date IS NOT NULL AND expected_return_date < CURRENT_DATE`, [branchId])).n;
+      const overdueMelting = (await one(
+        `SELECT COUNT(*)::int AS n FROM melting_documents
           WHERE branch_id = $1 AND deleted_at IS NULL AND is_return = false AND status = 'open'
-            AND issue_date < CURRENT_DATE - INTERVAL '7 days'
-          ORDER BY issue_date LIMIT 10`, [branchId]);
+            AND doc_date < CURRENT_DATE - INTERVAL '7 days'`, [branchId])).n;
       const followups = await one(
         `SELECT COUNT(*) AS n FROM parties p JOIN party_balances b ON b.party_id = p.id
           WHERE p.deleted_at IS NULL AND (b.gold_balance <> 0 OR b.amount_balance <> 0)`, []);

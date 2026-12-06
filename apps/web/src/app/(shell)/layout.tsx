@@ -263,7 +263,10 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
   // keyboard-toggling) a heading slides its pages open. The section holding
   // the current page is the resting state and its heading is tinted.
   const activeGroup = visibleGroups.find((g) => g.links.some(([href]) => isActive(href)))?.title ?? visibleGroups[0]?.title ?? '';
-  const shownGroup = openGroup === null ? activeGroup : openGroup;
+  // SaaS Admin (owner, 6 Dec 2026): the Admin menu is FLAT — every page
+  // listed at all times, no hover-to-open sections. Other accounts keep
+  // the collapsed hover sections.
+  const shownGroup = isAdmin ? (visibleGroups[0]?.title ?? '') : (openGroup === null ? activeGroup : openGroup);
   return (
     <div>
       <header className="gv-header">
@@ -278,7 +281,7 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
         <button className="gv-btn-secondary" onClick={signOut}>Sign out</button>
       </header>
       <div className="gv-shell">
-        <aside className="gv-sidebar" onMouseLeave={() => setOpenGroup(null)}>
+        <aside className="gv-sidebar" onMouseLeave={() => { if (!isAdmin) setOpenGroup(null); }}>
           {visibleGroups.map((g) => {
             const open = shownGroup === g.title;
             const hasActive = g.title === activeGroup;
@@ -287,13 +290,13 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
                 className="gv-nav-group"
                 key={g.title}
                 aria-label={g.title}
-                onMouseEnter={() => setOpenGroup(g.title)}
+                onMouseEnter={() => { if (!isAdmin) setOpenGroup(g.title); }}
               >
                 <button
                   type="button"
                   className={`gv-nav-heading${hasActive ? ' has-active' : ''}`}
                   aria-expanded={open}
-                  onClick={() => setOpenGroup(open ? '' : g.title)}
+                  onClick={() => { if (!isAdmin) setOpenGroup(open ? '' : g.title); }}
                 >
                   <span>{g.title}</span>
                   <span className={`gv-nav-chevron${open ? ' open' : ''}`} aria-hidden="true" />
