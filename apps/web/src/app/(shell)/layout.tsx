@@ -248,8 +248,17 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
   const visibleGroups = navGroups
     .map((g) => ({ ...g, links: g.links.filter(([href]) => linkVisible(href)) }))
     .filter((g) => g.links.length > 0);
-  const isActive = (href: string) =>
-    pathname === href || (href !== '/' && href !== '/company' && pathname.startsWith(`${href}/`));
+  // Exactly ONE link is ever active: the longest href that matches the
+  // current path (exact, or as a parent path for genuine sub-pages). A
+  // plain prefix test left section roots lit on every child page —
+  // '/admin' stayed bold on /admin/companies, /admin/plans, etc.
+  const matchesPath = (href: string) =>
+    pathname === href || (href !== '/' && href !== '/company' && href !== '/admin' && pathname.startsWith(`${href}/`));
+  const activeHref = visibleGroups
+    .flatMap((g) => g.links.map(([href]) => href))
+    .filter(matchesPath)
+    .sort((a, b) => b.length - a.length)[0] ?? null;
+  const isActive = (href: string) => href === activeHref;
   // Sidebar sections stay collapsed to their headings; hovering (or tapping /
   // keyboard-toggling) a heading slides its pages open. The section holding
   // the current page is the resting state and its heading is tinted.
