@@ -264,6 +264,19 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
     .filter(matchesPath)
     .sort((a, b) => b.length - a.length)[0] ?? null;
   const isActive = (href: string) => href === activeHref;
+  // Route guard (owner rule, 6 Dec 2026): a page the account has no
+  // right to must not render AT ALL — not even when its URL is typed
+  // manually. The page component is never mounted, so none of its data
+  // calls fire; the API enforces the same rights again server-side.
+  // A SaaS Admin's grant is the Admin section alone; company accounts
+  // are tested with the same rule that shapes their menu (linkVisible).
+  const allHrefs = navGroups.flatMap((g) => g.links.map(([href]) => href));
+  const pageHref = allHrefs
+    .filter((href) => matchesPath(href))
+    .sort((a, b) => b.length - a.length)[0] ?? null;
+  const routeDenied = isAdmin
+    ? !pathname.startsWith('/admin')
+    : pathname.startsWith('/admin') || (pageHref !== null && !linkVisible(pageHref));
   // Sidebar sections stay collapsed to their headings; hovering (or tapping /
   // keyboard-toggling) a heading slides its pages open. The section holding
   // the current page is the resting state and its heading is tinted.
@@ -335,7 +348,14 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
               </div>
             </div>
           )}
-          <main className="gv-main">{children}</main>
+          <main className="gv-main">
+            {routeDenied ? (
+              <div className="gv-card" style={{ padding: '1rem' }}>
+                <h2 style={{ marginTop: 0 }}>Access not granted</h2>
+                <p className="gv-muted">This page is not assigned to your account.</p>
+              </div>
+            ) : children}
+          </main>
         </div>
       </div>
     </div>
