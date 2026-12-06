@@ -202,11 +202,16 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
     myRights === null || myRights.includes('*') || myRights.some((k) => fams.some((f) => k === f || k.startsWith(`${f}.`)));
   const linkVisible = (href: string): boolean => {
     if (myRights === null) return true;
+    // Owner rule (5 Dec 2026): an account sees ONLY the pages it is
+    // granted. A SaaS Admin's grant is the platform — the Admin section
+    // and nothing else (no shop, company or module pages).
+    if (isAdmin) return href.startsWith('/admin');
     if (href === '/home') return true;
     if (href === '/company') return hasFam('dashboard') || hasFam('company_admin');
     if (href.startsWith('/admin')) return true; // group only renders for SaaS Admin
     if (href === '/company/branches' || href === '/company/staff' || href === '/company/roles') return hasFam('company_admin');
-    if (href.startsWith('/company/')) return true; // subscription, sessions, branding: self-service
+    if (href === '/company/subscription' || href === '/company/branding') return hasFam('company_admin');
+    if (href.startsWith('/company/')) return true; // sessions: the account's own
     if (href === '/reports') return myRights.includes('*') || myRights.length > 0;
     const fam: Record<string, string[]> = {
       '/parties': ['parties'], '/products': ['products'], '/counters': ['counters'], '/openings': ['openings'],
