@@ -115,6 +115,19 @@ export interface LoginResult {
   user: { id: string; name: string; companyId: string; branchId: string | null; roles: string[] };
 }
 
+/**
+ * Where an account lands when it opens the app: SaaS Admin -> the Admin
+ * dashboard; a Company Admin account (holds '*' or any company_admin.*
+ * right) -> the Company Dashboard; everyone else -> the Modules page.
+ */
+export function landingPathFor(me: { roles?: string[]; rights?: string[] } | null | undefined): string {
+  if (!me) return '/home';
+  if ((me.roles ?? []).includes('SaaS Admin')) return '/admin';
+  const rights = me.rights ?? [];
+  if (rights.includes('*') || rights.some((k) => k.startsWith('company_admin.'))) return '/company';
+  return '/home';
+}
+
 export async function login(email: string, password: string, totpCode?: string): Promise<LoginResult> {
   const res = await fetch(`${API_URL}/api/auth/login`, {
     method: 'POST',

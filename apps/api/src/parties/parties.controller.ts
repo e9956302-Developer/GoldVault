@@ -1,8 +1,15 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
-import { IsBoolean, IsOptional, IsString, MinLength } from 'class-validator';
+import { IsBoolean, IsIn, IsNumberString, IsOptional, IsString, MinLength, ValidateNested } from 'class-validator';
+import { Type } from 'class-transformer';
 import { PartiesService } from './parties.service';
 import { CurrentUser } from '../auth/decorators';
 import { AuthedUser } from '../auth/auth.types';
+
+class PartyOpeningDto {
+  @IsOptional() @IsNumberString() gold?: string;
+  @IsOptional() @IsNumberString() amount?: string;
+  @IsOptional() @IsIn(['party_owes', 'we_owe']) direction?: 'party_owes' | 'we_owe';
+}
 
 class PartyDto {
   @IsString() @MinLength(1) name: string;
@@ -13,6 +20,7 @@ class PartyDto {
   @IsOptional() @IsBoolean() is_vendor?: boolean;
   @IsOptional() @IsBoolean() is_refiner?: boolean;
   @IsOptional() @IsBoolean() is_bullion_dealer?: boolean;
+  @IsOptional() @ValidateNested() @Type(() => PartyOpeningDto) opening?: PartyOpeningDto;
 }
 class DeleteDto {
   @IsString() @MinLength(3) reason: string;

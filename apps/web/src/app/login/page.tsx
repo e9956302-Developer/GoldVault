@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { login, setToken } from '@/lib/api';
+import { api, landingPathFor, login, setToken } from '@/lib/api';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -28,7 +28,15 @@ export default function LoginPage() {
     try {
       const result = await login(email, password, needsTotp ? totpCode : undefined);
       setToken(result.accessToken);
-      router.replace(result.totpPending ? '/totp' : '/home');
+      if (result.totpPending) { router.replace('/totp'); return; }
+      // Land each account type on its own first page: SaaS Admin -> Admin
+      // dashboard, Company Admin -> Company Dashboard, staff -> Modules.
+      try {
+        const me = await api<{ roles?: string[]; rights?: string[] }>('/auth/me');
+        router.replace(landingPathFor(me));
+      } catch {
+        router.replace('/home');
+      }
     } catch (err: any) {
       if (!needsTotp && /TOTP code required/i.test(err.message)) {
         setNeedsTotp(true);

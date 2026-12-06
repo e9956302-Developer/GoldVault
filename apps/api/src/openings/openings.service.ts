@@ -122,6 +122,53 @@ export class OpeningsService {
     });
   }
 
+  /**
+   * REQ-150: record a single party's opening balance inline at party
+   * creation — the same OB document, numbering, posting and audit as the
+   * two-step Openings flow, executed on the caller's transaction client so
+   * the party and its opening post or fail together. gold/amount arrive
+   * SIGNED (positive = the party owes the shop). On an already-opened
+   * branch the document is an Opening Adjustment with a system reason, per
+   * the section 9.11 correction rule.
+   */
+  async recordPartyOpening(
+    client: PoolClient,
+    user: AuthedUser,
+    input: { branchId: string; partyId: string; gold: string; amount: string; asOfDate: string },
+  ): Promise<{ companyDocNo: string; branchSerialNo: string }> {
+    const branch = await this.branch(client, input.branchId);
+    const isAdjustment = branch.is_opened;
+    const doc = await client.query(
+      `INSERT INTO opening_balance_documents (company_id, branch_id, as_of_date, is_adjustment, adjustment_reason, created_by)
+       VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
+      [user.companyId, input.branchId, input.asOfDate, isAdjustment,
+       isAdjustment ? 'Opening balance entered at party creation' : null, user.employeeId],
+    );
+    const docId: string = doc.rows[0].id;
+    await client.query(
+      'INSERT INTO opening_balance_lines (document_id, party_id, gold, amount) VALUES ($1,$2,$3,$4)',
+      [docId, input.partyId, input.gold, input.amount],
+    );
+    const year = new Date(input.asOfDate).getFullYear();
+    const numbers = await this.numbering.allocate(client, {
+      companyId: user.companyId, branchId: input.branchId, branchCode: branch.code, docType: 'OB', year,
+    });
+    await this.posting.applyPartyDelta(client, user.companyId, input.partyId, input.gold, input.amount, {
+      entityTable: 'opening_balance_documents', entityId: docId, documentNo: numbers.companyDocNo, docDate: input.asOfDate,
+    });
+    await client.query(
+      'UPDATE opening_balance_documents SET status = $1, company_doc_no = $2, branch_serial_no = $3 WHERE id = $4',
+      ['posted', numbers.companyDocNo, numbers.branchSerialNo, docId],
+    );
+    await this.audit.log(client, {
+      companyId: user.companyId, branchId: input.branchId, employeeId: user.employeeId, sessionId: user.sessionId,
+      deviceId: user.deviceId, entityTable: 'opening_balance_documents', entityId: docId, action: 'post',
+      documentNo: numbers.companyDocNo, newValue: `Party opening at creation (${numbers.branchSerialNo})`,
+    });
+    await this.maybeMarkBranchOpened(client, input.branchId);
+    return numbers;
+  }
+
   async createStockDoc(user: AuthedUser, dto: { branchId: string; asOfDate: string; isAdjustment?: boolean; adjustmentReason?: string; lines: StockLine[] }) {
     requireRight(user, 'openings.manage');
     this.validateStockLines(dto);

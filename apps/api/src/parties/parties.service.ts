@@ -1,9 +1,10 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
-import { vCnic, vMobile, vText } from '../common/validate';
+import { vCnic, vDec, vMobile, vText } from '../common/validate';
+import { OpeningsService } from '../openings/openings.service';
 
 const EDITABLE = ['name', 'mobile', 'cnic', 'address', 'is_customer', 'is_vendor', 'is_refiner', 'is_bullion_dealer'];
 
@@ -19,6 +20,7 @@ export class PartiesService {
   constructor(
     private readonly db: DbService,
     private readonly audit: AuditService,
+    private readonly openings: OpeningsService,
   ) {}
 
   private ctx(user: AuthedUser) {
@@ -57,6 +59,24 @@ export class PartiesService {
   async create(user: AuthedUser, dto: Record<string, any>) {
     requireRight(user, 'parties.manage');
     this.validateParty(dto, false);
+    // REQ-150: optional opening balance entered on the party form itself.
+    // Magnitudes are typed positive; the direction option signs them
+    // (party_owes = positive, the shop takes from him; we_owe = negative).
+    const opening = dto.opening as { gold?: string; amount?: string; direction?: string } | undefined;
+    let openingGold = '0';
+    let openingAmount = '0';
+    if (opening && ((opening.gold ?? '').trim() !== '' || (opening.amount ?? '').trim() !== '')) {
+      requireRight(user, 'openings.post');
+      openingGold = vDec(opening.gold ?? '0', 'Opening gold');
+      openingAmount = vDec(opening.amount ?? '0', 'Opening amount');
+      if (Number(openingGold) < 0 || Number(openingAmount) < 0) {
+        throw new BadRequestException('Opening gold and amount are entered as positive figures — use the direction option for who owes whom.');
+      }
+    }
+    const hasOpening = Number(openingGold) !== 0 || Number(openingAmount) !== 0;
+    if (hasOpening && !user.branchId) {
+      throw new BadRequestException('Your account is not assigned to a branch — set this opening balance from the Openings page instead.');
+    }
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `INSERT INTO parties (company_id, name, mobile, cnic, address, is_customer, is_vendor, is_refiner, is_bullion_dealer)
@@ -69,7 +89,18 @@ export class PartiesService {
       const id: string = res.rows[0].id;
       await client.query('INSERT INTO party_balances (party_id, company_id) VALUES ($1,$2)', [id, user.companyId]);
       await this.audit.log(client, { ...this.ctx(user), entityId: id, action: 'create', newValue: dto.name });
-      return { id };
+      let openingDoc: { companyDocNo: string; branchSerialNo: string } | null = null;
+      if (hasOpening) {
+        const sign = opening!.direction === 'we_owe' ? -1 : 1;
+        openingDoc = await this.openings.recordPartyOpening(client, user, {
+          branchId: user.branchId!,
+          partyId: id,
+          gold: (Number(openingGold) * sign).toFixed(4),
+          amount: (Number(openingAmount) * sign).toFixed(2),
+          asOfDate: new Date().toISOString().slice(0, 10),
+        });
+      }
+      return { id, openingDoc };
     });
   }
 

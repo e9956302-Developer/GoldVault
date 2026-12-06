@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { api } from '@/lib/api';
+import { useRouter } from 'next/navigation';
+import { api, landingPathFor } from '@/lib/api';
 
 interface ModuleRow {
   module_key: string;
@@ -13,12 +14,23 @@ interface ModuleRow {
 // a module appears usable only when the company has it AND the role allows it
 // (spec section 16). Modules light up here as later phases deliver them.
 export default function HomePage() {
+  const router = useRouter();
   const [modules, setModules] = useState<ModuleRow[] | null>(null);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    api<ModuleRow[]>('/modules').then(setModules).catch((err) => setError(err.message));
-  }, []);
+    // SaaS Admin and Company Admin accounts open on their dashboards, not
+    // on this Modules page (owner, 6 Dec 2026) — bounce them on arrival.
+    api<{ roles?: string[]; rights?: string[] }>('/auth/me')
+      .then((me) => {
+        const target = landingPathFor(me);
+        if (target !== '/home') { router.replace(target); return; }
+        api<ModuleRow[]>('/modules').then(setModules).catch((err) => setError(err.message));
+      })
+      .catch(() => {
+        api<ModuleRow[]>('/modules').then(setModules).catch((err) => setError(err.message));
+      });
+  }, [router]);
 
   if (error) return <p className="gv-error">{error}</p>;
   if (!modules) return <p className="gv-muted">Loading modules…</p>;

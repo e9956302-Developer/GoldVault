@@ -30,6 +30,7 @@ export default function PartiesPage() {
   const [search, setSearch] = useState('');
   const [showDeleted, setShowDeleted] = useState(false);
   const [form, setForm] = useState({ ...EMPTY });
+  const [opening, setOpening] = useState({ amount: '', gold: '', direction: 'party_owes' as 'party_owes' | 'we_owe' });
   const [editingId, setEditingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteReason, setDeleteReason] = useState('');
@@ -72,10 +73,19 @@ export default function PartiesPage() {
         await api(`/parties/${editingId}`, { method: 'PATCH', body: JSON.stringify(form) });
         setNotice('Party updated.');
       } else {
-        await api('/parties', { method: 'POST', body: JSON.stringify(form) });
-        setNotice('Party created.');
+        const hasOpening = opening.amount.trim() !== '' || opening.gold.trim() !== '';
+        const created = await api<{ id: string; openingDoc: { companyDocNo: string } | null }>('/parties', {
+          method: 'POST',
+          body: JSON.stringify({
+            ...form,
+            opening: hasOpening
+              ? { amount: opening.amount.trim() || '0', gold: opening.gold.trim() || '0', direction: opening.direction }
+              : undefined,
+          }),
+        });
+        setNotice(created.openingDoc ? `Party created. Opening balance posted as ${created.openingDoc.companyDocNo}.` : 'Party created.');
       }
-      setForm({ ...EMPTY }); setEditingId(null);
+      setForm({ ...EMPTY }); setOpening({ amount: '', gold: '', direction: 'party_owes' }); setEditingId(null);
       load(search, showDeleted);
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
@@ -141,6 +151,23 @@ export default function PartiesPage() {
               </label>
             ))}
           </div>
+          {!editingId && (
+            <>
+              <h4 style={{ margin: '0.25rem 0 0.5rem' }}>Opening balance</h4>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(15rem, 100%), 1fr))', gap: '0 1rem' }}>
+                <div className="gv-field"><label>Opening amount (Rs)</label><input inputMode="decimal" value={opening.amount} onChange={(e) => setOpening((o) => ({ ...o, amount: e.target.value }))} /></div>
+                <div className="gv-field"><label>Opening gold (g)</label><input inputMode="decimal" value={opening.gold} onChange={(e) => setOpening((o) => ({ ...o, gold: e.target.value }))} /></div>
+              </div>
+              <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
+                <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
+                  <input type="radio" name="opening-direction" checked={opening.direction === 'party_owes'} onChange={() => setOpening((o) => ({ ...o, direction: 'party_owes' }))} /> Party owes us
+                </label>
+                <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
+                  <input type="radio" name="opening-direction" checked={opening.direction === 'we_owe'} onChange={() => setOpening((o) => ({ ...o, direction: 'we_owe' }))} /> We owe the party
+                </label>
+              </div>
+            </>
+          )}
           <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? 'Saving…' : editingId ? 'Save changes' : 'Add party'}</button>
             {editingId && <button type="button" className="gv-btn-secondary" onClick={cancelEdit}>Cancel edit</button>}
