@@ -227,11 +227,14 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
     };
     const f = fam[href];
     if (f && !hasFam(...f)) return false;
-    // Module cut (REQ-147): the link also needs its module in the
-    // company's package. Skipped for '*' and for companies with no
-    // module rows (platform / legacy), mirroring the API gate.
+    // Module cut (REQ-147; extended to '*' by REQ-153): the link also
+    // needs its module in the company's package — for EVERY company
+    // account, the Owner included: the API already refuses an Owner's
+    // out-of-package saves, so the menu must not show those pages
+    // either. Skipped only for companies with no module rows
+    // (platform / legacy), mirroring the API gate.
     const mods = me?.modules ?? [];
-    if (myRights !== null && !myRights.includes('*') && mods.length > 0) {
+    if (myRights !== null && mods.length > 0) {
       const modMap: Record<string, string[]> = {
         '/parties': ['party_accounts'], '/products': ['products'],
         '/gold-cash': ['gold_cash'], '/gold-cast': ['gold_cast'], '/gold-cast-jewellery': ['gold_cast_jewellery'],
