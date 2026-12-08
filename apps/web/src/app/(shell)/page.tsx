@@ -13,11 +13,12 @@ import Reveal from '@/components/reveal';
 
 const wrap: React.CSSProperties = { maxWidth: '76rem', margin: '0 auto', padding: '0 1.25rem' };
 const sectionPad: React.CSSProperties = { paddingTop: '2.5rem', paddingBottom: '0.5rem' };
+const sectionPadWide: React.CSSProperties = { paddingTop: '3.5rem', paddingBottom: '0.5rem' };
 const mono: React.CSSProperties = { fontFamily: 'var(--gv-font-mono)', fontVariantNumeric: 'tabular-nums' };
 
-function Section({ id, title, children, hideTitle }: { id: string; title: string; children: ReactNode; hideTitle?: boolean }) {
+function Section({ id, title, children, hideTitle, wide }: { id: string; title: string; children: ReactNode; hideTitle?: boolean; wide?: boolean }) {
   return (
-    <section id={id} style={sectionPad} aria-label={title}>
+    <section id={id} style={wide ? sectionPadWide : sectionPad} aria-label={title}>
       <h2 className={hideTitle ? 'gv-visually-hidden' : undefined} style={hideTitle ? undefined : { marginTop: 0 }} tabIndex={-1}>
         {title}
       </h2>
@@ -26,7 +27,7 @@ function Section({ id, title, children, hideTitle }: { id: string; title: string
   );
 }
 
-function Icon({ d, size = '1.35rem' }: { d: string[]; size?: string }) {
+function Icon({ d, size = '1.25rem' }: { d: string[]; size?: string }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flex: '0 0 auto' }}>
       {d.map((p, i) => (
@@ -55,7 +56,7 @@ const ICONS = {
 function Tile({ icon, title, line }: { icon: string[]; title: string; line: string }) {
   return (
     <div className="gv-card gv-module">
-      <div style={{ color: 'var(--gv-accent-strong)', marginBottom: '0.4rem' }}>
+      <div style={{ color: 'var(--gv-muted)', marginBottom: '0.5rem' }}>
         <Icon d={icon} />
       </div>
       <h3>{title}</h3>
@@ -65,9 +66,9 @@ function Tile({ icon, title, line }: { icon: string[]; title: string; line: stri
 }
 
 const trialInput: React.CSSProperties = {
-  padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%',
+  padding: '0.5rem 0.75rem', border: '1px solid var(--gv-line)', borderRadius: '0.25rem', width: '100%',
 };
-const trialField: React.CSSProperties = { display: 'flex', flexDirection: 'column', gap: '0.3rem', fontWeight: 600 };
+const trialField: React.CSSProperties = { display: 'flex', flexDirection: 'column', gap: '0.25rem', fontWeight: 600 };
 
 // Trial request form (REQ-128): posts to the public /trial-requests
 // endpoint; the SaaS admin team works the requests in /admin/trial-requests
@@ -131,8 +132,8 @@ function TrialForm() {
   }
 
   return (
-    <form onSubmit={submit} className="gv-card" style={{ maxWidth: '44rem', display: 'grid', gap: '0.9rem' }} aria-label="Request a free trial">
-      <div style={{ display: 'grid', gap: '0.9rem', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))' }}>
+    <form onSubmit={submit} className="gv-card" style={{ maxWidth: '44rem', display: 'grid', gap: '1rem' }} aria-label="Request a free trial">
+      <div style={{ display: 'grid', gap: '1rem', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))' }}>
         <label style={trialField}>
           Your full name *
           <input required value={form.fullName} onChange={set('fullName')} style={trialInput} autoComplete="name" />
@@ -162,7 +163,7 @@ function TrialForm() {
             placeholder="03xx xxxxxxx"
           />
         </label>
-        <label style={{ display: 'flex', gap: '0.45rem', alignItems: 'center', alignSelf: 'end', paddingBottom: '0.55rem' }}>
+        <label style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', alignSelf: 'end', paddingBottom: '0.5rem' }}>
           <input type="checkbox" checked={sameAsPhone} onChange={(e) => setSameAsPhone(e.target.checked)} />
           WhatsApp is the same as my phone number
         </label>
@@ -341,17 +342,6 @@ function PlansSection() {
 
   return (
     <>
-      {/* Four cards: globals.css caps .gv-plans-grid at 3 columns, so the
-          4-across wide layout (2×2 mid, stacked narrow) is set here. */}
-      <style>{`
-        .gv-plans-grid4 { grid-template-columns: minmax(0, 1fr); }
-        @media (min-width: 48.01rem) and (max-width: 64rem) {
-          .gv-plans-grid4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-        }
-        @media (min-width: 64.01rem) {
-          .gv-plans-grid4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-        }
-      `}</style>
       <p style={{ marginTop: 0 }}>14 days free on every plan. No card required to start.</p>
       <div className="gv-plans-toggle-wrap" style={{ textAlign: 'center', marginBottom: '1.5rem' }}>
         <div className="gv-plans-toggle" role="group" aria-label="Billing period">
@@ -367,11 +357,9 @@ function PlansSection() {
 
       <div className="gv-plans-grid gv-plans-grid4">
         {TIERS.map((t) => (
-          <div key={t.name} className={`gv-card gv-plan-card${t.popular ? ' popular' : ''}`} style={{ paddingTop: '1.4rem' }}>
-            {t.popular && <span className="gv-plan-badge">Most Popular</span>}
-            <div style={t.popular ? { background: 'var(--gv-accent-soft)', margin: '-1.4rem -1rem 0.9rem', padding: '1.4rem 1rem 0.7rem', borderRadius: 'var(--gv-radius) var(--gv-radius) 0 0' } : undefined}>
-              <h3 style={{ margin: 0, fontSize: '1.15rem' }}>{t.name}</h3>
-            </div>
+          <div key={t.name} className={`gv-card gv-plan-card${t.popular ? ' popular' : ''}`}>
+            {t.popular && <p className="gv-plan-popular-note">Most popular</p>}
+            <h3 style={{ margin: 0, fontSize: '1rem' }}>{t.name}</h3>
             <div
               className="gv-plan-price"
               key={billing}
@@ -380,17 +368,17 @@ function PlansSection() {
             >
               {fmtRs(priceOf(t))}
             </div>
-            <p style={{ margin: '0.15rem 0 0', color: 'var(--gv-muted)' }}>per {periodWord}</p>
-            <p style={{ margin: '0.3rem 0 0', color: 'var(--gv-muted)', fontSize: '0.92rem' }}>
+            <p style={{ margin: '0.25rem 0 0', color: 'var(--gv-muted)' }}>per {periodWord}</p>
+            <p style={{ margin: '0.25rem 0 0', color: 'var(--gv-muted)', fontSize: '0.95rem' }}>
               {billing === 'monthly' ? 'billed monthly' : t.yearlyEq}
             </p>
-            <div style={{ borderTop: '1px solid var(--gv-line)', margin: '0.9rem 0' }} />
-            <ul style={{ margin: 0, padding: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+            <div style={{ borderTop: '1px solid var(--gv-line)', margin: '1rem 0' }} />
+            <ul style={{ margin: 0, padding: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
               {t.limits.map((line) => (
                 <li key={line}>{line}</li>
               ))}
             </ul>
-            {t.caption && <p style={{ margin: '0.8rem 0 1rem' }}>{t.caption}</p>}
+            {t.caption && <p style={{ margin: '0.75rem 0 1rem' }}>{t.caption}</p>}
             <a
               href="#trial"
               className="gv-btn"
@@ -441,14 +429,14 @@ function PlansSection() {
 
         <div className="gv-plans-mobile">
           {TIERS.map((t, ti) => (
-            <div key={t.name} className={`gv-card gv-plan-card${t.popular ? ' popular' : ''}`} style={{ paddingTop: '1.3rem' }}>
-              {t.popular && <span className="gv-plan-badge">Most Popular</span>}
+            <div key={t.name} className={`gv-card gv-plan-card${t.popular ? ' popular' : ''}`}>
+              {t.popular && <p className="gv-plan-popular-note">Most popular</p>}
               <h3 style={{ marginTop: 0 }}>
                 {t.name} — <span style={mono}>{fmtRs(priceOf(t))} / {periodWord}</span>
               </h3>
               {MATRIX.map((g) => (
                 <div key={g.group}>
-                  <h4 style={{ margin: '0.8rem 0 0.2rem', fontSize: '0.85rem', textTransform: 'uppercase', letterSpacing: '0.05em', color: 'var(--gv-muted)' }}>{g.group}</h4>
+                  <h4 style={{ margin: '0.75rem 0 0.25rem', fontSize: '0.85rem', color: 'var(--gv-muted)' }}>{g.group}</h4>
                   {g.rows.map((row) => (
                     <div key={row.name} className="gv-plans-mobile-row">
                       <span>{row.name}</span>
@@ -478,7 +466,7 @@ function ShotPanel({ label, rows }: { label: string; rows: [string, string][] })
     <div className="gv-lp-shot" role="img" aria-label={label}>
       <div className="gv-lp-shot-bar" aria-hidden="true">
         <i /><i /><i />
-        <span style={{ marginLeft: '0.4rem', fontSize: '0.78rem', color: 'var(--gv-muted)', fontWeight: 600 }}>GoldVault</span>
+        <span style={{ marginLeft: '0.5rem', fontSize: '0.85rem', color: 'var(--gv-muted)', fontWeight: 600 }}>GoldVault</span>
       </div>
       {rows.map(([k, v]) => (
         <div key={k} className="gv-lp-shot-row" aria-hidden="true">
@@ -609,27 +597,30 @@ export default function LandingPage() {
           <div className="gv-lp-hero">
             <Reveal className="gv-lp-hero-head">
               <h1 ref={heroH1Ref} tabIndex={-1} className="gv-lp-h1">
-                The complete jewellers&apos; business system — gold, cash, stock and staff, in one place.
+                Gold accounting from the cast to the client.
               </h1>
               <p style={{ fontSize: '1.08rem', marginBottom: 0 }}>
-                Counter sales, orders, workshop, payroll and party ledgers — for one shop or many branches.
+                Gold Cast, wholesale and party trade, jeweller to jeweller, jeweller to retailer, and retail counter sales — with orders, workshop, payroll and party ledgers in the same system.
               </p>
             </Reveal>
-            <Reveal className="gv-lp-hero-cta" delay={80}>
+            <Reveal className="gv-lp-hero-cta">
               <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
                 <a href={ctaHref} className="gv-btn" style={{ width: 'auto', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', minHeight: '2.75rem', boxSizing: 'border-box' }}>
                   {signedIn ? 'Open GoldVault' : 'Sign in'}
                 </a>
-                <a href="#plans" className="gv-btn-secondary" style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', minHeight: '2.75rem', boxSizing: 'border-box', padding: '0.55rem 1.05rem' }}>
+                <a href="#plans" className="gv-btn-secondary" style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', minHeight: '2.75rem', boxSizing: 'border-box', padding: '0.5rem 1rem' }}>
                   See plans
                 </a>
               </div>
             </Reveal>
-            <Reveal className="gv-lp-hero-rates" delay={160}>
+            <Reveal className="gv-lp-hero-rates">
               <MarketRatesCard />
             </Reveal>
-            <Reveal className="gv-lp-hero-visual" delay={240}>
+            <Reveal className="gv-lp-hero-visual">
               <div className="gv-card" style={{ padding: '0.75rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '0.5rem' }}>
+                  <span className="gv-badge gv-badge-gold">Sample figures</span>
+                </div>
                 <ShotPanel
                   label="GoldVault dashboard showing a branch's modules and today's position"
                   rows={[
@@ -642,7 +633,7 @@ export default function LandingPage() {
               </div>
               <div className="gv-card" aria-label="Sample party position">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                  <h2 style={{ margin: 0, fontSize: '1.05rem' }}>Party position</h2>
+                  <h2 style={{ margin: 0, fontSize: '1rem' }}>Party position</h2>
                   <span className="gv-badge gv-badge-gold">Sample figures</span>
                 </div>
                 <table className="gv-table" style={{ marginTop: '0.75rem' }}>
@@ -668,28 +659,25 @@ export default function LandingPage() {
 
         <div style={wrap}>
           {/* Module 2 — Trust strip */}
-          <Reveal>
-            <Section id="why" title="Why GoldVault" hideTitle>
+          <Section id="why" title="Why GoldVault" hideTitle>
               <div className="gv-grid">
-                <Tile icon={ICONS.scale} title="Exact gold accounting" line="1 tola = 11.664 g, exact decimals." />
+                <Tile icon={ICONS.scale} title="Exact gold accounting" line="Every gram and every rupee, accounted to the last decimal." />
                 <Tile icon={ICONS.undo} title="Every transaction has a Return" line="Reverses the original exactly." />
                 <Tile icon={ICONS.list} title="Complete audit log" line="Who changed what, when, from where." />
                 <Tile icon={ICONS.database} title="Backups" line="Nightly, with point-in-time recovery." />
               </div>
-            </Section>
-          </Reveal>
+          </Section>
 
           {/* Module 3 — Watch */}
-          <Reveal>
-            <Section id="watch" title="See GoldVault in action">
+          <Section id="watch" title="See GoldVault in action">
               <div
                 role="group"
                 aria-label="Video language"
                 style={{
                   display: 'inline-flex',
-                  padding: '0.2rem',
-                  gap: '0.15rem',
-                  marginBottom: '0.7rem',
+                  padding: '0.25rem',
+                  gap: '0.25rem',
+                  marginBottom: '0.75rem',
                   background: 'var(--gv-surface-2)',
                   border: '1px solid var(--gv-line)',
                   borderRadius: '999px',
@@ -704,9 +692,9 @@ export default function LandingPage() {
                     style={{
                       border: 'none',
                       cursor: 'pointer',
-                      padding: '0.28rem 0.85rem',
+                      padding: '0.25rem 0.75rem',
                       borderRadius: '999px',
-                      fontSize: '0.82rem',
+                      fontSize: '0.85rem',
                       fontWeight: 600,
                       lineHeight: 1.25,
                       transition: 'background 150ms ease, color 150ms ease, box-shadow 150ms ease',
@@ -740,8 +728,7 @@ export default function LandingPage() {
                 )}
                 Your browser does not support the video tag.
               </video>
-            </Section>
-          </Reveal>
+          </Section>
 
           {/* Module 4 — Screenshots (fallback sample panels — see delivery report) */}
           <Section id="screens" title="Inside GoldVault">
@@ -749,26 +736,24 @@ export default function LandingPage() {
               {[
                 {
                   label: 'GoldVault sales counter with a tagged item sale in progress',
-                  caption: 'Sales counter with tag scanning.',
+                  caption: 'Sales counter with tag scanning',
                   rows: [['Tag GV-1042 — sold', 'Rs 132,750'], ['Counter 1 — open', 'Rs 86,500'], ['Gold rate today', 'Rs 33,410 / g']] as [string, string][],
                 },
                 {
                   label: 'GoldVault party ledger showing gold and cash balances together',
-                  caption: 'Party ledger — gold and cash together.',
+                  caption: 'Party ledger — gold and cash together',
                   rows: [['Gold balance', '128.450 g'], ['Cash balance', 'Rs 245,000'], ['Last entry', 'Gold received']] as [string, string][],
                 },
                 {
                   label: "GoldVault reports view showing today's branch position",
-                  caption: "Branch dashboard and today's position.",
+                  caption: "Branch dashboard and today's position",
                   rows: [['Sales today', 'Rs 86,500'], ['Expenses today', 'Rs 4,200'], ['Net position', 'Rs 82,300']] as [string, string][],
                 },
-              ].map((shot, i) => (
-                <Reveal key={shot.caption} delay={(i % 4) * 60}>
-                  <div className="gv-card" style={{ padding: '0.75rem', height: '100%' }}>
-                    <ShotPanel label={shot.label} rows={shot.rows} />
-                    <p style={{ margin: '0.6rem 0.15rem 0.1rem', fontWeight: 600 }}>{shot.caption}</p>
-                  </div>
-                </Reveal>
+              ].map((shot) => (
+                <div key={shot.caption} className="gv-card" style={{ padding: '0.75rem', height: '100%' }}>
+                  <ShotPanel label={shot.label} rows={shot.rows} />
+                  <p style={{ margin: '0.5rem 0.25rem 0', fontWeight: 600 }}>{shot.caption}</p>
+                </div>
               ))}
             </div>
           </Section>
@@ -783,17 +768,15 @@ export default function LandingPage() {
                 ['Parties & Stock', ['One Party — customer, supplier, refiner', 'Dual gold + cash balances', 'Tagged stock and branch transfers']],
                 ['People', ['Employees and attendance', 'Advances and bonuses', 'Monthly payroll']],
                 ['Business', ['Reports and party ledgers', 'Photos, print templates, CRM reminders', 'Design-card sharing between shops']],
-              ] as [string, string[]][]).map(([title, items], i) => (
-                <Reveal key={title} delay={(i % 4) * 60}>
-                  <div className="gv-card gv-module" style={{ height: '100%' }}>
+              ] as [string, string[]][]).map(([title, items]) => (
+                <div key={title} className="gv-card gv-module" style={{ height: '100%' }}>
                     <h3>{title}</h3>
-                    <ul style={{ margin: 0, paddingLeft: '1.1rem', display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                    <ul style={{ margin: 0, paddingLeft: '1rem', display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
                       {(items as string[]).map((item) => (
                         <li key={item}>{item}</li>
                       ))}
                     </ul>
-                  </div>
-                </Reveal>
+                </div>
               ))}
             </div>
           </Section>
@@ -805,25 +788,21 @@ export default function LandingPage() {
                 '1. Your company is set up — company and first branch created for you.',
                 '2. Pick a plan — your modules switch on at once.',
                 '3. Start at the counter — staff sign in with their own roles.',
-              ].map((line, i) => (
-                <Reveal key={line} delay={(i % 4) * 60}>
-                  <div className="gv-card gv-module" style={{ height: '100%' }}>
-                    <h3 style={{ fontSize: '1rem', lineHeight: 1.45 }}>{line}</h3>
-                  </div>
-                </Reveal>
+              ].map((line) => (
+                <div key={line} className="gv-card gv-module" style={{ height: '100%' }}>
+                  <h3 style={{ fontSize: '1rem', lineHeight: 1.45 }}>{line}</h3>
+                </div>
               ))}
             </div>
           </Section>
 
           {/* Module 7 — Live rates details (opens from the hero card's Details) */}
           <section id="rates" aria-label="Live rates" style={{ scrollMarginTop: '5rem' }}>
-            <Reveal>
-              <MarketRatesDetails />
-            </Reveal>
+            <MarketRatesDetails />
           </section>
 
           {/* Module 8 — Plans */}
-          <Section id="plans" title="Subscription plans">
+          <Section id="plans" title="Subscription plans" wide>
             <PlansSection />
           </Section>
 
@@ -835,16 +814,14 @@ export default function LandingPage() {
                 [ICONS.lock, 'Sign-in protection', 'Lockout and a full sign-in log.'],
                 [ICONS.fileCheck, 'Append-only audit log', 'Entries can never be edited.'],
                 [ICONS.building, 'Company isolation', 'Your data separate from every other company.'],
-              ].map(([icon, title, line], i) => (
-                <Reveal key={title as string} delay={(i % 4) * 60}>
-                  <Tile icon={icon as string[]} title={title as string} line={line as string} />
-                </Reveal>
+              ].map(([icon, title, line]) => (
+                <Tile key={title as string} icon={icon as string[]} title={title as string} line={line as string} />
               ))}
             </div>
           </Section>
 
           {/* Module 10 — Trial */}
-          <Section id="trial" title="Start your free trial">
+          <Section id="trial" title="Start your free trial" wide>
             <p style={{ maxWidth: '44rem' }}>
               Tell us about your shop — we set up your trial company and contact you.
             </p>
@@ -853,7 +830,7 @@ export default function LandingPage() {
 
           {/* Module 11 — FAQ */}
           <Section id="faq" title="FAQ">
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
               {[
                 ['Can I run more than one branch?', 'Yes — branches up to your plan limit, each with its own counters and staff.'],
                 ['Can I run more than one counter in a branch?', 'Yes.'],
@@ -872,7 +849,7 @@ export default function LandingPage() {
           {/* Module 12 — Final call to action */}
           <section style={{ ...sectionPad, paddingBottom: '2.5rem' }} aria-label="Get started">
             <div className="gv-card" style={{ background: 'var(--gv-accent-soft)', textAlign: 'center', padding: '2rem 1rem' }}>
-              <h2 style={{ marginTop: 0 }}>Run your whole jewellery business in GoldVault.</h2>
+              <h2 style={{ marginTop: 0 }}>Run your whole jewellery business in GoldVault</h2>
               <a href={ctaHref} className="gv-btn" style={{ width: 'auto', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', minHeight: '2.75rem', boxSizing: 'border-box' }}>
                 {ctaText}
               </a>
@@ -884,7 +861,7 @@ export default function LandingPage() {
       {/* Module 13 — Footer */}
       <footer style={{ borderTop: '1px solid var(--gv-line)', background: 'var(--gv-surface)' }}>
         <div style={{ ...wrap, paddingTop: '1.25rem', paddingBottom: '1.25rem', display: 'flex', gap: '1.25rem', flexWrap: 'wrap', alignItems: 'center' }}>
-          <span style={{ fontWeight: 700, color: 'var(--gv-accent-strong)' }}>GoldVault</span>
+          <span style={{ fontWeight: 600, color: 'var(--gv-ink)' }}>GoldVault</span>
           <a href="#top">Back to top</a>
           <a href="#modules">Modules</a>
           <a href="#plans">Plans</a>

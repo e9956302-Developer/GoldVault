@@ -217,7 +217,7 @@ html { scroll-behavior: smooth; }
 }
 .gv-skip:focus-visible {
   position: fixed; top: 0.5rem; left: 0.5rem; z-index: 60; width: auto; height: auto;
-  margin: 0; padding: 0.55rem 0.9rem; overflow: visible; clip: auto; white-space: normal;
+  margin: 0; padding: 0.5rem 1rem; overflow: visible; clip: auto; white-space: normal;
   background: var(--gv-accent-soft); color: var(--gv-accent-strong); font-weight: 600;
   border-radius: var(--gv-radius); text-decoration: none;
 }
@@ -227,21 +227,21 @@ html { scroll-behavior: smooth; }
   border-bottom: 1px solid var(--gv-line);
 }
 .gv-lp-header-row {
-  max-width: 76rem; margin: 0 auto; padding: 0.6rem 1.25rem;
+  max-width: 76rem; margin: 0 auto; padding: 0.5rem 1.25rem;
   display: flex; align-items: center; gap: 1rem; flex-wrap: nowrap;
 }
 .gv-lp-brand {
-  font-weight: 700; font-size: 1.15rem; color: var(--gv-accent-strong);
+  font-weight: 600; font-size: 1.08rem; color: var(--gv-accent-strong);
   letter-spacing: 0.01em; text-decoration: none; white-space: nowrap;
   min-height: 2.75rem; display: inline-flex; align-items: center;
 }
 .gv-lp-nav { display: flex; gap: 1rem; margin: 0 auto; }
 .gv-lp-nav a {
-  color: var(--gv-ink); text-decoration: none; font-size: 0.98rem; white-space: nowrap;
+  color: var(--gv-ink); text-decoration: none; font-size: 1rem; white-space: nowrap;
   min-height: 2.75rem; display: inline-flex; align-items: center;
 }
 .gv-lp-nav a:hover { color: var(--gv-accent-strong); }
-.gv-lp-actions { display: flex; gap: 0.6rem; align-items: center; margin-left: auto; }
+.gv-lp-actions { display: flex; gap: 0.5rem; align-items: center; margin-left: auto; }
 .gv-lp-nav { margin: 0; }
 .gv-lp-menu-btn {
   display: none; margin-left: auto; width: 2.75rem; height: 2.75rem;
@@ -258,7 +258,7 @@ html { scroll-behavior: smooth; }
   to { opacity: 1; transform: translateY(0); }
 }
 .gv-lp-panel a {
-  display: flex; align-items: center; min-height: 2.75rem; padding: 0.4rem 1.25rem;
+  display: flex; align-items: center; min-height: 2.75rem; padding: 0.5rem 1.25rem;
   color: var(--gv-ink); text-decoration: none; font-size: 1rem;
   border-bottom: 1px solid var(--gv-line);
 }
@@ -275,18 +275,19 @@ html { scroll-behavior: smooth; }
 /* Floating back-to-top. */
 .gv-lp-top-btn {
   position: fixed; right: 1rem; bottom: max(1rem, env(safe-area-inset-bottom)); z-index: 30;
-  width: 2.75rem; height: 2.75rem; border-radius: 50%; border: 0; cursor: pointer;
-  background: var(--gv-accent); color: var(--gv-accent-ink);
+  width: 2.75rem; height: 2.75rem; border-radius: 50%; cursor: pointer;
+  background: var(--gv-surface); color: var(--gv-ink);
+  border: 1px solid var(--gv-line);
   display: flex; align-items: center; justify-content: center;
-  box-shadow: 0 0.35rem 1rem rgba(31, 36, 48, 0.28);
+  box-shadow: 0 1px 2px rgba(31, 36, 48, 0.05);
   opacity: 0; pointer-events: none; transition: opacity 200ms ease;
 }
 .gv-lp-top-btn.show { opacity: 1; pointer-events: auto; }
 /* Hero grid: desktop areas, mobile DOM order (headline, CTAs, rates, visual). */
 .gv-lp-hero {
   display: grid; gap: 1.5rem 2rem; align-items: start;
-  grid-template-columns: minmax(0, 17.5rem) minmax(0, 1fr) minmax(0, 1.15fr);
-  grid-template-areas: "rates head visual" "rates cta visual";
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  grid-template-areas: "head visual" "cta visual" "rates visual";
 }
 .gv-lp-hero-head { grid-area: head; }
 .gv-lp-hero-cta { grid-area: cta; }
@@ -295,6 +296,8 @@ html { scroll-behavior: smooth; }
 @media (max-width: 64rem) {
   .gv-lp-hero { grid-template-columns: minmax(0, 1fr); grid-template-areas: "head" "cta" "rates" "visual"; }
 }
+.gv-lp .gv-table th { text-transform: none; letter-spacing: normal; }
+.gv-lp .gv-badge { font-size: 0.85rem; }
 .gv-lp-h1 { margin: 0; font-size: clamp(1.7rem, 4vw + 0.5rem, 2.6rem); line-height: 1.2; }
 .gv-lp-h2 { margin-top: 0; font-size: clamp(1.3rem, 2.5vw + 0.5rem, 1.6rem); }
 /* Scroll reveal (armed by components/reveal.tsx only when JS runs and
@@ -306,39 +309,37 @@ html { scroll-behavior: smooth; }
   display: inline-block; width: 0.5rem; height: 0.5rem; border-radius: 50%;
   background: var(--gv-ok); flex: 0 0 auto;
 }
-.gv-live-dot.pulsing { animation: gv-live-pulse 1.6s ease-in-out infinite; }
-@keyframes gv-live-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
 /* Screenshot fallback panels (sample product visuals, styled with tokens). */
 .gv-lp-shot {
-  background: var(--gv-surface-2); border-radius: var(--gv-radius);
-  aspect-ratio: 16 / 10; padding: 0.9rem; overflow: hidden;
-  display: flex; flex-direction: column; gap: 0.55rem;
+  background: var(--gv-surface-2); border-radius: 0.25rem;
+  aspect-ratio: 16 / 10; padding: 1rem; overflow: hidden;
+  display: flex; flex-direction: column; gap: 0.5rem;
 }
-.gv-lp-shot-bar { display: flex; gap: 0.35rem; align-items: center; }
+.gv-lp-shot-bar { display: flex; gap: 0.25rem; align-items: center; }
 .gv-lp-shot-bar i { width: 0.55rem; height: 0.55rem; border-radius: 50%; background: var(--gv-line); display: block; }
-.gv-lp-shot-bar i:first-child { background: var(--gv-accent); }
+.gv-lp-shot-bar i:first-child { background: var(--gv-line); }
 .gv-lp-shot-row {
-  background: var(--gv-surface); border: 1px solid var(--gv-line); border-radius: var(--gv-radius);
-  padding: 0.45rem 0.6rem; display: flex; justify-content: space-between; gap: 0.75rem; align-items: baseline;
-  font-size: 0.92rem;
+  background: var(--gv-surface); border: 1px solid var(--gv-line); border-radius: 0.25rem;
+  padding: 0.5rem; display: flex; justify-content: space-between; gap: 0.75rem; align-items: baseline;
+  font-size: 0.95rem;
 }
 .gv-lp-shot-row b { font-family: var(--gv-font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; font-weight: 600; }
 /* Plans section. */
 .gv-plans-toggle {
-  display: inline-flex; padding: 0.2rem; gap: 0.15rem;
+  display: inline-flex; padding: 0.25rem; gap: 0.25rem;
   background: var(--gv-surface-2); border: 1px solid var(--gv-line); border-radius: 999px;
 }
 .gv-plans-toggle button {
-  border: 0; cursor: pointer; padding: 0.45rem 1rem; min-height: 2.75rem; border-radius: 999px;
+  border: 0; cursor: pointer; padding: 0.5rem 1rem; min-height: 2.75rem; border-radius: 999px;
   font-size: 0.95rem; font-weight: 600; line-height: 1.25; background: transparent; color: var(--gv-muted);
-  display: inline-flex; align-items: center; gap: 0.45rem;
+  display: inline-flex; align-items: center; gap: 0.5rem;
   transition: background 150ms ease, color 150ms ease, box-shadow 150ms ease;
 }
 .gv-plans-toggle button[aria-pressed="true"] {
   background: var(--gv-accent); color: var(--gv-accent-ink);
   box-shadow: 0 1px 4px rgba(31, 36, 48, 0.25);
 }
-.gv-plans-toggle .gv-plans-free { font-size: 0.78rem; font-weight: 700; color: var(--gv-accent-strong); }
+.gv-plans-toggle .gv-plans-free { font-size: 0.85rem; font-weight: 600; color: var(--gv-accent-strong); }
 .gv-plans-toggle button[aria-pressed="true"] .gv-plans-free { color: var(--gv-accent-ink); }
 .gv-plans-grid { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr); align-items: stretch; }
 @media (min-width: 48.01rem) and (max-width: 64rem) {
@@ -347,16 +348,15 @@ html { scroll-behavior: smooth; }
 @media (min-width: 64.01rem) {
   .gv-plans-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
-.gv-plan-card { display: flex; flex-direction: column; position: relative; }
-.gv-plan-card.popular { box-shadow: 0 0 0 0.125rem var(--gv-accent), 0 0.5rem 1.25rem rgba(31, 36, 48, 0.12); }
+.gv-plans-grid4 { grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 48.01rem) and (max-width: 64rem) {
+  .gv-plans-grid4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 @media (min-width: 64.01rem) {
-  .gv-plan-card.popular { transform: translateY(-0.25rem); }
+  .gv-plans-grid4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
-.gv-plan-badge {
-  position: absolute; top: -0.7rem; left: 50%; transform: translateX(-50%);
-  background: var(--gv-accent); color: var(--gv-accent-ink); font-size: 0.78rem; font-weight: 700;
-  padding: 0.18rem 0.7rem; border-radius: 999px; white-space: nowrap;
-}
+.gv-plan-card { display: flex; flex-direction: column; position: relative; }
+.gv-plan-popular-note { font-size: 0.85rem; font-weight: 600; color: var(--gv-accent-strong); margin: 0 0 0.25rem; }
 .gv-plan-price {
   font-family: var(--gv-font-mono); font-variant-numeric: tabular-nums; white-space: nowrap;
   font-size: clamp(1.9rem, 3vw + 0.5rem, 2.4rem); font-weight: 600; line-height: 1.15;
@@ -365,13 +365,13 @@ html { scroll-behavior: smooth; }
 .gv-plans-table-wrap { overflow-x: auto; }
 .gv-plans-table { width: 100%; border-collapse: collapse; font-size: 0.95rem; }
 .gv-plans-table caption {
-  text-align: left; font-weight: 700; font-size: 1.05rem; padding: 0.25rem 0 0.85rem; color: var(--gv-ink);
+  text-align: left; font-weight: 600; font-size: 1rem; padding: 0.25rem 0 0.75rem; color: var(--gv-ink);
 }
-.gv-plans-table th, .gv-plans-table td { padding: 0.5rem 0.6rem; border-bottom: 1px solid var(--gv-line); vertical-align: middle; }
+.gv-plans-table th, .gv-plans-table td { padding: 0.5rem; border-bottom: 1px solid var(--gv-line); vertical-align: middle; }
 .gv-plans-table thead th { font-size: 1rem; }
-.gv-plans-table thead .gv-plan-col-price { display: block; font-family: var(--gv-font-mono); font-variant-numeric: tabular-nums; font-size: 0.88rem; font-weight: 600; color: var(--gv-muted); white-space: nowrap; }
+.gv-plans-table thead .gv-plan-col-price { display: block; font-family: var(--gv-font-mono); font-variant-numeric: tabular-nums; font-size: 0.85rem; font-weight: 600; color: var(--gv-muted); white-space: nowrap; }
 .gv-plans-table .gv-group-row td {
-  background: var(--gv-surface-2); font-weight: 700; border-bottom: 1px solid var(--gv-line);
+  background: var(--gv-surface-2); font-weight: 600; border-bottom: 1px solid var(--gv-line);
 }
 .gv-plans-table .gv-feature-col {
   position: sticky; left: 0; background: var(--gv-surface); min-width: 14rem; text-align: left; font-weight: 500;
@@ -388,7 +388,7 @@ html { scroll-behavior: smooth; }
 }
 .gv-plans-mobile-row {
   display: flex; justify-content: space-between; gap: 0.75rem; align-items: baseline;
-  padding: 0.42rem 0; border-bottom: 1px solid var(--gv-line); font-size: 0.95rem;
+  padding: 0.5rem 0; border-bottom: 1px solid var(--gv-line); font-size: 0.95rem;
 }
 .gv-plans-mobile-row span:first-child { min-width: 0; }
 .gv-plans-mobile-row b { white-space: nowrap; font-weight: 600; }
