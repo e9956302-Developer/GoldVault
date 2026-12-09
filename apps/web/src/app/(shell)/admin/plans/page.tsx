@@ -604,6 +604,23 @@ export default function AdminPlansPage() {
                           setSelectedPages([...new Set([...selectedPages, ...pages.map((page) => page.page_key)])]);
                         }
                       };
+                      // A single-page module IS its page: one row, one switch —
+                      // never a module header plus a same-named page row.
+                      if (pages.length === 1) {
+                        const only = pages[0];
+                        return (
+                          <div key={item.module_key} className="gv-mod-row">
+                            <span style={{ cursor: 'pointer' }} onClick={() => togglePage(only.page_key)}>
+                              {item.display_name}
+                            </span>
+                            <ModuleAccessSwitch
+                              label={item.display_name}
+                              checked={selectedPages.includes(only.page_key)}
+                              onToggle={() => togglePage(only.page_key)}
+                            />
+                          </div>
+                        );
+                      }
                       return (
                         <div key={item.module_key}>
                           {members.length > 1 && (
@@ -838,6 +855,15 @@ export default function AdminPlansPage() {
                                         const pages = item.pages ?? [];
                                         const onCount = pages.filter((page) => page.ticked).length;
                                         const moduleState: ModuleSwitchState = pages.length === 0 ? item.ticked : onCount === 0 ? false : onCount === pages.length ? true : 'mixed';
+                                        // A single-page module IS its page: one row, one switch.
+                                        if (pages.length === 1) {
+                                          return (
+                                            <div key={item.module_key} className="gv-mod-row">
+                                              <span>{item.display_name}</span>
+                                              <ModuleAccessSwitch label={item.display_name} checked={pages[0].ticked} disabled />
+                                            </div>
+                                          );
+                                        }
                                         return (
                                           <div key={item.module_key}>
                                             {members.length > 1 && (
