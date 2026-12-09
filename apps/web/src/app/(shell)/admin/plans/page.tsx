@@ -16,7 +16,8 @@ const MODULE_GROUPS: [string, string[]][] = [
   ['Workshop & Repairs', ['workshop', 'repair_jobs']],
   ['Parties & Stock', ['party_accounts', 'products', 'inter_branch_transfer', 'stock_conversion']],
   ['People', ['hr_payroll']],
-  ['Business', ['expenses', 'photos_attachments', 'crm_reminders', 'reports', 'sharing']],
+  ['Reports & Printing', ['reports']],
+  ['Business', ['expenses', 'photos_attachments', 'crm_reminders', 'sharing']],
 ];
 
 function groupModules<T extends { module_key: string }>(items: T[]): [string, T[]][] {
