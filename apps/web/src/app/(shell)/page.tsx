@@ -57,9 +57,10 @@ const sectionPad: React.CSSProperties = { paddingTop: '2.5rem', paddingBottom: '
 const sectionPadWide: React.CSSProperties = { paddingTop: '3.5rem', paddingBottom: '0.5rem' };
 const mono: React.CSSProperties = { fontFamily: 'var(--gv-font-mono)', fontVariantNumeric: 'tabular-nums' };
 
-function Section({ id, title, children, hideTitle, wide }: { id: string; title: string; children: ReactNode; hideTitle?: boolean; wide?: boolean }) {
+function Section({ id, title, children, hideTitle, wide, eyebrow }: { id: string; title: string; children: ReactNode; hideTitle?: boolean; wide?: boolean; eyebrow?: string }) {
   return (
     <section id={id} style={wide ? sectionPadWide : sectionPad} aria-label={title}>
+      {eyebrow && !hideTitle ? <p className="gv-lp-eyebrow">{eyebrow}</p> : null}
       <h2 className={hideTitle ? 'gv-visually-hidden' : undefined} style={hideTitle ? undefined : { marginTop: 0 }} tabIndex={-1}>
         {title}
       </h2>
@@ -90,6 +91,7 @@ const ICONS = {
   fileCheck: ['M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z', 'M14 2v6h6', 'M9 15l2 2 4-4'],
   building: ['M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z', 'M2 22h20', 'M9 6h1m4 0h1M9 10h1m4 0h1M9 14h1m4 0h1'],
   check: ['M4 12.5 9.5 18 20 6.5'],
+  minus: ['M5 12h14'],
   cross: ['M6 6l12 12', 'M18 6 6 18'],
   menu: ['M4 7h16', 'M4 12h16', 'M4 17h16'],
   close: ['M6 6l12 12', 'M18 6 6 18'],
@@ -361,7 +363,7 @@ const fmtRs = (n: number) => `Rs ${n.toLocaleString('en-US')}`;
 function CellMark({ value }: { value: Cell }) {
   if (value === true) {
     return (
-      <span style={{ color: 'var(--gv-ok)', display: 'inline-flex' }}>
+      <span style={{ color: 'var(--gv-accent-strong)', display: 'inline-flex' }}>
         <Icon d={ICONS.check} size="1.1rem" />
         <span className="gv-visually-hidden">Included</span>
       </span>
@@ -369,13 +371,55 @@ function CellMark({ value }: { value: Cell }) {
   }
   if (value === false) {
     return (
-      <span style={{ color: 'var(--gv-muted)', display: 'inline-flex', opacity: 0.75 }}>
-        <Icon d={ICONS.cross} size="1.1rem" />
+      <span style={{ color: 'var(--gv-muted)', display: 'inline-flex' }}>
+        <Icon d={ICONS.minus} size="1.1rem" />
         <span className="gv-visually-hidden">Not included</span>
       </span>
     );
   }
   return <span style={mono}>{value}</span>;
+}
+
+const FAQ_ITEMS: [string, string][] = [
+  ['Can I run more than one branch?', 'Yes — branches up to your plan limit, each with its own counters and staff.'],
+  ['Can I run more than one counter in a branch?', 'Yes.'],
+  ['What happens when my subscription expires?', 'A 7-day grace period, then operations pause. Your data stays intact and exportable.'],
+  ['Can a customer also be my supplier?', 'Yes — one Party record carries both roles, and one gold and one cash balance.'],
+  ['Does every sale or purchase have a return?', 'Yes — every document type has a paired Return that reverses the original exactly.'],
+];
+
+// FAQ accordion (Part 2.10): real buttons with aria-expanded, one answer
+// open at a time, the first open on load; the plus mark is CSS-drawn and
+// rotates to a cross when its answer is open.
+function FaqAccordion() {
+  const [open, setOpen] = useState(0);
+  return (
+    <div className="gv-lp-faq">
+      {FAQ_ITEMS.map(([q, a], i) => {
+        const isOpen = open === i;
+        return (
+          <div key={q} className="gv-lp-faq-item">
+            <h3 style={{ margin: 0 }}>
+              <button
+                type="button"
+                className="gv-lp-faq-btn"
+                aria-expanded={isOpen}
+                aria-controls={`gv-faq-panel-${i}`}
+                id={`gv-faq-btn-${i}`}
+                onClick={() => setOpen(isOpen ? -1 : i)}
+              >
+                <span>{q}</span>
+                <span className="gv-lp-faq-mark" aria-hidden="true" />
+              </button>
+            </h3>
+            <div id={`gv-faq-panel-${i}`} role="region" aria-labelledby={`gv-faq-btn-${i}`} hidden={!isOpen}>
+              <p style={{ marginTop: 0, marginBottom: 0 }}>{a}</p>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
 }
 
 function PlansSection() {
@@ -623,6 +667,17 @@ export default function LandingPage() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [showTop, setShowTop] = useState(false);
   const menuBtnRef = useRef<HTMLButtonElement>(null);
+  // Header surface (Part 2.1): the gold hairline and faint shadow appear
+  // only once the page is scrolled; toggled directly on the element so
+  // scrolling never re-renders the page.
+  useEffect(() => {
+    const header = headerRef.current;
+    if (!header) return;
+    const onScroll = () => header.classList.toggle('gv-lp-header-scrolled', window.scrollY > 8);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
   const headerRef = useRef<HTMLElement>(null);
   const heroH1Ref = useRef<HTMLHeadingElement>(null);
 
@@ -734,7 +789,7 @@ export default function LandingPage() {
               <h1 ref={heroH1Ref} tabIndex={-1} className="gv-lp-h1">
                 Gold accounting from the cast to the client.
               </h1>
-              <p style={{ fontSize: '1.08rem', marginBottom: 0 }}>
+              <p style={{ fontSize: '1.08rem', marginBottom: 0, maxWidth: '36rem', color: 'var(--gv-muted)' }}>
                 Gold Cast, wholesale and party trade, jeweller to jeweller, jeweller to retailer, and retail counter sales — with orders, workshop, payroll and party ledgers in the same system.
               </p>
             </Reveal>
@@ -799,7 +854,7 @@ export default function LandingPage() {
         <div style={wrap}>
           {/* Module 2 — Trust strip */}
           <Section id="why" title="Why GoldVault" hideTitle>
-              <div className="gv-grid">
+              <div className="gv-grid gv-lp-trust">
                 <Tile icon={ICONS.scale} title="Exact gold accounting" line="Every gram and every rupee, accounted to the last decimal." />
                 <Tile icon={ICONS.undo} title="Every transaction has a Return" line="Reverses the original exactly." />
                 <Tile icon={ICONS.list} title="Complete audit log" line="Who changed what, when, from where." />
@@ -807,8 +862,11 @@ export default function LandingPage() {
               </div>
           </Section>
 
-          {/* Module 3 — Watch */}
-          <Section id="watch" title="See GoldVault in action">
+          {/* Module 3 — Watch: a deliberate dark band in both modes. */}
+          <section id="watch" aria-label="See GoldVault in action" style={{ scrollMarginTop: '5rem' }}>
+            <div className="gv-lp-band">
+              <div className="gv-lp-band-inner">
+              <h2 style={{ marginTop: 0 }} tabIndex={-1}>See GoldVault in action</h2>
               <div
                 role="group"
                 aria-label="Video language"
@@ -851,7 +909,7 @@ export default function LandingPage() {
                 controls
                 preload="metadata"
                 playsInline
-                style={{ width: '100%', maxWidth: '60rem', display: 'block', aspectRatio: '16 / 9', borderRadius: '0.75rem', border: '1px solid var(--gv-line)', background: '#000' }}
+                style={{ width: '100%', maxWidth: '60rem', display: 'block', marginInline: 'auto', aspectRatio: '16 / 9', borderRadius: '0.75rem', border: '1px solid var(--gv-accent)', boxShadow: '0 1.5rem 3rem rgba(0, 0, 0, 0.45)', background: '#000' }}
                 aria-label="GoldVault promotional video"
               >
                 {videoLang === 'en' ? (
@@ -867,11 +925,13 @@ export default function LandingPage() {
                 )}
                 Your browser does not support the video tag.
               </video>
-          </Section>
+              </div>
+            </div>
+          </section>
 
           {/* Module 4 — Screenshots (fallback sample panels — see delivery report) */}
-          <Section id="screens" title="Inside GoldVault">
-            <div className="gv-grid">
+          <Section id="screens" title="Inside GoldVault" eyebrow="Screens">
+            <div className="gv-grid gv-lp-gallery">
               {[
                 {
                   label: 'GoldVault sales counter with a tagged item sale in progress',
@@ -893,7 +953,7 @@ export default function LandingPage() {
                   <Parallax translateY={[`${0.5 * pxPerRem}px`, `${-0.5 * pxPerRem}px`]} disabled={parallaxOff}>
                     <ShotPanel label={shot.label} rows={shot.rows} />
                   </Parallax>
-                  <p style={{ margin: '0.5rem 0.25rem 0', fontWeight: 600 }}>{shot.caption}</p>
+                  <p className="gv-lp-caption" style={{ margin: '0.5rem 0.25rem 0', fontWeight: 600 }}>{shot.caption}</p>
                 </div>
               ))}
             </div>
@@ -901,7 +961,7 @@ export default function LandingPage() {
 
           {/* Module 5 — Modules */}
           <Section id="modules" title="Modules">
-            <div className="gv-grid">
+            <div className="gv-lp-index">
               {([
                 ['Counter & Sales', ['Tag sales — a tag never sells twice', 'Multiple counters per branch', 'Old Gold Purchase']],
                 ['Gold Work', ['Gold/Cash Receive & Payment', 'Gold Cast and Gold Cast Jewellery', 'Jewellery Orders, Melting & Refining']],
@@ -910,13 +970,13 @@ export default function LandingPage() {
                 ['People', ['Employees and attendance', 'Advances and bonuses', 'Monthly payroll']],
                 ['Business', ['Reports and party ledgers', 'Photos, print templates, CRM reminders', 'Design-card sharing between shops']],
               ] as [string, string[]][]).map(([title, items]) => (
-                <div key={title} className="gv-card gv-module" style={{ height: '100%' }}>
-                    <h3>{title}</h3>
-                    <ul style={{ margin: 0, paddingLeft: '1rem', display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
-                      {(items as string[]).map((item) => (
-                        <li key={item}>{item}</li>
-                      ))}
-                    </ul>
+                <div key={title} className="gv-lp-index-row">
+                  <h3 style={{ margin: 0 }}>{title}</h3>
+                  <ul>
+                    {(items as string[]).map((item) => (
+                      <li key={item}>{item}</li>
+                    ))}
+                  </ul>
                 </div>
               ))}
             </div>
@@ -924,14 +984,15 @@ export default function LandingPage() {
 
           {/* Module 6 — How it works */}
           <Section id="how" title="How it works">
-            <div className="gv-grid">
+            <div className="gv-lp-timeline">
               {[
                 '1. Your company is set up — company and first branch created for you.',
                 '2. Pick a plan — your modules switch on at once.',
                 '3. Start at the counter — staff sign in with their own roles.',
               ].map((line) => (
-                <div key={line} className="gv-card gv-module" style={{ height: '100%' }}>
-                  <h3 style={{ fontSize: '1rem', lineHeight: 1.45 }}>{line}</h3>
+                <div key={line} className="gv-lp-step">
+                  <span className="gv-lp-step-disc" aria-hidden="true" />
+                  <h3 style={{ fontSize: '1rem', lineHeight: 1.45, margin: 0 }}>{line}</h3>
                 </div>
               ))}
             </div>
@@ -943,13 +1004,16 @@ export default function LandingPage() {
           </section>
 
           {/* Module 8 — Plans */}
-          <Section id="plans" title="Subscription plans" wide>
+          <Section id="plans" title="Subscription plans" wide eyebrow="Plans">
             <PlansSection />
           </Section>
 
-          {/* Module 9 — Security */}
-          <Section id="security" title="Security">
-            <div className="gv-grid">
+          {/* Module 9 — Security: a quiet band on the muted surface. */}
+          <section id="security" aria-label="Security" style={{ scrollMarginTop: '5rem' }}>
+            <div className="gv-lp-band-muted">
+              <div className="gv-lp-band-inner">
+              <h2 style={{ marginTop: 0 }} tabIndex={-1}>Security</h2>
+            <div className="gv-grid gv-lp-security-grid">
               {[
                 [ICONS.key, 'Authenticator sign-in', 'Two-factor for owners and managers.'],
                 [ICONS.lock, 'Sign-in protection', 'Lockout and a full sign-in log.'],
@@ -959,41 +1023,37 @@ export default function LandingPage() {
                 <Tile key={title as string} icon={icon as string[]} title={title as string} line={line as string} />
               ))}
             </div>
-          </Section>
+              </div>
+            </div>
+          </section>
 
-          {/* Module 10 — Trial */}
-          <Section id="trial" title="Start your free trial" wide>
-            <p style={{ maxWidth: '44rem' }}>
-              Tell us about your shop — we set up your trial company and contact you.
-            </p>
-            <TrialForm />
-          </Section>
+          {/* Module 10 — Trial: split panel on the warm tinted surface. */}
+          <section id="trial" aria-label="Start your free trial" style={sectionPadWide}>
+            <div className="gv-lp-trial-panel">
+              <div className="gv-lp-trial-head">
+                <h2 style={{ marginTop: 0 }} tabIndex={-1}>Start your free trial</h2>
+                <p style={{ marginBottom: 0 }}>
+                  Tell us about your shop — we set up your trial company and contact you.
+                </p>
+              </div>
+              <TrialForm />
+            </div>
+          </section>
 
           {/* Module 11 — FAQ */}
           <Section id="faq" title="FAQ">
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-              {[
-                ['Can I run more than one branch?', 'Yes — branches up to your plan limit, each with its own counters and staff.'],
-                ['Can I run more than one counter in a branch?', 'Yes.'],
-                ['What happens when my subscription expires?', 'A 7-day grace period, then operations pause. Your data stays intact and exportable.'],
-                ['Can a customer also be my supplier?', 'Yes — one Party record carries both roles, and one gold and one cash balance.'],
-                ['Does every sale or purchase have a return?', 'Yes — every document type has a paired Return that reverses the original exactly.'],
-              ].map(([q, a]) => (
-                <details key={q} className="gv-card">
-                  <summary style={{ cursor: 'pointer', fontWeight: 600 }}>{q}</summary>
-                  <p style={{ marginBottom: 0 }}>{a}</p>
-                </details>
-              ))}
-            </div>
+            <FaqAccordion />
           </Section>
 
-          {/* Module 12 — Final call to action */}
-          <section style={{ ...sectionPad, paddingBottom: '2.5rem' }} aria-label="Get started">
-            <div className="gv-card" style={{ background: 'var(--gv-accent-soft)', textAlign: 'center', padding: '2rem 1rem' }}>
-              <h2 style={{ marginTop: 0 }}>Run your whole jewellery business in GoldVault</h2>
-              <a href={ctaHref} className="gv-btn" style={{ width: 'auto', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', minHeight: '2.75rem', boxSizing: 'border-box' }}>
-                {ctaText}
-              </a>
+          {/* Module 12 — Final call to action: the second dark band. */}
+          <section aria-label="Get started" style={{ paddingTop: '2.5rem' }}>
+            <div className="gv-lp-band">
+              <div className="gv-lp-band-inner" style={{ textAlign: 'center' }}>
+                <h2 className="gv-lp-cta-line" style={{ marginTop: 0 }}>Run your whole jewellery business in GoldVault</h2>
+                <a href={ctaHref} className="gv-btn" style={{ width: 'auto', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', minHeight: '2.75rem', boxSizing: 'border-box' }}>
+                  {ctaText}
+                </a>
+              </div>
             </div>
           </section>
         </div>

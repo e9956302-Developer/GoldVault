@@ -265,7 +265,7 @@ html { scroll-behavior: smooth; }
 .gv-lp-panel a:last-child { border-bottom: 0; }
 .gv-lp-panel a.gv-lp-panel-cta { color: var(--gv-accent-strong); font-weight: 600; }
 @media (max-width: 48rem) {
-  .gv-lp-nav, .gv-lp-actions .gv-lp-trial-btn { display: none; }
+  .gv-lp-nav, .gv-lp-actions .gv-lp-trial-btn { display: none !important; }
   .gv-lp-menu-btn { display: inline-flex; }
   .gv-lp-actions { margin-left: 0; }
 }
@@ -556,3 +556,197 @@ html[data-landing-mode="night"] .gv-lp-mode-icon-moon { display: flex; }
   .gv-lp-mode-track { width: 2.5rem; }
   html[data-landing-mode="night"] .gv-lp-mode-thumb { transform: translateY(-50%) translateX(0.875rem); }
 }
+
+/* ——— Landing section redesign (9 Dec 2026): each section its own
+   treatment on the shared grammar — hairlines, flat tones, the existing
+   --gv-* tokens in both modes. Everything scoped to .gv-lp. ——— */
+.gv-lp { overflow-x: clip; --gv-shadow: 0 0.5rem 1.5rem rgba(24, 18, 8, 0.10); }
+.gv-lp-eyebrow {
+  margin: 0 0 0.5rem; font-size: 0.85rem; font-weight: 600;
+  letter-spacing: 0.08em; text-transform: uppercase; color: var(--gv-accent-strong);
+}
+
+/* Header (2.1): translucent blur always; the gold hairline and faint
+   shadow appear only once scrolled (class toggled by the page). */
+.gv-lp-header {
+  -webkit-backdrop-filter: blur(0.5rem); backdrop-filter: blur(0.5rem);
+  border-bottom-color: transparent;
+  transition: border-color 200ms ease, box-shadow 200ms ease;
+}
+.gv-lp-header.gv-lp-header-scrolled {
+  border-bottom-color: var(--gv-accent);
+  box-shadow: 0 0.25rem 1rem rgba(24, 18, 8, 0.08);
+}
+.gv-lp-panel { -webkit-backdrop-filter: blur(0.5rem); backdrop-filter: blur(0.5rem); }
+
+/* Hero (2.2): the rates panel becomes a ledger card — white surface,
+   hairline border, a thin gold rule along its top edge. */
+.gv-lp-hero-rates .gv-card { border-top: 2px solid var(--gv-accent); }
+
+/* Trust row (2.2): boxes abolished — four columns divided by vertical
+   hairlines on the page background. */
+.gv-lp-trust .gv-module {
+  background: transparent; border: 0; border-radius: 0; box-shadow: none;
+  border-left: 1px solid var(--gv-line); padding: 0.25rem 1rem;
+}
+.gv-lp-trust .gv-module:first-child { border-left: 0; padding-left: 0.25rem; }
+@media (max-width: 48rem) {
+  .gv-lp-trust .gv-module { border-left: 0; border-top: 1px solid var(--gv-line); padding: 0.75rem 0.25rem; }
+  .gv-lp-trust .gv-module:first-child { border-top: 0; }
+}
+
+/* Bands (2.3 / 2.8 / 2.11): full-bleed surfaces. The dark band pins the
+   night token family locally, so it is dark in BOTH modes by design;
+   the muted band simply consumes the current mode's tokens. */
+.gv-lp-band {
+  --gv-bg: #16120e; --gv-surface: #211b15; --gv-surface-2: #2a231b;
+  --gv-ink: #f2ead9; --gv-muted: #b3a58f; --gv-line: #40372a;
+  --gv-accent: #c9a227; --gv-accent-strong: #dcb84f; --gv-accent-soft: #38301d;
+  --gv-accent-ink: #1c1503; --gv-danger: #e88a80; --gv-warn: #e0a458; --gv-ok: #6fc48d;
+  background: var(--gv-bg); color: var(--gv-ink);
+  width: 100vw; margin-left: calc(50% - 50vw); padding: 2.5rem 0;
+}
+.gv-lp-band-muted {
+  background: var(--gv-surface-2);
+  width: 100vw; margin-left: calc(50% - 50vw); padding: 2.5rem 0;
+}
+.gv-lp-band-inner { max-width: 76rem; margin: 0 auto; padding: 0 1.25rem; }
+.gv-lp-cta-line { font-size: clamp(1.5rem, 1.2rem + 1.5vw, 2.1rem); font-weight: 500; line-height: 1.25; }
+
+/* Screens gallery (2.4): staggered middle panel on wide screens,
+   small-caps captions, a quiet lift on hover (pointer devices only). */
+.gv-lp-gallery { align-items: start; }
+@media (min-width: 64.01rem) {
+  .gv-lp-gallery > :nth-child(2) { margin-top: 1.5rem; }
+}
+@media (hover: hover) {
+  .gv-lp-gallery .gv-card { transition: transform 200ms ease, box-shadow 200ms ease; }
+  .gv-lp-gallery .gv-card:hover { transform: translateY(-0.25rem); box-shadow: var(--gv-shadow); }
+}
+.gv-lp-caption {
+  text-transform: uppercase; letter-spacing: 0.06em;
+  font-size: 0.85rem; color: var(--gv-muted);
+}
+
+/* Modules index (2.5): numbered hairline rows — the numerals are CSS
+   counters, so the document text is untouched. */
+.gv-lp-index { counter-reset: gv-index; border-top: 1px solid var(--gv-line); }
+.gv-lp-index-row {
+  counter-increment: gv-index;
+  display: grid; grid-template-columns: 5rem 13rem 1fr; gap: 0.5rem 1rem; align-items: baseline;
+  padding: 1.25rem 0.5rem; border-bottom: 1px solid var(--gv-line);
+  transition: background 200ms ease;
+}
+.gv-lp-index-row::before {
+  content: counter(gv-index, decimal-leading-zero);
+  font-size: 2rem; font-weight: 300; line-height: 1; color: var(--gv-accent); opacity: 0.75;
+  transition: color 200ms ease, opacity 200ms ease;
+}
+.gv-lp-index-row:hover { background: var(--gv-surface-2); }
+.gv-lp-index-row:hover::before { color: var(--gv-accent-strong); opacity: 1; }
+.gv-lp-index-row ul {
+  margin: 0; padding: 0; list-style: none;
+  display: grid; grid-template-columns: 1fr 1fr; gap: 0.25rem 1.5rem;
+}
+@media (max-width: 48rem) {
+  .gv-lp-index-row { grid-template-columns: 3.5rem 1fr; }
+  .gv-lp-index-row::before { font-size: 1.5rem; }
+  .gv-lp-index-row ul { grid-column: 1 / -1; grid-template-columns: 1fr; }
+}
+
+/* How it works (2.6): a hairline timeline with gold-ringed discs; the
+   disc numbers are CSS counters. Stacked with a vertical line on
+   narrow screens. */
+.gv-lp-timeline {
+  counter-reset: gv-step; position: relative;
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem;
+}
+.gv-lp-timeline::before {
+  content: ''; position: absolute; top: 1.25rem; left: 16.66%; right: 16.66%;
+  border-top: 1px solid var(--gv-line);
+}
+.gv-lp-step {
+  position: relative; display: flex; flex-direction: column; align-items: center;
+  gap: 0.75rem; text-align: center; padding: 0 0.5rem;
+}
+.gv-lp-step-disc {
+  width: 2.5rem; height: 2.5rem; border-radius: 50%; flex: 0 0 auto;
+  border: 1px solid var(--gv-accent); background: var(--gv-surface);
+  display: grid; place-items: center;
+}
+.gv-lp-step-disc::before {
+  counter-increment: gv-step; content: counter(gv-step);
+  font-weight: 600; color: var(--gv-accent-strong);
+}
+@media (max-width: 48rem) {
+  .gv-lp-timeline { grid-template-columns: 1fr; gap: 1.5rem; }
+  .gv-lp-timeline::before {
+    left: 1.25rem; right: auto; top: 0; bottom: 0; border-top: 0;
+    border-left: 1px solid var(--gv-line);
+  }
+  .gv-lp-step { flex-direction: row; text-align: left; align-items: flex-start; padding: 0; }
+}
+
+/* Plans (2.7): refined cards, hairline limit rows, the Medium card told
+   apart only by its stronger gold border; sticky table header row and
+   first column inside the table's own scroll box. */
+.gv-plans-grid .gv-card { border-radius: 0.75rem; }
+.gv-plan-price { font-weight: 400; }
+.gv-plan-card.popular { border-color: var(--gv-accent); }
+.gv-plan-card ul li { padding: 0.35rem 0; }
+.gv-plan-card ul li + li { border-top: 1px solid var(--gv-line); }
+.gv-plans-table-wrap { max-height: 70vh; overflow: auto; }
+.gv-plans-table thead th {
+  position: sticky; top: 0; z-index: 2; background: var(--gv-surface);
+}
+.gv-plans-table .gv-feature-col {
+  position: sticky; left: 0; z-index: 1; background: var(--gv-surface);
+}
+.gv-plans-table thead th.gv-feature-col { z-index: 3; }
+.gv-plans-table .gv-group-row .gv-feature-col { position: static; }
+
+/* Security columns (2.8): boxes abolished — hairline-divided columns on
+   the muted band. */
+.gv-lp-security-grid .gv-module {
+  background: transparent; border: 0; border-radius: 0; box-shadow: none;
+  border-left: 1px solid var(--gv-line); padding: 0.25rem 1rem;
+}
+.gv-lp-security-grid .gv-module:first-child { border-left: 0; padding-left: 0.25rem; }
+@media (max-width: 48rem) {
+  .gv-lp-security-grid .gv-module { border-left: 0; border-top: 1px solid var(--gv-line); padding: 0.75rem 0.25rem; }
+  .gv-lp-security-grid .gv-module:first-child { border-top: 0; }
+}
+
+/* Trial (2.9): split panel on the warm tinted surface; the form stays a
+   single white card with one soft shadow. */
+.gv-lp-trial-panel {
+  background: var(--gv-accent-soft); border-radius: 0.75rem;
+  padding: 1.5rem; display: grid; gap: 1.5rem;
+}
+.gv-lp-trial-head h2 { font-size: clamp(1.5rem, 1.2rem + 1.5vw, 2rem); font-weight: 500; line-height: 1.25; }
+.gv-lp-trial-panel form.gv-card { box-shadow: var(--gv-shadow); }
+@media (min-width: 64.01rem) {
+  .gv-lp-trial-panel { grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); align-items: start; }
+}
+
+/* FAQ (2.10): hairline accordion rows; the plus mark is CSS-drawn and
+   rotates to a cross while its answer is open. */
+.gv-lp-faq { border-top: 1px solid var(--gv-line); }
+.gv-lp-faq-item { border-bottom: 1px solid var(--gv-line); }
+.gv-lp-faq-btn {
+  width: 100%; min-height: 2.75rem; display: flex; align-items: center;
+  justify-content: space-between; gap: 1rem; text-align: left;
+  background: none; border: 0; padding: 0.75rem 0.25rem; cursor: pointer;
+  font: inherit; font-weight: 600; color: var(--gv-ink);
+}
+.gv-lp-faq-item [role="region"] { padding: 0 0.25rem 1rem; color: var(--gv-muted); }
+.gv-lp-faq-mark {
+  position: relative; width: 1rem; height: 1rem; flex: 0 0 auto;
+  transition: transform 200ms ease;
+}
+.gv-lp-faq-mark::before, .gv-lp-faq-mark::after {
+  content: ''; position: absolute; background: var(--gv-accent-strong);
+}
+.gv-lp-faq-mark::before { left: 0; top: calc(50% - 1px); width: 100%; height: 2px; }
+.gv-lp-faq-mark::after { top: 0; left: calc(50% - 1px); width: 2px; height: 100%; }
+.gv-lp-faq-btn[aria-expanded="true"] .gv-lp-faq-mark { transform: rotate(45deg); }
