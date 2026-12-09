@@ -138,7 +138,8 @@ export class SubscriptionsService {
     const res = await client.query(
       `SELECT ${PLAN_COLUMNS},
               COALESCE(array_agg(pm.module_key ORDER BY pm.module_key) FILTER (WHERE pm.module_key IS NOT NULL), '{}') AS module_keys,
-              (SELECT COUNT(*)::int FROM company_subscriptions cs WHERE cs.plan_id = p.id AND cs.status <> 'closed') AS company_count
+              (SELECT COUNT(*)::int FROM company_subscriptions cs WHERE cs.plan_id = p.id AND cs.status <> 'closed') AS company_count,
+              (SELECT COUNT(*)::int FROM branch_subscriptions bs WHERE bs.plan_id = p.id AND bs.deleted_at IS NULL AND bs.status IN ('trialing','active','grace')) AS active_branch_count
          FROM subscription_plans p
          LEFT JOIN plan_modules pm ON pm.plan_id = p.id
         WHERE p.id = $1 ${deletedClause}
@@ -165,7 +166,8 @@ export class SubscriptionsService {
     return this.db.platformQuery(
       `SELECT ${PLAN_COLUMNS},
               COALESCE(array_agg(pm.module_key ORDER BY pm.module_key) FILTER (WHERE pm.module_key IS NOT NULL), '{}') AS module_keys,
-              (SELECT COUNT(*)::int FROM company_subscriptions cs WHERE cs.plan_id = p.id AND cs.status <> 'closed') AS company_count
+              (SELECT COUNT(*)::int FROM company_subscriptions cs WHERE cs.plan_id = p.id AND cs.status <> 'closed') AS company_count,
+              (SELECT COUNT(*)::int FROM branch_subscriptions bs WHERE bs.plan_id = p.id AND bs.deleted_at IS NULL AND bs.status IN ('trialing','active','grace')) AS active_branch_count
          FROM subscription_plans p
          LEFT JOIN plan_modules pm ON pm.plan_id = p.id
         WHERE ${deleted ? 'p.deleted_at IS NOT NULL' : 'p.deleted_at IS NULL'}
@@ -179,7 +181,8 @@ export class SubscriptionsService {
     const rows = await this.db.platformQuery(
       `SELECT ${PLAN_COLUMNS},
               COALESCE(array_agg(pm.module_key ORDER BY pm.module_key) FILTER (WHERE pm.module_key IS NOT NULL), '{}') AS module_keys,
-              (SELECT COUNT(*)::int FROM company_subscriptions cs WHERE cs.plan_id = p.id AND cs.status <> 'closed') AS company_count
+              (SELECT COUNT(*)::int FROM company_subscriptions cs WHERE cs.plan_id = p.id AND cs.status <> 'closed') AS company_count,
+              (SELECT COUNT(*)::int FROM branch_subscriptions bs WHERE bs.plan_id = p.id AND bs.deleted_at IS NULL AND bs.status IN ('trialing','active','grace')) AS active_branch_count
          FROM subscription_plans p
          LEFT JOIN plan_modules pm ON pm.plan_id = p.id
         WHERE p.id = $1

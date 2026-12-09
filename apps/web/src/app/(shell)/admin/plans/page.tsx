@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 
@@ -32,6 +32,7 @@ interface SubscriptionPlan {
   delete_reason: string | null;
   module_keys: string[];
   company_count: number;
+  active_branch_count: number;
   modules?: PlanModuleState[];
 }
 
@@ -95,6 +96,88 @@ function formatPrice(price: string) {
     : price;
 }
 
+// Colourful action buttons (build standard rule 10): one colour language
+// app-wide — Details blue, Edit amber, Delete red, Restore/Confirm green,
+// Cancel neutral. Inline SVG icons + text labels, never emoji.
+const ACTION_COLORS = {
+  details: '#2563eb',
+  edit: '#d97706',
+  delete: '#dc2626',
+  restore: '#16a34a',
+  confirm: '#16a34a',
+  cancel: '#6b7280',
+} as const;
+
+function IconEye() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
+      <circle cx="12" cy="12" r="3" />
+    </svg>
+  );
+}
+
+function IconPencil() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
+      <path d="m15 5 4 4" />
+    </svg>
+  );
+}
+
+function IconTrash() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3 6h18" />
+      <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+      <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+    </svg>
+  );
+}
+
+function IconRestore() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+      <path d="M3 3v5h5" />
+    </svg>
+  );
+}
+
+function ActionButton({ color, onClick, disabled, children }: {
+  color: string;
+  onClick: () => void;
+  disabled?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: '0.35rem',
+        background: color,
+        color: '#fff',
+        border: 'none',
+        borderRadius: 'var(--gv-radius)',
+        padding: '0.38rem 0.65rem',
+        fontSize: '0.85rem',
+        lineHeight: 1.2,
+        cursor: disabled ? 'default' : 'pointer',
+        opacity: disabled ? 0.55 : 1,
+        marginRight: '0.35rem',
+        whiteSpace: 'nowrap',
+      }}
+    >
+      {children}
+    </button>
+  );
+}
+
 // SaaS Admin portal — subscription plan templates (spec section 16.2).
 // Plans are edited as templates only; companies already on a plan keep the
 // snapshot stored on their subscription. The server enforces platform-only
@@ -117,6 +200,9 @@ export default function AdminPlansPage() {
   const [deleteReason, setDeleteReason] = useState('');
   const [deleting, setDeleting] = useState(false);
   const [busyPlanId, setBusyPlanId] = useState<string | null>(null);
+  const [detailsId, setDetailsId] = useState<string | null>(null);
+  const [details, setDetails] = useState<SubscriptionPlan | null>(null);
+  const [detailsLoadingId, setDetailsLoadingId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -301,9 +387,31 @@ export default function AdminPlansPage() {
 
   const moduleName = (key: string) => registry.find((item) => item.module_key === key)?.display_name ?? key;
 
+  async function toggleDetails(plan: SubscriptionPlan) {
+    if (detailsId === plan.id) {
+      setDetailsId(null);
+      setDetails(null);
+      return;
+    }
+    setDetailsId(plan.id);
+    setDetails(null);
+    setDetailsLoadingId(plan.id);
+    setError('');
+    try {
+      const detail = await api<SubscriptionPlan>(`/admin/plans/${plan.id}`);
+      setDetails(detail);
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setDetailsLoadingId(null);
+    }
+  }
+
   const pager = useRecordPager(plans ?? [], (p) => [
     p.name, `${p.duration_months} months`, formatPrice(p.price),
     p.deleted_at ? 'Deleted' : p.is_active ? 'Active' : 'Inactive',
+    `${p.branch_limit} branches`, p.employee_limit === null ? 'No limit' : `${p.employee_limit} employees`,
+    `${p.active_branch_count ?? 0} active branches`,
     p.module_keys.map((key) => moduleName(key)).join(' '),
   ].join(' '));
 
@@ -426,6 +534,8 @@ export default function AdminPlansPage() {
             setShowDeleted((value) => !value);
             setDeletingId(null);
             setDeleteReason('');
+            setDetailsId(null);
+            setDetails(null);
           }}
         >
           {showDeleted ? 'Show live plans' : 'Show deleted'}
@@ -437,118 +547,183 @@ export default function AdminPlansPage() {
         <p className="gv-muted">{showDeleted ? 'No deleted plans.' : 'No plans yet.'}</p>
       )}
 
-      {plans && plans.length > 0 && <RecordPagerBar pager={pager} noun="plans" />}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-        {pager.pageRows.map((plan) => (
-          <div key={plan.id} className="gv-card" style={{ padding: '1rem' }}>
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.75rem', flexWrap: 'wrap' }}>
-              <strong>{plan.name}</strong>
-              {plan.deleted_at ? <Badge tone="danger">Deleted</Badge> : plan.is_active ? <Badge tone="ok">Active</Badge> : <Badge tone="muted">Inactive</Badge>}
-              <span className="gv-muted">{plan.duration_months} month(s)</span>
-              <span>{formatPrice(plan.price)}</span>
-              <span className="gv-muted">{plan.company_count} company subscription(s)</span>
-              <span style={{ flex: 1 }} />
-              {!plan.deleted_at && (
-                <>
-                  <button
-                    type="button"
-                    className="gv-btn-secondary"
-                    onClick={() => openEdit(plan)}
-                    disabled={loadingPlanId === plan.id || busyPlanId === plan.id}
-                  >
-                    {loadingPlanId === plan.id ? 'Loading…' : 'Edit'}
-                  </button>
-                  <button
-                    type="button"
-                    className="gv-btn-secondary"
-                    onClick={() => setPlanActive(plan)}
-                    disabled={busyPlanId === plan.id}
-                  >
-                    {busyPlanId === plan.id ? 'Saving…' : plan.is_active ? 'Deactivate' : 'Activate'}
-                  </button>
-                  <button
-                    type="button"
-                    className="gv-btn-secondary"
-                    onClick={() => {
-                      setDeletingId(deletingId === plan.id ? null : plan.id);
-                      setDeleteReason('');
-                      setError('');
-                    }}
-                  >
-                    {deletingId === plan.id ? 'Close delete' : 'Delete'}
-                  </button>
-                </>
-              )}
-              {plan.deleted_at && (
-                <button
-                  type="button"
-                  className="gv-btn-secondary"
-                  onClick={() => restorePlan(plan)}
-                  disabled={busyPlanId === plan.id}
-                >
-                  {busyPlanId === plan.id ? 'Restoring…' : 'Restore'}
-                </button>
-              )}
-            </div>
-
-            <div className="gv-muted" style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', marginTop: '0.5rem' }}>
-              <span>Branches: {plan.branch_limit}</span>
-              <span>Employees: {plan.employee_limit ?? 'No limit'}</span>
-              <span>Counters/branch: {plan.counter_limit ?? 'No limit'}</span>
-              <span>Trial: {plan.trial_days} day(s)</span>
-              <span>Grace: {plan.grace_days} day(s)</span>
-              <span>Feature flags: {Object.keys(plan.feature_flags ?? {}).length}</span>
-              <span>Created {new Date(plan.created_at).toLocaleDateString()}</span>
-            </div>
-
-            <p style={{ margin: '0.6rem 0 0' }}>
-              <span className="gv-muted">Modules: </span>
-              {plan.module_keys.length > 0 ? plan.module_keys.map((key) => moduleName(key)).join(', ') : 'None'}
-            </p>
-
-            {plan.deleted_at && (
-              <p style={{ margin: '0.6rem 0 0' }}>
-                <span className="gv-muted">Deleted {new Date(plan.deleted_at).toLocaleDateString()}: </span>
-                {plan.delete_reason ?? 'No reason recorded'}
-              </p>
-            )}
-
-            {deletingId === plan.id && !plan.deleted_at && (
-              <div style={{ marginTop: '0.75rem', borderTop: '1px solid var(--gv-line)', paddingTop: '0.75rem' }}>
-                <div className="gv-field" style={{ marginBottom: '0.75rem' }}>
-                  <label>Reason for deleting this plan (required)</label>
-                  <input
-                    value={deleteReason}
-                    onChange={(e) => setDeleteReason(e.target.value)}
-                    placeholder="e.g. Replaced by the 2027 package"
-                  />
-                </div>
-                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-                  <button
-                    type="button"
-                    className="gv-btn"
-                    style={{ width: 'auto' }}
-                    onClick={() => confirmDelete(plan)}
-                    disabled={deleting || deleteReason.trim().length < 3}
-                  >
-                    {deleting ? 'Deleting…' : 'Confirm delete'}
-                  </button>
-                  <button
-                    type="button"
-                    className="gv-btn-secondary"
-                    onClick={() => {
-                      setDeletingId(null);
-                      setDeleteReason('');
-                    }}
-                  >
-                    Cancel
-                  </button>
-                </div>
-              </div>
-            )}
+      {plans && plans.length > 0 && (
+        <>
+          <RecordPagerBar pager={pager} noun="plans" />
+          <div className="gv-table-wrap">
+            <table className="gv-table" style={{ width: '100%' }}>
+              <thead>
+                <tr>
+                  <th>Plan name</th>
+                  <th>Status</th>
+                  <th>Branches</th>
+                  <th>Employees</th>
+                  <th>Modules</th>
+                  <th>Active branches</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {pager.pageRows.map((plan) => (
+                  <Fragment key={plan.id}>
+                    <tr>
+                      <td>
+                        <strong>{plan.name}</strong>
+                        <div className="gv-muted">{plan.duration_months} month(s) · {formatPrice(plan.price)}</div>
+                      </td>
+                      <td style={{ whiteSpace: 'nowrap' }}>
+                        {plan.deleted_at ? (
+                          <Badge tone="danger">Deleted</Badge>
+                        ) : (
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }}>
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={plan.is_active}
+                              aria-label={`${plan.name} active`}
+                              disabled={busyPlanId === plan.id}
+                              onClick={() => void setPlanActive(plan)}
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                width: '2.6rem',
+                                height: '1.4rem',
+                                padding: '0.15rem',
+                                border: 'none',
+                                borderRadius: '999rem',
+                                background: plan.is_active ? '#16a34a' : 'var(--gv-line)',
+                                justifyContent: plan.is_active ? 'flex-end' : 'flex-start',
+                                cursor: busyPlanId === plan.id ? 'default' : 'pointer',
+                                opacity: busyPlanId === plan.id ? 0.55 : 1,
+                                flexShrink: 0,
+                              }}
+                            >
+                              <span style={{ width: '1.1rem', height: '1.1rem', borderRadius: '50%', background: '#fff', display: 'block' }} />
+                            </button>
+                            {plan.is_active ? 'Active' : 'Inactive'}
+                          </span>
+                        )}
+                      </td>
+                      <td>{plan.branch_limit}</td>
+                      <td>{plan.employee_limit ?? 'No limit'}</td>
+                      <td>{plan.module_keys.length}/{registry.length}</td>
+                      <td>{plan.active_branch_count ?? 0}</td>
+                      <td style={{ whiteSpace: 'nowrap' }}>
+                        {deletingId === plan.id && !plan.deleted_at ? (
+                          <div style={{ minWidth: '16rem', maxWidth: '22rem', whiteSpace: 'normal' }}>
+                            <p style={{ margin: '0 0 0.45rem', color: 'var(--gv-danger)' }}>
+                              This plan has {plan.company_count} company subscription(s); {plan.active_branch_count ?? 0} branch(es) are currently on it. Existing subscriptions keep their snapshots and are not affected.
+                            </p>
+                            <input
+                              value={deleteReason}
+                              onChange={(e) => setDeleteReason(e.target.value)}
+                              placeholder="Reason for deleting (required)"
+                              aria-label="Reason for deleting this plan"
+                              style={{ width: '100%', marginBottom: '0.45rem' }}
+                            />
+                            <div>
+                              <ActionButton color={ACTION_COLORS.confirm} onClick={() => void confirmDelete(plan)} disabled={deleting || deleteReason.trim().length < 3}>
+                                {deleting ? 'Deleting…' : 'Confirm'}
+                              </ActionButton>
+                              <ActionButton
+                                color={ACTION_COLORS.cancel}
+                                onClick={() => {
+                                  setDeletingId(null);
+                                  setDeleteReason('');
+                                }}
+                              >
+                                Cancel
+                              </ActionButton>
+                            </div>
+                          </div>
+                        ) : (
+                          <>
+                            <ActionButton color={ACTION_COLORS.details} onClick={() => void toggleDetails(plan)} disabled={detailsLoadingId === plan.id}>
+                              <IconEye />
+                              {detailsLoadingId === plan.id ? 'Loading…' : detailsId === plan.id ? 'Close' : 'Details'}
+                            </ActionButton>
+                            {!plan.deleted_at && (
+                              <>
+                                <ActionButton color={ACTION_COLORS.edit} onClick={() => void openEdit(plan)} disabled={loadingPlanId === plan.id || busyPlanId === plan.id}>
+                                  <IconPencil />
+                                  {loadingPlanId === plan.id ? 'Loading…' : 'Edit'}
+                                </ActionButton>
+                                <ActionButton
+                                  color={ACTION_COLORS.delete}
+                                  onClick={() => {
+                                    setDeletingId(plan.id);
+                                    setDeleteReason('');
+                                    setError('');
+                                  }}
+                                >
+                                  <IconTrash />
+                                  Delete
+                                </ActionButton>
+                              </>
+                            )}
+                            {plan.deleted_at && (
+                              <ActionButton color={ACTION_COLORS.restore} onClick={() => void restorePlan(plan)} disabled={busyPlanId === plan.id}>
+                                <IconRestore />
+                                {busyPlanId === plan.id ? 'Restoring…' : 'Restore'}
+                              </ActionButton>
+                            )}
+                          </>
+                        )}
+                      </td>
+                    </tr>
+                    {detailsId === plan.id && (
+                      <tr>
+                        <td colSpan={7}>
+                          {detailsLoadingId === plan.id && <p className="gv-muted" style={{ margin: 0 }}>Loading…</p>}
+                          {details && details.id === plan.id && (
+                            <div>
+                              <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap', marginBottom: '0.6rem' }}>
+                                <span><span className="gv-muted">Status: </span>{details.deleted_at ? 'Deleted' : details.is_active ? 'Active' : 'Inactive'}</span>
+                                <span><span className="gv-muted">Price: </span>{formatPrice(details.price)}</span>
+                                <span><span className="gv-muted">Duration: </span>{details.duration_months} month(s)</span>
+                                <span><span className="gv-muted">Branches: </span>{details.branch_limit}</span>
+                                <span><span className="gv-muted">Employees: </span>{details.employee_limit ?? 'No limit'}</span>
+                                <span><span className="gv-muted">Counters/branch: </span>{details.counter_limit ?? 'No limit'}</span>
+                                <span><span className="gv-muted">Trial: </span>{details.trial_days} day(s)</span>
+                                <span><span className="gv-muted">Grace: </span>{details.grace_days} day(s)</span>
+                                <span><span className="gv-muted">Companies subscribed: </span>{details.company_count}</span>
+                                <span><span className="gv-muted">Active branches: </span>{details.active_branch_count ?? 0}</span>
+                                <span><span className="gv-muted">Created: </span>{new Date(details.created_at).toLocaleDateString()}</span>
+                              </div>
+                              {Object.keys(details.feature_flags ?? {}).length > 0 && (
+                                <p style={{ margin: '0 0 0.6rem' }}>
+                                  <span className="gv-muted">Feature flags: </span>
+                                  {Object.entries(details.feature_flags).map(([key, value]) => `${key}: ${String(value)}`).join(', ')}
+                                </p>
+                              )}
+                              {details.deleted_at && (
+                                <p style={{ margin: '0 0 0.6rem' }}>
+                                  <span className="gv-muted">Deleted {new Date(details.deleted_at).toLocaleDateString()}: </span>
+                                  {details.delete_reason ?? 'No reason recorded'}
+                                </p>
+                              )}
+                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(13rem, 100%), 1fr))', gap: '0.35rem 1rem' }}>
+                                {(details.modules ?? []).map((item) => (
+                                  <span key={item.module_key} style={{ display: 'flex', gap: '0.45rem', alignItems: 'center', color: item.ticked ? 'inherit' : 'var(--gv-muted)' }}>
+                                    <span aria-hidden="true" style={{ color: item.ticked ? '#16a34a' : 'var(--gv-muted)', fontWeight: 700 }}>
+                                      {item.ticked ? '✓' : '—'}
+                                    </span>
+                                    {item.display_name}
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                ))}
+              </tbody>
+            </table>
           </div>
-        ))}
-      </div>
+        </>
+      )}
     </div>
   );
 }
