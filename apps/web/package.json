@@ -2,7 +2,7 @@
   "name": "goldvault-web",
   "version": "0.1.0",
   "private": true,
-  "description": "GoldVault Web \u2014 Next.js (spec: docs/specification.md)",
+  "description": "GoldVault Web — Next.js (spec: docs/specification.md)",
   "scripts": {
     "dev": "next dev -p 3000",
     "prebuild": "node scripts/assemble-promo.mjs",
@@ -13,7 +13,8 @@
     "next": "^14.2.5",
     "qrcode": "^1.5.4",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1"
+    "react-dom": "^18.3.1",
+    "react-scroll-parallax": "^3.5.0"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

@@ -3,6 +3,40 @@ import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode }
 import { api, getToken } from '@/lib/api';
 import { MarketRatesProvider, MarketRatesCard, MarketRatesDetails } from '@/components/market-rates';
 import Reveal from '@/components/reveal';
+import { Parallax, ParallaxProvider } from 'react-scroll-parallax';
+
+// Scroll parallax (9 Dec 2026): landing page only, applied to the hero
+// visual, the #screens panels and the hero rates card. Disabled — zero
+// transform, natural position — under prefers-reduced-motion and at
+// narrow widths (48rem and below). Starts disabled and only enables
+// after the media checks pass, so reduced-motion visitors never see a
+// moving frame. The provider wraps this page's tree only, never the
+// shell or any signed-in screen. Travel distances are specified in rem
+// (the design values below); parallax-controller accepts only
+// px / % / vh / vw, so the hook converts rem through the live root font
+// size — the distances still track the root size exactly as rem does.
+function useParallax() {
+  const [state, setState] = useState({ off: true, pxPerRem: 16 });
+  useEffect(() => {
+    const mqMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const mqNarrow = window.matchMedia('(max-width: 48rem)');
+    const update = () =>
+      setState({
+        off: mqMotion.matches || mqNarrow.matches,
+        pxPerRem: parseFloat(getComputedStyle(document.documentElement).fontSize) || 16,
+      });
+    update();
+    mqMotion.addEventListener('change', update);
+    mqNarrow.addEventListener('change', update);
+    window.addEventListener('resize', update);
+    return () => {
+      mqMotion.removeEventListener('change', update);
+      mqNarrow.removeEventListener('change', update);
+      window.removeEventListener('resize', update);
+    };
+  }, []);
+  return state;
+}
 
 // Public landing page (route /). The shell layout renders this route bare
 // (no sidebar/header, no auth redirect) — see (shell)/layout.tsx public mode.
@@ -487,6 +521,7 @@ const NAV_LINKS: [string, string][] = [
 ];
 
 export default function LandingPage() {
+  const { off: parallaxOff, pxPerRem } = useParallax();
   const [signedIn, setSignedIn] = useState(false);
   const [videoLang, setVideoLang] = useState<'en' | 'ur'>('en');
   const [menuOpen, setMenuOpen] = useState(false);
@@ -542,6 +577,7 @@ export default function LandingPage() {
 
   return (
     <MarketRatesProvider>
+    <ParallaxProvider isDisabled={parallaxOff}>
     <div className="gv-lp" id="top">
       <a href="#main" className="gv-skip">Skip to content</a>
 
@@ -614,9 +650,12 @@ export default function LandingPage() {
               </div>
             </Reveal>
             <Reveal className="gv-lp-hero-rates">
-              <MarketRatesCard />
+              <Parallax translateY={[`${0.25 * pxPerRem}px`, `${-0.25 * pxPerRem}px`]} disabled={parallaxOff}>
+                <MarketRatesCard />
+              </Parallax>
             </Reveal>
             <Reveal className="gv-lp-hero-visual">
+              <Parallax translateY={[`${0.75 * pxPerRem}px`, `${-0.75 * pxPerRem}px`]} disabled={parallaxOff} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
               <div className="gv-card" style={{ padding: '0.75rem' }}>
                 <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '0.5rem' }}>
                   <span className="gv-badge gv-badge-gold">Sample figures</span>
@@ -653,6 +692,7 @@ export default function LandingPage() {
                   </tbody>
                 </table>
               </div>
+              </Parallax>
             </Reveal>
           </div>
         </div>
@@ -751,7 +791,9 @@ export default function LandingPage() {
                 },
               ].map((shot) => (
                 <div key={shot.caption} className="gv-card" style={{ padding: '0.75rem', height: '100%' }}>
-                  <ShotPanel label={shot.label} rows={shot.rows} />
+                  <Parallax translateY={[`${0.5 * pxPerRem}px`, `${-0.5 * pxPerRem}px`]} disabled={parallaxOff}>
+                    <ShotPanel label={shot.label} rows={shot.rows} />
+                  </Parallax>
                   <p style={{ margin: '0.5rem 0.25rem 0', fontWeight: 600 }}>{shot.caption}</p>
                 </div>
               ))}
@@ -881,6 +923,7 @@ export default function LandingPage() {
         <Icon d={ICONS.up} size="1.3rem" />
       </button>
     </div>
+    </ParallaxProvider>
     </MarketRatesProvider>
   );
 }
