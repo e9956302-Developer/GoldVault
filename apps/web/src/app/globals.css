@@ -463,3 +463,96 @@ html { scroll-behavior: smooth; }
 .gv-pager-size { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.85rem; color: var(--gv-muted, #5f6b7a); }
 .gv-pager-nav { display: inline-flex; gap: 0.25rem; align-items: center; }
 .gv-pager-nav .gv-btn-secondary, .gv-pager-nav .gv-btn-primary { min-width: 2rem; padding-inline: 0.45rem; }
+
+/* Landing Day/Night (9 Dec 2026): night tokens scoped to the landing
+   subtree only. The pre-paint script sets data-landing-mode on <html>;
+   signed-in screens never carry .gv-lp, so they keep the :root tokens
+   and the five company themes exactly as before. Day is the default
+   :root palette — nothing above this block changes for day. */
+html[data-landing-mode="night"] body { background: #16120e; }
+html[data-landing-mode="night"] .gv-lp {
+  --gv-bg: #16120e;
+  --gv-surface: #211b15;
+  --gv-surface-2: #2a231b;
+  --gv-ink: #f2ead9;
+  --gv-muted: #b3a58f;
+  --gv-line: #40372a;
+  --gv-accent: #c9a227;
+  --gv-accent-strong: #dcb84f;
+  --gv-accent-soft: #38301d;
+  --gv-accent-ink: #1c1503;
+  --gv-danger: #e88a80;
+  --gv-warn: #e0a458;
+  --gv-ok: #6fc48d;
+  background: var(--gv-bg);
+  color: var(--gv-ink);
+}
+/* The one calm colour transition, only while a flip is in progress
+   (the class is added for 350ms by the toggle / the auto timer; the
+   global reduced-motion rule suppresses it entirely). */
+.gv-lp.gv-lp-anim,
+.gv-lp.gv-lp-anim *:not(.gv-reveal):not(.gv-reveal-armed):not(.gv-plans-price-num) {
+  transition: background-color 250ms ease, color 250ms ease, border-color 250ms ease;
+}
+/* Day/Night switch (header, desktop + mobile). Thumb position and the
+   sun/moon icon follow the html attribute, so they are correct from
+   first paint, before React hydrates. */
+.gv-lp-mode-wrap { display: inline-flex; align-items: center; gap: 0.5rem; }
+.gv-lp-mode-switch {
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  color: inherit;
+}
+.gv-lp-mode-track {
+  width: 3rem;
+  height: 1.5rem;
+  border-radius: 999px;
+  background: var(--gv-surface-2);
+  border: 1px solid var(--gv-line);
+  position: relative;
+  flex: none;
+  box-sizing: border-box;
+}
+.gv-lp-mode-thumb {
+  position: absolute;
+  top: 50%;
+  left: 0.125rem;
+  width: 1.25rem;
+  height: 1.25rem;
+  border-radius: 50%;
+  background: var(--gv-surface);
+  border: 1px solid var(--gv-line);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--gv-accent-strong);
+  transform: translateY(-50%);
+  transition: transform 200ms ease;
+  box-sizing: border-box;
+}
+html[data-landing-mode="night"] .gv-lp-mode-thumb { transform: translateY(-50%) translateX(1.375rem); }
+.gv-lp-mode-icon-sun, .gv-lp-mode-icon-moon { display: flex; }
+.gv-lp-mode-icon-moon { display: none; }
+html[data-landing-mode="night"] .gv-lp-mode-icon-sun { display: none; }
+html[data-landing-mode="night"] .gv-lp-mode-icon-moon { display: flex; }
+.gv-lp-mode-auto { font-size: 0.85rem; font-weight: 600; color: var(--gv-muted); letter-spacing: 0.04em; }
+/* At narrow widths the AUTO caption gives its room to the header
+   actions — the switch itself still reflects the mode. */
+@media (max-width: 48rem) {
+  .gv-lp-mode-auto { display: none; }
+}
+/* Very narrow headers (360px class): compact the gaps and the switch
+   track so brand, switch, Login and menu stay on one line. */
+@media (max-width: 30rem) {
+  .gv-lp-header-row { gap: 0.5rem; }
+  .gv-lp-actions { gap: 0.5rem; }
+  .gv-lp-mode-track { width: 2.5rem; }
+  html[data-landing-mode="night"] .gv-lp-mode-thumb { transform: translateY(-50%) translateX(0.875rem); }
+}

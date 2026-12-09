@@ -4,6 +4,13 @@ import { api, getToken } from '@/lib/api';
 import { MarketRatesProvider, MarketRatesCard, MarketRatesDetails } from '@/components/market-rates';
 import Reveal from '@/components/reveal';
 import { Parallax, ParallaxProvider } from 'react-scroll-parallax';
+import {
+  applyLandingMode,
+  computeAutoMode,
+  saveMode,
+  savedMode,
+  type LandingMode,
+} from '@/components/landing-mode';
 
 // Scroll parallax (9 Dec 2026): landing page only, applied to the hero
 // visual, the #screens panels and the hero rates card. Disabled — zero
@@ -72,6 +79,8 @@ function Icon({ d, size = '1.25rem' }: { d: string[]; size?: string }) {
 }
 
 const ICONS = {
+  sun: ['M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z', 'M12 2v2', 'M12 20v2', 'M4.93 4.93l1.41 1.41', 'M17.66 17.66l1.41 1.41', 'M2 12h2', 'M20 12h2', 'M6.34 17.66l-1.41 1.41', 'M19.07 4.93l-1.41 1.41'],
+  moon: ['M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z'],
   scale: ['M12 3v18', 'M5 7l7-4 7 4', 'M3 13l2-6 2 6a3.2 3.2 0 0 1-4 0Z', 'M17 13l2-6 2 6a3.2 3.2 0 0 1-4 0Z', 'M8 21h8'],
   undo: ['M9 14 4 9l5-5', 'M4 9h10.5a5.5 5.5 0 0 1 0 11H11'],
   list: ['M9 6h11', 'M9 12h11', 'M9 18h11', 'M4 6h.01', 'M4 12h.01', 'M4 18h.01'],
@@ -495,6 +504,86 @@ function PlansSection() {
 // the app's own tokens, used where a live screenshot could not be captured
 // in the build environment. Carries the screenshot's intended alt text as
 // its accessible label; never a broken image or a stock photo.
+// Pre-paint Day/Night bootstrap (9 Dec 2026): runs before the landing
+// content paints, reads the saved preference first, else computes the
+// AUTO mode from the visitor's timezone sun (mirrors
+// components/landing-mode.ts — keep the table and math in sync), else
+// the fixed 06:00/19:00 fallback, else Day. Sets the attribute the
+// landing token scope keys on; React never renders a mode, so there is
+// no flash and no hydration mismatch.
+const LANDING_MODE_SCRIPT = `(function(){try{var m=null;try{m=window.localStorage.getItem('gv-landing-mode');}catch(e){}if(m!=='day'&&m!=='night'){m=null;}if(!m){var tz=null;try{tz=Intl.DateTimeFormat().resolvedOptions().timeZone;}catch(e){}var T={'Asia/Karachi':[24.8608,67.0011],'Asia/Lahore':[31.5204,74.3587],'Asia/Kolkata':[28.6139,77.209],'Asia/Calcutta':[28.6139,77.209],'Asia/Dhaka':[23.8103,90.4125],'Asia/Dubai':[25.2048,55.2708],'Asia/Riyadh':[24.7136,46.6753],'Asia/Qatar':[25.2854,51.531],'Asia/Kuwait':[29.3759,47.9774],'Asia/Muscat':[23.588,58.3829],'Asia/Tehran':[35.6892,51.389],'Asia/Kabul':[34.5553,69.2075],'Asia/Almaty':[43.222,76.8512],'Asia/Tashkent':[41.2995,69.2401],'Asia/Colombo':[6.9271,79.8612],'Asia/Kathmandu':[27.7172,85.324],'Asia/Bangkok':[13.7563,100.5018],'Asia/Ho_Chi_Minh':[10.8231,106.6297],'Asia/Manila':[14.5995,120.9842],'Asia/Singapore':[1.3521,103.8198],'Asia/Kuala_Lumpur':[3.139,101.6869],'Asia/Jakarta':[-6.2088,106.8456],'Asia/Shanghai':[31.2304,121.4737],'Asia/Hong_Kong':[22.3193,114.1694],'Asia/Taipei':[25.033,121.5654],'Asia/Tokyo':[35.6762,139.6503],'Asia/Seoul':[37.5665,126.978],'Europe/London':[51.5074,-0.1278],'Europe/Paris':[48.8566,2.3522],'Europe/Berlin':[52.52,13.405],'Europe/Madrid':[40.4168,-3.7038],'Europe/Rome':[41.9028,12.4964],'Europe/Amsterdam':[52.3676,4.9041],'Europe/Istanbul':[41.0082,28.9784],'Europe/Moscow':[55.7558,37.6173],'America/New_York':[40.7128,-74.006],'America/Toronto':[43.6532,-79.3832],'America/Chicago':[41.8781,-87.6298],'America/Denver':[39.7392,-104.9903],'America/Los_Angeles':[34.0522,-118.2437],'America/Vancouver':[49.2827,-123.1207],'America/Mexico_City':[19.4326,-99.1332],'America/Sao_Paulo':[-23.5505,-46.6333],'Africa/Cairo':[30.0444,31.2357],'Africa/Lagos':[6.5244,3.3792],'Africa/Johannesburg':[-26.2041,28.0473],'Australia/Perth':[-31.9505,115.8605],'Australia/Sydney':[-33.8688,151.2093],'Pacific/Auckland':[-36.8485,174.7633],'UTC':[51.5074,-0.1278],'Etc/UTC':[51.5074,-0.1278]};var c=tz?T[tz]:null;var now=new Date();var done=false;if(c){var rad=Math.PI/180,dayMs=86400000,J2000=2451545;var lw=rad*-c[1],phi=rad*c[0];var noon=new Date(now.getFullYear(),now.getMonth(),now.getDate(),12,0,0);var d=noon.valueOf()/dayMs-0.5+2440588-J2000;var n=Math.round(d-0.0009-lw/(2*Math.PI));var ds=0.0009+lw/(2*Math.PI)+n;var M=rad*(357.5291+0.98560028*ds);var Cq=rad*(1.9148*Math.sin(M)+0.02*Math.sin(2*M)+0.0003*Math.sin(3*M));var L=M+Cq+rad*102.9372+Math.PI;var dec=Math.asin(Math.sin(L)*Math.sin(rad*23.4397));var Jnoon=J2000+ds+0.0053*Math.sin(M)-0.0069*Math.sin(2*L);var cosH=(Math.sin(rad*-0.833)-Math.sin(phi)*Math.sin(dec))/(Math.cos(phi)*Math.cos(dec));if(cosH>=-1&&cosH<=1){var H=Math.acos(cosH);var Jset=J2000+(0.0009+(H+lw)/(2*Math.PI)+n)+0.0053*Math.sin(M)-0.0069*Math.sin(2*L);var Jrise=Jnoon-(Jset-Jnoon);var rise=new Date((Jrise+0.5-2440588)*dayMs),set=new Date((Jset+0.5-2440588)*dayMs);m=(now>=rise&&now<set)?'day':'night';done=true;}}if(!done){var h=now.getHours();m=(h>=6&&h<19)?'day':'night';}}document.documentElement.dataset.landingMode=m;}catch(e){document.documentElement.dataset.landingMode='day';}})();`;
+
+function ModeSwitch() {
+  const [mode, setMode] = useState<LandingMode>('day');
+  const [auto, setAuto] = useState(false);
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const saved = savedMode();
+    if (saved) {
+      setMode(saved);
+      setAuto(false);
+      applyLandingMode(saved, false);
+      return;
+    }
+    const arm = () => {
+      const a = computeAutoMode();
+      setMode(a.mode);
+      setAuto(true);
+      applyLandingMode(a.mode, false);
+      const delay = Math.max(1000, a.nextSwitch.getTime() - Date.now());
+      timerRef.current = window.setTimeout(() => {
+        const animate = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const next = computeAutoMode();
+        applyLandingMode(next.mode, animate);
+        setMode(next.mode);
+        arm();
+      }, delay);
+    };
+    arm();
+    return () => {
+      if (timerRef.current) window.clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  const flip = () => {
+    if (timerRef.current) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    const next: LandingMode = document.documentElement.dataset.landingMode === 'night' ? 'day' : 'night';
+    saveMode(next);
+    setMode(next);
+    setAuto(false);
+    applyLandingMode(next, !window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  };
+
+  return (
+    <span className="gv-lp-mode-wrap">
+      <button
+        type="button"
+        role="switch"
+        aria-checked={mode === 'night'}
+        aria-label={mode === 'day' ? 'Switch to night mode' : 'Switch to day mode'}
+        className="gv-lp-mode-switch"
+        onClick={flip}
+      >
+        <span className="gv-lp-mode-track" aria-hidden="true">
+          <span className="gv-lp-mode-thumb">
+            <span className="gv-lp-mode-icon-sun">
+              <Icon d={ICONS.sun} size="0.95rem" />
+            </span>
+            <span className="gv-lp-mode-icon-moon">
+              <Icon d={ICONS.moon} size="0.95rem" />
+            </span>
+          </span>
+        </span>
+      </button>
+      {auto && <span className="gv-lp-mode-auto">AUTO</span>}
+    </span>
+  );
+}
+
 function ShotPanel({ label, rows }: { label: string; rows: [string, string][] }) {
   return (
     <div className="gv-lp-shot" role="img" aria-label={label}>
@@ -522,6 +611,13 @@ const NAV_LINKS: [string, string][] = [
 
 export default function LandingPage() {
   const { off: parallaxOff, pxPerRem } = useParallax();
+  // Leaving the landing route removes the mode attribute, so no other
+  // screen can ever inherit the landing's mode (isolation).
+  useEffect(() => {
+    return () => {
+      delete document.documentElement.dataset.landingMode;
+    };
+  }, []);
   const [signedIn, setSignedIn] = useState(false);
   const [videoLang, setVideoLang] = useState<'en' | 'ur'>('en');
   const [menuOpen, setMenuOpen] = useState(false);
@@ -576,6 +672,8 @@ export default function LandingPage() {
   }
 
   return (
+    <>
+    <script dangerouslySetInnerHTML={{ __html: LANDING_MODE_SCRIPT }} />
     <MarketRatesProvider>
     <ParallaxProvider isDisabled={parallaxOff}>
     <div className="gv-lp" id="top">
@@ -590,6 +688,7 @@ export default function LandingPage() {
             ))}
           </nav>
           <div className="gv-lp-actions">
+            <ModeSwitch />
             <a href={ctaHref} className="gv-btn" style={{ width: 'auto', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', minHeight: '2.75rem', boxSizing: 'border-box' }}>
               {signedIn ? 'Open GoldVault' : 'Login'}
             </a>
@@ -925,5 +1024,6 @@ export default function LandingPage() {
     </div>
     </ParallaxProvider>
     </MarketRatesProvider>
+    </>
   );
 }
