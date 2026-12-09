@@ -137,7 +137,7 @@ export default function AdminDashboardPage() {
             <div className="gv-dash-groups">
               <section>
                 <h4 className="gv-dash-group-title">Companies</h4>
-                <div className="gv-dash-stats">
+                <div className="gv-dash-stats gv-dash-stats-2">
                   <MiniStat label="Total" value={data.companies.total} sub={`${data.companies.newThisMonth} new this month`} />
                   <MiniStat label="Active" value={data.companies.active} />
                   <MiniStat label="Blocked" value={data.companies.blocked} />
@@ -146,7 +146,7 @@ export default function AdminDashboardPage() {
               </section>
               <section>
                 <h4 className="gv-dash-group-title">Subscriptions</h4>
-                <div className="gv-dash-stats">
+                <div className="gv-dash-stats gv-dash-stats-3">
                   <MiniStat label="Active" value={data.subscriptions.active} />
                   <MiniStat label="Trialing" value={data.subscriptions.trialing} />
                   <MiniStat label="In grace" value={data.subscriptions.grace} />
