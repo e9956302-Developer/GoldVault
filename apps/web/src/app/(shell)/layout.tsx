@@ -179,14 +179,14 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
       ? [{
           title: 'Admin',
           links: [
-            ['/admin', 'Dashboard (Admin)'],
-            ['/admin/companies', 'Companies (Admin)'],
-            ['/admin/plans', 'Plans (Admin)'],
-            ['/admin/trial-requests', 'Trial Requests (Admin)'],
-            ['/admin/payments', 'Payments (Admin)'],
-            ['/admin/deleted', 'Deleted Records (Admin)'],
+            ['/admin', 'Dashboard'],
+            ['/admin/companies', 'Companies'],
+            ['/admin/plans', 'Plans'],
+            ['/admin/trial-requests', 'Trial Requests'],
+            ['/admin/payments', 'Payments'],
+            ['/admin/deleted', 'Deleted Records'],
             ['/admin/accounts', 'Admin Accounts'],
-            ['/admin/login-logs', 'Login Logs (Admin)'],
+            ['/admin/login-logs', 'Login Logs'],
           ] as [string, string][],
         }]
       : []),
@@ -303,6 +303,21 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
           {visibleGroups.map((g) => {
             const open = shownGroup === g.title;
             const hasActive = g.title === activeGroup;
+            if (isAdmin) {
+              // SaaS Admin: every page is a main menu — one flat list of
+              // plain names, no group heading, nothing nested.
+              return (
+                <nav className="gv-nav-group" key={g.title} aria-label={g.title}>
+                  <div className="gv-nav-links open">
+                    <div className="gv-nav-links-inner">
+                      {g.links.map(([href, text]) => (
+                        <a key={href} href={href} className={isActive(href) ? 'active' : undefined}>{text}</a>
+                      ))}
+                    </div>
+                  </div>
+                </nav>
+              );
+            }
             return (
               <nav
                 className="gv-nav-group"
