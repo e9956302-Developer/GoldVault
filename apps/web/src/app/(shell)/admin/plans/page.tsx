@@ -19,11 +19,21 @@ const MODULE_GROUPS: [string, string[]][] = [
   ['Business', ['expenses', 'photos_attachments', 'crm_reminders', 'reports', 'sharing']],
 ];
 
-function groupNameFor(moduleKey: string): string {
+function groupModules<T extends { module_key: string }>(items: T[]): [string, T[]][] {
+  const used = new Set<string>();
+  const groups: [string, T[]][] = [];
   for (const [name, keys] of MODULE_GROUPS) {
-    if (keys.includes(moduleKey)) return name;
+    const members = items.filter((item) => keys.includes(item.module_key));
+    members.forEach((item) => used.add(item.module_key));
+    if (members.length > 0) groups.push([name, members]);
   }
-  return 'Business';
+  const rest = items.filter((item) => !used.has(item.module_key));
+  if (rest.length > 0) {
+    const business = groups.find(([name]) => name === 'Business');
+    if (business) business[1].push(...rest);
+    else groups.push(['Business', rest]);
+  }
+  return groups;
 }
 
 interface RegistryPage {
@@ -563,39 +573,63 @@ export default function AdminPlansPage() {
             </div>
             {registry.length === 0 && <p className="gv-muted">Loading module registry…</p>}
             <div className="gv-mod-grid">
-              {registry.map((item) => {
-                const pages = item.pages ?? [];
-                const onCount = pages.filter((page) => selectedPages.includes(page.page_key)).length;
-                const moduleState: ModuleSwitchState = pages.length === 0 || onCount === 0 ? false : onCount === pages.length ? true : 'mixed';
-                const toggleTile = () => {
-                  if (moduleState === true) {
-                    setSelectedPages(selectedPages.filter((key) => !pages.some((page) => page.page_key === key)));
+              {groupModules(registry).map(([groupName, members]) => {
+                const groupPages = members.flatMap((item) => item.pages ?? []);
+                const groupOn = groupPages.filter((page) => selectedPages.includes(page.page_key)).length;
+                const groupState: ModuleSwitchState = groupPages.length === 0 || groupOn === 0 ? false : groupOn === groupPages.length ? true : 'mixed';
+                const toggleGroup = () => {
+                  if (groupState === true) {
+                    setSelectedPages(selectedPages.filter((key) => !groupPages.some((page) => page.page_key === key)));
                   } else {
-                    setSelectedPages([...new Set([...selectedPages, ...pages.map((page) => page.page_key)])]);
+                    setSelectedPages([...new Set([...selectedPages, ...groupPages.map((page) => page.page_key)])]);
                   }
                 };
                 return (
-                  <div key={item.module_key} className={`gv-mod-tile${moduleState === true ? ' is-full' : moduleState === 'mixed' ? ' is-partial' : ''}`}>
+                  <div key={groupName} className={`gv-mod-tile${groupState === true ? ' is-full' : groupState === 'mixed' ? ' is-partial' : ''}`}>
                     <div className="gv-mod-tile-head">
                       <div>
-                        <div className="gv-mod-tile-group">{groupNameFor(item.module_key)}</div>
-                        <div className="gv-mod-tile-name">{item.display_name}</div>
-                        <div className="gv-mod-count">{onCount} of {pages.length} pages</div>
+                        <div className="gv-mod-tile-name">{groupName}</div>
+                        <div className="gv-mod-count">{groupOn} of {groupPages.length} pages</div>
                       </div>
-                      <ModuleAccessSwitch label={item.display_name} checked={moduleState} onToggle={toggleTile} />
+                      <ModuleAccessSwitch label={groupName} checked={groupState} onToggle={toggleGroup} />
                     </div>
-                    {pages.map((page) => (
-                      <div key={page.page_key} className="gv-mod-row">
-                        <span style={{ cursor: 'pointer' }} onClick={() => togglePage(page.page_key)}>
-                          {page.display_name}
-                        </span>
-                        <ModuleAccessSwitch
-                          label={page.display_name}
-                          checked={selectedPages.includes(page.page_key)}
-                          onToggle={() => togglePage(page.page_key)}
-                        />
-                      </div>
-                    ))}
+                    {members.map((item) => {
+                      const pages = item.pages ?? [];
+                      const onCount = pages.filter((page) => selectedPages.includes(page.page_key)).length;
+                      const moduleState: ModuleSwitchState = pages.length === 0 || onCount === 0 ? false : onCount === pages.length ? true : 'mixed';
+                      const toggleTile = () => {
+                        if (moduleState === true) {
+                          setSelectedPages(selectedPages.filter((key) => !pages.some((page) => page.page_key === key)));
+                        } else {
+                          setSelectedPages([...new Set([...selectedPages, ...pages.map((page) => page.page_key)])]);
+                        }
+                      };
+                      return (
+                        <div key={item.module_key}>
+                          {members.length > 1 && (
+                            <div className="gv-mod-tile-mod">
+                              <span>
+                                <span className="gv-mod-tile-modname" style={{ cursor: 'pointer' }} onClick={toggleTile}>{item.display_name}</span>{' '}
+                                <span className="gv-mod-count">{onCount} of {pages.length}</span>
+                              </span>
+                              <ModuleAccessSwitch label={item.display_name} checked={moduleState} onToggle={toggleTile} />
+                            </div>
+                          )}
+                          {pages.map((page) => (
+                            <div key={page.page_key} className="gv-mod-row">
+                              <span style={{ cursor: 'pointer' }} onClick={() => togglePage(page.page_key)}>
+                                {page.display_name}
+                              </span>
+                              <ModuleAccessSwitch
+                                label={page.display_name}
+                                checked={selectedPages.includes(page.page_key)}
+                                onToggle={() => togglePage(page.page_key)}
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      );
+                    })}
                   </div>
                 );
               })}
@@ -787,26 +821,43 @@ export default function AdminPlansPage() {
                                 </p>
                               )}
                               <div className="gv-mod-grid">
-                                {(details.modules ?? []).map((item) => {
-                                  const pages = item.pages ?? [];
-                                  const onCount = pages.filter((page) => page.ticked).length;
-                                  const moduleState: ModuleSwitchState = pages.length === 0 ? item.ticked : onCount === 0 ? false : onCount === pages.length ? true : 'mixed';
+                                {groupModules(details.modules ?? []).map(([groupName, members]) => {
+                                  const groupPages = members.flatMap((item) => item.pages ?? []);
+                                  const groupOn = groupPages.filter((page) => page.ticked).length;
+                                  const groupState: ModuleSwitchState = groupPages.length === 0 || groupOn === 0 ? false : groupOn === groupPages.length ? true : 'mixed';
                                   return (
-                                    <div key={item.module_key} className={`gv-mod-tile${moduleState === true ? ' is-full' : moduleState === 'mixed' ? ' is-partial' : ''}`}>
+                                    <div key={groupName} className={`gv-mod-tile${groupState === true ? ' is-full' : groupState === 'mixed' ? ' is-partial' : ''}`}>
                                       <div className="gv-mod-tile-head">
                                         <div>
-                                          <div className="gv-mod-tile-group">{groupNameFor(item.module_key)}</div>
-                                          <div className="gv-mod-tile-name">{item.display_name}</div>
-                                          <div className="gv-mod-count">{onCount} of {pages.length} pages</div>
+                                          <div className="gv-mod-tile-name">{groupName}</div>
+                                          <div className="gv-mod-count">{groupOn} of {groupPages.length} pages</div>
                                         </div>
-                                        <ModuleAccessSwitch label={item.display_name} checked={moduleState} disabled />
+                                        <ModuleAccessSwitch label={groupName} checked={groupState} disabled />
                                       </div>
-                                      {pages.map((page) => (
-                                        <div key={page.page_key} className="gv-mod-row">
-                                          <span>{page.display_name}</span>
-                                          <ModuleAccessSwitch label={page.display_name} checked={page.ticked} disabled />
-                                        </div>
-                                      ))}
+                                      {members.map((item) => {
+                                        const pages = item.pages ?? [];
+                                        const onCount = pages.filter((page) => page.ticked).length;
+                                        const moduleState: ModuleSwitchState = pages.length === 0 ? item.ticked : onCount === 0 ? false : onCount === pages.length ? true : 'mixed';
+                                        return (
+                                          <div key={item.module_key}>
+                                            {members.length > 1 && (
+                                              <div className="gv-mod-tile-mod">
+                                                <span>
+                                                  <span className="gv-mod-tile-modname">{item.display_name}</span>{' '}
+                                                  <span className="gv-mod-count">{onCount} of {pages.length}</span>
+                                                </span>
+                                                <ModuleAccessSwitch label={item.display_name} checked={moduleState} disabled />
+                                              </div>
+                                            )}
+                                            {pages.map((page) => (
+                                              <div key={page.page_key} className="gv-mod-row">
+                                                <span>{page.display_name}</span>
+                                                <ModuleAccessSwitch label={page.display_name} checked={page.ticked} disabled />
+                                              </div>
+                                            ))}
+                                          </div>
+                                        );
+                                      })}
                                     </div>
                                   );
                                 })}

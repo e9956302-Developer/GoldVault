@@ -808,7 +808,7 @@ html[data-landing-mode="night"] .gv-lp-mode-icon-moon { display: flex; }
    a blended tone, an excluded one the plain line. ——— */
 .gv-mod-grid {
   display: grid; gap: 1rem; align-items: start;
-  grid-template-columns: repeat(auto-fill, minmax(min(19rem, 100%), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(24rem, 100%), 1fr));
 }
 .gv-mod-tile {
   border: 1px solid var(--gv-line); border-top: 3px solid var(--gv-line);
@@ -821,10 +821,12 @@ html[data-landing-mode="night"] .gv-lp-mode-icon-moon { display: flex; }
   display: flex; align-items: flex-start; justify-content: space-between;
   gap: 0.75rem; margin-bottom: 0.15rem;
 }
-.gv-mod-tile-group {
-  font-size: 0.72rem; font-weight: 600; letter-spacing: 0.06em;
-  text-transform: uppercase; color: var(--gv-muted);
+.gv-mod-tile-mod {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 0.75rem; margin-top: 0.55rem; padding-top: 0.5rem;
+  border-top: 1px solid var(--gv-line);
 }
+.gv-mod-tile-modname { font-weight: 600; }
 .gv-mod-tile-name { font-weight: 600; line-height: 1.25; }
 .gv-mod-tile .gv-mod-row { min-height: 2.4rem; padding: 0.2rem 0; }
 .gv-mod-tile .gv-mod-row:last-child { border-bottom: 0; }
