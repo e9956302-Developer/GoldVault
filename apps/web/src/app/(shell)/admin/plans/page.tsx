@@ -2,6 +2,39 @@
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import { ModuleAccessSwitch, type ModuleSwitchState } from '@/components/module-access-switch';
+
+// Module groups for the Plans form and Details view (owner, 9 Dec 2026):
+// the module registry itself is a flat list ordered by sort_order; the
+// groups are the product's established group names (the same groups the
+// plan comparison presents), with modules in registry order inside each
+// group. Any registry module not listed here falls into Business so a
+// future module is never dropped from the form.
+const MODULE_GROUPS: [string, string[]][] = [
+  ['Counter & Sales', ['ready_made_sales', 'old_gold_purchase', 'counter_transfer']],
+  ['Gold Work', ['gold_cast', 'gold_cast_jewellery', 'jewellery_order', 'jewellery_receive', 'gold_cash', 'gold_conversion', 'melting_refining']],
+  ['Workshop & Repairs', ['workshop', 'repair_jobs']],
+  ['Parties & Stock', ['party_accounts', 'products', 'inter_branch_transfer', 'stock_conversion']],
+  ['People', ['hr_payroll']],
+  ['Business', ['expenses', 'photos_attachments', 'crm_reminders', 'reports', 'sharing']],
+];
+
+function groupModules<T extends { module_key: string }>(items: T[]): [string, T[]][] {
+  const used = new Set<string>();
+  const groups: [string, T[]][] = [];
+  for (const [name, keys] of MODULE_GROUPS) {
+    const members = items.filter((item) => keys.includes(item.module_key));
+    members.forEach((item) => used.add(item.module_key));
+    if (members.length > 0) groups.push([name, members]);
+  }
+  const rest = items.filter((item) => !used.has(item.module_key));
+  if (rest.length > 0) {
+    const business = groups.find(([name]) => name === 'Business');
+    if (business) business[1].push(...rest);
+    else groups.push(['Business', rest]);
+  }
+  return groups;
+}
 
 interface RegistryModule {
   module_key: string;
@@ -494,7 +527,7 @@ export default function AdminPlansPage() {
           <div style={{ marginBottom: '1rem' }}>
             <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.5rem' }}>
               <strong>Modules in this plan</strong>
-              <span className="gv-muted">{selectedModules.length} selected</span>
+              <span className="gv-muted">Modules included: {selectedModules.length} of {registry.length}</span>
               <span style={{ flex: 1 }} />
               <button type="button" className="gv-btn-secondary" onClick={() => setSelectedModules(registry.map((item) => item.module_key))}>
                 Select all
@@ -504,18 +537,40 @@ export default function AdminPlansPage() {
               </button>
             </div>
             {registry.length === 0 && <p className="gv-muted">Loading module registry…</p>}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(13rem, 100%), 1fr))', gap: '0.35rem 1rem' }}>
-              {registry.map((item) => (
-                <label key={item.module_key} style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', cursor: 'pointer' }}>
-                  <input
-                    type="checkbox"
-                    checked={selectedModules.includes(item.module_key)}
-                    onChange={() => toggleModule(item.module_key)}
-                  />
-                  {item.display_name}
-                </label>
-              ))}
-            </div>
+            {groupModules(registry).map(([groupName, members]) => {
+              const onCount = members.filter((item) => selectedModules.includes(item.module_key)).length;
+              const groupState: ModuleSwitchState = onCount === 0 ? false : onCount === members.length ? true : 'mixed';
+              const toggleGroup = () => {
+                if (groupState === true) {
+                  setSelectedModules(selectedModules.filter((key) => !members.some((item) => item.module_key === key)));
+                } else {
+                  setSelectedModules([...new Set([...selectedModules, ...members.map((item) => item.module_key)])]);
+                }
+              };
+              return (
+                <div key={groupName}>
+                  <div className="gv-mod-group-head">
+                    <span className="gv-mod-group-name">{groupName}</span>
+                    <span className="gv-mod-group-meta">
+                      <span className="gv-mod-count">{onCount} of {members.length} included</span>
+                      <ModuleAccessSwitch label={groupName} checked={groupState} onToggle={toggleGroup} />
+                    </span>
+                  </div>
+                  {members.map((item) => (
+                    <div key={item.module_key} className="gv-mod-row">
+                      <span style={{ cursor: 'pointer' }} onClick={() => toggleModule(item.module_key)}>
+                        {item.display_name}
+                      </span>
+                      <ModuleAccessSwitch
+                        label={item.display_name}
+                        checked={selectedModules.includes(item.module_key)}
+                        onToggle={() => toggleModule(item.module_key)}
+                      />
+                    </div>
+                  ))}
+                </div>
+              );
+            })}
           </div>
 
           <button className="gv-btn" type="submit" disabled={submitting} style={{ width: 'auto' }}>
@@ -702,16 +757,20 @@ export default function AdminPlansPage() {
                                   {details.delete_reason ?? 'No reason recorded'}
                                 </p>
                               )}
-                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(13rem, 100%), 1fr))', gap: '0.35rem 1rem' }}>
-                                {(details.modules ?? []).map((item) => (
-                                  <span key={item.module_key} style={{ display: 'flex', gap: '0.45rem', alignItems: 'center', color: item.ticked ? 'inherit' : 'var(--gv-muted)' }}>
-                                    <span aria-hidden="true" style={{ color: item.ticked ? '#16a34a' : 'var(--gv-muted)', fontWeight: 700 }}>
-                                      {item.ticked ? '✓' : '—'}
-                                    </span>
-                                    {item.display_name}
-                                  </span>
-                                ))}
-                              </div>
+                              {groupModules(details.modules ?? []).map(([groupName, members]) => (
+                                <div key={groupName}>
+                                  <div className="gv-mod-group-head">
+                                    <span className="gv-mod-group-name">{groupName}</span>
+                                    <span className="gv-mod-count">{members.filter((item) => item.ticked).length} of {members.length} included</span>
+                                  </div>
+                                  {members.map((item) => (
+                                    <div key={item.module_key} className="gv-mod-row">
+                                      <span>{item.display_name}</span>
+                                      <ModuleAccessSwitch label={item.display_name} checked={item.ticked} disabled />
+                                    </div>
+                                  ))}
+                                </div>
+                              ))}
                             </div>
                           )}
                         </td>
