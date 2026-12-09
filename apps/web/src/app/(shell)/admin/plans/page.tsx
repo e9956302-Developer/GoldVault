@@ -190,7 +190,6 @@ function ActionButton({ color, onClick, disabled, children }: {
       onClick={onClick}
       disabled={disabled}
       style={{
-        display: 'inline-flex',
         alignItems: 'center',
         gap: '0.35rem',
         background: color,
@@ -202,7 +201,6 @@ function ActionButton({ color, onClick, disabled, children }: {
         lineHeight: 1.2,
         cursor: disabled ? 'default' : 'pointer',
         opacity: disabled ? 0.55 : 1,
-        marginRight: '0.35rem',
         whiteSpace: 'nowrap',
       }}
     >
@@ -676,7 +674,7 @@ export default function AdminPlansPage() {
                               aria-label="Reason for deleting this plan"
                               style={{ width: '100%', marginBottom: '0.45rem' }}
                             />
-                            <div>
+                            <div className="gv-action-stack">
                               <ActionButton color={ACTION_COLORS.confirm} onClick={() => void confirmDelete(plan)} disabled={deleting || deleteReason.trim().length < 3}>
                                 {deleting ? 'Deleting…' : 'Confirm'}
                               </ActionButton>

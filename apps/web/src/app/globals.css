@@ -798,3 +798,52 @@ html[data-landing-mode="night"] .gv-lp-mode-icon-moon { display: flex; }
 }
 .gv-mod-group-meta { display: inline-flex; align-items: center; gap: 0.75rem; }
 .gv-mod-count { font-size: 0.9rem; color: var(--gv-muted); white-space: nowrap; }
+
+/* ——— Module tiles (owner, 9 Dec 2026 — page-level plan grants): one
+   tile (div) per module in a flowing grid — more tiles per row on wide
+   screens, one per row on a phone. The tile header carries the group
+   eyebrow, the module name, its live page count and the master switch;
+   each page inside is one compact row with its own switch. A fully
+   included tile wears the gold accent on its top border, a partial one
+   a blended tone, an excluded one the plain line. ——— */
+.gv-mod-grid {
+  display: grid; gap: 1rem; align-items: start;
+  grid-template-columns: repeat(auto-fill, minmax(min(19rem, 100%), 1fr));
+}
+.gv-mod-tile {
+  border: 1px solid var(--gv-line); border-top: 3px solid var(--gv-line);
+  border-radius: var(--gv-radius); background: var(--gv-surface);
+  padding: 0.7rem 0.9rem 0.35rem;
+}
+.gv-mod-tile.is-full { border-top-color: var(--gv-accent); }
+.gv-mod-tile.is-partial { border-top-color: color-mix(in srgb, var(--gv-accent) 55%, var(--gv-line)); }
+.gv-mod-tile-head {
+  display: flex; align-items: flex-start; justify-content: space-between;
+  gap: 0.75rem; margin-bottom: 0.15rem;
+}
+.gv-mod-tile-group {
+  font-size: 0.72rem; font-weight: 600; letter-spacing: 0.06em;
+  text-transform: uppercase; color: var(--gv-muted);
+}
+.gv-mod-tile-name { font-weight: 600; line-height: 1.25; }
+.gv-mod-tile .gv-mod-row { min-height: 2.4rem; padding: 0.2rem 0; }
+.gv-mod-tile .gv-mod-row:last-child { border-bottom: 0; }
+
+/* ——— Record-table action columns (owner, 9 Dec 2026): the buttons in
+   the last cell of a gv-table body row stack VERTICALLY — one per line
+   in the order they appear, equal width (the column sizes to its
+   widest button), a small even gap. Inline confirmations living in
+   the same cell stack with them. One shared rule for every record
+   table; a page that wraps its action buttons in a container puts
+   .gv-action-stack on that container for the same stack. ——— */
+.gv-table tbody td:last-child > button {
+  display: flex; align-items: center; justify-content: flex-start; gap: 0.35rem;
+  width: 100%; margin: 0 0 0.25rem; white-space: nowrap;
+  box-sizing: border-box; text-align: left;
+}
+.gv-table tbody td:last-child > button:last-of-type { margin-bottom: 0; }
+.gv-action-stack { display: flex; flex-direction: column; align-items: stretch; gap: 0.25rem; }
+.gv-action-stack > button {
+  display: flex; align-items: center; justify-content: flex-start; gap: 0.35rem;
+  white-space: nowrap; box-sizing: border-box; text-align: left;
+}
