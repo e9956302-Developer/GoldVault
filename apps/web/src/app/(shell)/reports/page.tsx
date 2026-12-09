@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, apiRaw } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import { useCompanyPages, sectionVisible } from '@/components/use-company-pages';
 
 
 // Reports & printing (spec section 10): the API returns fixed report DATA;
@@ -125,6 +126,7 @@ async function fetchVoucherBlob(docType: string, docId: string, format: 'html' |
 }
 
 export default function ReportsPage() {
+  const pages = useCompanyPages();
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [branches, setBranches] = useState<Branch[]>([]);
@@ -399,6 +401,7 @@ export default function ReportsPage() {
       {notice && <p style={{ color: 'var(--gv-accent)', margin: '0.5rem 0' }}>{notice}</p>}
 
       {/* ---------- 1. Party balances ---------- */}
+      {sectionVisible(pages, 'reports.party_balances') && (<>
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
         <h3 style={{ marginTop: 0 }}>Party Balances</h3>
         <div style={{ ...filterGrid, marginBottom: '0.75rem' }}>
@@ -453,6 +456,8 @@ export default function ReportsPage() {
       </div>
 
       {/* ---------- 2. Party ledger ---------- */}
+      </>)}
+      {sectionVisible(pages, 'reports.party_ledger') && (<>
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
         <h3 style={{ marginTop: 0 }}>Party Ledger</h3>
         <div style={{ ...filterGrid, marginBottom: '0.75rem' }}>
@@ -514,6 +519,8 @@ export default function ReportsPage() {
       </div>
 
       {/* ---------- 3. Stock ---------- */}
+      </>)}
+      {sectionVisible(pages, 'reports.stock_report') && (<>
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
         <h3 style={{ marginTop: 0 }}>Stock Report</h3>
         <div style={{ ...filterGrid, marginBottom: '0.75rem' }}>
@@ -571,6 +578,8 @@ export default function ReportsPage() {
       </div>
 
       {/* ---------- 4. Cash in hand ---------- */}
+      </>)}
+      {sectionVisible(pages, 'reports.cash_in_hand') && (<>
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
         <h3 style={{ marginTop: 0 }}>Cash in Hand</h3>
         <div style={{ ...filterGrid, marginBottom: '0.75rem' }}>
@@ -619,6 +628,8 @@ export default function ReportsPage() {
       </div>
 
       {/* ---------- 5. Daily summary ---------- */}
+      </>)}
+      {sectionVisible(pages, 'reports.daily_summary') && (<>
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
         <h3 style={{ marginTop: 0 }}>Daily Summary</h3>
         <div style={{ ...filterGrid, marginBottom: '0.75rem' }}>
@@ -662,6 +673,8 @@ export default function ReportsPage() {
       </div>
 
       {/* ---------- 6. Registers ---------- */}
+      </>)}
+      {sectionVisible(pages, 'reports.registers') && (<>
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
         <h3 style={{ marginTop: 0 }}>Registers</h3>
         <div style={{ ...filterGrid, marginBottom: '0.75rem' }}>
@@ -906,6 +919,8 @@ export default function ReportsPage() {
       </div>
 
       {/* ---------- 7. Print voucher ---------- */}
+      </>)}
+      {sectionVisible(pages, 'reports.print_voucher') && (<>
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
         <h3 style={{ marginTop: 0 }}>Print Voucher</h3>
         <div style={{ ...filterGrid, marginBottom: '0.25rem' }}>
@@ -931,6 +946,8 @@ export default function ReportsPage() {
       </div>
 
       {/* ---------- 8. Print templates ---------- */}
+      </>)}
+      {sectionVisible(pages, 'reports.print_templates') && (<>
       <div className="gv-card" style={{ padding: '1rem' }}>
         <h3 style={{ marginTop: 0 }}>Print Templates</h3>
         <p className="gv-muted" style={{ marginTop: '-0.25rem' }}>
@@ -1116,6 +1133,7 @@ export default function ReportsPage() {
           </div>
         )}
       </div>
+      </>)}
     </div>
   );
 }

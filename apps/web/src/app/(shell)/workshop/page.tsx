@@ -4,6 +4,7 @@ import { api } from '@/lib/api';
 import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
 import { formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
+import { useCompanyPages, sectionVisible } from '@/components/use-company-pages';
 
 // Jewellery Workshop (spec section 7) — job cards (WJ) and returns (WR).
 // A job card issues gold/products to a karigar — an employee, or an outside
@@ -128,6 +129,7 @@ const newIssueLine = (): EditLine => ({ key: ++lineKey, productId: '', purity: '
 const newRetLine = (): RetLine => ({ key: ++lineKey, productId: '', kind: 'finished', qty: '', weight: '' });
 
 export default function WorkshopPage() {
+  const pages = useCompanyPages();
   const [branches, setBranches] = useState<Branch[]>([]);
   const [parties, setParties] = useState<PartyOpt[]>([]);
   const [products, setProducts] = useState<ProductOpt[]>([]);
@@ -549,6 +551,7 @@ export default function WorkshopPage() {
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
       {/* ================= JOB CARDS ================= */}
+      {sectionVisible(pages, 'workshop.job_cards') && (<>
       <h2>Job Cards (WJ)</h2>
       <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
         <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
@@ -1004,6 +1007,8 @@ export default function WorkshopPage() {
       )}
 
       {/* ================= KARIGAR BALANCES ================= */}
+      </>)}
+      {sectionVisible(pages, 'workshop.karigar_balances') && (<>
       <h2 style={{ marginTop: '2rem' }}>Karigar Balances</h2>
       {balances === null && <p className="gv-muted">Loading…</p>}
       {balances !== null && balances.length === 0 && <p className="gv-muted">No karigar balances yet.</p>}
@@ -1030,6 +1035,8 @@ export default function WorkshopPage() {
       )}
 
       {/* ================= PENDING CHARGES ================= */}
+      </>)}
+      {sectionVisible(pages, 'workshop.charges') && (<>
       <h2 style={{ marginTop: '2rem' }}>Pending Workshop Charges</h2>
       {charges === null && <p className="gv-muted">Loading…</p>}
       {charges !== null && charges.length === 0 && <p className="gv-muted">No pending charges.</p>}
@@ -1058,6 +1065,8 @@ export default function WorkshopPage() {
       )}
 
       {/* ================= LOSS ENTRIES ================= */}
+      </>)}
+      {sectionVisible(pages, 'workshop.loss_entries') && (<>
       <h2 style={{ marginTop: '2rem' }}>Workshop Loss Entries</h2>
       {lossEntries === null && <p className="gv-muted">Loading…</p>}
       {lossEntries !== null && lossEntries.length === 0 && <p className="gv-muted">No loss has been settled yet.</p>}
@@ -1085,6 +1094,7 @@ export default function WorkshopPage() {
         </div>
         </>
       )}
+      </>)}
     </div>
   );
 }

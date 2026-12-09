@@ -19,21 +19,17 @@ const MODULE_GROUPS: [string, string[]][] = [
   ['Business', ['expenses', 'photos_attachments', 'crm_reminders', 'reports', 'sharing']],
 ];
 
-function groupModules<T extends { module_key: string }>(items: T[]): [string, T[]][] {
-  const used = new Set<string>();
-  const groups: [string, T[]][] = [];
+function groupNameFor(moduleKey: string): string {
   for (const [name, keys] of MODULE_GROUPS) {
-    const members = items.filter((item) => keys.includes(item.module_key));
-    members.forEach((item) => used.add(item.module_key));
-    if (members.length > 0) groups.push([name, members]);
+    if (keys.includes(moduleKey)) return name;
   }
-  const rest = items.filter((item) => !used.has(item.module_key));
-  if (rest.length > 0) {
-    const business = groups.find(([name]) => name === 'Business');
-    if (business) business[1].push(...rest);
-    else groups.push(['Business', rest]);
-  }
-  return groups;
+  return 'Business';
+}
+
+interface RegistryPage {
+  page_key: string;
+  display_name: string;
+  granted_to_company: boolean;
 }
 
 interface RegistryModule {
@@ -41,10 +37,21 @@ interface RegistryModule {
   display_name: string;
   sort_order: number;
   granted_to_company: boolean;
+  pages?: RegistryPage[];
 }
 
-interface PlanModuleState extends RegistryModule {
+interface PlanPageState {
+  page_key: string;
+  display_name: string;
   ticked: boolean;
+}
+
+interface PlanModuleState {
+  module_key: string;
+  display_name: string;
+  sort_order: number;
+  ticked: boolean;
+  pages?: PlanPageState[];
 }
 
 interface SubscriptionPlan {
@@ -64,6 +71,7 @@ interface SubscriptionPlan {
   deleted_by: string | null;
   delete_reason: string | null;
   module_keys: string[];
+  page_keys?: string[];
   company_count: number;
   active_branch_count: number;
   modules?: PlanModuleState[];
@@ -221,7 +229,7 @@ export default function AdminPlansPage() {
   const [notice, setNotice] = useState('');
 
   const [form, setForm] = useState<PlanForm>(emptyForm);
-  const [selectedModules, setSelectedModules] = useState<string[]>([]);
+  const [selectedPages, setSelectedPages] = useState<string[]>([]);
   const [featureFlagError, setFeatureFlagError] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [loadingPlanId, setLoadingPlanId] = useState<string | null>(null);
@@ -257,13 +265,13 @@ export default function AdminPlansPage() {
 
   function resetForm() {
     setForm(emptyForm);
-    setSelectedModules([]);
+    setSelectedPages([]);
     setEditingId(null);
     setFeatureFlagError('');
   }
 
-  function toggleModule(key: string) {
-    setSelectedModules((current) => (current.includes(key) ? current.filter((item) => item !== key) : [...current, key]));
+  function togglePage(key: string) {
+    setSelectedPages((current) => (current.includes(key) ? current.filter((item) => item !== key) : [...current, key]));
   }
 
   async function openEdit(plan: SubscriptionPlan) {
@@ -284,7 +292,11 @@ export default function AdminPlansPage() {
         graceDays: String(detail.grace_days),
         featureFlags: JSON.stringify(detail.feature_flags ?? {}, null, 2),
       });
-      setSelectedModules(detail.modules?.filter((item) => item.ticked).map((item) => item.module_key) ?? detail.module_keys);
+      setSelectedPages(
+        detail.page_keys && detail.page_keys.length > 0
+          ? detail.page_keys
+          : detail.modules?.flatMap((item) => (item.pages ?? []).filter((page) => page.ticked).map((page) => page.page_key)) ?? [],
+      );
       setFeatureFlagError('');
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err: any) {
@@ -342,7 +354,7 @@ export default function AdminPlansPage() {
       counterLimit: form.counterLimit.trim() === '' ? null : Number(form.counterLimit),
       trialDays: Number(form.trialDays),
       graceDays: Number(form.graceDays),
-      moduleKeys: selectedModules,
+      pageKeys: selectedPages,
       featureFlags,
     };
 
@@ -438,6 +450,21 @@ export default function AdminPlansPage() {
     }
   }
 
+  const allPageKeys = registry.flatMap((item) => (item.pages ?? []).map((page) => page.page_key));
+  const totalPages = allPageKeys.length;
+  const fullyIncludedCount = registry.filter((item) => {
+    const pages = item.pages ?? [];
+    return pages.length > 0 && pages.every((page) => selectedPages.includes(page.page_key));
+  }).length;
+  const fullyIncludedFor = (plan: SubscriptionPlan) => {
+    const keys = plan.page_keys ?? [];
+    if (keys.length === 0) return plan.module_keys.length;
+    return registry.filter((item) => {
+      const pages = item.pages ?? [];
+      return pages.length > 0 ? pages.every((page) => keys.includes(page.page_key)) : plan.module_keys.includes(item.module_key);
+    }).length;
+  };
+
   const pager = useRecordPager(plans ?? [], (p) => [
     p.name, `${p.duration_months} months`, formatPrice(p.price),
     p.deleted_at ? 'Deleted' : p.is_active ? 'Active' : 'Inactive',
@@ -524,51 +551,55 @@ export default function AdminPlansPage() {
 
           <div style={{ marginBottom: '1rem' }}>
             <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.5rem' }}>
-              <strong>Modules in this plan</strong>
-              <span className="gv-muted">Modules included: {selectedModules.length} of {registry.length}</span>
+              <strong>Pages in this plan</strong>
+              <span className="gv-muted">Pages included: {selectedPages.length} of {totalPages} · Modules fully included: {fullyIncludedCount} of {registry.length}</span>
               <span style={{ flex: 1 }} />
-              <button type="button" className="gv-btn-secondary" onClick={() => setSelectedModules(registry.map((item) => item.module_key))}>
+              <button type="button" className="gv-btn-secondary" onClick={() => setSelectedPages(allPageKeys)}>
                 Select all
               </button>
-              <button type="button" className="gv-btn-secondary" onClick={() => setSelectedModules([])}>
+              <button type="button" className="gv-btn-secondary" onClick={() => setSelectedPages([])}>
                 Clear all
               </button>
             </div>
             {registry.length === 0 && <p className="gv-muted">Loading module registry…</p>}
-            {groupModules(registry).map(([groupName, members]) => {
-              const onCount = members.filter((item) => selectedModules.includes(item.module_key)).length;
-              const groupState: ModuleSwitchState = onCount === 0 ? false : onCount === members.length ? true : 'mixed';
-              const toggleGroup = () => {
-                if (groupState === true) {
-                  setSelectedModules(selectedModules.filter((key) => !members.some((item) => item.module_key === key)));
-                } else {
-                  setSelectedModules([...new Set([...selectedModules, ...members.map((item) => item.module_key)])]);
-                }
-              };
-              return (
-                <div key={groupName}>
-                  <div className="gv-mod-group-head">
-                    <span className="gv-mod-group-name">{groupName}</span>
-                    <span className="gv-mod-group-meta">
-                      <span className="gv-mod-count">{onCount} of {members.length} included</span>
-                      <ModuleAccessSwitch label={groupName} checked={groupState} onToggle={toggleGroup} />
-                    </span>
-                  </div>
-                  {members.map((item) => (
-                    <div key={item.module_key} className="gv-mod-row">
-                      <span style={{ cursor: 'pointer' }} onClick={() => toggleModule(item.module_key)}>
-                        {item.display_name}
-                      </span>
-                      <ModuleAccessSwitch
-                        label={item.display_name}
-                        checked={selectedModules.includes(item.module_key)}
-                        onToggle={() => toggleModule(item.module_key)}
-                      />
+            <div className="gv-mod-grid">
+              {registry.map((item) => {
+                const pages = item.pages ?? [];
+                const onCount = pages.filter((page) => selectedPages.includes(page.page_key)).length;
+                const moduleState: ModuleSwitchState = pages.length === 0 || onCount === 0 ? false : onCount === pages.length ? true : 'mixed';
+                const toggleTile = () => {
+                  if (moduleState === true) {
+                    setSelectedPages(selectedPages.filter((key) => !pages.some((page) => page.page_key === key)));
+                  } else {
+                    setSelectedPages([...new Set([...selectedPages, ...pages.map((page) => page.page_key)])]);
+                  }
+                };
+                return (
+                  <div key={item.module_key} className={`gv-mod-tile${moduleState === true ? ' is-full' : moduleState === 'mixed' ? ' is-partial' : ''}`}>
+                    <div className="gv-mod-tile-head">
+                      <div>
+                        <div className="gv-mod-tile-group">{groupNameFor(item.module_key)}</div>
+                        <div className="gv-mod-tile-name">{item.display_name}</div>
+                        <div className="gv-mod-count">{onCount} of {pages.length} pages</div>
+                      </div>
+                      <ModuleAccessSwitch label={item.display_name} checked={moduleState} onToggle={toggleTile} />
                     </div>
-                  ))}
-                </div>
-              );
-            })}
+                    {pages.map((page) => (
+                      <div key={page.page_key} className="gv-mod-row">
+                        <span style={{ cursor: 'pointer' }} onClick={() => togglePage(page.page_key)}>
+                          {page.display_name}
+                        </span>
+                        <ModuleAccessSwitch
+                          label={page.display_name}
+                          checked={selectedPages.includes(page.page_key)}
+                          onToggle={() => togglePage(page.page_key)}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                );
+              })}
+            </div>
           </div>
 
           <button className="gv-btn" type="submit" disabled={submitting} style={{ width: 'auto' }}>
@@ -659,7 +690,7 @@ export default function AdminPlansPage() {
                       </td>
                       <td>{plan.branch_limit}</td>
                       <td>{plan.employee_limit ?? 'No limit'}</td>
-                      <td>{plan.module_keys.length}/{registry.length}</td>
+                      <td>{fullyIncludedFor(plan)}/{registry.length}</td>
                       <td>{plan.active_branch_count ?? 0}</td>
                       <td style={{ whiteSpace: 'nowrap' }}>
                         {deletingId === plan.id && !plan.deleted_at ? (
@@ -755,20 +786,31 @@ export default function AdminPlansPage() {
                                   {details.delete_reason ?? 'No reason recorded'}
                                 </p>
                               )}
-                              {groupModules(details.modules ?? []).map(([groupName, members]) => (
-                                <div key={groupName}>
-                                  <div className="gv-mod-group-head">
-                                    <span className="gv-mod-group-name">{groupName}</span>
-                                    <span className="gv-mod-count">{members.filter((item) => item.ticked).length} of {members.length} included</span>
-                                  </div>
-                                  {members.map((item) => (
-                                    <div key={item.module_key} className="gv-mod-row">
-                                      <span>{item.display_name}</span>
-                                      <ModuleAccessSwitch label={item.display_name} checked={item.ticked} disabled />
+                              <div className="gv-mod-grid">
+                                {(details.modules ?? []).map((item) => {
+                                  const pages = item.pages ?? [];
+                                  const onCount = pages.filter((page) => page.ticked).length;
+                                  const moduleState: ModuleSwitchState = pages.length === 0 ? item.ticked : onCount === 0 ? false : onCount === pages.length ? true : 'mixed';
+                                  return (
+                                    <div key={item.module_key} className={`gv-mod-tile${moduleState === true ? ' is-full' : moduleState === 'mixed' ? ' is-partial' : ''}`}>
+                                      <div className="gv-mod-tile-head">
+                                        <div>
+                                          <div className="gv-mod-tile-group">{groupNameFor(item.module_key)}</div>
+                                          <div className="gv-mod-tile-name">{item.display_name}</div>
+                                          <div className="gv-mod-count">{onCount} of {pages.length} pages</div>
+                                        </div>
+                                        <ModuleAccessSwitch label={item.display_name} checked={moduleState} disabled />
+                                      </div>
+                                      {pages.map((page) => (
+                                        <div key={page.page_key} className="gv-mod-row">
+                                          <span>{page.display_name}</span>
+                                          <ModuleAccessSwitch label={page.display_name} checked={page.ticked} disabled />
+                                        </div>
+                                      ))}
                                     </div>
-                                  ))}
-                                </div>
-                              ))}
+                                  );
+                                })}
+                              </div>
                             </div>
                           )}
                         </td>

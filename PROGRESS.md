@@ -211,3 +211,11 @@ REQ-154 OPENING-BALANCE FIX BUILT (2026-12-06): live API logs gave the exact err
 REQ-154 DEPLOYED LIVE 2026-12-06 21:34 PKT: API ACTIVE at 9cfe2c5a (deployment e4b8c36f), health ok, 8 variables; web untouched at a1531652. Opening Balance/Stock documents open and post again.
 
 REQ-155 PLANS TABLE BUILT (2026-12-09): Existing plans is now the Accounts-pattern table with status toggle, Modules x/22, new API active_branch_count (Trialing/Active/Grace branch_subscriptions), colourful icon action buttons, inline delete confirm with live figures, Details as a full-width expansion row. Layout standard written as build-standards rule 10. Gate: api tsc 0, jest 76/76, web build ok.
+REQ-155 DEPLOYED LIVE 2026-12-09 15:11 PKT: both services ACTIVE at 70aa2c02 (API deployment 9722da8b, 8 variables; Web 0ec39954, 2 variables), health ok, /login loads. Trial: 23 days / $4.47 left. Signed-in visual check of the Plans table itself still owed (needs a SaaS Admin session).
+
+## REQ-156 — page-level plan grants + module tiles (9 Dec 2026)
+
+- Owner-approved design: module tiles in a flowing grid, pages inside each tile with Included / Not included switches only; owner chose real page-level grants over presentation-only.
+- API: page registry (43 pages / 22 modules) as the single source; migration 0038 (plan_pages + company_pages, backfilled from module grants); seed 0004 tail syncs seeded plans' pages; plan create/edit take pageKeys and derive plan_modules (≥1 page = module granted); plan list/detail carry page_keys and per-page ticked states; onboarding + snapshot + SaaS Admin module editor sync company_pages; /auth/me exposes pages; GET /modules carries pages with per-company grants (grandfathered companies un gated).
+- Web: Plans form + Details use the tile grid (master switch with Partial per tile, summary counts pages + fully-included modules); Existing-plans Modules column counts fully-included modules; HR / Reports / CRM / Products / Workshop / Sales hide plan-excluded sections via useCompanyPages.
+- Gate: API tsc 0, jest 81/81, API build ok, web build ok. Deploy + signed-in partial-plan verification owed.

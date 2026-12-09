@@ -4,7 +4,7 @@ import { AuthedUser } from './auth.types';
 function user(rights: string[], modules: string[]): AuthedUser {
   return {
     employeeId: 'e1', companyId: 'c1', branchId: null, sessionId: 's1', deviceId: null,
-    isPlatform: false, roles: [], rights, modules, totpPending: false,
+    isPlatform: false, roles: [], rights, modules, pages: [], totpPending: false,
   };
 }
 

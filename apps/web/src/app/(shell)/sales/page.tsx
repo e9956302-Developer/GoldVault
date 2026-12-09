@@ -4,6 +4,7 @@ import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
+import { useCompanyPages, sectionVisible } from '@/components/use-company-pages';
 
 // Ready-made Sales (spec section 9.2) + Return (section 5A) — SL / SLR,
 // over TAGGED stock items. Tagging an item brings it into branch stock
@@ -133,6 +134,7 @@ function roundHalfEven(v: number, dp: number): number {
 interface LinePreview { pure: number; goldValue: number; lineTotal: number; discountPct: number | null }
 
 export default function SalesPage() {
+  const pages = useCompanyPages();
   const [branches, setBranches] = useState<Branch[]>([]);
   const [discountLimit, setDiscountLimit] = useState(10);
   const [parties, setParties] = useState<PartyOpt[]>([]);
@@ -660,6 +662,7 @@ export default function SalesPage() {
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
       {/* ================= STOCK ITEMS ================= */}
+      {sectionVisible(pages, 'ready_made_sales.stock_items') && (<>
       <h2 style={{ marginBottom: '0.5rem' }}>Stock items (tags)</h2>
       <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
         <select value={itemStatusFilter} onChange={(e) => setItemStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
@@ -747,6 +750,8 @@ export default function SalesPage() {
       )}
 
       {/* ================= SALES DOCUMENTS ================= */}
+      </>)}
+      {sectionVisible(pages, 'ready_made_sales.counter') && (<>
       <h2 style={{ margin: '2rem 0 0.5rem' }}>Sales</h2>
       <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
         <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
@@ -1162,6 +1167,7 @@ export default function SalesPage() {
           )}
         </div>
       )}
+      </>)}
     </div>
   );
 }

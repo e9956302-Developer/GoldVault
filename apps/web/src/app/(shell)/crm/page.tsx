@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import { useCompanyPages, sectionVisible } from '@/components/use-company-pages';
 
 // CRM — Reminders & Messages (spec 9.9). Everything is generated from data
 // the system already holds. Until the company connects its own WhatsApp/SMS
@@ -72,6 +73,7 @@ function SentBox({ result }: { result: SentResult }) {
 }
 
 export default function CrmPage() {
+  const pages = useCompanyPages();
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
@@ -267,6 +269,7 @@ export default function CrmPage() {
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
       {/* ---------- Templates ---------- */}
+      {sectionVisible(pages, 'crm_reminders.message_templates') && (<>
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
         <h3 style={{ marginTop: 0 }}>Message templates</h3>
         <form onSubmit={saveTemplate}>
@@ -329,6 +332,8 @@ export default function CrmPage() {
       </div>
 
       {/* ---------- Balance follow-ups ---------- */}
+      </>)}
+      {sectionVisible(pages, 'crm_reminders.balance_followups') && (<>
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
         <h3 style={{ marginTop: 0 }}>Balance follow-ups</h3>
         <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'end', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
@@ -378,6 +383,8 @@ export default function CrmPage() {
       </div>
 
       {/* ---------- Occasions ---------- */}
+      </>)}
+      {sectionVisible(pages, 'crm_reminders.occasions') && (<>
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
         <h3 style={{ marginTop: 0 }}>Birthdays &amp; anniversaries</h3>
         <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'end', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
@@ -427,6 +434,8 @@ export default function CrmPage() {
       </div>
 
       {/* ---------- Ready notifications ---------- */}
+      </>)}
+      {sectionVisible(pages, 'crm_reminders.ready_for_collection') && (<>
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
         <h3 style={{ marginTop: 0 }}>Ready for collection — repairs</h3>
         {!repairs && <p className="gv-muted">Loading…</p>}
@@ -466,6 +475,8 @@ export default function CrmPage() {
       </div>
 
       {/* ---------- Owner daily summary ---------- */}
+      </>)}
+      {sectionVisible(pages, 'crm_reminders.owner_summary') && (<>
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
         <h3 style={{ marginTop: 0 }}>Owner daily summary</h3>
         <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'end', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
@@ -520,6 +531,8 @@ export default function CrmPage() {
       </div>
 
       {/* ---------- Message log ---------- */}
+      </>)}
+      {sectionVisible(pages, 'crm_reminders.message_log') && (<>
       <div className="gv-card" style={{ padding: '1rem' }}>
         <h3 style={{ marginTop: 0 }}>Message log</h3>
         {!log && <p className="gv-muted">Loading…</p>}
@@ -549,6 +562,7 @@ export default function CrmPage() {
           </>
         )}
       </div>
+      </>)}
     </div>
   );
 }

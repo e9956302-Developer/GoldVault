@@ -89,6 +89,13 @@ export class AuthGuard implements CanActivate {
       'SELECT module_key FROM company_modules WHERE company_id = $1',
       [payload.companyId],
     );
+    // The company's page-level grants (owner, 9 Dec 2026). Empty = the
+    // company is not page-gated (legacy/grandfathered), same posture as
+    // an empty module list.
+    const pageRows = await this.db.platformQuery<{ page_key: string }>(
+      'SELECT page_key FROM company_pages WHERE company_id = $1',
+      [payload.companyId],
+    );
     const user: AuthedUser = {
       employeeId: payload.sub,
       companyId: payload.companyId,
@@ -99,6 +106,7 @@ export class AuthGuard implements CanActivate {
       roles: roleRows.map((r) => r.name),
       rights: effectiveRights,
       modules: moduleRows.map((r) => r.module_key),
+      pages: pageRows.map((r) => r.page_key),
       totpPending: !!payload.totpPending,
     };
     req.user = user;

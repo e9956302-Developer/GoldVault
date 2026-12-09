@@ -4,6 +4,7 @@ import { api } from '@/lib/api';
 import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
 import { formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, type StripKey } from '@/components/shortcut-strip';
+import { useCompanyPages, sectionVisible } from '@/components/use-company-pages';
 
 // HR & Payroll (spec sections 6.1-6.5). Employee accounts themselves are
 // managed under Company Admin -> Staff; this screen is the money side:
@@ -118,6 +119,7 @@ const ATT_STATUSES = [
 ];
 
 export default function HrPage() {
+  const pages = useCompanyPages();
   const [branches, setBranches] = useState<Branch[]>([]);
   const [staff, setStaff] = useState<StaffOpt[]>([]);
   const [counters, setCounters] = useState<CounterRow[]>([]);
@@ -746,6 +748,7 @@ export default function HrPage() {
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
       {/* ================= SALARY SETUP ================= */}
+      {sectionVisible(pages, 'hr_payroll.salary_setup') && (<>
       <h2>Salary Setup</h2>
       <div className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
@@ -812,6 +815,8 @@ export default function HrPage() {
       </div>
 
       {/* ================= ATTENDANCE ================= */}
+      </>)}
+      {sectionVisible(pages, 'hr_payroll.attendance') && (<>
       <h2 style={{ marginTop: '2rem' }}>Attendance</h2>
       <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
         A locked month refuses all edits.
@@ -954,6 +959,8 @@ export default function HrPage() {
       </div>
 
       {/* ================= ADVANCES ================= */}
+      </>)}
+      {sectionVisible(pages, 'hr_payroll.advances') && (<>
       <h2 style={{ marginTop: '2rem' }}>Salary Advances (ADV)</h2>
       <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
         Recovered manually — the payroll operator types how much to deduct each month; there is no automatic
@@ -1135,6 +1142,8 @@ export default function HrPage() {
       )}
 
       {/* ================= BONUSES ================= */}
+      </>)}
+      {sectionVisible(pages, 'hr_payroll.bonuses') && (<>
       <h2 style={{ marginTop: '2rem' }}>Bonuses</h2>
       <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
         <strong>Immediate</strong> bonuses pay from a counter session at entry. <strong>With salary</strong>
@@ -1286,6 +1295,8 @@ export default function HrPage() {
       )}
 
       {/* ================= PAYROLL ================= */}
+      </>)}
+      {sectionVisible(pages, 'hr_payroll.payroll') && (<>
       <h2 style={{ marginTop: '2rem' }}>Payroll (PAY)</h2>
       <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'end', flexWrap: 'wrap', marginBottom: '1rem' }}>
         <div className="gv-field" style={{ minWidth: 'min(16rem, 100%)' }}>
@@ -1528,6 +1539,7 @@ export default function HrPage() {
           )}
         </div>
       )}
+      </>)}
     </div>
   );
 }

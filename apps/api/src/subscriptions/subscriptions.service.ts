@@ -9,6 +9,12 @@ import { PoolClient } from 'pg';
 import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthedUser } from '../auth/auth.types';
+import {
+  allPagesForModules,
+  deriveModules,
+  isKnownPageKey,
+  pagesForModule,
+} from '../modules/page-registry';
 
 export interface PlanInput {
   name: string;
@@ -19,7 +25,12 @@ export interface PlanInput {
   counterLimit?: number | null;
   trialDays?: number;
   graceDays?: number;
-  moduleKeys: string[];
+  moduleKeys?: string[];
+  /** Page-level grants (owner, 9 Dec 2026). When present, pageKeys is the
+   *  source of truth and moduleKeys is derived from it (a module is granted
+   *  when at least one of its pages is granted). When absent, moduleKeys is
+   *  honoured as before and expands to all of each module's pages. */
+  pageKeys?: string[];
   featureFlags?: Record<string, unknown>;
 }
 
@@ -133,13 +144,49 @@ export class SubscriptionsService {
     return uniqueKeys;
   }
 
+  private validatePageKeys(pageKeys: string[]): string[] {
+    if (!Array.isArray(pageKeys)) throw new BadRequestException('pageKeys must be an array');
+    const uniqueKeys = [...new Set(pageKeys)];
+    const unknown = uniqueKeys.filter((key) => typeof key !== 'string' || !isKnownPageKey(key));
+    if (unknown.length > 0) {
+      throw new BadRequestException(`Unknown page key(s): ${unknown.join(', ')}`);
+    }
+    return uniqueKeys;
+  }
+
+  /** Resolve a plan write to its page list + derived module list. pageKeys
+   *  wins when present; otherwise moduleKeys expand to all of their pages. */
+  private async resolvePlanPages(
+    client: PoolClient,
+    dto: { moduleKeys?: string[]; pageKeys?: string[] },
+  ): Promise<{ pageKeys: string[]; moduleKeys: string[] }> {
+    if (dto.pageKeys !== undefined) {
+      const pageKeys = this.validatePageKeys(dto.pageKeys);
+      return { pageKeys, moduleKeys: deriveModules(pageKeys) };
+    }
+    const moduleKeys = await this.validateModuleKeys(client, dto.moduleKeys ?? []);
+    return { pageKeys: allPagesForModules(moduleKeys), moduleKeys };
+  }
+
+  private async writePlanGrants(client: PoolClient, planId: string, pageKeys: string[], moduleKeys: string[]) {
+    await client.query('DELETE FROM plan_pages WHERE plan_id = $1', [planId]);
+    for (const pageKey of pageKeys) {
+      await client.query('INSERT INTO plan_pages (plan_id, page_key) VALUES ($1,$2)', [planId, pageKey]);
+    }
+    await client.query('DELETE FROM plan_modules WHERE plan_id = $1', [planId]);
+    for (const moduleKey of moduleKeys) {
+      await client.query('INSERT INTO plan_modules (plan_id, module_key) VALUES ($1,$2)', [planId, moduleKey]);
+    }
+  }
+
   private async fetchPlanWithClient(client: PoolClient, id: string, deleted: boolean | 'any' = false) {
     const deletedClause = deleted === 'any' ? '' : deleted ? 'AND p.deleted_at IS NOT NULL' : 'AND p.deleted_at IS NULL';
     const res = await client.query(
       `SELECT ${PLAN_COLUMNS},
               COALESCE(array_agg(pm.module_key ORDER BY pm.module_key) FILTER (WHERE pm.module_key IS NOT NULL), '{}') AS module_keys,
               (SELECT COUNT(*)::int FROM company_subscriptions cs WHERE cs.plan_id = p.id AND cs.status <> 'closed') AS company_count,
-              (SELECT COUNT(*)::int FROM branch_subscriptions bs WHERE bs.plan_id = p.id AND bs.deleted_at IS NULL AND bs.status IN ('trialing','active','grace')) AS active_branch_count
+              (SELECT COUNT(*)::int FROM branch_subscriptions bs WHERE bs.plan_id = p.id AND bs.deleted_at IS NULL AND bs.status IN ('trialing','active','grace')) AS active_branch_count,
+              (SELECT COALESCE(array_agg(pp.page_key ORDER BY pp.page_key), '{}') FROM plan_pages pp WHERE pp.plan_id = p.id) AS page_keys
          FROM subscription_plans p
          LEFT JOIN plan_modules pm ON pm.plan_id = p.id
         WHERE p.id = $1 ${deletedClause}
@@ -158,7 +205,19 @@ export class SubscriptionsService {
         ORDER BY r.sort_order, r.display_name`,
       [row.id],
     );
-    return { ...row, modules };
+    const pageRows = await this.db.platformQuery<{ page_key: string }>(
+      'SELECT page_key FROM plan_pages WHERE plan_id = $1',
+      [row.id],
+    );
+    const grantedPages = new Set(pageRows.map((r) => r.page_key));
+    return {
+      ...row,
+      page_keys: [...grantedPages],
+      modules: modules.map((m: any) => ({
+        ...m,
+        pages: pagesForModule(m.module_key).map((page) => ({ ...page, ticked: grantedPages.has(page.page_key) })),
+      })),
+    };
   }
 
   async listPlans(user: AuthedUser, deleted = false) {
@@ -167,7 +226,8 @@ export class SubscriptionsService {
       `SELECT ${PLAN_COLUMNS},
               COALESCE(array_agg(pm.module_key ORDER BY pm.module_key) FILTER (WHERE pm.module_key IS NOT NULL), '{}') AS module_keys,
               (SELECT COUNT(*)::int FROM company_subscriptions cs WHERE cs.plan_id = p.id AND cs.status <> 'closed') AS company_count,
-              (SELECT COUNT(*)::int FROM branch_subscriptions bs WHERE bs.plan_id = p.id AND bs.deleted_at IS NULL AND bs.status IN ('trialing','active','grace')) AS active_branch_count
+              (SELECT COUNT(*)::int FROM branch_subscriptions bs WHERE bs.plan_id = p.id AND bs.deleted_at IS NULL AND bs.status IN ('trialing','active','grace')) AS active_branch_count,
+              (SELECT COALESCE(array_agg(pp.page_key ORDER BY pp.page_key), '{}') FROM plan_pages pp WHERE pp.plan_id = p.id) AS page_keys
          FROM subscription_plans p
          LEFT JOIN plan_modules pm ON pm.plan_id = p.id
         WHERE ${deleted ? 'p.deleted_at IS NOT NULL' : 'p.deleted_at IS NULL'}
@@ -182,7 +242,8 @@ export class SubscriptionsService {
       `SELECT ${PLAN_COLUMNS},
               COALESCE(array_agg(pm.module_key ORDER BY pm.module_key) FILTER (WHERE pm.module_key IS NOT NULL), '{}') AS module_keys,
               (SELECT COUNT(*)::int FROM company_subscriptions cs WHERE cs.plan_id = p.id AND cs.status <> 'closed') AS company_count,
-              (SELECT COUNT(*)::int FROM branch_subscriptions bs WHERE bs.plan_id = p.id AND bs.deleted_at IS NULL AND bs.status IN ('trialing','active','grace')) AS active_branch_count
+              (SELECT COUNT(*)::int FROM branch_subscriptions bs WHERE bs.plan_id = p.id AND bs.deleted_at IS NULL AND bs.status IN ('trialing','active','grace')) AS active_branch_count,
+              (SELECT COALESCE(array_agg(pp.page_key ORDER BY pp.page_key), '{}') FROM plan_pages pp WHERE pp.plan_id = p.id) AS page_keys
          FROM subscription_plans p
          LEFT JOIN plan_modules pm ON pm.plan_id = p.id
         WHERE p.id = $1
@@ -198,7 +259,7 @@ export class SubscriptionsService {
     this.validatePlanValues(dto, false);
 
     const planId = await this.db.withTransaction(async (client) => {
-      const moduleKeys = await this.validateModuleKeys(client, dto.moduleKeys);
+      const { pageKeys, moduleKeys } = await this.resolvePlanPages(client, dto);
       const inserted = await client.query(
         `INSERT INTO subscription_plans
            (name, duration_months, price, branch_limit, employee_limit, counter_limit, trial_days, grace_days, feature_flags)
@@ -217,9 +278,7 @@ export class SubscriptionsService {
         ],
       );
       const id: string = inserted.rows[0].id;
-      for (const moduleKey of moduleKeys) {
-        await client.query('INSERT INTO plan_modules (plan_id, module_key) VALUES ($1,$2)', [id, moduleKey]);
-      }
+      await this.writePlanGrants(client, id, pageKeys, moduleKeys);
       await this.audit.log(client, {
         ...this.auditContext(user),
         entityId: id,
@@ -285,22 +344,30 @@ export class SubscriptionsService {
         });
       }
 
-      if (dto.moduleKeys !== undefined) {
-        const moduleKeys = await this.validateModuleKeys(client, dto.moduleKeys);
-        const oldKeys: string[] = before.module_keys ?? [];
-        if (JSON.stringify([...oldKeys].sort()) !== JSON.stringify([...moduleKeys].sort())) {
-          await client.query('DELETE FROM plan_modules WHERE plan_id = $1', [id]);
-          for (const moduleKey of moduleKeys) {
-            await client.query('INSERT INTO plan_modules (plan_id, module_key) VALUES ($1,$2)', [id, moduleKey]);
-          }
+      if (dto.pageKeys !== undefined || dto.moduleKeys !== undefined) {
+        const { pageKeys, moduleKeys } = await this.resolvePlanPages(client, dto);
+        const oldPageKeys: string[] = before.page_keys ?? [];
+        if (JSON.stringify([...oldPageKeys].sort()) !== JSON.stringify([...pageKeys].sort())) {
+          await this.writePlanGrants(client, id, pageKeys, moduleKeys);
           await this.audit.log(client, {
             ...this.auditContext(user),
             entityId: id,
             action: 'edit',
-            fieldName: 'modules',
-            oldValue: oldKeys.join(','),
-            newValue: moduleKeys.join(','),
+            fieldName: 'pages',
+            oldValue: oldPageKeys.join(','),
+            newValue: pageKeys.join(','),
           });
+          const oldKeys: string[] = before.module_keys ?? [];
+          if (JSON.stringify([...oldKeys].sort()) !== JSON.stringify([...moduleKeys].sort())) {
+            await this.audit.log(client, {
+              ...this.auditContext(user),
+              entityId: id,
+              action: 'edit',
+              fieldName: 'modules',
+              oldValue: oldKeys.join(','),
+              newValue: moduleKeys.join(','),
+            });
+          }
         }
       }
     });

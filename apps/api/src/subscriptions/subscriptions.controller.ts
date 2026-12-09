@@ -22,7 +22,8 @@ class CreatePlanDto {
   @IsOptional() @IsInt() employeeLimit?: number | null;
   @IsOptional() @IsInt() trialDays?: number;
   @IsOptional() @IsInt() graceDays?: number;
-  @IsArray() @IsString({ each: true }) moduleKeys: string[];
+  @IsOptional() @IsArray() @IsString({ each: true }) moduleKeys?: string[];
+  @IsOptional() @IsArray() @IsString({ each: true }) pageKeys?: string[];
   @IsOptional() @IsObject() featureFlags?: Record<string, unknown>;
 }
 
@@ -35,6 +36,7 @@ class UpdatePlanDto {
   @IsOptional() @IsInt() trialDays?: number;
   @IsOptional() @IsInt() graceDays?: number;
   @IsOptional() @IsArray() @IsString({ each: true }) moduleKeys?: string[];
+  @IsOptional() @IsArray() @IsString({ each: true }) pageKeys?: string[];
   @IsOptional() @IsObject() featureFlags?: Record<string, unknown>;
 }
 

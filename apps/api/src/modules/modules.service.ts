@@ -4,6 +4,7 @@ import { AuditService } from '../audit/audit.service';
 import { seedBranchSampleTemplates } from '../printing/sample-templates';
 import { AuthService } from '../auth/auth.service';
 import { AuthedUser } from '../auth/auth.types';
+import { allPagesForModules, pagesForModule } from './page-registry';
 
 /**
  * The ONE module registry (spec sections 9/16, build rule 7).
@@ -22,7 +23,10 @@ export class ModulesService {
     if (!user.isPlatform) throw new ForbiddenException('SaaS admin only');
   }
 
-  /** Registry with this company's grants and the caller's rights. */
+  /** Registry with this company's grants and the caller's rights. Each
+   *  module also carries its pages (page registry) with the company's
+   *  page-level grant state: a company with NO company_pages rows at all
+   *  is legacy/grandfathered and holds every page of its granted modules. */
   async myModules(user: AuthedUser) {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
@@ -33,11 +37,21 @@ export class ModulesService {
           ORDER BY r.sort_order, r.display_name`,
         [user.companyId],
       );
+      const pageRes = await client.query<{ page_key: string }>(
+        'SELECT page_key FROM company_pages WHERE company_id = $1',
+        [user.companyId],
+      );
+      const grantedPages = new Set(pageRes.rows.map((r) => r.page_key));
+      const pageGated = grantedPages.size > 0;
       return res.rows.map((row) => ({
         ...row,
         usable_by_me:
           row.granted_to_company &&
           (user.rights.includes('*') || user.rights.includes(`${row.module_key}.use`)),
+        pages: pagesForModule(row.module_key).map((page) => ({
+          ...page,
+          granted_to_company: pageGated ? grantedPages.has(page.page_key) : row.granted_to_company,
+        })),
       }));
     });
   }
@@ -145,13 +159,21 @@ export class ModulesService {
             [companyId, key],
           );
         }
+        const pp = await client.query('SELECT page_key FROM plan_pages WHERE plan_id = $1 ORDER BY page_key', [plan.id]);
+        const pageKeys: string[] = pp.rows.map((r: any) => r.page_key);
+        for (const key of pageKeys) {
+          await client.query(
+            'INSERT INTO company_pages (company_id, page_key) VALUES ($1,$2) ON CONFLICT DO NOTHING',
+            [companyId, key],
+          );
+        }
         // Canonical snapshot keys (snake_case) — the one shape every reader
         // (Company Admin limits, lifecycle detail, SB2 gate) relies on.
         const snapshot = {
           plan_id: plan.id, plan_name: plan.name, duration_months: plan.duration_months,
           price: String(plan.price), branch_limit: plan.branch_limit, employee_limit: plan.employee_limit, counter_limit: plan.counter_limit ?? null,
           trial_days: plan.trial_days, grace_days: plan.grace_days,
-          modules: moduleKeys, feature_flags: plan.feature_flags ?? {},
+          modules: moduleKeys, pages: pageKeys, feature_flags: plan.feature_flags ?? {},
         };
         const dates = await client.query(
           `SELECT COALESCE($1::date, CURRENT_DATE) AS starts_on,
@@ -230,6 +252,15 @@ export class ModulesService {
         await client.query(
           'INSERT INTO company_modules (company_id, module_key) VALUES ($1,$2) ON CONFLICT DO NOTHING',
           [companyId, key],
+        );
+      }
+      // A manual module grant grants ALL of the module's pages (page-level
+      // grants are set by plans; this editor works at module level).
+      await client.query('DELETE FROM company_pages WHERE company_id = $1', [companyId]);
+      for (const pageKey of allPagesForModules(moduleKeys)) {
+        await client.query(
+          'INSERT INTO company_pages (company_id, page_key) VALUES ($1,$2) ON CONFLICT DO NOTHING',
+          [companyId, pageKey],
         );
       }
       await this.audit.log(client, {

@@ -5,6 +5,7 @@ import { AttachmentsSection } from '@/components/attachments';
 import { focusField, formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import { useCompanyPages, sectionVisible } from '@/components/use-company-pages';
 
 interface Product {
   id: string;
@@ -35,6 +36,7 @@ const selectStyle: React.CSSProperties = { padding: '0.55rem 0.7rem', border: '1
 // div/mul factors, per-gram labour). Stock is shown read-only; it moves only
 // through documents.
 export default function ProductsPage() {
+  const pages = useCompanyPages();
   const [rows, setRows] = useState<Product[] | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
   const [catFilter, setCatFilter] = useState('');
@@ -217,6 +219,7 @@ export default function ProductsPage() {
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
+      {sectionVisible(pages, 'products.categories') && (<>
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
         <h3 style={{ marginTop: 0 }}>Categories</h3>
         {categories.length === 0 && <p className="gv-muted">No categories yet.</p>}
@@ -261,6 +264,8 @@ export default function ProductsPage() {
         )}
       </div>
 
+      </>)}
+      {sectionVisible(pages, 'products.products') && (<>
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
         <h3 style={{ marginTop: 0 }}>{editingId ? 'Edit product' : 'Add a product'}</h3>
         <form onSubmit={save} onKeyDown={formEnterChain} data-enter-chain>
@@ -351,6 +356,7 @@ export default function ProductsPage() {
         </div>
         </>
       )}
+      </>)}
     </div>
   );
 }
