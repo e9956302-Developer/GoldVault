@@ -693,9 +693,9 @@ export default function AdminPlansPage() {
                 return (
                   <div key={box.name} className={`gv-mod-tile${boxState === true ? ' is-full' : boxState === 'mixed' ? ' is-partial' : ''}`}>
                     <div className="gv-mod-tile-head">
-                      <div>
-                        <div className="gv-mod-tile-name">{box.name}</div>
-                        <div className="gv-mod-count">{boxOn} of {boxKeys.length} pages</div>
+                      <div className="gv-mod-tile-title">
+                        <span className="gv-mod-tile-name">{box.name}</span>
+                        <span className="gv-mod-count">{boxOn} of {boxKeys.length} pages</span>
                       </div>
                       <ModuleAccessSwitch label={box.name} checked={boxState} onToggle={() => flipKeys(boxKeys, boxState === true)} />
                     </div>
@@ -928,9 +928,9 @@ export default function AdminPlansPage() {
                                   return (
                                     <div key={box.name} className={`gv-mod-tile${boxState === true ? ' is-full' : boxState === 'mixed' ? ' is-partial' : ''}`}>
                                       <div className="gv-mod-tile-head">
-                                        <div>
-                                          <div className="gv-mod-tile-name">{box.name}</div>
-                                          <div className="gv-mod-count">{boxOn} of {boxKeys.length} pages</div>
+                                        <div className="gv-mod-tile-title">
+                                          <span className="gv-mod-tile-name">{box.name}</span>
+                                          <span className="gv-mod-count">{boxOn} of {boxKeys.length} pages</span>
                                         </div>
                                         <ModuleAccessSwitch label={box.name} checked={boxState} disabled />
                                       </div>
