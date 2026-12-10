@@ -59,6 +59,7 @@ export const NOTIFICATION_TYPES: NotificationType[] = [
   T('subscription_invoice_issued', 'Invoice issued', 'company_admins', 'attention', '/company/subscription'),
   T('subscription_payment_verified', 'Payment verified', 'company_admins', 'info', '/company/subscription'),
   T('subscription_payment_rejected', 'Payment rejected', 'company_admins', 'urgent', '/company/subscription'),
+  T('subscription_payment_reversed', 'Payment reversed', 'company_admins', 'urgent', '/company/subscription'),
   T('subscription_expiring_soon', 'Subscription expiring soon', 'company_admins', 'attention', '/company/subscription'),
   T('subscription_grace_started', 'Subscription in grace', 'company_admins', 'urgent', '/company/subscription'),
   T('subscription_expired', 'Subscription expired', 'company_admins', 'urgent', '/company/subscription'),

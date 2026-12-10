@@ -138,21 +138,24 @@ export class SubscriptionsOpsService {
     };
   }
 
+  /** Own notification rows only (new per-recipient schema). Field names
+   *  match the legacy response, with type_key aliased as type. */
   async myNotifications(user: AuthedUser, unreadOnly: boolean) {
     return this.db.platformQuery(
-      `SELECT id, type, title, body, entity_table, entity_id, read_at, created_at
+      `SELECT id, type_key AS type, title, body, entity_table, entity_id, read_at, created_at
          FROM notifications
-        WHERE company_id = $1 AND (employee_id IS NULL OR employee_id = $2)
+        WHERE recipient_employee_id = $1 AND deleted_at IS NULL
           ${unreadOnly ? 'AND read_at IS NULL' : ''}
         ORDER BY created_at DESC LIMIT 100`,
-      [user.companyId, user.employeeId],
+      [user.employeeId],
     );
   }
 
   async markNotificationRead(user: AuthedUser, id: string) {
     await this.db.platformQuery(
-      `UPDATE notifications SET read_at = now() WHERE id = $1 AND company_id = $2 AND (employee_id IS NULL OR employee_id = $3)`,
-      [id, user.companyId, user.employeeId],
+      `UPDATE notifications SET read_at = now()
+        WHERE id = $1 AND recipient_employee_id = $2 AND deleted_at IS NULL`,
+      [id, user.employeeId],
     );
     return { id, read: true };
   }

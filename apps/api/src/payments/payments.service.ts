@@ -120,6 +120,12 @@ export class PaymentsService {
     return res.rows;
   }
 
+  /**
+   * Company-facing payment outcome via the central notification service
+   * (company_admins audience from the registry). Legacy type keys map to
+   * registry keys. Runs inside the caller's transaction; the caller emits
+   * the returned rows after commit.
+   */
   private async notify(
     client: PoolClient,
     companyId: string,
@@ -128,12 +134,22 @@ export class PaymentsService {
     title: string,
     body: string,
     paymentId: string,
-  ) {
-    await client.query(
-      `INSERT INTO notifications (company_id, branch_id, employee_id, type, title, body, entity_table, entity_id)
-       VALUES ($1,$2,NULL,$3,$4,$5,'subscription_payments',$6)`,
-      [companyId, branchId, type, title, body, paymentId],
-    );
+  ): Promise<NotificationRow[]> {
+    const typeKey =
+      ({
+        payment_verified: 'subscription_payment_verified',
+        payment_rejected: 'subscription_payment_rejected',
+        payment_reversed: 'subscription_payment_reversed',
+      } as Record<string, string>)[type] ?? type;
+    return this.notifications.notify(client, typeKey, {
+      title,
+      body,
+      companyId,
+      branchId,
+      entityTable: 'subscription_payments',
+      entityId: paymentId,
+      linkPath: '/company/subscription',
+    });
   }
 
   /**
@@ -286,7 +302,8 @@ export class PaymentsService {
   async recordPayment(user: AuthedUser, dto: PaymentInput) {
     this.requirePlatform(user);
     this.assertPayableAmount(dto.amount);
-    return this.db.withTransaction(async (client) => {
+    let noteRows: NotificationRow[] = [];
+    const result = await this.db.withTransaction(async (client) => {
       const invoice = await this.lockInvoice(client, dto.invoiceId);
       if (invoice.status === 'void') throw new ConflictException('This invoice is void and cannot accept payments');
       const branchSubs = await this.lockBranchSubs(client, invoice);
@@ -305,7 +322,7 @@ export class PaymentsService {
         newValue: `${this.fmt(dto.amount)} via ${dto.method} against invoice ${invoice.invoice_no} (recorded verified by SaaS admin)`,
       });
       const { invoice: settled, extended, newPeriodEnd } = await this.settle(client, user, payment, invoice, branchSubs);
-      await this.notify(
+      noteRows = await this.notify(
         client,
         invoice.company_id,
         branchSubs[0]?.branch_id ?? null,
@@ -317,13 +334,16 @@ export class PaymentsService {
       );
       return { payment, invoice: settled, extended, newPeriodEnd };
     });
+    await this.notifications.emit(noteRows);
+    return result;
   }
 
   /** Approve a company's pending payment. Never extends twice: only a
    *  'pending' payment can be approved, and settlement runs under row locks. */
   async approvePayment(user: AuthedUser, paymentId: string) {
     this.requirePlatform(user);
-    return this.db.withTransaction(async (client) => {
+    let noteRows: NotificationRow[] = [];
+    const result = await this.db.withTransaction(async (client) => {
       const payment = await this.lockPayment(client, paymentId);
       if (payment.status === 'verified') {
         throw new ConflictException('This payment is already verified — approving again would extend the subscription twice');
@@ -353,7 +373,7 @@ export class PaymentsService {
       });
 
       const { invoice: settled, extended, newPeriodEnd } = await this.settle(client, user, verified, invoice, branchSubs);
-      await this.notify(
+      noteRows = await this.notify(
         client,
         invoice.company_id,
         branchSubs[0]?.branch_id ?? null,
@@ -365,13 +385,16 @@ export class PaymentsService {
       );
       return { payment: verified, invoice: settled, extended, newPeriodEnd };
     });
+    await this.notifications.emit(noteRows);
+    return result;
   }
 
   /** Reject a pending payment: invoice and subscription stay untouched. */
   async rejectPayment(user: AuthedUser, paymentId: string, reason: string) {
     this.requirePlatform(user);
     const clean = this.assertReason(reason, 'reject');
-    return this.db.withTransaction(async (client) => {
+    let noteRows: NotificationRow[] = [];
+    const result = await this.db.withTransaction(async (client) => {
       const payment = await this.lockPayment(client, paymentId);
       if (payment.status !== 'pending') {
         throw new ConflictException(`Only a pending payment can be rejected (this one is ${payment.status})`);
@@ -394,7 +417,7 @@ export class PaymentsService {
         newValue: 'rejected',
         reason: clean,
       });
-      await this.notify(
+      noteRows = await this.notify(
         client,
         payment.company_id,
         null,
@@ -405,6 +428,8 @@ export class PaymentsService {
       );
       return { payment: upd.rows[0] };
     });
+    await this.notifications.emit(noteRows);
+    return result;
   }
 
   /**
@@ -418,7 +443,8 @@ export class PaymentsService {
   async reversePayment(user: AuthedUser, paymentId: string, reason: string) {
     this.requirePlatform(user);
     const clean = this.assertReason(reason, 'reverse');
-    return this.db.withTransaction(async (client) => {
+    let noteRows: NotificationRow[] = [];
+    const result = await this.db.withTransaction(async (client) => {
       const payment = await this.lockPayment(client, paymentId);
       if (payment.is_reversal) throw new ConflictException('A reversal row cannot itself be reversed');
       if (payment.status !== 'verified') {
@@ -535,7 +561,7 @@ export class PaymentsService {
         }
       }
 
-      await this.notify(
+      noteRows = await this.notify(
         client,
         invoice.company_id,
         branchSubs[0]?.branch_id ?? null,
@@ -551,6 +577,8 @@ export class PaymentsService {
       );
       return { reversal, invoice: settled, periodRolledBack, newPeriodEnd };
     });
+    await this.notifications.emit(noteRows);
+    return result;
   }
 
   // ---------- company (tenant) ----------

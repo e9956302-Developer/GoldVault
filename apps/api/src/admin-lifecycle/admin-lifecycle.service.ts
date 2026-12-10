@@ -3,6 +3,7 @@ import * as bcrypt from 'bcryptjs';
 import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthedUser } from '../auth/auth.types';
+import { NotificationsService, NotificationRow } from '../notifications/notifications.service';
 
 /**
  * Company lifecycle (admin batch SB1; closes CRUD-audit gap 3 — companies
@@ -21,6 +22,7 @@ export class AdminLifecycleService {
   constructor(
     private readonly db: DbService,
     private readonly audit: AuditService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   private requirePlatform(user: AuthedUser) {
@@ -228,9 +230,10 @@ export class AdminLifecycleService {
     this.requirePlatform(user);
     const reason = dto.reason?.trim();
     if (!reason) throw new BadRequestException('A reason is required to suspend a company');
-    return this.db.withTransaction(async (client) => {
+    let noteRows: NotificationRow[] = [];
+    const result = await this.db.withTransaction(async (client) => {
       const cur = await client.query(
-        'SELECT id, status FROM companies WHERE id = $1 AND deleted_at IS NULL',
+        'SELECT id, name, status FROM companies WHERE id = $1 AND deleted_at IS NULL',
         [companyId],
       );
       if (!cur.rows[0]) throw new NotFoundException('Company not found');
@@ -252,8 +255,18 @@ export class AdminLifecycleService {
           action: 'suspend', fieldName: 'status', newValue: 'suspended', reason,
         });
       }
+      noteRows = await this.notifications.notify(client, 'company_suspended', {
+        title: 'Company suspended',
+        body: `${cur.rows[0].name} · ${reason}`,
+        linkPath: '/admin/companies',
+        companyId,
+        entityTable: 'companies',
+        entityId: companyId,
+      });
       return { ok: true, status: 'blocked' };
     });
+    await this.notifications.emit(noteRows);
+    return result;
   }
 
 /**
@@ -267,9 +280,10 @@ export class AdminLifecycleService {
     this.requirePlatform(user);
     const reason = dto.reason?.trim();
     if (!reason) throw new BadRequestException('A reason is required to cancel a company');
-    return this.db.withTransaction(async (client) => {
+    let noteRows: NotificationRow[] = [];
+    const result = await this.db.withTransaction(async (client) => {
       const cur = await client.query(
-        'SELECT id, status FROM companies WHERE id = $1 AND deleted_at IS NULL', [companyId]);
+        'SELECT id, name, status FROM companies WHERE id = $1 AND deleted_at IS NULL', [companyId]);
       if (!cur.rows[0]) throw new NotFoundException('Company not found');
       const oldStatus: string = cur.rows[0].status;
       await client.query(`UPDATE companies SET status = 'blocked' WHERE id = $1`, [companyId]);
@@ -296,8 +310,18 @@ export class AdminLifecycleService {
           action: 'cancel', fieldName: 'status', newValue: 'cancelled', reason,
         });
       }
+      noteRows = await this.notifications.notify(client, 'company_cancelled', {
+        title: 'Company cancelled',
+        body: `${cur.rows[0].name} · ${reason}`,
+        linkPath: '/admin/companies',
+        companyId,
+        entityTable: 'companies',
+        entityId: companyId,
+      });
       return { ok: true, status: 'blocked', subscriptionsCancelled: cs.rowCount + bs.rowCount };
     });
+    await this.notifications.emit(noteRows);
+    return result;
   }
 
   /**
@@ -340,9 +364,10 @@ export class AdminLifecycleService {
   /** Reactivate: status back to 'active' on company and live subscription. */
   async reactivateCompany(user: AuthedUser, companyId: string) {
     this.requirePlatform(user);
-    return this.db.withTransaction(async (client) => {
+    let noteRows: NotificationRow[] = [];
+    const result = await this.db.withTransaction(async (client) => {
       const cur = await client.query(
-        'SELECT id, status FROM companies WHERE id = $1 AND deleted_at IS NULL',
+        'SELECT id, name, status FROM companies WHERE id = $1 AND deleted_at IS NULL',
         [companyId],
       );
       if (!cur.rows[0]) throw new NotFoundException('Company not found');
@@ -365,8 +390,18 @@ export class AdminLifecycleService {
           action: 'reactivate', fieldName: 'status', oldValue: 'suspended', newValue: 'active',
         });
       }
+      noteRows = await this.notifications.notify(client, 'company_reactivated', {
+        title: 'Company reactivated',
+        body: cur.rows[0].name,
+        linkPath: '/admin/companies',
+        companyId,
+        entityTable: 'companies',
+        entityId: companyId,
+      });
       return { ok: true, status: 'active' };
     });
+    await this.notifications.emit(noteRows);
+    return result;
   }
 
   /**
