@@ -4,6 +4,7 @@ import { api } from '@/lib/api';
 import { focusField, formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 
 interface Party {
   id: string;
@@ -37,6 +38,7 @@ export default function PartiesPage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
+  const [tab, setTab] = useState<RecordTabKey>('existing');
   const nameRef = useRef<HTMLInputElement | null>(null);
 
   const load = useCallback(async (del = false) => {
@@ -90,8 +92,10 @@ export default function PartiesPage() {
         });
         setNotice(created.openingDoc ? `Party created. Opening balance posted as ${created.openingDoc.companyDocNo}.` : 'Party created.');
       }
+      const wasEditing = Boolean(editingId);
       setForm({ ...EMPTY }); setOpening({ amount: '', gold: '', direction: 'party_owes' }); setEditingId(null);
       load(showDeleted);
+      if (wasEditing) setTab('existing');
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
@@ -101,7 +105,7 @@ export default function PartiesPage() {
       name: p.name, mobile: p.mobile ?? '', cnic: p.cnic ?? '', address: p.address ?? '',
       is_customer: p.is_customer, is_vendor: p.is_vendor, is_refiner: p.is_refiner, is_bullion_dealer: p.is_bullion_dealer,
     });
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    setTab('create');
   }
 
   async function doDelete(id: string) {
@@ -114,17 +118,19 @@ export default function PartiesPage() {
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
-  function cancelEdit() { setEditingId(null); setForm({ ...EMPTY }); }
+  function cancelEdit() { setEditingId(null); setForm({ ...EMPTY }); setTab('existing'); }
 
-  // REQ-139 shortcuts: the create/edit form card is always on the page, so
-  // F2 saves it (except while the inline delete-reason prompt is open);
-  // F8 goes to Search, or to the form's first field while editing; Esc
-  // cancels the delete prompt / the edit, else clears the search.
+  // REQ-139 shortcuts, tab-aware: F2 saves the party form only while the
+  // Create tab is showing (and not while the inline delete-reason prompt
+  // is open), so it never submits a hidden form; F8 goes to the form's
+  // first field on the Create tab and to Search on the Existing tab; Esc
+  // cancels the delete prompt / the edit, else clears the search on the
+  // Existing tab.
   usePageShortcuts({
-    onSave: deletingId ? undefined : () => { void save({ preventDefault: () => {} } as React.FormEvent); },
+    onSave: tab !== 'create' || deletingId ? undefined : () => { void save({ preventDefault: () => {} } as React.FormEvent); },
     saveEnabled: !busy,
     onF8: () => {
-      if (editingId) { focusField(nameRef); return; }
+      if (tab === 'create') { focusField(nameRef); return; }
       const el = document.querySelector<HTMLInputElement>('[data-hotkey="search"]');
       el?.focus(); el?.select();
     },
@@ -132,7 +138,9 @@ export default function PartiesPage() {
       ? () => { setDeletingId(null); setDeleteReason(''); }
       : editingId
         ? cancelEdit
-        : () => pager.setQuery(''),
+        : tab === 'existing'
+          ? () => pager.setQuery('')
+          : undefined,
   });
 
   const roles = (p: Party) => [p.is_customer && 'Customer', p.is_vendor && 'Vendor', p.is_refiner && 'Refiner', p.is_bullion_dealer && 'Bullion dealer'].filter(Boolean).join(', ') || '—';
@@ -144,8 +152,15 @@ export default function PartiesPage() {
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
+      <RecordTabs
+        createLabel={editingId ? 'Edit Party' : 'Create New Party'}
+        existingLabel={`Existing Parties${rows ? ` (${rows.length})` : ''}`}
+        active={tab}
+        onChange={setTab}
+      />
+
+      {tab === 'create' && (
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
-        <h3 style={{ marginTop: 0 }}>{editingId ? 'Edit party' : 'Add a party'}</h3>
         <form onSubmit={save} onKeyDown={formEnterChain} data-enter-chain>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(15rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field"><label>Name</label><input ref={nameRef} required value={form.name} onChange={(e) => set('name', e.target.value)} /></div>
@@ -183,7 +198,10 @@ export default function PartiesPage() {
           </div>
         </form>
       </div>
+      )}
 
+      {tab === 'existing' && (
+      <>
       <div style={{ display: 'flex', gap: '1rem', alignItems: 'end', flexWrap: 'wrap' }}>
         <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer', paddingBottom: '0.6rem' }}>
           <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted
@@ -228,6 +246,8 @@ export default function PartiesPage() {
         </table>
         </div>
         </>
+      )}
+      </>
       )}
     </div>
   );

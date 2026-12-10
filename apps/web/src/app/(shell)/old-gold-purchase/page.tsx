@@ -4,10 +4,11 @@ import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
+import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 
 // Old Gold Purchase (spec section 9.1) + Return (section 5A) — OP / OPR.
-// Compact fast-entry design (REQ-137): two modes (Create / History) with the
-// mode control on the title line; Create is two panels — left: Div 1 (seller,
+// Compact fast-entry design (REQ-137): two tabs (Create New / Existing,
+// RecordTabs, owner rule 10 Dec 2026; opens on Create); Create is two panels — left: Div 1 (seller,
 // date, gold rate) and Div 2 (purchase lines worked as a single entry row +
 // cart); right (sticky): the seller's live updated balances, settlement and
 // Save Transaction (save AND post in one action). The branch comes from the
@@ -144,9 +145,9 @@ export default function OldGoldPurchasePage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
-  const [mode, setMode] = useState<'create' | 'history'>('create');
+  const [tab, setTab] = useState<RecordTabKey>('create');
 
-  // create-form state (preserved across mode switches)
+  // create-form state (preserved across tab switches)
   const [editingId, setEditingId] = useState<string | null>(null);
   const [sellerMode, setSellerMode] = useState<'party' | 'walkin'>('party');
   const [fPartyId, setFPartyId] = useState('');
@@ -171,7 +172,7 @@ export default function OldGoldPurchasePage() {
   const [rateHistoryOpen, setRateHistoryOpen] = useState(false);
   const [rateHistory, setRateHistory] = useState<RateEntry[] | null>(null);
 
-  // view / confirm state (History)
+  // view / confirm state (Existing tab)
   const [view, setView] = useState<DocDetail | null>(null);
   const [postConfirm, setPostConfirm] = useState<DocDetail | null>(null);
   const [returnFor, setReturnFor] = useState<DocDetail | null>(null);
@@ -402,12 +403,6 @@ export default function OldGoldPurchasePage() {
   }
 
   // ---------- form lifecycle ----------
-  function focusSeller() {
-    if (editingId) { snapNameRef.current?.focus(); return; }
-    if (sellerMode === 'walkin') { walkNameRef.current?.focus(); return; }
-    sellerRef.current?.focus();
-  }
-
   function resetForm() {
     setEditingId(null);
     setSellerMode('party'); setFPartyId('');
@@ -445,7 +440,7 @@ export default function OldGoldPurchasePage() {
       })));
       setEntry({ ...EMPTY_LINE });
       setView(null); setPostConfirm(null); setReturnFor(null);
-      setMode('create');
+      setTab('create');
       window.scrollTo({ top: 0, behavior: 'smooth' });
       setTimeout(() => snapNameRef.current?.focus(), 60);
     } catch (err: any) { fail(err.message); }
@@ -534,13 +529,13 @@ export default function OldGoldPurchasePage() {
       const companyNo = r.companyDocNo ?? r.company_doc_no ?? '';
       const serialNo = r.branchSerialNo ?? r.branch_serial_no ?? '';
       resetForm();
-      setMode('create');
+      setTab('create');
       notify(`Posted — Company document no. ${companyNo} · Branch serial ${serialNo}`);
       await reload();
       sellerRef.current?.focus();
     } catch (err: any) {
       // The document exists as a draft — never claim it posted.
-      setMode('history');
+      setTab('existing');
       fail(`${err.message} — the purchase was saved as a draft and not posted.`);
       await reload();
     } finally { setBusy(false); }
@@ -559,17 +554,17 @@ export default function OldGoldPurchasePage() {
         notify('Draft created. It has no document number yet — numbers are assigned when it is posted.');
       }
       setEditingId(null);
-      setMode('history');
+      setTab('existing');
       await reload();
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
   }
 
   function cancelEdit() {
     resetForm();
-    setMode('history');
+    setTab('existing');
   }
 
-  // ---------- history actions ----------
+  // ---------- existing-tab actions ----------
   async function openView(doc: DocRow) {
     fail('');
     try {
@@ -666,8 +661,8 @@ export default function OldGoldPurchasePage() {
   }
 
   usePageShortcuts({
-    onSave: mode === 'create' ? () => { void saveTransaction(); } : undefined,
-    onF8: mode === 'create' ? () => { grossRef.current?.focus(); } : undefined,
+    onSave: tab === 'create' ? () => { void saveTransaction(); } : undefined,
+    onF8: tab === 'create' ? () => { grossRef.current?.focus(); } : undefined,
   });
 
   const updGoldTag = balanceView ? balanceTag(balanceView.updGold) : null;
@@ -681,21 +676,23 @@ export default function OldGoldPurchasePage() {
     <div>
       <div className="gv-gc-title-row">
         <h1 style={{ margin: 0 }}>Old Gold Purchase</h1>
-        <div className="gv-gc-modes" role="group" aria-label="Old Gold Purchase mode">
-          <button type="button" aria-pressed={mode === 'create'} onClick={() => { setMode('create'); setTimeout(focusSeller, 60); }}>Create</button>
-          <button type="button" aria-pressed={mode === 'history'} onClick={() => setMode('history')}>History</button>
-        </div>
       </div>
-      {mode === 'create' && !noBranch && (
+      <RecordTabs
+        createLabel="Create New Old Gold Purchase"
+        existingLabel={`Existing Old Gold Purchases${docs ? ` (${docs.length})` : ''}`}
+        active={tab}
+        onChange={setTab}
+      />
+      {tab === 'create' && !noBranch && (
         <ShortcutStrip keys={entryStripKeys({ f8Label: 'First line field' })} />
       )}
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
       {noBranch && <p className="gv-error">Your account is not linked to a branch</p>}
 
-      {/* ================= CREATE MODE ================= */}
+      {/* ================= CREATE TAB ================= */}
       {!noBranch && (
-      <div style={{ display: mode === 'create' ? undefined : 'none' }}>
+      <div style={{ display: tab === 'create' ? undefined : 'none' }}>
         <div className="gv-gc-wrap">
           {/* ---------- left panel: two separate divs ---------- */}
           <div className="gv-gc-left">
@@ -1016,8 +1013,8 @@ export default function OldGoldPurchasePage() {
       </div>
       )}
 
-      {/* ================= HISTORY MODE ================= */}
-      <div style={{ display: mode === 'history' && !noBranch ? undefined : 'none' }}>
+      {/* ================= EXISTING TAB ================= */}
+      <div style={{ display: tab === 'existing' && !noBranch ? undefined : 'none' }}>
         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
           <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
             <option value="">All statuses</option>

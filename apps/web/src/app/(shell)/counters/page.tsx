@@ -4,6 +4,7 @@ import { api } from '@/lib/api';
 import { focusField, formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 
 interface Counter {
   id: string;
@@ -56,6 +57,7 @@ export default function CountersPage() {
   const [closeForm, setCloseForm] = useState<Record<string, { gold: string; cash: string; note: string }>>({});
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [tab, setTab] = useState<RecordTabKey>('existing');
   const [busy, setBusy] = useState(false);
   const nameRef = useRef<HTMLInputElement | null>(null);
 
@@ -166,16 +168,20 @@ export default function CountersPage() {
   // that create form — the per-counter open/close-session and verify
   // panels are deliberately NOT bound (several can be open at once, and
   // session close must never sit on a save key). Esc cancels an open
-  // rename / delete-reason prompt.
+  // rename / delete-reason prompt. With the two-tab layout, F2/F8 act only
+  // while the Create tab shows the form, and Esc only while the Existing
+  // tab shows the rename / delete prompts.
   usePageShortcuts({
-    onSave: renamingId || deletingId ? undefined : () => { void create({ preventDefault: () => {} } as React.FormEvent); },
+    onSave: tab === 'create' && !renamingId && !deletingId ? () => { void create({ preventDefault: () => {} } as React.FormEvent); } : undefined,
     saveEnabled: !busy,
-    onF8: () => focusField(nameRef),
-    onEsc: renamingId
-      ? () => setRenamingId(null)
-      : deletingId
-        ? () => { setDeletingId(null); setDelReason(''); }
-        : undefined,
+    onF8: tab === 'create' ? () => focusField(nameRef) : undefined,
+    onEsc: tab !== 'existing'
+      ? undefined
+      : renamingId
+        ? () => setRenamingId(null)
+        : deletingId
+          ? () => { setDeletingId(null); setDelReason(''); }
+          : undefined,
   });
 
   const branchName = (id: string) => branches.find((b) => b.id === id)?.name ?? '';
@@ -200,8 +206,15 @@ export default function CountersPage() {
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
+      <RecordTabs
+        createLabel="Create New Counter"
+        existingLabel={`Existing Counters${rows ? ` (${rows.length})` : ''}`}
+        active={tab}
+        onChange={setTab}
+      />
+
+      {tab === 'create' && (
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
-        <h3 style={{ marginTop: 0 }}>Add a counter</h3>
         <form onSubmit={create} onKeyDown={formEnterChain} data-enter-chain style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'end' }}>
           <div className="gv-field" style={{ marginBottom: 0 }}>
             <label>Branch</label>
@@ -216,7 +229,10 @@ export default function CountersPage() {
           <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>Add counter</button>
         </form>
       </div>
+      )}
 
+      {tab === 'existing' && (
+      <>
       {!rows && <p className="gv-muted">Loading…</p>}
       {rows && rows.length === 0 && <p className="gv-muted">No counters yet.</p>}
       {rows && rows.length > 0 && <RecordPagerBar pager={pager} noun="counters" />}
@@ -322,6 +338,8 @@ export default function CountersPage() {
           );
         })}
       </div>
+      </>
+      )}
     </div>
   );
 }

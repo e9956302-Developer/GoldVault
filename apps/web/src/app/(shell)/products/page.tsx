@@ -6,6 +6,7 @@ import { focusField, formEnterChain, usePageShortcuts } from '@/components/use-p
 import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { useCompanyPages, sectionVisible } from '@/components/use-company-pages';
+import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 
 interface Product {
   id: string;
@@ -53,6 +54,8 @@ export default function ProductsPage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
+  const [catTab, setCatTab] = useState<RecordTabKey>('existing');
+  const [prodTab, setProdTab] = useState<RecordTabKey>('existing');
   const nameRef = useRef<HTMLInputElement | null>(null);
 
   const loadCategories = useCallback(async () => {
@@ -115,9 +118,11 @@ export default function ProductsPage() {
     if (numError) { setError(numError); return; }
     setBusy(true); setError(''); setNotice('');
     try {
+      const wasEditing = Boolean(editingId);
       if (editingId) { await api(`/products/${editingId}`, { method: 'PATCH', body: JSON.stringify(payload()) }); setNotice('Product updated.'); }
       else { await api('/products', { method: 'POST', body: JSON.stringify(payload()) }); setNotice('Product created.'); }
       setForm({ ...EMPTY }); setEditingId(null); load(catFilter, showDeleted);
+      if (wasEditing) setProdTab('existing');
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
@@ -128,7 +133,7 @@ export default function ProductsPage() {
       mul_factor: p.mul_factor ?? '', per_gram_lab: p.per_gram_lab ?? '', labour_jeweller: p.labour_jeweller ?? '',
       is_scrap: p.is_scrap, category_id: p.category_id ?? '',
     });
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    setProdTab('create');
   }
 
   async function doDelete(id: string) {
@@ -182,19 +187,20 @@ export default function ProductsPage() {
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
-  function cancelEdit() { setEditingId(null); setForm({ ...EMPTY }); }
+  function cancelEdit() { setEditingId(null); setForm({ ...EMPTY }); setProdTab('existing'); }
 
-  // REQ-139 shortcuts: the product form card is always on the page, so F2
-  // saves it — except while an inline prompt (product delete, category
-  // rename/delete) is open; those keep their own buttons. F8 goes to
-  // Search, or to the form's first field while editing; Esc cancels the
-  // open inline prompt / the edit, else clears search + category filter.
+  // REQ-139 shortcuts: F2 saves the product form, but only while its
+  // Create/Edit tab is showing and no inline prompt (product delete,
+  // category rename/delete) is open; those keep their own buttons. F8
+  // goes to Search, or to the form's first field while editing on the
+  // form tab; Esc cancels the open inline prompt / the edit, else
+  // clears search + category filter.
   const inlinePromptOpen = Boolean(deletingId || deletingCat || renamingCat);
   usePageShortcuts({
-    onSave: inlinePromptOpen ? undefined : () => { void save({ preventDefault: () => {} } as React.FormEvent); },
+    onSave: inlinePromptOpen || prodTab !== 'create' ? undefined : () => { void save({ preventDefault: () => {} } as React.FormEvent); },
     saveEnabled: !busy,
     onF8: () => {
-      if (editingId) { focusField(nameRef); return; }
+      if (editingId && prodTab === 'create') { focusField(nameRef); return; }
       const els = document.querySelectorAll<HTMLInputElement>('[data-hotkey="search"]');
       const el = els[els.length - 1];
       el?.focus(); el?.select();
@@ -220,14 +226,24 @@ export default function ProductsPage() {
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
       {sectionVisible(pages, 'products.categories') && (<>
+      <h3 style={{ marginTop: 0 }}>Categories</h3>
+      <RecordTabs
+        createLabel="Create New Category"
+        existingLabel={`Existing Categories (${categories.length})`}
+        active={catTab}
+        onChange={setCatTab}
+      />
+      {catTab === 'create' && (
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
-        <h3 style={{ marginTop: 0 }}>Categories</h3>
-        {categories.length === 0 && <p className="gv-muted">No categories yet.</p>}
-        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginBottom: categories.length ? '0.75rem' : 0 }}>
+        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
           <input placeholder="New category name" value={newCat} onChange={(e) => setNewCat(e.target.value)} style={{ padding: '0.5rem 0.6rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />
           <button className="gv-btn-secondary" disabled={busy} onClick={() => addCategory(newCat)}>Add category</button>
           <button className="gv-btn-secondary" disabled={busy} onClick={seedStandard}>Add standard categories</button>
         </div>
+      </div>
+      )}
+      {catTab === 'existing' && (<>
+        {categories.length === 0 && <p className="gv-muted">No categories yet.</p>}
         {categories.length > 0 && (
           <>
           <RecordPagerBar pager={catPager} noun="categories" />
@@ -262,12 +278,19 @@ export default function ProductsPage() {
           </div>
           </>
         )}
-      </div>
+      </>)}
 
       </>)}
       {sectionVisible(pages, 'products.products') && (<>
+      {sectionVisible(pages, 'products.categories') && <h3 style={{ marginTop: '1.25rem' }}>Products</h3>}
+      <RecordTabs
+        createLabel={editingId ? 'Edit Product' : 'Create New Product'}
+        existingLabel={`Existing Products${rows ? ` (${rows.length})` : ''}`}
+        active={prodTab}
+        onChange={setProdTab}
+      />
+      {prodTab === 'create' && (
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
-        <h3 style={{ marginTop: 0 }}>{editingId ? 'Edit product' : 'Add a product'}</h3>
         <form onSubmit={save} onKeyDown={formEnterChain} data-enter-chain>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(13rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field"><label>Name</label><input ref={nameRef} required value={form.name} onChange={(e) => set('name', e.target.value)} /></div>
@@ -299,7 +322,8 @@ export default function ProductsPage() {
           <AttachmentsSection entityTable="products" entityId={editingId} uploadKind="photo" heading="Photos" />
         )}
       </div>
-
+      )}
+      {prodTab === 'existing' && (<>
       <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
         <div className="gv-field" style={{ flex: '0 1 14rem' }}>
           <label>Filter by category</label>
@@ -356,6 +380,7 @@ export default function ProductsPage() {
         </div>
         </>
       )}
+      </>)}
       </>)}
     </div>
   );

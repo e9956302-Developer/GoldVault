@@ -4,6 +4,7 @@ import { api } from '@/lib/api';
 import { focusField, formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 
 // Openings (spec 9.11, Gate 0): load a branch's starting position — party
 // gold/cash balances (Opening Balance, OB) and product stock (Opening Stock,
@@ -286,7 +287,8 @@ function BalanceSection(props: SectionShared & {
   const nextKey = () => ++keyRef.current;
   const blankLine = (): EditBalLine => ({ key: nextKey(), partyId: '', gold: '', amount: '' });
 
-  const [panelOpen, setPanelOpen] = useState(false);
+  const [tab, setTab] = useState<RecordTabKey>('existing');
+  const panelOpen = tab === 'create';
   const [editingId, setEditingId] = useState<string | null>(null);
   const [asOfDate, setAsOfDate] = useState(today());
   const [isAdjustment, setIsAdjustment] = useState(false);
@@ -320,14 +322,13 @@ function BalanceSection(props: SectionShared & {
   const zeroLines = complete.filter((l) => (l.goldN ?? 0) === 0 && (l.amountN ?? 0) === 0);
   const partyName = (id: string) => props.parties.find((p) => p.id === id)?.name ?? id;
 
-  function openCreate() {
+  function resetForm() {
     setEditingId(null);
     setAsOfDate(today());
     setIsAdjustment(false);
     setAdjustmentReason('');
     setLines([blankLine()]);
     setZeroConfirmed(false);
-    setPanelOpen(true);
   }
 
   async function openEdit(doc: DocRow) {
@@ -342,9 +343,8 @@ function BalanceSection(props: SectionShared & {
         ? detail.lines.map((l) => ({ key: nextKey(), partyId: l.party_id, gold: String(l.gold), amount: String(l.amount) }))
         : [blankLine()]);
       setZeroConfirmed(false);
-      setPanelOpen(true);
       setView(null);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      setTab('create');
     } catch (err: any) { props.fail(err.message); }
   }
 
@@ -405,8 +405,10 @@ function BalanceSection(props: SectionShared & {
         await api('/openings/balance', { method: 'POST', body: JSON.stringify({ branchId: branch.id, ...payload }) });
         props.notify('Draft created.');
       }
-      setPanelOpen(false); setEditingId(null);
+      const wasEditing = Boolean(editingId);
+      resetForm();
       await props.reload();
+      if (wasEditing) setTab('existing');
     } catch (err: any) { props.fail(err.message); } finally { setBusy(false); }
   }
 
@@ -436,7 +438,7 @@ function BalanceSection(props: SectionShared & {
       await api(`/openings/balance/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: deleteReason.trim() }) });
       setDeletingId(null); setDeleteReason('');
       props.notify('Draft deleted.');
-      if (editingId === id) { setPanelOpen(false); setEditingId(null); }
+      if (editingId === id) { resetForm(); setTab('existing'); }
       await props.reload();
     } catch (err: any) { props.fail(err.message); } finally { setBusy(false); }
   }
@@ -450,11 +452,11 @@ function BalanceSection(props: SectionShared & {
     } catch (err: any) { props.fail(err.message); } finally { setBusy(false); }
   }
 
-  function closePanel() { setPanelOpen(false); setEditingId(null); }
+  function closePanel() { resetForm(); setTab('existing'); }
 
-  // REQ-139: while this section's draft form is open, F2 saves the draft
+  // REQ-139: while this section's Create tab shows, F2 saves the draft
   // (the same saveDraft the submit button runs), F8 focuses its first
-  // field, Esc closes it without saving. With the form closed, Esc closes
+  // field, Esc cancels back to Existing without saving. On Existing, Esc closes
   // the post-confirm / view / delete prompts instead. (F2 on the
   // post-confirm panel stays with the shell's data-hotkey="post" click.)
   useEffect(() => {
@@ -484,22 +486,21 @@ function BalanceSection(props: SectionShared & {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
         <h3 style={{ margin: 0 }}>Opening Balances (OB)</h3>
         <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
-          <input type="checkbox" checked={props.showDeleted} onChange={(e) => props.onToggleDeleted(e.target.checked)} /> Show deleted
+          <input type="checkbox" checked={props.showDeleted} onChange={(e) => { props.onToggleDeleted(e.target.checked); if (e.target.checked) setTab('existing'); }} /> Show deleted
         </label>
       </div>
       <p className="gv-muted" style={{ marginTop: '0.35rem' }}>Positive = the party owes the shop.</p>
 
-      {!props.showDeleted && (
-        <>
-          {!panelOpen && (
-            <button className="gv-btn" style={{ width: 'auto', marginBottom: '1rem' }} onClick={openCreate}>
-              {branchOpened ? 'New adjustment document' : 'New Opening Balance document'}
-            </button>
-          )}
+      <RecordTabs
+        createLabel={editingId ? 'Edit Opening Balance' : 'Create New Opening Balance'}
+        existingLabel={`Existing Opening Balances (${docs.length})`}
+        active={tab}
+        onChange={(next) => { setTab(next); if (next === 'create') props.onToggleDeleted(false); }}
+      />
 
-          {panelOpen && (
+      {tab === 'create' && (
             <form onSubmit={saveDraft} onKeyDown={formEnterChain} data-enter-chain style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginBottom: '1rem' }}>
-              <h4 style={{ marginTop: 0 }}>{editingId ? 'Edit draft' : branchOpened ? 'New adjustment document' : 'New Opening Balance document'}</h4>
+              {!editingId && branchOpened && <h4 style={{ marginTop: 0 }}>New adjustment document</h4>}
 
               {editingId === null && existingDrafts.length > 0 && (
                 <p style={{ borderLeft: '0.25rem solid var(--gv-warn)', padding: '0.5rem 0.75rem', background: 'var(--gv-bg)', margin: '0 0 1rem' }}>
@@ -589,8 +590,12 @@ function BalanceSection(props: SectionShared & {
                 <button type="button" className="gv-btn-secondary" onClick={closePanel}>Cancel</button>
               </div>
             </form>
-          )}
+      )}
 
+      {tab === 'existing' && (
+        <>
+          {!props.showDeleted && (
+        <>
           {docs.length === 0 && <p className="gv-muted">No opening balance documents for this branch yet.</p>}
           {docs.length > 0 && (
             <div style={{ overflowX: 'auto' }}>
@@ -709,6 +714,8 @@ function BalanceSection(props: SectionShared & {
           )}
         </>
       )}
+        </>
+      )}
     </div>
   );
 }
@@ -730,7 +737,8 @@ function StockSection(props: SectionShared & {
   const nextKey = () => ++keyRef.current;
   const blankLine = (): EditStockLine => ({ key: nextKey(), productId: '', qty: '', weight: '' });
 
-  const [panelOpen, setPanelOpen] = useState(false);
+  const [tab, setTab] = useState<RecordTabKey>('existing');
+  const panelOpen = tab === 'create';
   const [editingId, setEditingId] = useState<string | null>(null);
   const [asOfDate, setAsOfDate] = useState(today());
   const [isAdjustment, setIsAdjustment] = useState(false);
@@ -764,14 +772,13 @@ function StockSection(props: SectionShared & {
   const zeroLines = complete.filter((l) => (l.qtyN ?? 0) === 0 && (l.weightN ?? 0) === 0);
   const productName = (id: string) => props.products.find((p) => p.id === id)?.name ?? id;
 
-  function openCreate() {
+  function resetForm() {
     setEditingId(null);
     setAsOfDate(today());
     setIsAdjustment(false);
     setAdjustmentReason('');
     setLines([blankLine()]);
     setZeroConfirmed(false);
-    setPanelOpen(true);
   }
 
   async function openEdit(doc: DocRow) {
@@ -786,9 +793,8 @@ function StockSection(props: SectionShared & {
         ? detail.lines.map((l) => ({ key: nextKey(), productId: l.product_id, qty: String(l.qty), weight: String(l.weight) }))
         : [blankLine()]);
       setZeroConfirmed(false);
-      setPanelOpen(true);
       setView(null);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      setTab('create');
     } catch (err: any) { props.fail(err.message); }
   }
 
@@ -852,8 +858,10 @@ function StockSection(props: SectionShared & {
         await api('/openings/stock', { method: 'POST', body: JSON.stringify({ branchId: branch.id, ...payload }) });
         props.notify('Draft created.');
       }
-      setPanelOpen(false); setEditingId(null);
+      const wasEditing = Boolean(editingId);
+      resetForm();
       await props.reload();
+      if (wasEditing) setTab('existing');
     } catch (err: any) { props.fail(err.message); } finally { setBusy(false); }
   }
 
@@ -883,7 +891,7 @@ function StockSection(props: SectionShared & {
       await api(`/openings/stock/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: deleteReason.trim() }) });
       setDeletingId(null); setDeleteReason('');
       props.notify('Draft deleted.');
-      if (editingId === id) { setPanelOpen(false); setEditingId(null); }
+      if (editingId === id) { resetForm(); setTab('existing'); }
       await props.reload();
     } catch (err: any) { props.fail(err.message); } finally { setBusy(false); }
   }
@@ -897,11 +905,11 @@ function StockSection(props: SectionShared & {
     } catch (err: any) { props.fail(err.message); } finally { setBusy(false); }
   }
 
-  function closePanel() { setPanelOpen(false); setEditingId(null); }
+  function closePanel() { resetForm(); setTab('existing'); }
 
-  // REQ-139: while this section's draft form is open, F2 saves the draft
+  // REQ-139: while this section's Create tab shows, F2 saves the draft
   // (the same saveDraft the submit button runs), F8 focuses its first
-  // field, Esc closes it without saving. With the form closed, Esc closes
+  // field, Esc cancels back to Existing without saving. On Existing, Esc closes
   // the post-confirm / view / delete prompts instead. (F2 on the
   // post-confirm panel stays with the shell's data-hotkey="post" click.)
   useEffect(() => {
@@ -931,21 +939,20 @@ function StockSection(props: SectionShared & {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
         <h3 style={{ margin: 0 }}>Opening Stock (OS)</h3>
         <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
-          <input type="checkbox" checked={props.showDeleted} onChange={(e) => props.onToggleDeleted(e.target.checked)} /> Show deleted
+          <input type="checkbox" checked={props.showDeleted} onChange={(e) => { props.onToggleDeleted(e.target.checked); if (e.target.checked) setTab('existing'); }} /> Show deleted
         </label>
       </div>
       
-      {!props.showDeleted && (
-        <>
-          {!panelOpen && (
-            <button className="gv-btn" style={{ width: 'auto', marginBottom: '1rem' }} onClick={openCreate}>
-              {branchOpened ? 'New adjustment document' : 'New Opening Stock document'}
-            </button>
-          )}
+      <RecordTabs
+        createLabel={editingId ? 'Edit Opening Stock' : 'Create New Opening Stock'}
+        existingLabel={`Existing Opening Stock (${docs.length})`}
+        active={tab}
+        onChange={(next) => { setTab(next); if (next === 'create') props.onToggleDeleted(false); }}
+      />
 
-          {panelOpen && (
+      {tab === 'create' && (
             <form onSubmit={saveDraft} onKeyDown={formEnterChain} data-enter-chain style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginBottom: '1rem' }}>
-              <h4 style={{ marginTop: 0 }}>{editingId ? 'Edit draft' : branchOpened ? 'New adjustment document' : 'New Opening Stock document'}</h4>
+              {!editingId && branchOpened && <h4 style={{ marginTop: 0 }}>New adjustment document</h4>}
 
               {editingId === null && existingDrafts.length > 0 && (
                 <p style={{ borderLeft: '0.25rem solid var(--gv-warn)', padding: '0.5rem 0.75rem', background: 'var(--gv-bg)', margin: '0 0 1rem' }}>
@@ -1035,8 +1042,12 @@ function StockSection(props: SectionShared & {
                 <button type="button" className="gv-btn-secondary" onClick={closePanel}>Cancel</button>
               </div>
             </form>
-          )}
+      )}
 
+      {tab === 'existing' && (
+        <>
+          {!props.showDeleted && (
+        <>
           {docs.length === 0 && <p className="gv-muted">No opening stock documents for this branch yet.</p>}
           {docs.length > 0 && (
             <div style={{ overflowX: 'auto' }}>
@@ -1153,6 +1164,8 @@ function StockSection(props: SectionShared & {
               </div>
             </div>
           )}
+        </>
+      )}
         </>
       )}
     </div>

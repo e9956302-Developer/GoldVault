@@ -4,10 +4,11 @@ import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
+import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 
 // Gold Cast Jewellery (spec section 4) + Return (section 5A) — GCJ / GCJR.
-// Compact fast-entry rebuild (four-pages batch, 4 Dec 2026): two modes
-// (Create Gold Cast Jewellery / History) in the same design as the Gold Cast
+// Compact fast-entry rebuild (four-pages batch, 4 Dec 2026): two tabs
+// (Create New Gold Cast Jewellery / Existing Gold Cast Jewellery) in the same design as the Gold Cast
 // page — Create is two panels: left Div 1 (party / date / gold rate, the
 // rate prefilled from the branch gold rate register) and Div 2 (the jewellery
 // lines worked as a single entry row + cart); right (sticky): the party's
@@ -25,7 +26,7 @@ import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
 // and moves the counter physically, but never the party's balance.
 // The line Description is no longer entered on this screen (front-end only):
 // the stored column is untouched and descriptions already stored on existing
-// documents still display in History's document view.
+// documents still display in the Existing tab's document view.
 // Posted documents are never edited; correction is the paired Return (GCJR).
 
 interface PartyOpt { id: string; name: string; mobile: string | null; gold_balance: string; amount_balance: string }
@@ -170,9 +171,9 @@ export default function GoldCastJewelleryPage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
-  const [mode, setMode] = useState<'create' | 'history'>('create');
+  const [tab, setTab] = useState<RecordTabKey>('create');
 
-  // create-form state (preserved across mode switches)
+  // create-form state (preserved across tab switches)
   const [editingId, setEditingId] = useState<string | null>(null);
   const [fPartyId, setFPartyId] = useState('');
   const [fDate, setFDate] = useState(today());
@@ -191,7 +192,7 @@ export default function GoldCastJewelleryPage() {
   const [rateHistoryOpen, setRateHistoryOpen] = useState(false);
   const [rateHistory, setRateHistory] = useState<RateEntry[] | null>(null);
 
-  // view / confirm state (History)
+  // view / confirm state (Existing tab)
   const [view, setView] = useState<DocDetail | null>(null);
   const [postConfirm, setPostConfirm] = useState<DocDetail | null>(null);
   const [returnFor, setReturnFor] = useState<DocDetail | null>(null);
@@ -472,7 +473,7 @@ export default function GoldCastJewelleryPage() {
       setFReceiveGold(String(d.receive_gold)); setFReceiveLabour(String(d.receive_labour)); setFReceiveAmount(String(d.receive_amount));
       setFSessionId(d.counter_session_id ?? ''); setFNarration(d.narration ?? '');
       setView(null); setPostConfirm(null); setReturnFor(null);
-      setMode('create');
+      setTab('create');
       window.scrollTo({ top: 0, behavior: 'smooth' });
       setTimeout(() => partyRef.current?.focus(), 60);
     } catch (err: any) { fail(err.message); }
@@ -554,13 +555,13 @@ export default function GoldCastJewelleryPage() {
       const companyNo = r.companyDocNo ?? r.company_doc_no ?? '';
       const serialNo = r.branchSerialNo ?? r.branch_serial_no ?? '';
       resetForm();
-      setMode('create');
+      setTab('create');
       notify(`Posted — Company document no. ${companyNo} · Branch serial ${serialNo}`);
       await reload();
       partyRef.current?.focus();
     } catch (err: any) {
       // The document exists as a draft — never claim it posted.
-      setMode('history');
+      setTab('existing');
       fail(`${err.message} — the document was saved as a draft and not posted.`);
       await reload();
     } finally { setBusy(false); }
@@ -579,17 +580,17 @@ export default function GoldCastJewelleryPage() {
         notify('Draft created. It has no document number yet — numbers are assigned when it is posted.');
       }
       setEditingId(null);
-      setMode('history');
+      setTab('existing');
       await reload();
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
   }
 
   function cancelEdit() {
     resetForm();
-    setMode('history');
+    setTab('existing');
   }
 
-  // ---------- history actions ----------
+  // ---------- existing-tab actions ----------
   async function openView(doc: DocRow) {
     fail('');
     try {
@@ -685,8 +686,8 @@ export default function GoldCastJewelleryPage() {
   }
 
   usePageShortcuts({
-    onSave: mode === 'create' ? () => { void saveTransaction(); } : undefined,
-    onF8: mode === 'create' ? () => { productRef.current?.focus(); } : undefined,
+    onSave: tab === 'create' ? () => { void saveTransaction(); } : undefined,
+    onF8: tab === 'create' ? () => { productRef.current?.focus(); } : undefined,
   });
 
   const updGoldTag = balanceView ? balanceTag(balanceView.updGold) : null;
@@ -695,23 +696,26 @@ export default function GoldCastJewelleryPage() {
 
   return (
     <div>
-      <div className="gv-gc-title-row">
-        <h1 style={{ margin: 0 }}>Gold Cast Jewellery</h1>
-        <div className="gv-gc-modes" role="group" aria-label="Gold Cast Jewellery mode">
-          <button type="button" aria-pressed={mode === 'create'} onClick={() => { setMode('create'); setTimeout(() => partyRef.current?.focus(), 60); }}>Create Gold Cast Jewellery</button>
-          <button type="button" aria-pressed={mode === 'history'} onClick={() => setMode('history')}>History</button>
-        </div>
-      </div>
-      {mode === 'create' && !noBranch && (
+      <h1 style={{ marginTop: 0 }}>Gold Cast Jewellery</h1>
+      <RecordTabs
+        createLabel="Create New Gold Cast Jewellery"
+        existingLabel={`Existing Gold Cast Jewellery${docs ? ` (${docs.length})` : ''}`}
+        active={tab}
+        onChange={(next) => {
+          setTab(next);
+          if (next === 'create') setTimeout(() => partyRef.current?.focus(), 60);
+        }}
+      />
+      {tab === 'create' && !noBranch && (
         <ShortcutStrip keys={entryStripKeys({ f8Label: 'Product field' })} />
       )}
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
       {noBranch && <p className="gv-error">Your account is not linked to a branch</p>}
 
-      {/* ================= CREATE MODE ================= */}
+      {/* ================= CREATE TAB ================= */}
       {!noBranch && (
-      <div style={{ display: mode === 'create' ? undefined : 'none' }}>
+      <div style={{ display: tab === 'create' ? undefined : 'none' }}>
         <div className="gv-gc-wrap">
           {/* ---------- left panel: two separate divs ---------- */}
           <div className="gv-gc-left">
@@ -973,8 +977,8 @@ export default function GoldCastJewelleryPage() {
       </div>
       )}
 
-      {/* ================= HISTORY MODE ================= */}
-      <div style={{ display: mode === 'history' && !noBranch ? undefined : 'none' }}>
+      {/* ================= EXISTING TAB ================= */}
+      <div style={{ display: tab === 'existing' && !noBranch ? undefined : 'none' }}>
         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
           <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
             <option value="">All statuses</option>
