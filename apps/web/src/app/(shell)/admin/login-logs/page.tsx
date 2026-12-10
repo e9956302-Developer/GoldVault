@@ -1,11 +1,16 @@
 'use client';
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import {
+  ACTION_COLORS, ActionButton, DetailsRow, IconEye, ListEmpty, ListLoading, ToneBadge, useEscapeClose,
+} from '@/components/record-actions';
 
 // Login Logs (three-part structure Part 1; REQ-141): the platform's
 // login-forensics view over the append-only login_logs — every sign-in
 // attempt with IP, device (user agent), outcome and failure reason.
+// Existing panel follows the Existing Plans pattern (owner, 10 Dec 2026);
+// logs are append-only, so Details is the only action.
 
 interface LoginLog {
   id: number; created_at: string; email_attempted: string; success: boolean;
@@ -27,6 +32,7 @@ export default function LoginLogsPage() {
   const [to, setTo] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [detailsId, setDetailsId] = useState<number | null>(null);
 
   const load = useCallback(async () => {
     setBusy(true);
@@ -43,6 +49,8 @@ export default function LoginLogsPage() {
   }, [email, outcome, from, to]);
 
   useEffect(() => { void load(); }, [load]);
+
+  useEscapeClose(detailsId !== null, () => setDetailsId(null));
 
   const pager = useRecordPager(rows ?? [], (r) => [
     r.email_attempted, r.employee_name ?? '', r.company_name ?? '',
@@ -78,26 +86,51 @@ export default function LoginLogsPage() {
         </div>
       </div>
 
-      {busy && <p className="gv-muted">Loading…</p>}
-      {rows && rows.length === 0 && <p className="gv-muted">No login attempts match these filters.</p>}
+      {busy && rows === null && <ListLoading />}
+      {rows && rows.length === 0 && <ListEmpty>No login attempts match these filters.</ListEmpty>}
       {rows && rows.length > 0 && (
         <>
         <RecordPagerBar pager={pager} noun="login attempts" />
         <div className="gv-table-wrap">
           <table className="gv-table" style={{ width: '100%' }}>
-            <thead><tr><th>When</th><th>Email</th><th>Account</th><th>Company</th><th>Outcome</th><th>Reason</th><th>IP</th><th>Device</th></tr></thead>
+            <thead><tr><th>Sign-in</th><th>Result</th><th>Company</th><th>When</th><th>Action</th></tr></thead>
             <tbody>
               {pager.pageRows.map((r) => (
-                <tr key={r.id}>
-                  <td style={{ whiteSpace: 'nowrap' }}>{fmtWhen(r.created_at)}</td>
-                  <td>{r.email_attempted}</td>
-                  <td>{r.employee_name ?? '—'}</td>
-                  <td>{r.company_name ?? '—'}</td>
-                  <td>{r.success ? 'Signed in' : 'Failed'}</td>
-                  <td>{r.reason ?? '—'}</td>
-                  <td>{r.ip_address ?? '—'}</td>
-                  <td style={{ maxWidth: '22rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={r.user_agent ?? ''}>{r.user_agent ?? '—'}</td>
-                </tr>
+                <Fragment key={r.id}>
+                  <tr>
+                    <td>
+                      <strong>{r.employee_name ?? r.email_attempted}</strong>
+                      <div className="gv-muted">
+                        {r.employee_name ? `${r.email_attempted} · ` : ''}{r.ip_address ?? 'No IP recorded'}
+                      </div>
+                    </td>
+                    <td style={{ whiteSpace: 'nowrap' }}>
+                      {r.success ? <ToneBadge tone="ok">Signed in</ToneBadge> : <ToneBadge tone="danger">Failed</ToneBadge>}
+                    </td>
+                    <td>{r.company_name ?? <span className="gv-muted">—</span>}</td>
+                    <td style={{ whiteSpace: 'nowrap' }}>{fmtWhen(r.created_at)}</td>
+                    <td style={{ whiteSpace: 'nowrap' }}>
+                      <ActionButton color={ACTION_COLORS.details} onClick={() => setDetailsId(detailsId === r.id ? null : r.id)}>
+                        <IconEye />
+                        {detailsId === r.id ? 'Close' : 'Details'}
+                      </ActionButton>
+                    </td>
+                  </tr>
+                  {detailsId === r.id && (
+                    <DetailsRow colSpan={5}>
+                      <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+                        <span><span className="gv-muted">Email attempted: </span>{r.email_attempted}</span>
+                        <span><span className="gv-muted">Account: </span>{r.employee_name ?? '—'}</span>
+                        <span><span className="gv-muted">Company: </span>{r.company_name ?? '—'}</span>
+                        <span><span className="gv-muted">Result: </span>{r.success ? 'Signed in' : 'Failed'}</span>
+                        {r.reason && <span><span className="gv-muted">Reason: </span>{r.reason}</span>}
+                        <span><span className="gv-muted">IP: </span>{r.ip_address ?? '—'}</span>
+                        <span><span className="gv-muted">When: </span>{new Date(r.created_at).toLocaleString()}</span>
+                        <span><span className="gv-muted">Device: </span>{r.user_agent ?? '—'}</span>
+                      </div>
+                    </DetailsRow>
+                  )}
+                </Fragment>
               ))}
             </tbody>
           </table>

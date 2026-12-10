@@ -277,15 +277,23 @@ export class ModulesService {
     return res.rows[0].id;
   }
 
-  async listAdminAccounts(user: AuthedUser) {
+  async listAdminAccounts(user: AuthedUser, deletedOnly = false) {
     this.requirePlatform(user);
+    // Existing-panels pattern (10 Dec 2026): live accounts by default,
+    // ?deleted=1 returns the deactivated (soft-deleted) ones for the
+    // Show-deleted view; last sign-in + recovery-code state feed the
+    // table's figure column and Details expansion.
     return this.db.platformQuery(
       `SELECT e.id, e.full_name, e.login_email, e.created_at, e.deleted_at,
-              (e.totp_secret IS NOT NULL) AS totp_enrolled
+              e.last_login_at,
+              (e.totp_secret IS NOT NULL) AS totp_enrolled,
+              (SELECT count(*)::int FROM totp_recovery_codes rc
+                WHERE rc.employee_id = e.id AND rc.used_at IS NULL) AS recovery_codes_left
          FROM employees e
          JOIN employee_roles er ON er.employee_id = e.id
          JOIN roles r ON r.id = er.role_id AND r.company_id IS NULL AND r.name = 'SaaS Admin'
-        ORDER BY e.deleted_at NULLS FIRST, e.created_at`,
+        WHERE ${deletedOnly ? 'e.deleted_at IS NOT NULL' : 'e.deleted_at IS NULL'}
+        ORDER BY e.created_at`,
     );
   }
 

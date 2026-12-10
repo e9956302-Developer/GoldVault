@@ -197,8 +197,9 @@ export class AdminOverviewService {
     const joinSql = def.companyScoped ? 'LEFT JOIN companies c ON c.id = t.company_id' : '';
     const rows = await this.db.platformQuery(
       `SELECT t.id, ${def.labelSql} AS display_name, ${companyNameSql} AS company_name,
-              t.deleted_at, t.delete_reason
+              t.deleted_at, t.delete_reason, d.full_name AS deleted_by_name
          FROM ${def.table} t ${joinSql}
+         LEFT JOIN employees d ON d.id = t.deleted_by
         WHERE t.deleted_at IS NOT NULL${companyFilter}
         ORDER BY t.deleted_at DESC
         LIMIT 200`,

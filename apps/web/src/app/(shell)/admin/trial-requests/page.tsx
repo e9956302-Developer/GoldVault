@@ -1,7 +1,17 @@
 'use client';
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import {
+  ACTION_COLORS, ActionButton, ActionStack, DeletedBadge, DetailsRow, IconCheck, IconEye, IconRestore, IconTrash, IconX,
+  InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle, ToneBadge, useEscapeClose,
+} from '@/components/record-actions';
+
+// Trial requests queue (REQ-128): landing-page requests worked by the SaaS
+// admin and converted into trial companies. Existing panel follows the
+// Existing Plans pattern (owner, 10 Dec 2026). The request carries no
+// requested-plan field (the plan is chosen at conversion), so the figure
+// columns are City and Branches wanted.
 
 interface TrialRequest {
   id: string;
@@ -27,15 +37,25 @@ const STATUS_LABEL: Record<string, string> = {
   new: 'New', contacted: 'Contacted', converted: 'Converted', dismissed: 'Dismissed',
 };
 
+function statusBadge(r: TrialRequest) {
+  if (r.deleted_at) return <DeletedBadge />;
+  if (r.status === 'converted') return <ToneBadge tone="ok">Converted</ToneBadge>;
+  if (r.status === 'dismissed') return <ToneBadge tone="muted">Dismissed</ToneBadge>;
+  if (r.status === 'contacted') return <ToneBadge tone="muted">Contacted</ToneBadge>;
+  return <ToneBadge tone="ok">New</ToneBadge>;
+}
+
 export default function TrialRequestsPage() {
-  const [rows, setRows] = useState<TrialRequest[]>([]);
+  const [rows, setRows] = useState<TrialRequest[] | null>(null);
   const [plans, setPlans] = useState<Plan[]>([]);
   const [filter, setFilter] = useState<string>('');
   const [showDeleted, setShowDeleted] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [openId, setOpenId] = useState<string | null>(null);
-  const [convertId, setConvertId] = useState<string | null>(null);
+  const [expansion, setExpansion] = useState<{ id: string; kind: 'details' | 'convert' } | null>(null);
+  const [deleteId, setDeleteId] = useState<string | null>(null);
+  const [deleteReason, setDeleteReason] = useState('');
+  const [deleting, setDeleting] = useState(false);
   const [planId, setPlanId] = useState('');
   const [branchName, setBranchName] = useState('Main Branch');
   const [branchCode, setBranchCode] = useState('');
@@ -47,7 +67,8 @@ export default function TrialRequestsPage() {
       const qs = new URLSearchParams();
       if (filter) qs.set('status', filter);
       if (showDeleted) qs.set('includeDeleted', 'true');
-      setRows(await api<TrialRequest[]>(`/admin/trial-requests${qs.toString() ? `?${qs}` : ''}`));
+      const all = await api<TrialRequest[]>(`/admin/trial-requests${qs.toString() ? `?${qs}` : ''}`);
+      setRows(showDeleted ? all.filter((r) => r.deleted_at) : all);
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not load trial requests'); }
   }, [filter, showDeleted]);
 
@@ -60,6 +81,9 @@ export default function TrialRequestsPage() {
     }).catch(() => { /* convert needs a plan; picker stays empty without one */ });
   }, []);
 
+  useEscapeClose(expansion !== null, () => setExpansion(null));
+  useEscapeClose(deleteId !== null, () => { setDeleteId(null); setDeleteReason(''); });
+
   async function setStatus(r: TrialRequest, status: string) {
     setError(''); setNotice('');
     try {
@@ -70,14 +94,16 @@ export default function TrialRequestsPage() {
   }
 
   async function remove(r: TrialRequest) {
-    const reason = window.prompt(`Delete the trial request from ${r.shop_name}? Give a reason:`);
-    if (!reason) return;
+    setDeleting(true);
     setError(''); setNotice('');
     try {
-      await api(`/admin/trial-requests/${r.id}`, { method: 'DELETE', body: JSON.stringify({ reason }) });
+      await api(`/admin/trial-requests/${r.id}`, { method: 'DELETE', body: JSON.stringify({ reason: deleteReason.trim() }) });
       setNotice(`Request from ${r.shop_name} deleted.`);
+      setDeleteId(null);
+      setDeleteReason('');
       load();
     } catch (e) { setError(e instanceof Error ? e.message : 'Delete failed'); }
+    finally { setDeleting(false); }
   }
 
   async function restore(r: TrialRequest) {
@@ -90,7 +116,7 @@ export default function TrialRequestsPage() {
   }
 
   function startConvert(r: TrialRequest) {
-    setConvertId(r.id);
+    setExpansion({ id: r.id, kind: 'convert' });
     setBranchName('Main Branch');
     setBranchCode('');
     setAdminPassword('');
@@ -107,13 +133,13 @@ export default function TrialRequestsPage() {
         body: JSON.stringify({ planId, branchName, branchCode: branchCode || undefined, adminPassword }),
       });
       setNotice(`Trial company created for ${r.shop_name}. Owner login: ${r.email} — share the password you set with the customer. Company ID ${res.companyId}.`);
-      setConvertId(null);
+      setExpansion(null);
       load();
     } catch (e) { setError(e instanceof Error ? e.message : 'Conversion failed'); }
     finally { setBusy(false); }
   }
 
-  const pager = useRecordPager(rows, (r) => [
+  const pager = useRecordPager(rows ?? [], (r) => [
     r.shop_name, r.full_name, r.email, r.phone, r.whatsapp, r.city ?? '',
     STATUS_LABEL[r.status], r.converted_company_name ?? '', r.notes ?? '', r.address ?? '',
   ].join(' '));
@@ -134,102 +160,166 @@ export default function TrialRequestsPage() {
             <option value="dismissed">Dismissed</option>
           </select>
         </label>
-        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
-          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted
-        </label>
+        <span style={{ flex: 1 }} />
+        <ShowDeletedToggle
+          showDeleted={showDeleted}
+          noun="trial requests"
+          onToggle={() => {
+            setShowDeleted((value) => !value);
+            setExpansion(null);
+            setDeleteId(null);
+            setDeleteReason('');
+          }}
+        />
       </div>
       {error && <p role="alert" style={{ color: 'var(--gv-danger, #b3261e)' }}>{error}</p>}
       {notice && <p role="status" style={{ color: 'var(--gv-gold, #8a6d1f)' }}>{notice}</p>}
-      {rows.length === 0 && !error && <p className="gv-muted">No trial requests yet. New requests from the landing page form appear here.</p>}
-      {rows.length > 0 && <RecordPagerBar pager={pager} noun="trial requests" />}
-      <div style={{ display: 'grid', gap: '0.75rem' }}>
-        {pager.pageRows.map((r) => (
-          <div key={r.id} className="gv-card" style={r.deleted_at ? { opacity: 0.65 } : undefined}>
-            <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'baseline' }}>
-              <strong>{r.shop_name}</strong>
-              <span>{r.full_name}</span>
-              <span className="gv-badge gv-badge-gold">{STATUS_LABEL[r.status]}</span>
-              {r.deleted_at && <span className="gv-badge">Deleted</span>}
-              <span className="spacer" />
-              <span className="gv-muted">{new Date(r.created_at).toLocaleString()}</span>
-            </div>
-            <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', marginTop: '0.35rem' }}>
-              <span>Email: {r.email}</span>
-              <span>Phone: {r.phone}</span>
-              <span>WhatsApp: {r.whatsapp}</span>
-              {r.city && <span>City: {r.city}</span>}
-              {r.branches_wanted != null && <span>Branches: {r.branches_wanted}</span>}
-            </div>
-            {openId === r.id && (
-              <div style={{ marginTop: '0.6rem' }}>
-                {r.address && <p style={{ margin: '0.25rem 0' }}>Address: {r.address}</p>}
-                {r.notes && <p style={{ margin: '0.25rem 0' }}>Notes: {r.notes}</p>}
-                {r.converted_company_id && (
-                  <p style={{ margin: '0.25rem 0' }}>
-                    Converted to company: <strong>{r.converted_company_name ?? r.converted_company_id}</strong>
-                  </p>
-                )}
-              </div>
-            )}
-            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.6rem' }}>
-              <button type="button" className="gv-btn-secondary" onClick={() => setOpenId(openId === r.id ? null : r.id)}>
-                {openId === r.id ? 'Hide details' : 'View details'}
-              </button>
-              {!r.deleted_at && r.status !== 'converted' && (
-                <>
-                  {r.status === 'new' && (
-                    <button type="button" className="gv-btn-secondary" onClick={() => setStatus(r, 'contacted')}>Mark contacted</button>
+      {rows === null && <ListLoading />}
+      {rows && rows.length === 0 && !error && (
+        <ListEmpty>{showDeleted ? 'No deleted trial requests.' : 'No trial requests yet. New requests from the landing page form appear here.'}</ListEmpty>
+      )}
+      {rows && rows.length > 0 && (
+        <>
+        <RecordPagerBar pager={pager} noun="trial requests" />
+        <div className="gv-table-wrap">
+          <table className="gv-table" style={{ width: '100%' }}>
+            <thead>
+              <tr><th>Request</th><th>Status</th><th>City</th><th>Branches</th><th>Date</th><th>Action</th></tr>
+            </thead>
+            <tbody>
+              {pager.pageRows.map((r) => (
+                <Fragment key={r.id}>
+                  <tr>
+                    <td>
+                      <strong>{r.shop_name}</strong>
+                      <div className="gv-muted">{r.full_name} · {r.phone}</div>
+                    </td>
+                    <td style={{ whiteSpace: 'nowrap' }}>{statusBadge(r)}</td>
+                    <td>{r.city ?? <span className="gv-muted">—</span>}</td>
+                    <td>{r.branches_wanted ?? <span className="gv-muted">—</span>}</td>
+                    <td style={{ whiteSpace: 'nowrap' }}>{new Date(r.created_at).toLocaleDateString()}</td>
+                    <td style={{ whiteSpace: 'nowrap' }}>
+                      {deleteId === r.id && !r.deleted_at ? (
+                        <InlineDeleteConfirm
+                          impact={`Deleting the trial request from ${r.shop_name} removes it from the queue. It can be restored from Show deleted.`}
+                          reason={deleteReason}
+                          onReasonChange={setDeleteReason}
+                          onConfirm={() => void remove(r)}
+                          onCancel={() => { setDeleteId(null); setDeleteReason(''); }}
+                          busy={deleting}
+                          reasonLabel="Reason for deleting this trial request"
+                        />
+                      ) : (
+                        <>
+                          <ActionButton
+                            color={ACTION_COLORS.details}
+                            onClick={() => setExpansion(expansion?.id === r.id && expansion.kind === 'details' ? null : { id: r.id, kind: 'details' })}
+                          >
+                            <IconEye />
+                            {expansion?.id === r.id && expansion.kind === 'details' ? 'Close' : 'Details'}
+                          </ActionButton>
+                          {!r.deleted_at && r.status !== 'converted' && (
+                            <>
+                              <ActionButton color={ACTION_COLORS.positive} onClick={() => startConvert(r)}>
+                                <IconCheck />
+                                Convert to trial
+                              </ActionButton>
+                              {r.status === 'new' && (
+                                <ActionButton color={ACTION_COLORS.neutral} onClick={() => void setStatus(r, 'contacted')}>
+                                  Mark contacted
+                                </ActionButton>
+                              )}
+                              {r.status !== 'dismissed' && (
+                                <ActionButton color={ACTION_COLORS.neutral} onClick={() => void setStatus(r, 'dismissed')}>
+                                  <IconX />
+                                  Dismiss
+                                </ActionButton>
+                              )}
+                              {r.status === 'dismissed' && (
+                                <ActionButton color={ACTION_COLORS.neutral} onClick={() => void setStatus(r, 'new')}>
+                                  Reopen
+                                </ActionButton>
+                              )}
+                              <ActionButton color={ACTION_COLORS.delete} onClick={() => { setDeleteId(r.id); setDeleteReason(''); }}>
+                                <IconTrash />
+                                Delete
+                              </ActionButton>
+                            </>
+                          )}
+                          {r.deleted_at && (
+                            <ActionButton color={ACTION_COLORS.restore} onClick={() => void restore(r)}>
+                              <IconRestore />
+                              Restore
+                            </ActionButton>
+                          )}
+                        </>
+                      )}
+                    </td>
+                  </tr>
+                  {expansion?.id === r.id && expansion.kind === 'details' && (
+                    <DetailsRow colSpan={6}>
+                      <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+                        <span><span className="gv-muted">Shop: </span>{r.shop_name}</span>
+                        <span><span className="gv-muted">Contact: </span>{r.full_name}</span>
+                        <span><span className="gv-muted">Email: </span>{r.email}</span>
+                        <span><span className="gv-muted">Phone: </span>{r.phone}</span>
+                        <span><span className="gv-muted">WhatsApp: </span>{r.whatsapp}</span>
+                        {r.city && <span><span className="gv-muted">City: </span>{r.city}</span>}
+                        {r.address && <span><span className="gv-muted">Address: </span>{r.address}</span>}
+                        {r.branches_wanted != null && <span><span className="gv-muted">Branches wanted: </span>{r.branches_wanted}</span>}
+                        <span><span className="gv-muted">Status: </span>{STATUS_LABEL[r.status]}</span>
+                        <span><span className="gv-muted">Requested: </span>{new Date(r.created_at).toLocaleString()}</span>
+                        {r.notes && <span><span className="gv-muted">Notes: </span>{r.notes}</span>}
+                        {r.converted_company_id && (
+                          <span><span className="gv-muted">Converted to company: </span><strong>{r.converted_company_name ?? r.converted_company_id}</strong></span>
+                        )}
+                      </div>
+                    </DetailsRow>
                   )}
-                  {r.status !== 'dismissed' && (
-                    <button type="button" className="gv-btn-secondary" onClick={() => setStatus(r, 'dismissed')}>Dismiss</button>
+                  {expansion?.id === r.id && expansion.kind === 'convert' && !r.deleted_at && (
+                    <DetailsRow colSpan={6}>
+                      <div style={{ display: 'grid', gap: '0.6rem', maxWidth: '34rem' }}>
+                        <strong>Create trial company for {r.shop_name}</strong>
+                        <label>
+                          Plan (its trial days set the trial length)
+                          <select value={planId} onChange={(e) => setPlanId(e.target.value)} style={input}>
+                            {plans.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.name} — {p.duration_months} month{p.duration_months === 1 ? '' : 's'}, {p.trial_days}-day trial
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label>
+                          First branch name
+                          <input value={branchName} onChange={(e) => setBranchName(e.target.value)} style={input} />
+                        </label>
+                        <label>
+                          Branch code (blank = auto)
+                          <input value={branchCode} onChange={(e) => setBranchCode(e.target.value)} style={input} placeholder="Auto from shop name" />
+                        </label>
+                        <label>
+                          Owner password for {r.email} (min 8 characters — share it with the customer)
+                          <input type="password" value={adminPassword} onChange={(e) => setAdminPassword(e.target.value)} style={input} autoComplete="new-password" />
+                        </label>
+                        <ActionStack>
+                          <ActionButton color={ACTION_COLORS.confirm} disabled={busy} onClick={() => void convert(r)}>
+                            {busy ? 'Creating…' : 'Create trial company'}
+                          </ActionButton>
+                          <ActionButton color={ACTION_COLORS.cancel} onClick={() => setExpansion(null)}>
+                            Cancel
+                          </ActionButton>
+                        </ActionStack>
+                      </div>
+                    </DetailsRow>
                   )}
-                  {r.status === 'dismissed' && (
-                    <button type="button" className="gv-btn-secondary" onClick={() => setStatus(r, 'new')}>Reopen</button>
-                  )}
-                  <button type="button" className="gv-btn" style={{ width: 'auto' }} onClick={() => startConvert(r)}>Convert to trial company</button>
-                  <button type="button" className="gv-btn-secondary" onClick={() => remove(r)}>Delete</button>
-                </>
-              )}
-              {r.deleted_at && (
-                <button type="button" className="gv-btn-secondary" onClick={() => restore(r)}>Restore</button>
-              )}
-            </div>
-            {convertId === r.id && !r.deleted_at && (
-              <div style={{ marginTop: '0.9rem', borderTop: '1px solid var(--gv-line)', paddingTop: '0.9rem', display: 'grid', gap: '0.6rem', maxWidth: '34rem' }}>
-                <strong>Create trial company for {r.shop_name}</strong>
-                <label>
-                  Plan (its trial days set the trial length)
-                  <select value={planId} onChange={(e) => setPlanId(e.target.value)} style={input}>
-                    {plans.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name} — {p.duration_months} month{p.duration_months === 1 ? '' : 's'}, {p.trial_days}-day trial
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  First branch name
-                  <input value={branchName} onChange={(e) => setBranchName(e.target.value)} style={input} />
-                </label>
-                <label>
-                  Branch code (blank = auto)
-                  <input value={branchCode} onChange={(e) => setBranchCode(e.target.value)} style={input} placeholder="Auto from shop name" />
-                </label>
-                <label>
-                  Owner password for {r.email} (min 8 characters — share it with the customer)
-                  <input type="password" value={adminPassword} onChange={(e) => setAdminPassword(e.target.value)} style={input} autoComplete="new-password" />
-                </label>
-                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-                  <button type="button" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={() => convert(r)}>
-                    {busy ? 'Creating…' : 'Create trial company'}
-                  </button>
-                  <button type="button" className="gv-btn-secondary" onClick={() => setConvertId(null)}>Cancel</button>
-                </div>
-              </div>
-            )}
-          </div>
-        ))}
-      </div>
+                </Fragment>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        </>
+      )}
     </div>
   );
 }

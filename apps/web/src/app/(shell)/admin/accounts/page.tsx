@@ -1,21 +1,33 @@
 'use client';
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
+import {
+  ACTION_COLORS, ActionButton, ActionStack, DeletedBadge, DetailsRow, IconEye, IconPencil, IconRestore, IconTrash,
+  InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle, StatusSwitch, useEscapeClose,
+} from '@/components/record-actions';
 
 // SaaS Admin accounts (three-part structure Part 1; REQ-140): the platform's
 // own admin accounts — create, reset password / authenticator, deactivate
 // (soft delete) and restore. MFA setup is the standard first-login TOTP
 // enrollment; resetting an authenticator clears it for re-enrollment.
+// Existing panel follows the Existing Plans pattern (owner, 10 Dec 2026).
 
 interface AdminAccount {
   id: string; full_name: string; login_email: string; created_at: string;
   deleted_at: string | null; totp_enrolled: boolean;
+  last_login_at: string | null; recovery_codes_left: number;
+}
+
+function fmtWhen(iso: string | null) {
+  if (!iso) return 'Never';
+  return new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 }
 
 export default function AdminAccountsPage() {
   const [accounts, setAccounts] = useState<AdminAccount[] | null>(null);
+  const [showDeleted, setShowDeleted] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
@@ -24,20 +36,25 @@ export default function AdminAccountsPage() {
   const [resetForm, setResetForm] = useState({ newPassword: '', resetTotp: false });
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [deleteReason, setDeleteReason] = useState('');
+  const [detailsId, setDetailsId] = useState<string | null>(null);
   const [tab, setTab] = useState<RecordTabKey>('existing');
 
   const fail = (err: any) => { setError(err.message ?? String(err)); setNotice(''); };
   const note = (msg: string) => { setNotice(msg); setError(''); };
 
   const load = useCallback(async () => {
-    try { setAccounts(await api<AdminAccount[]>('/admin/accounts')); }
+    try { setAccounts(await api<AdminAccount[]>(`/admin/accounts${showDeleted ? '?deleted=1' : ''}`)); }
     catch (err: any) { fail(err); }
-  }, []);
+  }, [showDeleted]);
   useEffect(() => { void load(); }, [load]);
+
+  useEscapeClose(detailsId !== null, () => setDetailsId(null));
+  useEscapeClose(deleteId !== null, () => { setDeleteId(null); setDeleteReason(''); });
+  useEscapeClose(resetId !== null, () => setResetId(null));
 
   const pager = useRecordPager(accounts ?? [], (a) => [
     a.full_name, a.login_email, a.totp_enrolled ? 'Enrolled' : 'Not enrolled',
-    a.deleted_at ? 'Deactivated' : 'Active',
+    a.deleted_at ? 'Deleted' : 'Active', fmtWhen(a.last_login_at),
   ].join(' '));
 
   async function create() {
@@ -119,47 +136,136 @@ export default function AdminAccountsPage() {
 
       {tab === 'existing' && (
       <>
-      {accounts === null && <p className="gv-muted">Loading…</p>}
-      {accounts && accounts.length === 0 && <p className="gv-muted">No SaaS Admin accounts.</p>}
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.75rem', flexWrap: 'wrap' }}>
+        <h3>{showDeleted ? 'Deleted accounts' : 'Existing accounts'}</h3>
+        <span style={{ flex: 1 }} />
+        <ShowDeletedToggle
+          showDeleted={showDeleted}
+          noun="accounts"
+          onToggle={() => {
+            setShowDeleted((value) => !value);
+            setDeleteId(null);
+            setDeleteReason('');
+            setResetId(null);
+            setDetailsId(null);
+          }}
+        />
+      </div>
+
+      {accounts === null && <ListLoading />}
+      {accounts && accounts.length === 0 && (
+        <ListEmpty>{showDeleted ? 'No deleted accounts.' : 'No SaaS Admin accounts.'}</ListEmpty>
+      )}
       {accounts && accounts.length > 0 && (
         <>
         <RecordPagerBar pager={pager} noun="accounts" />
         <div className="gv-table-wrap">
           <table className="gv-table" style={{ width: '100%' }}>
-            <thead><tr><th>Name</th><th>Email</th><th>Authenticator</th><th>Status</th><th></th></tr></thead>
+            <thead>
+              <tr><th>Account</th><th>Status</th><th>Authenticator</th><th>Last sign-in</th><th>Action</th></tr>
+            </thead>
             <tbody>
               {pager.pageRows.map((a) => (
-                <tr key={a.id}>
-                  <td>{a.full_name}</td>
-                  <td>{a.login_email}</td>
-                  <td>{a.totp_enrolled ? 'Enrolled' : 'Not enrolled'}</td>
-                  <td>{a.deleted_at ? 'Deactivated' : 'Active'}</td>
-                  <td style={{ whiteSpace: 'nowrap' }}>
-                    {a.deleted_at ? (
-                      <button type="button" className="gv-btn-secondary" disabled={busy} onClick={() => void restore(a.id)}>Restore</button>
-                    ) : resetId === a.id ? (
-                      <>
-                        <input type="password" placeholder="New password" value={resetForm.newPassword} onChange={(e) => setResetForm({ ...resetForm, newPassword: e.target.value })} style={{ width: '10rem' }} />{' '}
-                        <label style={{ display: 'inline-flex', gap: '0.3rem', alignItems: 'center' }}>
-                          <input type="checkbox" checked={resetForm.resetTotp} onChange={(e) => setResetForm({ ...resetForm, resetTotp: e.target.checked })} /> Reset authenticator
-                        </label>{' '}
-                        <button type="button" className="gv-btn-secondary" disabled={busy || resetForm.newPassword.length < 8} onClick={() => void resetPassword(a.id)}>Confirm</button>{' '}
-                        <button type="button" className="gv-btn-secondary" onClick={() => setResetId(null)}>Cancel</button>
-                      </>
-                    ) : deleteId === a.id ? (
-                      <>
-                        <input placeholder="Reason" value={deleteReason} onChange={(e) => setDeleteReason(e.target.value)} style={{ width: '10rem' }} />{' '}
-                        <button type="button" className="gv-btn-secondary" disabled={busy} onClick={() => void deactivate(a.id)}>Confirm</button>{' '}
-                        <button type="button" className="gv-btn-secondary" onClick={() => setDeleteId(null)}>Cancel</button>
-                      </>
-                    ) : (
-                      <>
-                        <button type="button" className="gv-btn-secondary" disabled={busy} onClick={() => { setResetId(a.id); setResetForm({ newPassword: '', resetTotp: false }); }}>Reset password</button>{' '}
-                        <button type="button" className="gv-btn-secondary" disabled={busy} onClick={() => { setDeleteId(a.id); setDeleteReason(''); }}>Deactivate</button>
-                      </>
-                    )}
-                  </td>
-                </tr>
+                <Fragment key={a.id}>
+                  <tr>
+                    <td>
+                      <strong>{a.full_name}</strong>
+                      <div className="gv-muted">{a.login_email}</div>
+                    </td>
+                    <td style={{ whiteSpace: 'nowrap' }}>
+                      {a.deleted_at ? (
+                        <DeletedBadge />
+                      ) : (
+                        <StatusSwitch
+                          checked
+                          ariaLabel={`${a.full_name} active`}
+                          disabled={busy}
+                          onToggle={() => { setDeleteId(a.id); setDeleteReason(''); setResetId(null); }}
+                        />
+                      )}
+                    </td>
+                    <td>{a.totp_enrolled ? 'Enrolled' : 'Not enrolled'}</td>
+                    <td style={{ whiteSpace: 'nowrap' }}>{fmtWhen(a.last_login_at)}</td>
+                    <td style={{ whiteSpace: 'nowrap' }}>
+                      {deleteId === a.id && !a.deleted_at ? (
+                        <InlineDeleteConfirm
+                          impact={`Deactivating ${a.full_name} (${a.login_email}) blocks this SaaS Admin sign-in. The account can be restored from Show deleted.`}
+                          reason={deleteReason}
+                          onReasonChange={setDeleteReason}
+                          onConfirm={() => void deactivate(a.id)}
+                          onCancel={() => { setDeleteId(null); setDeleteReason(''); }}
+                          busy={busy}
+                          confirmLabel="Deactivate"
+                          busyLabel="Deactivating…"
+                          reasonLabel="Reason for deactivating this account"
+                        />
+                      ) : resetId === a.id && !a.deleted_at ? (
+                        <div style={{ minWidth: 'min(16rem, 70vw)', maxWidth: '22rem', whiteSpace: 'normal' }}>
+                          <input
+                            type="password"
+                            placeholder="New password"
+                            aria-label={`New password for ${a.full_name}`}
+                            value={resetForm.newPassword}
+                            onChange={(e) => setResetForm({ ...resetForm, newPassword: e.target.value })}
+                            style={{ width: '100%', marginBottom: '0.45rem' }}
+                          />
+                          <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', marginBottom: '0.45rem' }}>
+                            <input type="checkbox" checked={resetForm.resetTotp} onChange={(e) => setResetForm({ ...resetForm, resetTotp: e.target.checked })} />
+                            Reset authenticator
+                          </label>
+                          <ActionStack>
+                            <ActionButton color={ACTION_COLORS.confirm} disabled={busy || resetForm.newPassword.length < 8} onClick={() => void resetPassword(a.id)}>
+                              {busy ? 'Resetting…' : 'Confirm'}
+                            </ActionButton>
+                            <ActionButton color={ACTION_COLORS.cancel} onClick={() => setResetId(null)}>
+                              Cancel
+                            </ActionButton>
+                          </ActionStack>
+                        </div>
+                      ) : (
+                        <>
+                          <ActionButton color={ACTION_COLORS.details} onClick={() => setDetailsId(detailsId === a.id ? null : a.id)}>
+                            <IconEye />
+                            {detailsId === a.id ? 'Close' : 'Details'}
+                          </ActionButton>
+                          {!a.deleted_at && (
+                            <>
+                              <ActionButton color={ACTION_COLORS.edit} disabled={busy} onClick={() => { setResetId(a.id); setResetForm({ newPassword: '', resetTotp: false }); setDeleteId(null); }}>
+                                <IconPencil />
+                                Reset password
+                              </ActionButton>
+                              <ActionButton color={ACTION_COLORS.delete} disabled={busy} onClick={() => { setDeleteId(a.id); setDeleteReason(''); setResetId(null); }}>
+                                <IconTrash />
+                                Deactivate
+                              </ActionButton>
+                            </>
+                          )}
+                          {a.deleted_at && (
+                            <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => void restore(a.id)}>
+                              <IconRestore />
+                              Restore
+                            </ActionButton>
+                          )}
+                        </>
+                      )}
+                    </td>
+                  </tr>
+                  {detailsId === a.id && (
+                    <DetailsRow colSpan={5}>
+                      <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+                        <span><span className="gv-muted">Role: </span>SaaS Admin</span>
+                        <span><span className="gv-muted">Email: </span>{a.login_email}</span>
+                        <span><span className="gv-muted">Authenticator: </span>{a.totp_enrolled ? 'Enrolled' : 'Not enrolled'}</span>
+                        <span><span className="gv-muted">Recovery codes left: </span>{a.recovery_codes_left}</span>
+                        <span><span className="gv-muted">Last sign-in: </span>{fmtWhen(a.last_login_at)}</span>
+                        <span><span className="gv-muted">Created: </span>{new Date(a.created_at).toLocaleDateString()}</span>
+                        {a.deleted_at && (
+                          <span><span className="gv-muted">Deleted: </span>{fmtWhen(a.deleted_at)}</span>
+                        )}
+                      </div>
+                    </DetailsRow>
+                  )}
+                </Fragment>
               ))}
             </tbody>
           </table>

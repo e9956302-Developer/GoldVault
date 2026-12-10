@@ -233,6 +233,7 @@ export class PaymentsService {
       `SELECT p.id, p.invoice_id, p.company_id, p.amount, p.method, p.reference,
               p.paid_on::text AS paid_on, p.status, p.reverses_payment_id, p.is_reversal,
               p.submitted_by, p.reviewed_by, p.reviewed_at, p.review_note, p.created_at, p.updated_at,
+              sb.full_name AS submitted_by_name, rb.full_name AS reviewed_by_name,
               c.name AS company_name, i.invoice_no,
               EXISTS (SELECT 1 FROM attachments a
                        WHERE a.entity_table = 'subscription_payments'
@@ -240,6 +241,8 @@ export class PaymentsService {
          FROM subscription_payments p
          JOIN companies c ON c.id = p.company_id
          JOIN subscription_invoices i ON i.id = p.invoice_id
+         LEFT JOIN employees sb ON sb.id = p.submitted_by
+         LEFT JOIN employees rb ON rb.id = p.reviewed_by
         WHERE p.status = 'pending' AND p.deleted_at IS NULL
         ORDER BY p.created_at ASC`,
     );
@@ -254,6 +257,7 @@ export class PaymentsService {
       `SELECT p.id, p.invoice_id, p.company_id, p.amount, p.method, p.reference,
               p.paid_on::text AS paid_on, p.status, p.reverses_payment_id, p.is_reversal,
               p.submitted_by, p.reviewed_by, p.reviewed_at, p.review_note, p.created_at, p.updated_at,
+              sb.full_name AS submitted_by_name, rb.full_name AS reviewed_by_name,
               c.name AS company_name, i.invoice_no,
               EXISTS (SELECT 1 FROM attachments a
                        WHERE a.entity_table = 'subscription_payments'
@@ -261,6 +265,8 @@ export class PaymentsService {
          FROM subscription_payments p
          JOIN companies c ON c.id = p.company_id
          JOIN subscription_invoices i ON i.id = p.invoice_id
+         LEFT JOIN employees sb ON sb.id = p.submitted_by
+         LEFT JOIN employees rb ON rb.id = p.reviewed_by
         WHERE p.deleted_at IS NULL
           AND ($1::uuid IS NULL OR p.company_id = $1)
           AND ($2::text IS NULL OR p.status = $2)

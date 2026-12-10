@@ -1,8 +1,12 @@
 'use client';
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api, getToken } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
+import {
+  ACTION_COLORS, ActionButton, DetailsRow, IconCheck, IconEye, IconPencil, IconX,
+  InlineDeleteConfirm, ListEmpty, ListLoading, ToneBadge, useEscapeClose,
+} from '@/components/record-actions';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 
@@ -20,6 +24,9 @@ interface PaymentRow {
   reverses_payment_id: string | null;
   is_reversal: boolean;
   review_note: string | null;
+  reviewed_at: string | null;
+  reviewed_by_name: string | null;
+  submitted_by_name: string | null;
   created_at: string;
   has_evidence: boolean;
 }
@@ -66,25 +73,6 @@ const controlStyle: React.CSSProperties = {
   background: 'var(--gv-surface)',
   color: 'var(--gv-ink)',
 };
-
-function Badge({ children, tone }: { children: React.ReactNode; tone: 'ok' | 'muted' | 'danger' }) {
-  const color = tone === 'ok' ? 'var(--gv-accent)' : tone === 'danger' ? 'var(--gv-danger)' : 'var(--gv-muted)';
-  return (
-    <span
-      style={{
-        color,
-        border: `1px solid ${color}`,
-        borderRadius: '999rem',
-        padding: '0.12rem 0.55rem',
-        fontSize: '0.8rem',
-        lineHeight: 1.3,
-        whiteSpace: 'nowrap',
-      }}
-    >
-      {children}
-    </span>
-  );
-}
 
 function fmtMoney(v: string | number) {
   const n = Number(v);
@@ -343,7 +331,78 @@ export default function AdminPaymentsPage() {
   const ledgerPager = useRecordPager(ledger ?? [], paymentText);
 
   const statusBadge = (p: PaymentRow) =>
-    p.status === 'verified' ? <Badge tone="ok">Verified</Badge> : p.status === 'rejected' ? <Badge tone="danger">Rejected</Badge> : <Badge tone="muted">Pending</Badge>;
+    p.status === 'verified' ? <ToneBadge tone="ok">Verified</ToneBadge> : p.status === 'rejected' ? <ToneBadge tone="danger">Rejected</ToneBadge> : <ToneBadge tone="muted">Pending</ToneBadge>;
+
+  const [detailsId, setDetailsId] = useState<string | null>(null);
+  useEscapeClose(detailsId !== null, () => setDetailsId(null));
+  useEscapeClose(rejectingId !== null, () => { setRejectingId(null); setRejectReason(''); });
+  useEscapeClose(reversingId !== null, () => { setReversingId(null); setReverseReason(''); });
+
+  const paymentDetails = (p: PaymentRow) => (
+    <div>
+      <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+        <span><span className="gv-muted">Company: </span>{p.company_name}</span>
+        <span><span className="gv-muted">Invoice: </span>{p.invoice_no}</span>
+        <span><span className="gv-muted">Amount: </span>{fmtMoney(p.amount)}{p.is_reversal ? ' (reversal)' : ''}</span>
+        <span><span className="gv-muted">Method: </span>{methodLabel(p.method)}</span>
+        {p.reference && <span><span className="gv-muted">Reference: </span>{p.reference}</span>}
+        <span><span className="gv-muted">Paid on: </span>{fmtDate(p.paid_on)}</span>
+        <span><span className="gv-muted">Status: </span>{p.status === 'verified' ? 'Verified' : p.status === 'rejected' ? 'Rejected' : 'Pending'}</span>
+        {p.submitted_by_name && <span><span className="gv-muted">Submitted by: </span>{p.submitted_by_name}</span>}
+        {p.reviewed_by_name && (
+          <span><span className="gv-muted">{p.status === 'rejected' ? 'Rejected by: ' : 'Verified by: '}</span>{p.reviewed_by_name}{p.reviewed_at ? ` · ${new Date(p.reviewed_at).toLocaleString()}` : ''}</span>
+        )}
+        {p.review_note && <span><span className="gv-muted">Review note: </span>{p.review_note}</span>}
+        <span><span className="gv-muted">Evidence: </span>{p.has_evidence ? 'Attached' : 'No evidence attached'}</span>
+      </div>
+      {!p.has_evidence && p.status === 'pending' && (
+        <p style={{ color: 'var(--gv-danger)', margin: '0.6rem 0 0' }}>
+          No evidence attached — there is no receipt or screenshot on file for this payment. Approval is still
+          allowed, but consider asking the company to attach proof first.
+        </p>
+      )}
+      {p.has_evidence && (
+        <div style={{ marginTop: '0.6rem' }}>
+          <button type="button" className="gv-btn-secondary" onClick={() => viewEvidence(p)} disabled={evidenceLoadingId === p.id}>
+            {evidenceLoadingId === p.id ? 'Loading…' : evidence?.paymentId === p.id ? 'Hide evidence' : 'View evidence'}
+          </button>
+        </div>
+      )}
+      {evidenceError?.id === p.id && <p className="gv-error" style={{ margin: '0.6rem 0 0' }}>{evidenceError.message}</p>}
+      {evidence?.paymentId === p.id && (
+        <div style={{ marginTop: '0.75rem', borderTop: '1px solid var(--gv-line)', paddingTop: '0.75rem' }}>
+          {evidence.mimeType.startsWith('image/') ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={evidence.url} alt={evidence.fileName} style={{ maxWidth: 'min(32rem, 100%)', borderRadius: 'var(--gv-radius)', border: '1px solid var(--gv-line)' }} />
+          ) : (
+            <a href={evidence.url} target="_blank" rel="noreferrer">{evidence.fileName} — open file</a>
+          )}
+        </div>
+      )}
+    </div>
+  );
+
+  const paymentHead = (
+    <thead>
+      <tr><th>Payment</th><th>Status</th><th>Amount</th><th>Method</th><th>Paid on</th><th>Action</th></tr>
+    </thead>
+  );
+
+  const paymentCells = (p: PaymentRow) => (
+    <>
+      <td>
+        <strong>Invoice {p.invoice_no}</strong>
+        <div className="gv-muted">{p.company_name}</div>
+      </td>
+      <td style={{ whiteSpace: 'nowrap' }}>
+        {statusBadge(p)}
+        {p.review_note && p.status === 'rejected' && <div className="gv-muted">{p.review_note}</div>}
+      </td>
+      <td className="gv-num">{fmtMoney(p.amount)}{p.is_reversal ? ' (reversal)' : ''}</td>
+      <td>{methodLabel(p.method)}{p.reference ? <span className="gv-muted"> — {p.reference}</span> : null}</td>
+      <td style={{ whiteSpace: 'nowrap' }}>{fmtDate(p.paid_on)}</td>
+    </>
+  );
 
   return (
     <div>
@@ -365,79 +424,69 @@ export default function AdminPaymentsPage() {
       {tab === 'existing' && (
       <>
       <h3>Approval queue</h3>
-      {!queue && <p className="gv-muted">Loading…</p>}
-      {queue && queue.length === 0 && <p className="gv-muted">No payments are waiting for verification.</p>}
-      {queue && queue.length > 0 && <RecordPagerBar pager={queuePager} noun="payments in queue" />}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', marginBottom: '1.5rem' }}>
-        {queuePager.pageRows.map((p) => (
-          <div key={p.id} className="gv-card" style={{ padding: '1rem' }}>
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.75rem', flexWrap: 'wrap' }}>
-              <strong>{p.company_name}</strong>
-              <span>{fmtMoney(p.amount)}</span>
-              <span className="gv-muted">Invoice {p.invoice_no}</span>
-              <span className="gv-muted">{methodLabel(p.method)}{p.reference ? ` — ${p.reference}` : ''}</span>
-              <span className="gv-muted">Paid {fmtDate(p.paid_on)}</span>
-              <span style={{ flex: 1 }} />
-              {p.has_evidence ? (
-                <button type="button" className="gv-btn-secondary" onClick={() => viewEvidence(p)} disabled={evidenceLoadingId === p.id}>
-                  {evidenceLoadingId === p.id ? 'Loading…' : evidence?.paymentId === p.id ? 'Hide evidence' : 'View evidence'}
-                </button>
-              ) : (
-                <Badge tone="danger">No evidence attached</Badge>
-              )}
-              <button type="button" className="gv-btn" style={{ width: 'auto' }} onClick={() => approve(p)} disabled={busyId === p.id}>
-                {busyId === p.id ? 'Working…' : 'Approve'}
-              </button>
-              <button
-                type="button"
-                className="gv-btn-secondary"
-                onClick={() => {
-                  setRejectingId(rejectingId === p.id ? null : p.id);
-                  setRejectReason('');
-                }}
-              >
-                {rejectingId === p.id ? 'Close reject' : 'Reject'}
-              </button>
-            </div>
-
-            {!p.has_evidence && (
-              <p style={{ color: 'var(--gv-danger)', margin: '0.6rem 0 0' }}>
-                No evidence attached — there is no receipt or screenshot on file for this payment. Approval is still
-                allowed, but consider asking the company to attach proof first.
-              </p>
-            )}
-            {evidenceError?.id === p.id && <p className="gv-error" style={{ margin: '0.6rem 0 0' }}>{evidenceError.message}</p>}
-            {evidence?.paymentId === p.id && (
-              <div style={{ marginTop: '0.75rem', borderTop: '1px solid var(--gv-line)', paddingTop: '0.75rem' }}>
-                {evidence.mimeType.startsWith('image/') ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={evidence.url} alt={evidence.fileName} style={{ maxWidth: 'min(32rem, 100%)', borderRadius: 'var(--gv-radius)', border: '1px solid var(--gv-line)' }} />
-                ) : (
-                  <a href={evidence.url} target="_blank" rel="noreferrer">{evidence.fileName} — open file</a>
-                )}
-              </div>
-            )}
-
-            {rejectingId === p.id && (
-              <div style={{ marginTop: '0.75rem', borderTop: '1px solid var(--gv-line)', paddingTop: '0.75rem' }}>
-                <div className="gv-field" style={{ marginBottom: '0.75rem' }}>
-                  <label>Reason for rejecting (the company sees this note)</label>
-                  <input value={rejectReason} onChange={(e) => setRejectReason(e.target.value)} placeholder="e.g. Screenshot is unreadable — please re-send" />
-                </div>
-                <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-                  <button type="button" className="gv-btn" style={{ width: 'auto' }} onClick={() => reject(p)} disabled={busyId === p.id || !rejectReason.trim()}>
-                    {busyId === p.id ? 'Rejecting…' : 'Confirm reject'}
-                  </button>
-                  <button type="button" className="gv-btn-secondary" onClick={() => setRejectingId(null)}>Cancel</button>
-                </div>
-              </div>
-            )}
-          </div>
-        ))}
-      </div>
+      {!queue && <ListLoading />}
+      {queue && queue.length === 0 && <ListEmpty>No payments are waiting for verification.</ListEmpty>}
+      {queue && queue.length > 0 && (
+        <>
+        <RecordPagerBar pager={queuePager} noun="payments in queue" />
+        <div className="gv-table-wrap">
+          <table className="gv-table" style={{ width: '100%' }}>
+            {paymentHead}
+            <tbody>
+              {queuePager.pageRows.map((p) => (
+                <Fragment key={p.id}>
+                  <tr>
+                    {paymentCells(p)}
+                    <td style={{ whiteSpace: 'nowrap' }}>
+                      {rejectingId === p.id ? (
+                        <InlineDeleteConfirm
+                          impact={`Rejecting the ${fmtMoney(p.amount)} payment from ${p.company_name} (invoice ${p.invoice_no}) leaves the invoice and subscription unchanged. The company sees the reason.`}
+                          reason={rejectReason}
+                          onReasonChange={setRejectReason}
+                          onConfirm={() => void reject(p)}
+                          onCancel={() => { setRejectingId(null); setRejectReason(''); }}
+                          busy={busyId === p.id}
+                          confirmLabel="Confirm reject"
+                          busyLabel="Rejecting…"
+                          reasonLabel="Reason for rejecting this payment"
+                          reasonPlaceholder="e.g. Screenshot is unreadable — please re-send"
+                        />
+                      ) : (
+                        <>
+                          <ActionButton color={ACTION_COLORS.details} onClick={() => setDetailsId(detailsId === p.id ? null : p.id)}>
+                            <IconEye />
+                            {detailsId === p.id ? 'Close' : 'Details'}
+                          </ActionButton>
+                          <ActionButton color={ACTION_COLORS.positive} disabled={busyId === p.id} onClick={() => void approve(p)}>
+                            <IconCheck />
+                            {busyId === p.id ? 'Working…' : 'Approve'}
+                          </ActionButton>
+                          <ActionButton
+                            color={ACTION_COLORS.destructive}
+                            onClick={() => {
+                              setRejectingId(p.id);
+                              setRejectReason('');
+                            }}
+                          >
+                            <IconX />
+                            Reject
+                          </ActionButton>
+                        </>
+                      )}
+                    </td>
+                  </tr>
+                  {detailsId === p.id && (
+                    <DetailsRow colSpan={6}>{paymentDetails(p)}</DetailsRow>
+                  )}
+                </Fragment>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        </>
+      )}
       </>
       )}
-
       {tab === 'create' && (
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.5rem' }}>
         <p className="gv-muted" style={{ marginTop: 0 }}>
@@ -534,77 +583,65 @@ export default function AdminPaymentsPage() {
         </div>
       </div>
 
-      {!ledger && <p className="gv-muted">Loading…</p>}
-      {ledger && ledger.length === 0 && <p className="gv-muted">No payments match these filters.</p>}
+      {!ledger && <ListLoading />}
+      {ledger && ledger.length === 0 && <ListEmpty>No payments match these filters.</ListEmpty>}
       {ledger && ledger.length > 0 && (
         <>
         <RecordPagerBar pager={ledgerPager} noun="payments" />
-        <div style={{ overflowX: 'auto' }}>
-          <div className="gv-table-wrap">
+        <div className="gv-table-wrap">
           <table className="gv-table" style={{ width: '100%' }}>
-            <thead>
-              <tr>
-                <th>Company</th>
-                <th>Invoice</th>
-                <th>Amount</th>
-                <th>Method</th>
-                <th>Paid on</th>
-                <th>Status</th>
-                <th></th>
-              </tr>
-            </thead>
+            {paymentHead}
             <tbody>
               {ledgerPager.pageRows.map((p) => (
-                <tr key={p.id}>
-                  <td>{p.company_name}</td>
-                  <td>{p.invoice_no}</td>
-                  <td className="gv-num">{fmtMoney(p.amount)}{p.is_reversal ? ' (reversal)' : ''}</td>
-                  <td>{methodLabel(p.method)}{p.reference ? <span className="gv-muted"> — {p.reference}</span> : null}</td>
-                  <td>{fmtDate(p.paid_on)}</td>
-                  <td>
-                    {statusBadge(p)}
-                    {p.review_note && p.status === 'rejected' && <div className="gv-muted">{p.review_note}</div>}
-                  </td>
-                  <td style={{ whiteSpace: 'nowrap' }}>
-                    {p.status === 'verified' && !p.is_reversal && (
-                      <button
-                        type="button"
-                        className="gv-btn-secondary"
-                        onClick={() => {
-                          setReversingId(reversingId === p.id ? null : p.id);
-                          setReverseReason('');
-                        }}
-                      >
-                        {reversingId === p.id ? 'Close' : 'Reverse'}
-                      </button>
-                    )}
-                  </td>
-                </tr>
+                <Fragment key={p.id}>
+                  <tr>
+                    {paymentCells(p)}
+                    <td style={{ whiteSpace: 'nowrap' }}>
+                      {reversingId === p.id ? (
+                        <InlineDeleteConfirm
+                          impact={`Reversing the ${fmtMoney(p.amount)} payment from ${p.company_name} (invoice ${p.invoice_no}) posts a correcting entry. If the invoice drops out of fully-paid, the subscription period is rolled back by the invoice term.`}
+                          reason={reverseReason}
+                          onReasonChange={setReverseReason}
+                          onConfirm={() => void reverse(p)}
+                          onCancel={() => { setReversingId(null); setReverseReason(''); }}
+                          busy={busyId === p.id}
+                          confirmLabel="Confirm reversal"
+                          busyLabel="Reversing…"
+                          reasonLabel="Reason for reversing this payment"
+                          reasonPlaceholder="e.g. Payment bounced / recorded against the wrong invoice"
+                        />
+                      ) : (
+                        <>
+                          <ActionButton color={ACTION_COLORS.details} onClick={() => setDetailsId(detailsId === p.id ? null : p.id)}>
+                            <IconEye />
+                            {detailsId === p.id ? 'Close' : 'Details'}
+                          </ActionButton>
+                          {p.status === 'verified' && !p.is_reversal && (
+                            <ActionButton
+                              color={ACTION_COLORS.modify}
+                              onClick={() => {
+                                setReversingId(p.id);
+                                setReverseReason('');
+                              }}
+                            >
+                              <IconPencil />
+                              Reverse
+                            </ActionButton>
+                          )}
+                        </>
+                      )}
+                    </td>
+                  </tr>
+                  {detailsId === p.id && (
+                    <DetailsRow colSpan={6}>{paymentDetails(p)}</DetailsRow>
+                  )}
+                </Fragment>
               ))}
             </tbody>
           </table>
-          </div>
         </div>
         </>
       )}
-      {ledger?.filter((p) => reversingId === p.id).map((p) => (
-        <div key={`rev-${p.id}`} className="gv-card" style={{ padding: '1rem', marginTop: '0.75rem' }}>
-          <strong>Reverse payment of {fmtMoney(p.amount)} from {p.company_name} (invoice {p.invoice_no})</strong>
-          <p className="gv-muted" style={{ margin: '0.35rem 0 0.75rem' }}>
-            If the invoice drops out of fully-paid, the subscription period is rolled back by the invoice term.
-          </p>
-          <div className="gv-field" style={{ marginBottom: '0.75rem' }}>
-            <label>Reason for reversing (required)</label>
-            <input value={reverseReason} onChange={(e) => setReverseReason(e.target.value)} placeholder="e.g. Payment bounced / recorded against the wrong invoice" />
-          </div>
-          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-            <button type="button" className="gv-btn" style={{ width: 'auto' }} onClick={() => reverse(p)} disabled={busyId === p.id || !reverseReason.trim()}>
-              {busyId === p.id ? 'Reversing…' : 'Confirm reversal'}
-            </button>
-            <button type="button" className="gv-btn-secondary" onClick={() => setReversingId(null)}>Cancel</button>
-          </div>
-        </div>
-      ))}
       </>
       )}
     </div>

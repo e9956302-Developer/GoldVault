@@ -17,6 +17,14 @@ export const ACTION_COLORS = {
   restore: '#16a34a',
   confirm: '#16a34a',
   cancel: '#6b7280',
+  // Page-specific actions join the same language: constructive/forward
+  // actions green (Approve, Convert, Receive, Deliver), record-changing
+  // actions amber (Return, Reverse), destructive actions red (Reject,
+  // Revoke), neutral actions grey (Print, Mark contacted, Dismiss).
+  positive: '#16a34a',
+  modify: '#d97706',
+  destructive: '#dc2626',
+  neutral: '#6b7280',
 } as const;
 
 export function IconEye() {
@@ -52,6 +60,23 @@ export function IconRestore() {
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
       <path d="M3 3v5h5" />
+    </svg>
+  );
+}
+
+export function IconCheck() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M20 6 9 17l-5-5" />
+    </svg>
+  );
+}
+
+export function IconX() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M18 6 6 18" />
+      <path d="m6 6 12 12" />
     </svg>
   );
 }
@@ -158,7 +183,7 @@ export function StatusSwitch({ checked, ariaLabel, onToggle, disabled, onWord = 
 // Delete is never a modal: the action cell itself becomes the
 // confirmation — impact sentence with real figures, a required reason,
 // Confirm above Cancel in the stack.
-export function InlineDeleteConfirm({ impact, reason, onReasonChange, onConfirm, onCancel, busy, confirmLabel = 'Confirm', busyLabel = 'Deleting…', reasonLabel }: {
+export function InlineDeleteConfirm({ impact, reason, onReasonChange, onConfirm, onCancel, busy, confirmLabel = 'Confirm', busyLabel = 'Deleting…', reasonLabel, reasonPlaceholder = 'Reason for deleting (required)' }: {
   impact: React.ReactNode;
   reason: string;
   onReasonChange: (value: string) => void;
@@ -168,6 +193,7 @@ export function InlineDeleteConfirm({ impact, reason, onReasonChange, onConfirm,
   confirmLabel?: string;
   busyLabel?: string;
   reasonLabel: string;
+  reasonPlaceholder?: string;
 }) {
   return (
     <div style={{ minWidth: 'min(16rem, 70vw)', maxWidth: '22rem', whiteSpace: 'normal' }}>
@@ -175,7 +201,7 @@ export function InlineDeleteConfirm({ impact, reason, onReasonChange, onConfirm,
       <input
         value={reason}
         onChange={(e) => onReasonChange(e.target.value)}
-        placeholder="Reason for deleting (required)"
+        placeholder={reasonPlaceholder}
         aria-label={reasonLabel}
         style={{ width: '100%', marginBottom: '0.45rem' }}
       />

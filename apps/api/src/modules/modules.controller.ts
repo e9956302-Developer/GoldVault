@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
 import { IsArray, IsBoolean, IsDateString, IsEmail, IsOptional, IsString, IsUUID, MinLength } from 'class-validator';
 import { ModulesService } from './modules.service';
 import { CurrentUser } from '../auth/decorators';
@@ -50,7 +50,9 @@ export class ModulesController {
 
   // ----- SaaS Admin accounts (Part 1, REQ-140) -----
   @Get('admin/accounts')
-  listAdminAccounts(@CurrentUser() user: AuthedUser) { return this.modules.listAdminAccounts(user); }
+  listAdminAccounts(@CurrentUser() user: AuthedUser, @Query('deleted') deleted?: string) {
+    return this.modules.listAdminAccounts(user, deleted === '1' || deleted === 'true');
+  }
   @Post('admin/accounts')
   createAdminAccount(@CurrentUser() user: AuthedUser, @Body() dto: CreateAdminAccountDto) {
     return this.modules.createAdminAccount(user, dto);
