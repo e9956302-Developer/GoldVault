@@ -250,25 +250,25 @@ const TIERS = [
   {
     name: 'Basic — Option 1', monthly: 2500, yearly: 25000, popular: false,
     yearlyEq: 'Rs 2,083 per month, billed yearly — save Rs 5,000',
-    limits: ['Branches: 1', 'Staff accounts: up to 5', 'Counters per branch: up to 2'],
+    limits: ['Staff accounts: up to 5', 'Counters per branch: 1'],
     caption: 'For bullion & casting counters — Gold Cast and Gold/Cash, without Jewellery Orders.',
   },
   {
     name: 'Basic — Option 2', monthly: 2500, yearly: 25000, popular: false,
     yearlyEq: 'Rs 2,083 per month, billed yearly — save Rs 5,000',
-    limits: ['Branches: 1', 'Staff accounts: up to 5', 'Counters per branch: up to 2'],
+    limits: ['Staff accounts: up to 5', 'Counters per branch: 1'],
     caption: 'For jewellery retail — Jewellery Orders and tagged stock, without Gold Cast.',
   },
   {
     name: 'Medium', monthly: 4000, yearly: 40000, popular: true,
     yearlyEq: 'Rs 3,333 per month, billed yearly — save Rs 8,000',
-    limits: ['Branches: up to 3', 'Staff accounts: up to 20', 'Counters per branch: up to 4'],
+    limits: ['Staff accounts: up to 20', 'Counters per branch: up to 2'],
     caption: 'For growing shops with branches and a workshop.',
   },
   {
     name: 'Enterprise', monthly: 6000, yearly: 60000, popular: false,
     yearlyEq: 'Rs 5,000 per month, billed yearly — save Rs 12,000',
-    limits: ['Branches: up to 10', 'Staff accounts: unlimited', 'Counters per branch: unlimited'],
+    limits: ['Staff accounts: unlimited', 'Counters per branch: up to 10'],
     caption: 'For multi-branch businesses that need everything.',
   },
 ] as const;
@@ -280,9 +280,8 @@ const MATRIX: { group: string; rows: { name: string; cells: [Cell, Cell, Cell, C
   {
     group: 'Limits',
     rows: [
-      { name: 'Branches', cells: ['1', '1', 'Up to 3', 'Up to 10'] },
       { name: 'Staff accounts', cells: ['Up to 5', 'Up to 5', 'Up to 20', 'Unlimited'] },
-      { name: 'Cash counters per branch', cells: ['Up to 2', 'Up to 2', 'Up to 4', 'Unlimited'] },
+      { name: 'Cash counters per branch', cells: ['1', '1', 'Up to 2', 'Up to 10'] },
     ],
   },
   {
@@ -381,7 +380,7 @@ function CellMark({ value }: { value: Cell }) {
 }
 
 const FAQ_ITEMS: [string, string][] = [
-  ['Can I run more than one branch?', 'Yes — branches up to your plan limit, each with its own counters and staff.'],
+  ['Can I run more than one branch?', 'Yes — add as many branches as you need. Each branch is billed at your plan\'s per-branch rate and runs its own counters and staff.'],
   ['Can I run more than one counter in a branch?', 'Yes.'],
   ['What happens when my subscription expires?', 'A 7-day grace period, then operations pause. Your data stays intact and exportable.'],
   ['Can a customer also be my supplier?', 'Yes — one Party record carries both roles, and one gold and one cash balance.'],
@@ -450,12 +449,12 @@ function PlansSection() {
             <div
               className="gv-plan-price"
               key={billing}
-              aria-label={`${fmtRs(priceOf(t))} per ${periodWord}`}
+              aria-label={`${fmtRs(priceOf(t))} per ${periodWord}, per branch`}
               aria-live="off"
             >
               {fmtRs(priceOf(t))}
             </div>
-            <p style={{ margin: '0.25rem 0 0', color: 'var(--gv-muted)' }}>per {periodWord}</p>
+            <p style={{ margin: '0.25rem 0 0', color: 'var(--gv-muted)' }}>per {periodWord}, per branch</p>
             <p style={{ margin: '0.25rem 0 0', color: 'var(--gv-muted)', fontSize: '0.95rem' }}>
               {billing === 'monthly' ? 'billed monthly' : t.yearlyEq}
             </p>
@@ -487,7 +486,7 @@ function PlansSection() {
                 {TIERS.map((t) => (
                   <th key={t.name} scope="col" className={`gv-cell${t.popular ? ' gv-medium-col' : ''}`}>
                     {t.name}
-                    <span className="gv-plan-col-price">{fmtRs(priceOf(t))} / {periodWord}</span>
+                    <span className="gv-plan-col-price">{fmtRs(priceOf(t))} / {periodWord}, per branch</span>
                   </th>
                 ))}
               </tr>
@@ -519,7 +518,7 @@ function PlansSection() {
             <div key={t.name} className={`gv-card gv-plan-card${t.popular ? ' popular' : ''}`}>
               {t.popular && <p className="gv-plan-popular-note">Most popular</p>}
               <h3 style={{ marginTop: 0 }}>
-                {t.name} — <span style={mono}>{fmtRs(priceOf(t))} / {periodWord}</span>
+                {t.name} — <span style={mono}>{fmtRs(priceOf(t))} / {periodWord}, per branch</span>
               </h3>
               {MATRIX.map((g) => (
                 <div key={g.group}>
