@@ -1,10 +1,11 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PoolClient } from 'pg';
 import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthedUser } from '../auth/auth.types';
 import { NotificationsService, NotificationRow } from '../notifications/notifications.service';
 import { computeBranchPlanTerms, round2 } from './branch-plan-terms';
+import { seedBranchSampleTemplates } from '../printing/sample-templates';
 
 export interface BranchPlanResult {
   branchId: string;
@@ -405,7 +406,7 @@ export class BranchPlanService {
   }
 
   /**
-   * New-branch auto-subscribe (Company Admin createBranch): the branch
+   * New-branch auto-subscribe (SaaS Admin add branch): the branch
    * starts on the company default plan with its invoice raised;
    * operations are not blocked awaiting payment. Grandfathered company
    * (no default plan) -> null, branch created without a subscription,
@@ -421,5 +422,67 @@ export class BranchPlanService {
     const planId = comp.rows[0]?.default_plan_id;
     if (!planId) return null;
     return this.assignBranchPlanTx(client, actor, branchId, planId, 'assign');
+  }
+
+  /**
+   * SaaS Admin adds a branch to a company (owner ruling 11 Dec 2026:
+   * Company Admins edit branch details only, they do not create
+   * branches). Plan = explicit planId, else the company default plan;
+   * grandfathered company with neither -> branch without subscription.
+   * Invoice raised at the plan's full price via assignBranchPlanTx.
+   */
+  async createBranchForCompany(
+    user: AuthedUser,
+    companyId: string,
+    dto: { name: string; code: string; planId?: string },
+  ) {
+    this.requirePlatform(user);
+    const name = dto.name?.trim();
+    const code = dto.code?.trim();
+    if (!name) throw new BadRequestException('Branch name is required');
+    if (!code) throw new BadRequestException('Branch code is required');
+    let noteRows: NotificationRow[] = [];
+    const result = await this.db.withTransaction(async (client) => {
+      const comp = await client.query(
+        'SELECT id, default_plan_id FROM companies WHERE id = $1 AND deleted_at IS NULL FOR UPDATE',
+        [companyId],
+      );
+      if (!comp.rows[0]) throw new NotFoundException('Company not found');
+      let res: any;
+      try {
+        res = await client.query(
+          'INSERT INTO branches (company_id, name, code) VALUES ($1,$2,$3) RETURNING id',
+          [companyId, name, code],
+        );
+      } catch (err: any) {
+        if (err?.code === '23505') throw new ConflictException(`A branch with code "${code}" already exists in this company`);
+        throw err;
+      }
+      const branchId = res.rows[0].id;
+      const seeded = await seedBranchSampleTemplates(client, companyId, branchId);
+      const ctx = {
+        companyId, employeeId: user.employeeId, sessionId: user.sessionId,
+        deviceId: user.deviceId, branchId,
+      };
+      if (seeded > 0) {
+        await this.audit.log(client, { ...ctx, entityTable: 'print_templates', entityId: branchId, action: 'create', newValue: 'Sample print templates seeded by system' });
+      }
+      await this.audit.log(client, { ...ctx, entityTable: 'branches', entityId: branchId, action: 'create', newValue: name });
+      const planId = dto.planId ?? comp.rows[0].default_plan_id;
+      let subscription = null;
+      if (planId) {
+        const assigned = await this.assignBranchPlanTx(client, user, branchId, planId, 'assign');
+        noteRows = assigned.noteRows;
+        subscription = {
+          planName: (assigned.result.branchSubscription.snapshot as any)?.plan_name ?? null,
+          invoiceNo: assigned.result.invoice?.invoiceNo ?? null,
+          total: assigned.result.total,
+          periodEnd: assigned.result.periodEnd,
+        };
+      }
+      return { id: branchId, name, code, subscription };
+    });
+    await this.notifications.emit(noteRows);
+    return result;
   }
 }

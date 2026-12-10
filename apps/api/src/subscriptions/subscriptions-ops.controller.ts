@@ -19,6 +19,11 @@ class AssignPlanDto {
 class RenewPlanDto {
   @IsOptional() @IsString() planId?: string;
 }
+class CreateBranchDto {
+  @IsString() @MinLength(1) name: string;
+  @IsString() @MinLength(1) code: string;
+  @IsOptional() @IsString() planId?: string;
+}
 
 @Controller()
 export class SubscriptionsOpsController {
@@ -69,6 +74,12 @@ export class SubscriptionsOpsController {
     @Query('mode') mode?: string,
   ) {
     return this.branchPlan.planPreview(user, id, planId, mode === 'renew' ? 'renew' : 'assign');
+  }
+
+  // Owner ruling 11 Dec 2026: branches are added by the SaaS Admin only.
+  @Post('admin/companies/:id/branches')
+  createBranch(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: CreateBranchDto) {
+    return this.branchPlan.createBranchForCompany(user, id, dto);
   }
 
   @Post('admin/companies/:id/assign-plan-all')

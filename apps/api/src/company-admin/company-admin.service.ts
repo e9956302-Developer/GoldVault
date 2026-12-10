@@ -1,12 +1,10 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
-import { seedBranchSampleTemplates } from '../printing/sample-templates';
 import { AuthService } from '../auth/auth.service';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
 import { NotificationsService, NotificationRow } from '../notifications/notifications.service';
-import { BranchPlanService } from '../subscriptions/branch-plan.service';
 import { deriveBranchStatus, BranchSubRow } from '../subscriptions/subscription-status';
 
 const MANAGE = 'company_admin.manage';
@@ -35,7 +33,6 @@ export class CompanyAdminService {
     private readonly audit: AuditService,
     private readonly auth: AuthService,
     private readonly notifications: NotificationsService,
-    private readonly branchPlan: BranchPlanService,
   ) {}
 
   private ctx(user: AuthedUser, entityTable: string) {
@@ -124,7 +121,7 @@ export class CompanyAdminService {
     if (res.rows.length !== new Set(branchIds).size) throw new BadRequestException('One or more branches do not belong to this company');
   }
 
-  // ================= branches =================
+  // ================= branches (edit only; SaaS Admin adds branches — owner 11 Dec 2026) =================
 
   async listBranches(user: AuthedUser, deleted = false) {
     return this.db.withTenant(user.companyId, async (client) => {
@@ -163,50 +160,6 @@ export class CompanyAdminService {
     });
   }
 
-  async createBranch(user: AuthedUser, dto: { name: string; code: string }) {
-    requireRight(user, MANAGE);
-    let noteRows: NotificationRow[] = [];
-    const result = await this.db.withTenant(user.companyId, async (client) => {
-      // Per-branch packages: NO branch cap — a company may add unlimited
-      // branches; each new branch auto-subscribes to the company default
-      // plan at that plan's full price (invoice raised, work not blocked
-      // awaiting payment). Grandfathered companies (no default plan)
-      // create the branch without a subscription, as before.
-      let res: any;
-      try {
-        res = await client.query(
-          'INSERT INTO branches (company_id, name, code) VALUES ($1,$2,$3) RETURNING id',
-          [user.companyId, dto.name.trim(), dto.code.trim()],
-        );
-      } catch (err: any) {
-        if (err?.code === '23505') throw new ConflictException(`A branch with code "${dto.code.trim()}" already exists in this company`);
-        throw err;
-      }
-      const seeded = await seedBranchSampleTemplates(client, user.companyId, res.rows[0].id);
-      if (seeded > 0) {
-        await this.audit.log(client, { ...this.ctx(user, 'print_templates'), branchId: res.rows[0].id, entityId: res.rows[0].id, action: 'create', newValue: 'Sample print templates seeded by system' });
-      }
-      await this.audit.log(client, { ...this.ctx(user, 'branches'), entityId: res.rows[0].id, action: 'create', newValue: dto.name });
-      const subscribed = await this.branchPlan.assignDefaultPlanForNewBranch(
-        client, user, user.companyId, res.rows[0].id,
-      );
-      if (subscribed) noteRows = subscribed.noteRows;
-      return {
-        id: res.rows[0].id,
-        subscription: subscribed
-          ? {
-              planName: (subscribed.result.branchSubscription.snapshot as any)?.plan_name ?? null,
-              invoiceNo: subscribed.result.invoice?.invoiceNo ?? null,
-              total: subscribed.result.total,
-              periodEnd: subscribed.result.periodEnd,
-            }
-          : null,
-      };
-    });
-    await this.notifications.emit(noteRows);
-    return result;
-  }
-
   async updateBranch(user: AuthedUser, id: string, dto: { name?: string; code?: string }) {
     requireRight(user, MANAGE);
     return this.db.withTenant(user.companyId, async (client) => {
@@ -236,32 +189,6 @@ export class CompanyAdminService {
       const after = await client.query('SELECT * FROM branches WHERE id = $1', [id]);
       await this.audit.logDiff(client, { ...this.ctx(user, 'branches'), entityId: id }, before.rows[0], after.rows[0], ['is_active']);
       return { ok: true, is_active: after.rows[0].is_active };
-    });
-  }
-
-  async deleteBranch(user: AuthedUser, id: string, reason: string) {
-    requireRight(user, MANAGE);
-    return this.db.withTenant(user.companyId, async (client) => {
-      const res = await client.query(
-        'UPDATE branches SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1 AND deleted_at IS NULL RETURNING id',
-        [id, user.employeeId, reason],
-      );
-      if (!res.rows[0]) throw new NotFoundException('Branch not found');
-      await this.audit.log(client, { ...this.ctx(user, 'branches'), entityId: id, action: 'delete', reason });
-      return { ok: true };
-    });
-  }
-
-  async restoreBranch(user: AuthedUser, id: string) {
-    requireRight(user, MANAGE);
-    return this.db.withTenant(user.companyId, async (client) => {
-      const res = await client.query(
-        'UPDATE branches SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND deleted_at IS NOT NULL RETURNING id',
-        [id],
-      );
-      if (!res.rows[0]) throw new NotFoundException('Deleted branch not found');
-      await this.audit.log(client, { ...this.ctx(user, 'branches'), entityId: id, action: 'restore' });
-      return { ok: true };
     });
   }
 

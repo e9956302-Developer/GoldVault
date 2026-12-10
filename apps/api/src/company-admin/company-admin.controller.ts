@@ -4,10 +4,6 @@ import { CompanyAdminService } from './company-admin.service';
 import { CurrentUser } from '../auth/decorators';
 import { AuthedUser } from '../auth/auth.types';
 
-class CreateBranchDto {
-  @IsString() @MinLength(1) name: string;
-  @IsString() @MinLength(1) code: string;
-}
 class UpdateBranchDto {
   @IsOptional() @IsString() @MinLength(1) name?: string;
   @IsOptional() @IsString() @MinLength(1) code?: string;
@@ -57,14 +53,10 @@ class SetRightsDto {
 export class CompanyAdminController {
   constructor(private readonly admin: CompanyAdminService) {}
 
-  // ---------- branches ----------
+  // ---------- branches (edit only — SaaS Admin adds branches, owner 11 Dec 2026) ----------
   @Get('branches')
   listBranches(@CurrentUser() user: AuthedUser, @Query('deleted') deleted = '') {
     return this.admin.listBranches(user, deleted === '1');
-  }
-  @Post('branches')
-  createBranch(@CurrentUser() user: AuthedUser, @Body() dto: CreateBranchDto) {
-    return this.admin.createBranch(user, dto);
   }
   @Patch('branches/:id')
   updateBranch(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: UpdateBranchDto) {
@@ -73,14 +65,6 @@ export class CompanyAdminController {
   @Post('branches/:id/toggle-active')
   toggleBranch(@CurrentUser() user: AuthedUser, @Param('id') id: string) {
     return this.admin.toggleBranchActive(user, id);
-  }
-  @Delete('branches/:id')
-  deleteBranch(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: DeleteDto) {
-    return this.admin.deleteBranch(user, id, dto.reason);
-  }
-  @Post('branches/:id/restore')
-  restoreBranch(@CurrentUser() user: AuthedUser, @Param('id') id: string) {
-    return this.admin.restoreBranch(user, id);
   }
 
   // ---------- staff ----------
