@@ -28,6 +28,7 @@ interface BranchSubscriptionInfo {
   current_period_start: string;
   current_period_end: string;
   grace_ends_on: string | null;
+  plan_name: string | null;
 }
 
 interface DetailBranch {
@@ -57,6 +58,8 @@ interface CompanyDetail {
     receipt_footer: string | null;
     logo_attachment_id: string | null;
     created_at: string;
+    default_plan_id: string | null;
+    default_plan_name: string | null;
   };
   subscription: {
     id: string;
@@ -70,6 +73,11 @@ interface CompanyDetail {
     grace_days: number | null;
   } | null;
   branches: DetailBranch[];
+  invoices?: {
+    id: string; invoice_no: string; plan_name: string; amount: string; adjustment: string;
+    paid_amount: string; outstanding: string; status: string; due_date: string;
+    branch_name: string | null; branch_code: string | null;
+  }[];
   owners: DetailOwner[];
   modules: string[];
   usage: { branchCount: number; branchLimit: number | null; employeeCount: number; employeeLimit: number | null };
@@ -80,6 +88,19 @@ function fmtDate(v: string | null | undefined): string {
   const d = new Date(v);
   return Number.isNaN(d.getTime()) ? String(v) : d.toLocaleDateString();
 }
+
+function fmtMoney(v: string | number | null | undefined): string {
+  const n = Number(v ?? 0);
+  return `Rs ${n.toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+interface PlanPreview {
+  branchName: string; planName: string; currentPlanName: string | null;
+  price: number; credit: number; total: number;
+  periodStart: string; periodEnd: string; trialEndsOn: string | null;
+}
+
+type BranchActionKind = 'assign' | 'renew' | 'extend' | 'suspend' | 'reactivate' | 'cancel' | 'assignAll';
 
 // SaaS Admin portal — Companies (spec section 16). The platform admin creates
 // a tenant company (with its first branch and Owner admin account) and grants
@@ -176,9 +197,84 @@ export default function AdminCompaniesPage() {
   const [extendDays, setExtendDays] = useState('');
   const [extendReason, setExtendReason] = useState('');
   const [extendOpen, setExtendOpen] = useState(false);
-  const [overrideValue, setOverrideValue] = useState('');
-  const [overrideReason, setOverrideReason] = useState('');
   const [manageBusy, setManageBusy] = useState(false);
+
+  // Per-branch packages (Batch 2): branch plan actions in Details.
+  const [branchAction, setBranchAction] = useState<{ kind: BranchActionKind; branch: DetailBranch | null } | null>(null);
+  const [branchPlanId, setBranchPlanId] = useState('');
+  const [branchPreview, setBranchPreview] = useState<PlanPreview | null>(null);
+  const [branchPreviewBusy, setBranchPreviewBusy] = useState(false);
+  const [branchReason, setBranchReason] = useState('');
+  const [branchExtendMonths, setBranchExtendMonths] = useState('1');
+
+  async function loadBranchPreview(branch: DetailBranch, planId: string, kind: 'assign' | 'renew') {
+    if (!planId) { setBranchPreview(null); return; }
+    setBranchPreviewBusy(true);
+    try {
+      setBranchPreview(await api<PlanPreview>(`/admin/branches/${branch.id}/plan-preview?planId=${encodeURIComponent(planId)}&mode=${kind}`));
+    } catch (err: any) {
+      setError(err.message);
+      setBranchPreview(null);
+    } finally {
+      setBranchPreviewBusy(false);
+    }
+  }
+
+  function openBranchAction(kind: BranchActionKind, branch: DetailBranch | null) {
+    setError('');
+    setBranchReason('');
+    setBranchExtendMonths('1');
+    setBranchPreview(null);
+    const initialPlan = kind === 'renew'
+      ? (branch?.subscription?.plan_id ?? plans[0]?.id ?? '')
+      : kind === 'assignAll'
+        ? (detail?.company.default_plan_id ?? plans[0]?.id ?? '')
+        : (plans.find((pl) => pl.id !== branch?.subscription?.plan_id)?.id ?? plans[0]?.id ?? '');
+    setBranchPlanId(initialPlan);
+    setBranchAction({ kind, branch });
+    if ((kind === 'assign' || kind === 'renew') && branch && initialPlan) {
+      void loadBranchPreview(branch, initialPlan, kind);
+    }
+  }
+
+  async function doBranchAction() {
+    if (!branchAction || !manageId) return;
+    const { kind, branch } = branchAction;
+    setManageBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      if (kind === 'assign' && branch) {
+        const res = await api<any>(`/admin/branches/${branch.id}/assign-plan`, { method: 'POST', body: JSON.stringify({ planId: branchPlanId }) });
+        setNotice(`${branch.name} assigned ${branchPreview?.planName ?? 'the plan'} — invoice ${res.invoice?.invoice_no ?? ''} ${fmtMoney(res.total)}${res.credit > 0 ? ` (price ${fmtMoney(res.price)} less pro-rata credit ${fmtMoney(res.credit)})` : ''}, period ${fmtDate(res.periodStart)} → ${fmtDate(res.periodEnd)}.`);
+      } else if (kind === 'renew' && branch) {
+        const res = await api<any>(`/admin/branches/${branch.id}/renew`, { method: 'POST', body: JSON.stringify(branchPlanId ? { planId: branchPlanId } : {}) });
+        setNotice(`${branch.name} renewed — invoice ${res.invoice?.invoice_no ?? ''} ${fmtMoney(res.total)}, period ${fmtDate(res.periodStart)} → ${fmtDate(res.periodEnd)}.`);
+      } else if (kind === 'assignAll') {
+        const res = await api<any>(`/admin/companies/${manageId}/assign-plan-all`, { method: 'POST', body: JSON.stringify({ planId: branchPlanId }) });
+        setNotice(`Plan assigned to ${res.branches?.length ?? 0} branch(es) — per-branch invoices totalling ${fmtMoney(res.totalDue)}${res.totalCredit > 0 ? ` (price ${fmtMoney(res.totalPrice)} less pro-rata credit ${fmtMoney(res.totalCredit)})` : ''}. It is now the company default plan.`);
+      } else if (kind === 'extend' && branch?.subscription) {
+        await api(`/admin/branch-subscriptions/${branch.subscription.id}/extend`, { method: 'POST', body: JSON.stringify({ months: Number(branchExtendMonths), reason: branchReason.trim() }) });
+        setNotice(`${branch.name} subscription extended by ${branchExtendMonths} month(s).`);
+      } else if (kind === 'suspend' && branch?.subscription) {
+        await api(`/admin/branch-subscriptions/${branch.subscription.id}/suspend`, { method: 'POST', body: JSON.stringify({ reason: branchReason.trim() }) });
+        setNotice(`${branch.name} subscription suspended — that branch is blocked, other branches unaffected.`);
+      } else if (kind === 'reactivate' && branch?.subscription) {
+        await api(`/admin/branch-subscriptions/${branch.subscription.id}/reactivate`, { method: 'POST', body: '{}' });
+        setNotice(`${branch.name} subscription reactivated.`);
+      } else if (kind === 'cancel' && branch?.subscription) {
+        await api(`/admin/branch-subscriptions/${branch.subscription.id}/cancel`, { method: 'POST', body: JSON.stringify({ reason: branchReason.trim() }) });
+        setNotice(`${branch.name} subscription cancelled.`);
+      }
+      setBranchAction(null);
+      await load();
+      await refreshManage();
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setManageBusy(false);
+    }
+  }
 
   const load = useCallback(async () => {
     try {
@@ -223,7 +319,7 @@ export default function AdminCompaniesPage() {
     if (!form.branchCode.trim()) { setError('Branch code is required.'); return; }
     if (!form.adminName.trim()) { setError('Admin name is required.'); return; }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.adminEmail.trim())) { setError('Admin email must be a valid email address.'); return; }
-    if (!form.planId) { setError('Select a subscription plan — module and page access is granted through the plan.'); return; }
+    if (!form.planId) { setError('Select a plan for the first branch and company default — module and page access is granted through the plan.'); return; }
     setCreating(true);
     setError('');
     setNotice('');
@@ -259,9 +355,7 @@ export default function AdminCompaniesPage() {
       tagline: d.company.tagline ?? '',
       receiptFooter: d.company.receipt_footer ?? '',
     });
-    setOverrideValue(d.subscription?.branch_limit_override != null ? String(d.subscription.branch_limit_override) : '');
     setSuspendReason('');
-    setOverrideReason('');
     setSuspendOpen(false);
     setReactivateOpen(false);
     setCancelOpen(false);
@@ -450,32 +544,6 @@ export default function AdminCompaniesPage() {
     }
   }
 
-  async function saveOverride(e: React.FormEvent) {
-    e.preventDefault();
-    if (!manageId || !overrideReason.trim()) return;
-    const parsed = overrideValue.trim() === '' ? null : Number.parseInt(overrideValue, 10);
-    if (parsed !== null && (Number.isNaN(parsed) || parsed < 0)) {
-      setError('Branch limit override must be a whole number, or blank to use the plan default.');
-      return;
-    }
-    setManageBusy(true);
-    setError('');
-    setNotice('');
-    try {
-      await api(`/admin/companies/${manageId}/overrides`, {
-        method: 'PATCH',
-        body: JSON.stringify({ branchLimitOverride: parsed, reason: overrideReason.trim() }),
-      });
-      setNotice(parsed === null ? 'Branch limit override cleared — the plan limit applies again.' : `Branch limit override set to ${parsed}.`);
-      await load();
-      await refreshManage();
-    } catch (err: any) {
-      setError(err.message);
-    } finally {
-      setManageBusy(false);
-    }
-  }
-
   async function openEdit(companyId: string) {
     setError('');
     try {
@@ -584,7 +652,7 @@ export default function AdminCompaniesPage() {
               <input required type="password" minLength={8} value={form.adminPassword} onChange={(e) => set('adminPassword', e.target.value)} />
             </div>
             <div className="gv-field">
-              <label>Subscription plan</label>
+              <label>Plan for first branch &amp; company default</label>
               <select required value={form.planId} onChange={(e) => set('planId', e.target.value)}>
                 <option value="">Select a plan</option>
                 {plans.map((p) => (
@@ -774,19 +842,12 @@ export default function AdminCompaniesPage() {
                           <>
                             <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
                               <span>
-                                <span className="gv-muted">Subscription: </span>
-                                {detail.subscription ? (
-                                  <>
-                                    {detail.subscription.snapshot?.plan_name ?? detail.subscription.snapshot?.name ?? 'Plan'}
-                                    {' · '}{detail.subscription.status}
-                                    {' · '}{fmtDate(detail.subscription.starts_on)} → {fmtDate(detail.subscription.expires_on)}
-                                  </>
-                                ) : 'none yet'}
+                                <span className="gv-muted">Default plan: </span>
+                                {detail.company.default_plan_name ?? 'none yet'}
                               </span>
                               <span>
                                 <span className="gv-muted">Branches: </span>
                                 {detail.usage.branchCount}
-                                {detail.usage.branchLimit !== null ? ` of ${detail.usage.branchLimit}` : ' (no limit recorded)'}
                               </span>
                               <span>
                                 <span className="gv-muted">Employees: </span>
@@ -801,13 +862,21 @@ export default function AdminCompaniesPage() {
                               )}
                             </div>
 
-                            <h4 style={{ margin: '1rem 0 0.25rem' }}>Branches &amp; their subscriptions</h4>
+                            <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap', margin: '1rem 0 0.25rem' }}>
+                              <h4 style={{ margin: 0 }}>Branches &amp; their subscriptions</h4>
+                              <span style={{ flex: 1 }} />
+                              {!showDeleted && detail.branches.length > 0 && (
+                                <ActionButton color={ACTION_COLORS.positive} disabled={manageBusy} onClick={() => openBranchAction('assignAll', null)}>
+                                  Assign plan to all branches
+                                </ActionButton>
+                              )}
+                            </div>
                             {detail.branches.length === 0 && <p className="gv-muted">No branches.</p>}
                             {detail.branches.length > 0 && (
                               <div className="gv-table-wrap">
                                 <table className="gv-table" style={{ width: '100%' }}>
                                   <thead>
-                                    <tr><th>Branch</th><th>Status</th><th>Subscription</th><th>Current period ends</th><th>Trial ends</th></tr>
+                                    <tr><th>Branch</th><th>Plan</th><th>Status</th><th>Period end</th><th>Trial ends</th>{!showDeleted && <th>Action</th>}</tr>
                                   </thead>
                                   <tbody>
                                     {detail.branches.map((b) => (
@@ -817,18 +886,61 @@ export default function AdminCompaniesPage() {
                                           <br />
                                           <span className="gv-muted">{b.code}</span>
                                         </td>
+                                        <td>{b.subscription ? (b.subscription.plan_name ?? 'Plan') : <span className="gv-muted">No plan</span>}</td>
                                         <td>
-                                          {b.is_active
-                                            ? <ToneBadge tone="ok">Active</ToneBadge>
-                                            : <ToneBadge tone="muted">Inactive</ToneBadge>}
-                                          {' '}
-                                          {b.is_opened
-                                            ? <ToneBadge tone="ok">Opened</ToneBadge>
-                                            : <ToneBadge tone="muted">Not opened</ToneBadge>}
+                                          {b.subscription
+                                            ? <ToneBadge tone={b.subscription.status === 'active' || b.subscription.status === 'trialing' ? 'ok' : b.subscription.status === 'cancelled' || b.subscription.status === 'suspended' ? 'danger' : 'muted'}>{b.subscription.status}</ToneBadge>
+                                            : <ToneBadge tone="muted">none</ToneBadge>}
+                                          <div className="gv-muted">
+                                            {b.is_active ? 'Active' : 'Inactive'} · {b.is_opened ? 'Opened' : 'Not opened'}
+                                          </div>
                                         </td>
-                                        <td>{b.subscription ? b.subscription.status : <span className="gv-muted">none</span>}</td>
                                         <td>{b.subscription ? fmtDate(b.subscription.current_period_end) : '—'}</td>
                                         <td>{b.subscription?.trial_ends_on ? fmtDate(b.subscription.trial_ends_on) : '—'}</td>
+                                        {!showDeleted && (
+                                          <td>
+                                            <ActionStack>
+                                              <ActionButton color={ACTION_COLORS.modify} disabled={manageBusy} onClick={() => openBranchAction('assign', b)}>
+                                                {b.subscription ? 'Change plan' : 'Assign plan'}
+                                              </ActionButton>
+                                              {b.subscription && (
+                                                <>
+                                                  <ActionButton color={ACTION_COLORS.positive} disabled={manageBusy} onClick={() => openBranchAction('renew', b)}>Renew</ActionButton>
+                                                  <ActionButton color={ACTION_COLORS.neutral} disabled={manageBusy} onClick={() => openBranchAction('extend', b)}>Extend</ActionButton>
+                                                  {b.subscription.status === 'suspended'
+                                                    ? <ActionButton color={ACTION_COLORS.positive} disabled={manageBusy} onClick={() => openBranchAction('reactivate', b)}>Reactivate</ActionButton>
+                                                    : <ActionButton color={ACTION_COLORS.destructive} disabled={manageBusy} onClick={() => openBranchAction('suspend', b)}>Suspend</ActionButton>}
+                                                  <ActionButton color={ACTION_COLORS.delete} disabled={manageBusy} onClick={() => openBranchAction('cancel', b)}>Cancel</ActionButton>
+                                                </>
+                                              )}
+                                            </ActionStack>
+                                          </td>
+                                        )}
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                            )}
+
+                            <h4 style={{ margin: '1rem 0 0.25rem' }}>Invoices &amp; payments</h4>
+                            {(!detail.invoices || detail.invoices.length === 0) && <p className="gv-muted">No invoices.</p>}
+                            {detail.invoices && detail.invoices.length > 0 && (
+                              <div className="gv-table-wrap">
+                                <table className="gv-table" style={{ width: '100%' }}>
+                                  <thead>
+                                    <tr><th>Invoice</th><th>Branch</th><th>Plan</th><th>Status</th><th className="gv-num">Amount</th><th className="gv-num">Outstanding</th><th>Due</th></tr>
+                                  </thead>
+                                  <tbody>
+                                    {detail.invoices.map((inv) => (
+                                      <tr key={inv.id}>
+                                        <td><strong>{inv.invoice_no}</strong></td>
+                                        <td>{inv.branch_name ?? <span className="gv-muted">Company-level</span>}</td>
+                                        <td>{inv.plan_name}</td>
+                                        <td><ToneBadge tone={inv.status === 'paid' ? 'ok' : inv.status === 'overdue' ? 'danger' : 'muted'}>{inv.status}</ToneBadge></td>
+                                        <td className="gv-num">{fmtMoney(Number(inv.amount) + Number(inv.adjustment))}</td>
+                                        <td className="gv-num">{fmtMoney(inv.outstanding)}</td>
+                                        <td>{fmtDate(inv.due_date)}</td>
                                       </tr>
                                     ))}
                                   </tbody>
@@ -867,34 +979,17 @@ export default function AdminCompaniesPage() {
                               </div>
                             )}
 
-                            <h4 style={{ margin: '1rem 0 0.25rem' }}>Plan access</h4>
-                            {detail.subscription ? (
+                            <h4 style={{ margin: '1rem 0 0.25rem' }}>Plan access (all branches)</h4>
+                            {detail.modules.length > 0 ? (
                               <>
-                                <p style={{ margin: '0.25rem 0' }}>
-                                  {detail.subscription.snapshot?.plan_name ?? detail.subscription.snapshot?.name ?? 'Plan'}
-                                  {' — '}{(detail.subscription.snapshot?.modules ?? detail.modules).length} module(s)
-                                </p>
+                                <p style={{ margin: '0.25rem 0' }}>{detail.modules.length} module(s) across branch plans</p>
                                 <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
-                                  {(detail.subscription.snapshot?.modules ?? detail.modules).map((key: string) => (
-                                    <span
-                                      key={key}
-                                      style={{
-                                        border: '1px solid var(--gv-line)',
-                                        borderRadius: '999px',
-                                        padding: '0.1rem 0.55rem',
-                                        fontSize: '0.85rem',
-                                        opacity: detail.modules.includes(key) ? 1 : 0.55,
-                                      }}
-                                    >
-                                      {moduleName(key)}{detail.modules.includes(key) ? '' : ' — not included'}
+                                  {detail.modules.map((key: string) => (
+                                    <span key={key} style={{ border: '1px solid var(--gv-line)', borderRadius: '999px', padding: '0.1rem 0.55rem', fontSize: '0.85rem' }}>
+                                      {moduleName(key)}
                                     </span>
                                   ))}
                                 </div>
-                                {(detail.subscription.snapshot?.modules ?? []).some((key: string) => !detail.modules.includes(key)) && (
-                                  <p className="gv-muted" style={{ margin: '0.35rem 0 0' }}>
-                                    Access is narrower than the plan (set before plan-only access) and is unchanged.
-                                  </p>
-                                )}
                               </>
                             ) : (
                               <p className="gv-muted" style={{ margin: '0.25rem 0' }}>No plan assigned.</p>
@@ -902,24 +997,6 @@ export default function AdminCompaniesPage() {
 
                             {!showDeleted && (
                               <>
-                            <h4 style={{ margin: '1rem 0 0.25rem' }}>Branch limit override</h4>
-                            <form onSubmit={saveOverride}>
-                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
-                                <div className="gv-field">
-                                  <label>Branch limit override (blank = plan default{detail.subscription?.branch_limit_override != null ? `; currently ${detail.subscription.branch_limit_override}` : ''})</label>
-                                  <input type="number" min={0} step={1} value={overrideValue} onChange={(e) => setOverrideValue(e.target.value)} placeholder="Plan default" />
-                                </div>
-                                <div className="gv-field">
-                                  <label>Reason (required, recorded in the audit log)</label>
-                                  <input required value={overrideReason} onChange={(e) => setOverrideReason(e.target.value)} placeholder="e.g. Second shop opening approved" />
-                                </div>
-                              </div>
-                              <button className="gv-btn-secondary" type="submit" disabled={manageBusy || !detail.subscription}>
-                                Save override
-                              </button>
-                              {!detail.subscription && <span className="gv-muted" style={{ marginLeft: '0.5rem' }}>Available once the company has a subscription.</span>}
-                            </form>
-
                             <h4 style={{ margin: '1rem 0 0.25rem' }}>Suspend / reactivate</h4>
                             {detail.company.status === 'blocked' ? (
                               <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
@@ -1045,6 +1122,110 @@ export default function AdminCompaniesPage() {
         </>
       )}
       </>
+      )}
+      {branchAction && (
+        <ConfirmDialog
+          title={
+            branchAction.kind === 'assignAll' ? 'Assign plan to all branches'
+            : branchAction.kind === 'assign' ? `${branchAction.branch?.subscription ? 'Change' : 'Assign'} plan — ${branchAction.branch?.name}`
+            : branchAction.kind === 'renew' ? `Renew — ${branchAction.branch?.name}`
+            : branchAction.kind === 'extend' ? `Extend — ${branchAction.branch?.name}`
+            : branchAction.kind === 'suspend' ? `Suspend — ${branchAction.branch?.name}`
+            : branchAction.kind === 'reactivate' ? `Reactivate — ${branchAction.branch?.name}`
+            : `Cancel subscription — ${branchAction.branch?.name}`
+          }
+          onCancel={() => setBranchAction(null)}
+        >
+          {(branchAction.kind === 'assign' || branchAction.kind === 'renew' || branchAction.kind === 'assignAll') && (
+            <>
+              <div className="gv-field">
+                <label>Plan</label>
+                <select
+                  value={branchPlanId}
+                  onChange={(e) => {
+                    setBranchPlanId(e.target.value);
+                    if ((branchAction.kind === 'assign' || branchAction.kind === 'renew') && branchAction.branch) {
+                      void loadBranchPreview(branchAction.branch, e.target.value, branchAction.kind);
+                    }
+                  }}
+                >
+                  <option value="">Select a plan</option>
+                  {plans.map((pl) => (
+                    <option key={pl.id} value={pl.id}>{pl.name} — {pl.duration_months} month(s), Rs {Number(pl.price).toLocaleString()} per branch</option>
+                  ))}
+                </select>
+              </div>
+              {branchAction.kind === 'assignAll' && (
+                <p style={{ margin: '0 0 0.7rem' }}>
+                  Every branch gets this plan with its own invoice at the per-branch price (pro-rata credit where a branch changes mid-period). It also becomes the company default plan for new branches.
+                </p>
+              )}
+              {(branchAction.kind === 'assign' || branchAction.kind === 'renew') && (
+                branchPreviewBusy
+                  ? <p className="gv-muted" style={{ margin: '0 0 0.7rem' }}>Loading preview…</p>
+                  : branchPreview
+                    ? (
+                      <div style={{ display: 'grid', gap: '0.25rem', margin: '0 0 0.7rem' }}>
+                        {branchPreview.currentPlanName && <span><span className="gv-muted">Current plan: </span>{branchPreview.currentPlanName}</span>}
+                        <span><span className="gv-muted">New plan: </span>{branchPreview.planName}</span>
+                        <span><span className="gv-muted">Price: </span>{fmtMoney(branchPreview.price)}</span>
+                        {branchPreview.credit > 0 && <span><span className="gv-muted">Pro-rata credit: </span>−{fmtMoney(branchPreview.credit)}</span>}
+                        <span><strong>Invoice total: {fmtMoney(branchPreview.total)}</strong></span>
+                        <span><span className="gv-muted">Period: </span>{fmtDate(branchPreview.periodStart)} → {fmtDate(branchPreview.periodEnd)}</span>
+                        {branchPreview.trialEndsOn && <span><span className="gv-muted">Trial ends: </span>{fmtDate(branchPreview.trialEndsOn)}</span>}
+                      </div>
+                    )
+                    : <p className="gv-muted" style={{ margin: '0 0 0.7rem' }}>Select a plan to see the price.</p>
+              )}
+            </>
+          )}
+          {branchAction.kind === 'extend' && (
+            <>
+              <p style={{ margin: '0 0 0.7rem' }}>
+                Extend {branchAction.branch?.name} ({branchAction.branch?.subscription?.plan_name ?? 'plan'}, currently ends {fmtDate(branchAction.branch?.subscription?.current_period_end)}).
+              </p>
+              <div className="gv-field">
+                <label>Months to add</label>
+                <input type="number" min={1} max={24} step={1} value={branchExtendMonths} onChange={(e) => setBranchExtendMonths(e.target.value)} />
+              </div>
+            </>
+          )}
+          {branchAction.kind === 'suspend' && (
+            <p style={{ margin: '0 0 0.7rem' }}>Suspend {branchAction.branch?.name} — operations are blocked for this branch only, data intact, other branches unaffected.</p>
+          )}
+          {branchAction.kind === 'reactivate' && (
+            <p style={{ margin: '0 0 0.7rem' }}>Reactivate {branchAction.branch?.name} — operations resume for this branch.</p>
+          )}
+          {branchAction.kind === 'cancel' && (
+            <p style={{ margin: '0 0 0.7rem' }}>Cancel {branchAction.branch?.name}&rsquo;s subscription. Reactivating will not revive a cancelled subscription.</p>
+          )}
+          {(branchAction.kind === 'extend' || branchAction.kind === 'suspend' || branchAction.kind === 'cancel') && (
+            <div className="gv-field">
+              <label>Reason (required, recorded in the audit log)</label>
+              <input value={branchReason} onChange={(e) => setBranchReason(e.target.value)} placeholder="e.g. Payment overdue" />
+            </div>
+          )}
+          <div style={{ display: 'flex', gap: '0.6rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+            <ActionButton color={ACTION_COLORS.cancel} onClick={() => setBranchAction(null)}>Cancel</ActionButton>
+            <ActionButton
+              color={branchAction.kind === 'suspend' || branchAction.kind === 'cancel' ? ACTION_COLORS.delete : ACTION_COLORS.confirm}
+              disabled={manageBusy
+                || ((branchAction.kind === 'assign' || branchAction.kind === 'renew' || branchAction.kind === 'assignAll') && (!branchPlanId || branchPreviewBusy))
+                || ((branchAction.kind === 'extend' || branchAction.kind === 'suspend' || branchAction.kind === 'cancel') && branchReason.trim().length < 3)
+                || (branchAction.kind === 'extend' && (!Number.isInteger(Number(branchExtendMonths)) || Number(branchExtendMonths) < 1 || Number(branchExtendMonths) > 24))}
+              onClick={() => void doBranchAction()}
+            >
+              {manageBusy ? 'Working…'
+                : branchAction.kind === 'assignAll' ? 'Assign to all branches'
+                : branchAction.kind === 'assign' ? (branchAction.branch?.subscription ? 'Change plan' : 'Assign plan')
+                : branchAction.kind === 'renew' ? 'Renew'
+                : branchAction.kind === 'extend' ? 'Extend'
+                : branchAction.kind === 'suspend' ? 'Suspend branch'
+                : branchAction.kind === 'reactivate' ? 'Reactivate'
+                : 'Cancel subscription'}
+            </ActionButton>
+          </div>
+        </ConfirmDialog>
       )}
     </div>
   );

@@ -18,8 +18,11 @@ class CreatePlanDto {
   // durationMonths must be one of 1, 2, 6, or 12 months.
   @IsInt() durationMonths: number;
   @IsNumber() price: number;
-  @IsInt() branchLimit: number;
+  // Per-branch packages: branch cap retired — accepted for old clients,
+  // never required; the service stores an effectively-unlimited value.
+  @IsOptional() @IsInt() branchLimit?: number;
   @IsOptional() @IsInt() employeeLimit?: number | null;
+  @IsOptional() @IsInt() counterLimit?: number | null;
   @IsOptional() @IsInt() trialDays?: number;
   @IsOptional() @IsInt() graceDays?: number;
   @IsOptional() @IsArray() @IsString({ each: true }) moduleKeys?: string[];
@@ -33,6 +36,7 @@ class UpdatePlanDto {
   @IsOptional() @IsNumber() price?: number;
   @IsOptional() @IsInt() branchLimit?: number;
   @IsOptional() @IsInt() employeeLimit?: number | null;
+  @IsOptional() @IsInt() counterLimit?: number | null;
   @IsOptional() @IsInt() trialDays?: number;
   @IsOptional() @IsInt() graceDays?: number;
   @IsOptional() @IsArray() @IsString({ each: true }) moduleKeys?: string[];

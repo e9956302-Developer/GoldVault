@@ -178,7 +178,6 @@ interface PlanForm {
   name: string;
   durationMonths: string;
   price: string;
-  branchLimit: string;
   employeeLimit: string;
   counterLimit: string;
   trialDays: string;
@@ -190,7 +189,6 @@ const emptyForm: PlanForm = {
   name: '',
   durationMonths: '12',
   price: '',
-  branchLimit: '1',
   employeeLimit: '',
   counterLimit: '',
   trialDays: '14',
@@ -290,7 +288,6 @@ export default function AdminPlansPage() {
         name: detail.name,
         durationMonths: String(detail.duration_months),
         price: String(detail.price),
-        branchLimit: String(detail.branch_limit),
         employeeLimit: detail.employee_limit === null ? '' : String(detail.employee_limit),
         counterLimit: detail.counter_limit === null || detail.counter_limit === undefined ? '' : String(detail.counter_limit),
         trialDays: String(detail.trial_days),
@@ -337,11 +334,6 @@ export default function AdminPlansPage() {
       setError('Price cannot be negative.');
       return;
     }
-    const branchLimit = Number(form.branchLimit);
-    if (!Number.isInteger(branchLimit) || branchLimit < 0) {
-      setError('Branch limit must be a whole number of 0 or more.');
-      return;
-    }
     if (form.employeeLimit.trim() !== '') {
       const employeeLimit = Number(form.employeeLimit);
       if (!Number.isInteger(employeeLimit) || employeeLimit < 0) {
@@ -354,7 +346,6 @@ export default function AdminPlansPage() {
       name: form.name.trim(),
       durationMonths: Number(form.durationMonths),
       price: Number(form.price),
-      branchLimit: Number(form.branchLimit),
       employeeLimit: form.employeeLimit.trim() === '' ? null : Number(form.employeeLimit),
       counterLimit: form.counterLimit.trim() === '' ? null : Number(form.counterLimit),
       trialDays: Number(form.trialDays),
@@ -490,7 +481,7 @@ export default function AdminPlansPage() {
   const pager = useRecordPager(plans ?? [], (p) => [
     p.name, `${p.duration_months} months`, formatPrice(p.price),
     p.deleted_at ? 'Deleted' : p.is_active ? 'Active' : 'Inactive',
-    `${p.branch_limit} branches`, p.employee_limit === null ? 'No limit' : `${p.employee_limit} employees`,
+    `${p.counter_limit ?? 'No limit'} counters per branch`, p.employee_limit === null ? 'No limit' : `${p.employee_limit} employees`,
     `${p.active_branch_count ?? 0} active branches`,
     p.module_keys.map((key) => moduleName(key)).join(' '),
   ].join(' '));
@@ -539,19 +530,15 @@ export default function AdminPlansPage() {
               </select>
             </div>
             <div className="gv-field">
-              <label>Price (Rs)</label>
+              <label>Price per branch (Rs)</label>
               <input required type="number" min="0" step="0.01" value={form.price} onChange={(e) => set('price', e.target.value)} placeholder="e.g. 60000" />
-            </div>
-            <div className="gv-field">
-              <label>Branch limit</label>
-              <input required type="number" min="1" step="1" value={form.branchLimit} onChange={(e) => set('branchLimit', e.target.value)} />
             </div>
             <div className="gv-field">
               <label>Employee limit (blank = no limit)</label>
               <input type="number" min="1" step="1" value={form.employeeLimit} onChange={(e) => set('employeeLimit', e.target.value)} />
             </div>
             <div className="gv-field">
-              <label>Counter limit per branch (blank = no limit)</label>
+              <label>Counters per branch (blank = no limit)</label>
               <input type="number" min="1" step="1" value={form.counterLimit} onChange={(e) => set('counterLimit', e.target.value)} />
             </div>
             <div className="gv-field">
@@ -686,7 +673,7 @@ export default function AdminPlansPage() {
                 <tr>
                   <th>Plan name</th>
                   <th>Status</th>
-                  <th>Branches</th>
+                  <th>Counters per branch</th>
                   <th>Employees</th>
                   <th>Modules</th>
                   <th>Active branches</th>
@@ -713,7 +700,7 @@ export default function AdminPlansPage() {
                           />
                         )}
                       </td>
-                      <td>{plan.branch_limit}</td>
+                      <td>{plan.counter_limit ?? 'No limit'}</td>
                       <td>{plan.employee_limit ?? 'No limit'}</td>
                       <td>{fullyIncludedFor(plan)}/{registry.length}</td>
                       <td>{plan.active_branch_count ?? 0}</td>
@@ -800,9 +787,8 @@ export default function AdminPlansPage() {
                                 <span><span className="gv-muted">Status: </span>{details.deleted_at ? 'Deleted' : details.is_active ? 'Active' : 'Inactive'}</span>
                                 <span><span className="gv-muted">Price: </span>{formatPrice(details.price)}</span>
                                 <span><span className="gv-muted">Duration: </span>{details.duration_months} month(s)</span>
-                                <span><span className="gv-muted">Branches: </span>{details.branch_limit}</span>
                                 <span><span className="gv-muted">Employees: </span>{details.employee_limit ?? 'No limit'}</span>
-                                <span><span className="gv-muted">Counters/branch: </span>{details.counter_limit ?? 'No limit'}</span>
+                                <span><span className="gv-muted">Counters per branch: </span>{details.counter_limit ?? 'No limit'}</span>
                                 <span><span className="gv-muted">Trial: </span>{details.trial_days} day(s)</span>
                                 <span><span className="gv-muted">Grace: </span>{details.grace_days} day(s)</span>
                                 <span><span className="gv-muted">Companies subscribed: </span>{details.company_count}</span>

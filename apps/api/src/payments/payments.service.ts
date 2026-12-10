@@ -233,10 +233,12 @@ export class PaymentsService {
               i.invoice_no, i.plan_name, i.duration_months, i.amount, i.adjustment,
               i.adjustment_reason, i.period_from::text AS period_from, i.period_to::text AS period_to,
               i.due_date::text AS due_date, i.status, i.paid_amount, i.created_at, i.updated_at,
-              c.name AS company_name,
+              c.name AS company_name, br.name AS branch_name, br.code AS branch_code,
               (i.amount + i.adjustment - i.paid_amount) AS outstanding
          FROM subscription_invoices i
          JOIN companies c ON c.id = i.company_id
+         LEFT JOIN branch_subscriptions bs ON bs.id = i.branch_subscription_id
+         LEFT JOIN branches br ON br.id = bs.branch_id
         WHERE i.deleted_at IS NULL
           AND ($1::uuid IS NULL OR i.company_id = $1)
           AND ($2::text IS NULL OR i.status = $2)
@@ -252,13 +254,15 @@ export class PaymentsService {
               p.paid_on::text AS paid_on, p.status, p.reverses_payment_id, p.is_reversal,
               p.submitted_by, p.reviewed_by, p.reviewed_at, p.review_note, p.created_at, p.updated_at,
               sb.full_name AS submitted_by_name, rb.full_name AS reviewed_by_name,
-              c.name AS company_name, i.invoice_no,
+              c.name AS company_name, i.invoice_no, br.name AS branch_name, br.code AS branch_code,
               EXISTS (SELECT 1 FROM attachments a
                        WHERE a.entity_table = 'subscription_payments'
                          AND a.entity_id = p.id AND a.deleted_at IS NULL) AS has_evidence
          FROM subscription_payments p
          JOIN companies c ON c.id = p.company_id
          JOIN subscription_invoices i ON i.id = p.invoice_id
+         LEFT JOIN branch_subscriptions bs ON bs.id = i.branch_subscription_id
+         LEFT JOIN branches br ON br.id = bs.branch_id
          LEFT JOIN employees sb ON sb.id = p.submitted_by
          LEFT JOIN employees rb ON rb.id = p.reviewed_by
         WHERE p.status = 'pending' AND p.deleted_at IS NULL
@@ -276,13 +280,15 @@ export class PaymentsService {
               p.paid_on::text AS paid_on, p.status, p.reverses_payment_id, p.is_reversal,
               p.submitted_by, p.reviewed_by, p.reviewed_at, p.review_note, p.created_at, p.updated_at,
               sb.full_name AS submitted_by_name, rb.full_name AS reviewed_by_name,
-              c.name AS company_name, i.invoice_no,
+              c.name AS company_name, i.invoice_no, br.name AS branch_name, br.code AS branch_code,
               EXISTS (SELECT 1 FROM attachments a
                        WHERE a.entity_table = 'subscription_payments'
                          AND a.entity_id = p.id AND a.deleted_at IS NULL) AS has_evidence
          FROM subscription_payments p
          JOIN companies c ON c.id = p.company_id
          JOIN subscription_invoices i ON i.id = p.invoice_id
+         LEFT JOIN branch_subscriptions bs ON bs.id = i.branch_subscription_id
+         LEFT JOIN branches br ON br.id = bs.branch_id
          LEFT JOIN employees sb ON sb.id = p.submitted_by
          LEFT JOIN employees rb ON rb.id = p.reviewed_by
         WHERE p.deleted_at IS NULL

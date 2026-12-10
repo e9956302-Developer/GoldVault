@@ -20,7 +20,7 @@ export interface PlanInput {
   name: string;
   durationMonths: number;
   price: number;
-  branchLimit: number;
+  branchLimit?: number;
   employeeLimit?: number | null;
   counterLimit?: number | null;
   trialDays?: number;
@@ -115,7 +115,7 @@ export class SubscriptionsService {
         throw new BadRequestException('price must be a non-negative number');
       }
     }
-    if (!partial || dto.branchLimit !== undefined) this.assertPositiveInteger(dto.branchLimit, 'branchLimit');
+    if (dto.branchLimit !== undefined) this.assertPositiveInteger(dto.branchLimit, 'branchLimit');
     if (dto.employeeLimit !== undefined && dto.employeeLimit !== null) {
       this.assertPositiveInteger(dto.employeeLimit, 'employeeLimit');
     }
@@ -269,7 +269,7 @@ export class SubscriptionsService {
           dto.name.trim(),
           dto.durationMonths,
           String(dto.price),
-          dto.branchLimit,
+          dto.branchLimit ?? 9999, // branch cap retired (per-branch packages)
           dto.employeeLimit ?? null,
           dto.counterLimit ?? null,
           dto.trialDays ?? 14,

@@ -124,7 +124,9 @@ export class AdminOverviewService {
          JOIN branches b ON b.id = bs.branch_id
         WHERE bs.deleted_at IS NULL
           AND EXISTS (SELECT 1 FROM subscription_invoices i
-                       WHERE i.company_id = b.company_id AND i.status = 'overdue' AND i.deleted_at IS NULL)`,
+                       WHERE i.status = 'overdue' AND i.deleted_at IS NULL
+                         AND (i.branch_subscription_id = bs.id
+                              OR (i.branch_subscription_id IS NULL AND i.company_id = b.company_id)))`,
     );
     subscriptions.overdue = overdueSubs[0]?.n ?? 0;
     const overdueRows = await this.db.platformQuery<{ count: number; outstanding: string }>(

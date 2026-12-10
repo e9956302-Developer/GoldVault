@@ -16,6 +16,8 @@ interface PaymentRow {
   company_id: string;
   company_name: string;
   invoice_no: string;
+  branch_name: string | null;
+  branch_code: string | null;
   amount: string;
   method: string;
   reference: string | null;
@@ -36,6 +38,8 @@ interface InvoiceRow {
   company_id: string;
   company_name: string;
   invoice_no: string;
+  branch_name: string | null;
+  branch_code: string | null;
   plan_name: string;
   duration_months: number;
   amount: string;
@@ -326,7 +330,7 @@ export default function AdminPaymentsPage() {
   }
 
   const paymentText = (p: PaymentRow) => [
-    p.company_name, p.invoice_no, fmtMoney(p.amount), methodLabel(p.method), p.reference ?? '',
+    p.company_name, p.branch_name ?? '', p.branch_code ?? '', p.invoice_no, fmtMoney(p.amount), methodLabel(p.method), p.reference ?? '',
     fmtDate(p.paid_on), p.status, p.is_reversal ? 'reversal' : '', p.review_note ?? '',
   ].join(' ');
   const queuePager = useRecordPager(queue ?? [], paymentText);
@@ -345,6 +349,7 @@ export default function AdminPaymentsPage() {
     <div>
       <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
         <span><span className="gv-muted">Company: </span>{p.company_name}</span>
+        <span><span className="gv-muted">Branch: </span>{p.branch_name ? `${p.branch_name}${p.branch_code ? ` (${p.branch_code})` : ''}` : 'Company-level'}</span>
         <span><span className="gv-muted">Invoice: </span>{p.invoice_no}</span>
         <span><span className="gv-muted">Amount: </span>{fmtMoney(p.amount)}{p.is_reversal ? ' (reversal)' : ''}</span>
         <span><span className="gv-muted">Method: </span>{methodLabel(p.method)}</span>
@@ -395,7 +400,7 @@ export default function AdminPaymentsPage() {
     <>
       <td>
         <strong>Invoice {p.invoice_no}</strong>
-        <div className="gv-muted">{p.company_name}</div>
+        <div className="gv-muted">{p.company_name}{p.branch_name ? ` · ${p.branch_name}` : ''}</div>
       </td>
       <td style={{ whiteSpace: 'nowrap' }}>
         {statusBadge(p)}
@@ -512,7 +517,7 @@ export default function AdminPaymentsPage() {
                 <option value="">{recCompanyId ? (recInvoices.length ? 'Select an invoice…' : 'No unpaid invoices') : 'Select a company first'}</option>
                 {recInvoices.map((inv) => (
                   <option key={inv.id} value={inv.id}>
-                    {inv.invoice_no} — {inv.plan_name} — outstanding {fmtMoney(inv.outstanding)}
+                    {inv.invoice_no}{inv.branch_name ? ` — ${inv.branch_name}` : ''} — {inv.plan_name} — outstanding {fmtMoney(inv.outstanding)}
                   </option>
                 ))}
               </select>

@@ -51,9 +51,12 @@ export class AdminLifecycleService {
   async companyDetail(user: AuthedUser, companyId: string) {
     this.requirePlatform(user);
     const companies = await this.db.platformQuery(
-      `SELECT id, name, status, code, software_name, tagline, receipt_footer,
-              logo_attachment_id, created_at
-         FROM companies WHERE id = $1 AND deleted_at IS NULL`,
+      `SELECT c.id, c.name, c.status, c.code, c.software_name, c.tagline, c.receipt_footer,
+              c.logo_attachment_id, c.created_at, c.default_plan_id,
+              dp.name AS default_plan_name
+         FROM companies c
+         LEFT JOIN subscription_plans dp ON dp.id = c.default_plan_id
+        WHERE c.id = $1 AND c.deleted_at IS NULL`,
       [companyId],
     );
     if (!companies[0]) throw new NotFoundException('Company not found');
@@ -76,10 +79,12 @@ export class AdminLifecycleService {
               bs.starts_on AS sub_starts_on, bs.trial_ends_on AS sub_trial_ends_on,
               bs.current_period_start AS sub_period_start,
               bs.current_period_end AS sub_period_end,
-              bs.grace_ends_on AS sub_grace_ends_on
+              bs.grace_ends_on AS sub_grace_ends_on,
+              COALESCE(bs.snapshot->>'plan_name', sp.name) AS sub_plan_name
          FROM branches b
          LEFT JOIN branch_subscriptions bs
            ON bs.branch_id = b.id AND bs.deleted_at IS NULL
+         LEFT JOIN subscription_plans sp ON sp.id = bs.plan_id
         WHERE b.company_id = $1 AND b.deleted_at IS NULL
         ORDER BY b.code`,
       [companyId],
@@ -101,6 +106,7 @@ export class AdminLifecycleService {
             current_period_start: b.sub_period_start,
             current_period_end: b.sub_period_end,
             grace_ends_on: b.sub_grace_ends_on,
+            plan_name: b.sub_plan_name,
           }
         : null,
     }));
@@ -125,8 +131,22 @@ export class AdminLifecycleService {
       [companyId],
     );
 
+    const invoiceRows = await this.db.platformQuery(
+      `SELECT i.id, i.invoice_no, i.plan_name, i.amount, i.adjustment, i.paid_amount,
+              (i.amount + i.adjustment - i.paid_amount) AS outstanding,
+              i.status, i.due_date::text AS due_date, i.created_at,
+              br.name AS branch_name, br.code AS branch_code
+         FROM subscription_invoices i
+         LEFT JOIN branch_subscriptions bs ON bs.id = i.branch_subscription_id
+         LEFT JOIN branches br ON br.id = bs.branch_id
+        WHERE i.company_id = $1 AND i.deleted_at IS NULL
+        ORDER BY i.created_at DESC LIMIT 10`,
+      [companyId],
+    );
+
     const limits = this.snapshotLimits(subscription);
     return {
+      invoices: invoiceRows,
       company,
       subscription,
       branches,
