@@ -4,37 +4,120 @@ import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { ModuleAccessSwitch, type ModuleSwitchState } from '@/components/module-access-switch';
 
-// Module groups for the Plans form and Details view (owner, 9 Dec 2026):
-// the module registry itself is a flat list ordered by sort_order; the
-// groups are the product's established group names (the same groups the
-// plan comparison presents), with modules in registry order inside each
-// group. Any registry module not listed here falls into Business so a
-// future module is never dropped from the form.
-const MODULE_GROUPS: [string, string[]][] = [
-  ['Counter & Sales', ['ready_made_sales', 'old_gold_purchase', 'counter_transfer']],
-  ['Gold Work', ['gold_cast', 'gold_cast_jewellery', 'jewellery_order', 'jewellery_receive', 'gold_cash', 'gold_conversion', 'melting_refining']],
-  ['Workshop & Repairs', ['workshop', 'repair_jobs']],
-  ['Parties & Stock', ['party_accounts', 'products', 'inter_branch_transfer', 'stock_conversion']],
-  ['People', ['hr_payroll']],
-  ['Reports & Printing', ['reports']],
-  ['Business', ['expenses', 'photos_attachments', 'crm_reminders', 'sharing']],
+// Page placement map (owner, 10 Dec 2026): the plan form and Details draw
+// one box per group, and every page is assigned to exactly one box in a
+// fixed order — individual pages may sit away from their module (Message
+// Log in Business, Tagged Stock Items in Parties & Stock, Gold/Cash in
+// Counter & Sales) and the workshop pages sit directly in their box with
+// no module header. This map is display only: grants stay page-level and
+// enforcement is unchanged. A registry page missing from the map is
+// appended to the Business box at render time so a future page can never
+// silently vanish from the form.
+type BoxEntry =
+  | { kind: 'page'; pageKey: string; label?: string }
+  | { kind: 'block'; name: string; pageKeys: string[] };
+
+const PLAN_BOXES: { name: string; entries: BoxEntry[] }[] = [
+  {
+    name: 'Counter & Sales',
+    entries: [
+      { kind: 'page', pageKey: 'ready_made_sales.counter' },
+      { kind: 'page', pageKey: 'old_gold_purchase' },
+      { kind: 'page', pageKey: 'gold_cash' },
+      { kind: 'page', pageKey: 'counter_transfer' },
+    ],
+  },
+  {
+    name: 'Gold Work',
+    entries: [
+      { kind: 'page', pageKey: 'gold_cast' },
+      { kind: 'page', pageKey: 'gold_cast_jewellery' },
+      { kind: 'page', pageKey: 'jewellery_order' },
+      { kind: 'page', pageKey: 'jewellery_receive' },
+      { kind: 'page', pageKey: 'gold_conversion' },
+      { kind: 'page', pageKey: 'melting_refining' },
+    ],
+  },
+  {
+    name: 'Workshop & Repairs',
+    entries: [
+      { kind: 'page', pageKey: 'workshop.job_cards' },
+      { kind: 'page', pageKey: 'workshop.karigar_balances' },
+      { kind: 'page', pageKey: 'workshop.charges' },
+      { kind: 'page', pageKey: 'workshop.loss_entries' },
+      { kind: 'page', pageKey: 'repair_jobs' },
+    ],
+  },
+  {
+    name: 'Parties & Stock',
+    entries: [
+      { kind: 'page', pageKey: 'stock_conversion' },
+      { kind: 'page', pageKey: 'inter_branch_transfer' },
+      {
+        kind: 'block',
+        name: 'Products & Tagged Stock',
+        pageKeys: ['products.categories', 'products.products', 'ready_made_sales.stock_items'],
+      },
+      { kind: 'page', pageKey: 'party_accounts' },
+    ],
+  },
+  {
+    name: 'People',
+    entries: [
+      { kind: 'page', pageKey: 'hr_payroll.salary_setup' },
+      { kind: 'page', pageKey: 'hr_payroll.attendance' },
+      { kind: 'page', pageKey: 'hr_payroll.advances' },
+      { kind: 'page', pageKey: 'hr_payroll.bonuses' },
+      { kind: 'page', pageKey: 'hr_payroll.payroll' },
+    ],
+  },
+  {
+    name: 'Reports & Printing',
+    entries: [
+      { kind: 'page', pageKey: 'reports.party_balances' },
+      { kind: 'page', pageKey: 'reports.party_ledger' },
+      { kind: 'page', pageKey: 'reports.stock_report' },
+      { kind: 'page', pageKey: 'reports.cash_in_hand' },
+      { kind: 'page', pageKey: 'reports.daily_summary' },
+      { kind: 'page', pageKey: 'reports.registers' },
+      { kind: 'page', pageKey: 'reports.print_voucher' },
+      { kind: 'page', pageKey: 'reports.print_templates' },
+    ],
+  },
+  {
+    name: 'CRM Reminders',
+    entries: [
+      { kind: 'page', pageKey: 'crm_reminders.message_templates' },
+      { kind: 'page', pageKey: 'crm_reminders.balance_followups' },
+      { kind: 'page', pageKey: 'crm_reminders.occasions' },
+      { kind: 'page', pageKey: 'crm_reminders.ready_for_collection' },
+      { kind: 'page', pageKey: 'crm_reminders.owner_summary' },
+    ],
+  },
+  {
+    name: 'Business',
+    entries: [
+      { kind: 'page', pageKey: 'expenses' },
+      { kind: 'page', pageKey: 'photos_attachments' },
+      { kind: 'page', pageKey: 'sharing', label: 'Design Sharing' },
+      { kind: 'page', pageKey: 'crm_reminders.message_log' },
+    ],
+  },
 ];
 
-function groupModules<T extends { module_key: string }>(items: T[]): [string, T[]][] {
-  const used = new Set<string>();
-  const groups: [string, T[]][] = [];
-  for (const [name, keys] of MODULE_GROUPS) {
-    const members = items.filter((item) => keys.includes(item.module_key));
-    members.forEach((item) => used.add(item.module_key));
-    if (members.length > 0) groups.push([name, members]);
-  }
-  const rest = items.filter((item) => !used.has(item.module_key));
-  if (rest.length > 0) {
-    const business = groups.find(([name]) => name === 'Business');
-    if (business) business[1].push(...rest);
-    else groups.push(['Business', rest]);
-  }
-  return groups;
+function entryPageKeys(entry: BoxEntry): string[] {
+  return entry.kind === 'page' ? [entry.pageKey] : entry.pageKeys;
+}
+
+function boxesWithLeftovers(allPageKeys: string[]): { name: string; entries: BoxEntry[] }[] {
+  const mapped = new Set(PLAN_BOXES.flatMap((box) => box.entries.flatMap(entryPageKeys)));
+  const leftover = allPageKeys.filter((key) => !mapped.has(key));
+  if (leftover.length === 0) return PLAN_BOXES;
+  return PLAN_BOXES.map((box) =>
+    box.name === 'Business'
+      ? { ...box, entries: [...box.entries, ...leftover.map((pageKey) => ({ kind: 'page' as const, pageKey }))] }
+      : box,
+  );
 }
 
 interface RegistryPage {
@@ -461,6 +544,19 @@ export default function AdminPlansPage() {
     }
   }
 
+  const pageInfo = new Map<string, { pageName: string; moduleName: string }>();
+  for (const item of registry) {
+    for (const page of item.pages ?? []) {
+      pageInfo.set(page.page_key, { pageName: page.display_name, moduleName: item.display_name });
+    }
+  }
+  const pageLabel = (pageKey: string, override?: string) => {
+    if (override) return override;
+    const info = pageInfo.get(pageKey);
+    if (!info) return pageKey;
+    return pageKey.includes('.') ? info.pageName : info.moduleName;
+  };
+
   const allPageKeys = registry.flatMap((item) => (item.pages ?? []).map((page) => page.page_key));
   const totalPages = allPageKeys.length;
   const fullyIncludedCount = registry.filter((item) => {
@@ -574,77 +670,68 @@ export default function AdminPlansPage() {
             </div>
             {registry.length === 0 && <p className="gv-muted">Loading module registry…</p>}
             <div className="gv-mod-grid">
-              {groupModules(registry).map(([groupName, members]) => {
-                const groupPages = members.flatMap((item) => item.pages ?? []);
-                const groupOn = groupPages.filter((page) => selectedPages.includes(page.page_key)).length;
-                const groupState: ModuleSwitchState = groupPages.length === 0 || groupOn === 0 ? false : groupOn === groupPages.length ? true : 'mixed';
-                const toggleGroup = () => {
-                  if (groupState === true) {
-                    setSelectedPages(selectedPages.filter((key) => !groupPages.some((page) => page.page_key === key)));
+              {boxesWithLeftovers(allPageKeys).map((box) => {
+                const boxKeys = box.entries.flatMap(entryPageKeys);
+                const boxOn = boxKeys.filter((key) => selectedPages.includes(key)).length;
+                const boxState: ModuleSwitchState = boxKeys.length === 0 || boxOn === 0 ? false : boxOn === boxKeys.length ? true : 'mixed';
+                const flipKeys = (keys: string[], allOn: boolean) => {
+                  if (allOn) {
+                    setSelectedPages(selectedPages.filter((key) => !keys.includes(key)));
                   } else {
-                    setSelectedPages([...new Set([...selectedPages, ...groupPages.map((page) => page.page_key)])]);
+                    setSelectedPages([...new Set([...selectedPages, ...keys])]);
                   }
                 };
                 return (
-                  <div key={groupName} className={`gv-mod-tile${groupState === true ? ' is-full' : groupState === 'mixed' ? ' is-partial' : ''}`}>
+                  <div key={box.name} className={`gv-mod-tile${boxState === true ? ' is-full' : boxState === 'mixed' ? ' is-partial' : ''}`}>
                     <div className="gv-mod-tile-head">
                       <div>
-                        <div className="gv-mod-tile-name">{groupName}</div>
-                        <div className="gv-mod-count">{groupOn} of {groupPages.length} pages</div>
+                        <div className="gv-mod-tile-name">{box.name}</div>
+                        <div className="gv-mod-count">{boxOn} of {boxKeys.length} pages</div>
                       </div>
-                      <ModuleAccessSwitch label={groupName} checked={groupState} onToggle={toggleGroup} />
+                      <ModuleAccessSwitch label={box.name} checked={boxState} onToggle={() => flipKeys(boxKeys, boxState === true)} />
                     </div>
-                    {members.map((item) => {
-                      const pages = item.pages ?? [];
-                      const onCount = pages.filter((page) => selectedPages.includes(page.page_key)).length;
-                      const moduleState: ModuleSwitchState = pages.length === 0 || onCount === 0 ? false : onCount === pages.length ? true : 'mixed';
-                      const toggleTile = () => {
-                        if (moduleState === true) {
-                          setSelectedPages(selectedPages.filter((key) => !pages.some((page) => page.page_key === key)));
-                        } else {
-                          setSelectedPages([...new Set([...selectedPages, ...pages.map((page) => page.page_key)])]);
-                        }
-                      };
-                      // A single-page module IS its page: one row, one switch —
-                      // never a module header plus a same-named page row.
-                      if (pages.length === 1) {
-                        const only = pages[0];
+                    {box.entries.map((entry) => {
+                      if (entry.kind === 'page') {
+                        const label = pageLabel(entry.pageKey, entry.label);
                         return (
-                          <div key={item.module_key} className="gv-mod-row">
-                            <span style={{ cursor: 'pointer' }} onClick={() => togglePage(only.page_key)}>
-                              {item.display_name}
+                          <div key={entry.pageKey} className="gv-mod-row">
+                            <span style={{ cursor: 'pointer' }} onClick={() => togglePage(entry.pageKey)}>
+                              {label}
                             </span>
                             <ModuleAccessSwitch
-                              label={item.display_name}
-                              checked={selectedPages.includes(only.page_key)}
-                              onToggle={() => togglePage(only.page_key)}
+                              label={label}
+                              checked={selectedPages.includes(entry.pageKey)}
+                              onToggle={() => togglePage(entry.pageKey)}
                             />
                           </div>
                         );
                       }
+                      const blockOn = entry.pageKeys.filter((key) => selectedPages.includes(key)).length;
+                      const blockState: ModuleSwitchState = blockOn === 0 ? false : blockOn === entry.pageKeys.length ? true : 'mixed';
                       return (
-                        <div key={item.module_key}>
-                          {members.length > 1 && (
-                            <div className="gv-mod-tile-mod">
-                              <span>
-                                <span className="gv-mod-tile-modname" style={{ cursor: 'pointer' }} onClick={toggleTile}>{item.display_name}</span>{' '}
-                                <span className="gv-mod-count">{onCount} of {pages.length}</span>
-                              </span>
-                              <ModuleAccessSwitch label={item.display_name} checked={moduleState} onToggle={toggleTile} />
-                            </div>
-                          )}
-                          {pages.map((page) => (
-                            <div key={page.page_key} className="gv-mod-row">
-                              <span style={{ cursor: 'pointer' }} onClick={() => togglePage(page.page_key)}>
-                                {page.display_name}
-                              </span>
-                              <ModuleAccessSwitch
-                                label={page.display_name}
-                                checked={selectedPages.includes(page.page_key)}
-                                onToggle={() => togglePage(page.page_key)}
-                              />
-                            </div>
-                          ))}
+                        <div key={entry.name}>
+                          <div className="gv-mod-tile-mod">
+                            <span>
+                              <span className="gv-mod-tile-modname" style={{ cursor: 'pointer' }} onClick={() => flipKeys(entry.pageKeys, blockState === true)}>{entry.name}</span>{' '}
+                              <span className="gv-mod-count">{blockOn} of {entry.pageKeys.length}</span>
+                            </span>
+                            <ModuleAccessSwitch label={entry.name} checked={blockState} onToggle={() => flipKeys(entry.pageKeys, blockState === true)} />
+                          </div>
+                          {entry.pageKeys.map((pageKey) => {
+                            const label = pageLabel(pageKey);
+                            return (
+                              <div key={pageKey} className="gv-mod-row">
+                                <span style={{ cursor: 'pointer' }} onClick={() => togglePage(pageKey)}>
+                                  {label}
+                                </span>
+                                <ModuleAccessSwitch
+                                  label={label}
+                                  checked={selectedPages.includes(pageKey)}
+                                  onToggle={() => togglePage(pageKey)}
+                                />
+                              </div>
+                            );
+                          })}
                         </div>
                       );
                     })}
@@ -839,49 +926,52 @@ export default function AdminPlansPage() {
                                 </p>
                               )}
                               <div className="gv-mod-grid">
-                                {groupModules(details.modules ?? []).map(([groupName, members]) => {
-                                  const groupPages = members.flatMap((item) => item.pages ?? []);
-                                  const groupOn = groupPages.filter((page) => page.ticked).length;
-                                  const groupState: ModuleSwitchState = groupPages.length === 0 || groupOn === 0 ? false : groupOn === groupPages.length ? true : 'mixed';
+                                {boxesWithLeftovers((details.modules ?? []).flatMap((item) => (item.pages ?? []).map((page) => page.page_key))).map((box) => {
+                                  const ticked = new Set(
+                                    (details.modules ?? []).flatMap((item) => (item.pages ?? []).filter((page) => page.ticked).map((page) => page.page_key)),
+                                  );
+                                  const boxKeys = box.entries.flatMap(entryPageKeys);
+                                  const boxOn = boxKeys.filter((key) => ticked.has(key)).length;
+                                  const boxState: ModuleSwitchState = boxKeys.length === 0 || boxOn === 0 ? false : boxOn === boxKeys.length ? true : 'mixed';
                                   return (
-                                    <div key={groupName} className={`gv-mod-tile${groupState === true ? ' is-full' : groupState === 'mixed' ? ' is-partial' : ''}`}>
+                                    <div key={box.name} className={`gv-mod-tile${boxState === true ? ' is-full' : boxState === 'mixed' ? ' is-partial' : ''}`}>
                                       <div className="gv-mod-tile-head">
                                         <div>
-                                          <div className="gv-mod-tile-name">{groupName}</div>
-                                          <div className="gv-mod-count">{groupOn} of {groupPages.length} pages</div>
+                                          <div className="gv-mod-tile-name">{box.name}</div>
+                                          <div className="gv-mod-count">{boxOn} of {boxKeys.length} pages</div>
                                         </div>
-                                        <ModuleAccessSwitch label={groupName} checked={groupState} disabled />
+                                        <ModuleAccessSwitch label={box.name} checked={boxState} disabled />
                                       </div>
-                                      {members.map((item) => {
-                                        const pages = item.pages ?? [];
-                                        const onCount = pages.filter((page) => page.ticked).length;
-                                        const moduleState: ModuleSwitchState = pages.length === 0 ? item.ticked : onCount === 0 ? false : onCount === pages.length ? true : 'mixed';
-                                        // A single-page module IS its page: one row, one switch.
-                                        if (pages.length === 1) {
+                                      {box.entries.map((entry) => {
+                                        if (entry.kind === 'page') {
+                                          const label = pageLabel(entry.pageKey, entry.label);
                                           return (
-                                            <div key={item.module_key} className="gv-mod-row">
-                                              <span>{item.display_name}</span>
-                                              <ModuleAccessSwitch label={item.display_name} checked={pages[0].ticked} disabled />
+                                            <div key={entry.pageKey} className="gv-mod-row">
+                                              <span>{label}</span>
+                                              <ModuleAccessSwitch label={label} checked={ticked.has(entry.pageKey)} disabled />
                                             </div>
                                           );
                                         }
+                                        const blockOn = entry.pageKeys.filter((key) => ticked.has(key)).length;
+                                        const blockState: ModuleSwitchState = blockOn === 0 ? false : blockOn === entry.pageKeys.length ? true : 'mixed';
                                         return (
-                                          <div key={item.module_key}>
-                                            {members.length > 1 && (
-                                              <div className="gv-mod-tile-mod">
-                                                <span>
-                                                  <span className="gv-mod-tile-modname">{item.display_name}</span>{' '}
-                                                  <span className="gv-mod-count">{onCount} of {pages.length}</span>
-                                                </span>
-                                                <ModuleAccessSwitch label={item.display_name} checked={moduleState} disabled />
-                                              </div>
-                                            )}
-                                            {pages.map((page) => (
-                                              <div key={page.page_key} className="gv-mod-row">
-                                                <span>{page.display_name}</span>
-                                                <ModuleAccessSwitch label={page.display_name} checked={page.ticked} disabled />
-                                              </div>
-                                            ))}
+                                          <div key={entry.name}>
+                                            <div className="gv-mod-tile-mod">
+                                              <span>
+                                                <span className="gv-mod-tile-modname">{entry.name}</span>{' '}
+                                                <span className="gv-mod-count">{blockOn} of {entry.pageKeys.length}</span>
+                                              </span>
+                                              <ModuleAccessSwitch label={entry.name} checked={blockState} disabled />
+                                            </div>
+                                            {entry.pageKeys.map((pageKey) => {
+                                              const label = pageLabel(pageKey);
+                                              return (
+                                                <div key={pageKey} className="gv-mod-row">
+                                                  <span>{label}</span>
+                                                  <ModuleAccessSwitch label={label} checked={ticked.has(pageKey)} disabled />
+                                                </div>
+                                              );
+                                            })}
                                           </div>
                                         );
                                       })}
