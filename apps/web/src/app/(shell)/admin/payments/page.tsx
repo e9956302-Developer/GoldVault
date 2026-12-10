@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, getToken } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 
@@ -117,6 +118,7 @@ export default function AdminPaymentsPage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [tab, setTab] = useState<RecordTabKey>('existing');
 
   const [rejectingId, setRejectingId] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState('');
@@ -353,6 +355,15 @@ export default function AdminPaymentsPage() {
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)', margin: '0.5rem 0' }}>{notice}</p>}
 
+      <RecordTabs
+        createLabel="Create New Payment"
+        existingLabel={`Existing Payments${ledger ? ` (${ledger.length})` : ''}`}
+        active={tab}
+        onChange={setTab}
+      />
+
+      {tab === 'existing' && (
+      <>
       <h3>Approval queue</h3>
       {!queue && <p className="gv-muted">Loading…</p>}
       {queue && queue.length === 0 && <p className="gv-muted">No payments are waiting for verification.</p>}
@@ -424,10 +435,12 @@ export default function AdminPaymentsPage() {
           </div>
         ))}
       </div>
+      </>
+      )}
 
+      {tab === 'create' && (
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.5rem' }}>
-        <h3 style={{ marginTop: 0 }}>Record a verified payment</h3>
-        <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
+        <p className="gv-muted" style={{ marginTop: 0 }}>
           Recorded as verified; settles the invoice immediately.
         </p>
         <form onSubmit={recordPayment}>
@@ -478,7 +491,10 @@ export default function AdminPaymentsPage() {
           </button>
         </form>
       </div>
+      )}
 
+      {tab === 'existing' && (
+      <>
       <h3>Payment ledger</h3>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(11rem, 100%), 1fr))', gap: '0 1rem', marginBottom: '0.75rem' }}>
         <div className="gv-field">
@@ -589,6 +605,8 @@ export default function AdminPaymentsPage() {
           </div>
         </div>
       ))}
+      </>
+      )}
     </div>
   );
 }

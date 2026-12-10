@@ -4,6 +4,7 @@ import { api } from '@/lib/api';
 import { focusField, formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 
 interface StaffBranch { id: string; name: string; is_primary?: boolean }
 interface StaffRole { id: string; name: string }
@@ -27,6 +28,7 @@ const inputStyle: React.CSSProperties = { padding: '0.4rem', border: '1px solid 
 // edit, activate/deactivate, reset password, per-user rights overrides
 // (grant/revoke on top of role rights), delete with reason, restore.
 export default function CompanyStaffPage() {
+  const [tab, setTab] = useState<RecordTabKey>('existing');
   const [rows, setRows] = useState<Staff[] | null>(null);
   const [roles, setRoles] = useState<Role[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
@@ -99,6 +101,7 @@ export default function CompanyStaffPage() {
     setEditRoles(s.roles.map((r) => r.id));
     setEditBranches(s.branches.map((b) => b.id));
     setError(''); setNotice('');
+    setTab('create');
     try { setOverrides(await api<Override[]>(`/company/staff/${s.id}/rights`)); }
     catch (err: any) { setError(err.message); }
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -121,6 +124,7 @@ export default function CompanyStaffPage() {
       });
       setNotice('Staff account updated.');
       setEditing(null);
+      setTab('existing');
       load(showDeleted);
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
@@ -171,23 +175,24 @@ export default function CompanyStaffPage() {
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
-  // REQ-139 shortcuts: exactly one of the create / edit forms is always
-  // on the page, so F2 saves the visible one — except while the inline
-  // password-reset or delete-reason prompt is open. This page has no
-  // search box, so F8 focuses the visible form's Full name field. Esc
-  // cancels the reset / delete prompt, else closes the edit form.
+  // REQ-139 shortcuts: the create / edit form lives on the Create tab,
+  // so F2 saves it only while that tab is showing — and never while the
+  // inline password-reset or delete-reason prompt is open on the
+  // Existing tab. F8 focuses the form's Full name field on the Create
+  // tab. Esc cancels the reset / delete prompt, else closes the edit
+  // form and returns to the Existing tab.
   usePageShortcuts({
-    onSave: resetId || deletingId
+    onSave: tab !== 'create' || resetId || deletingId
       ? undefined
       : () => { void (editing ? saveEdit : create)({ preventDefault: () => {} } as React.FormEvent); },
     saveEnabled: !busy,
-    onF8: () => focusField(editing ? editNameRef : createNameRef),
+    onF8: tab === 'create' ? () => focusField(editing ? editNameRef : createNameRef) : undefined,
     onEsc: resetId
       ? () => { setResetId(null); setResetPassword(''); }
       : deletingId
         ? () => { setDeletingId(null); setDeleteReason(''); }
         : editing
-          ? () => setEditing(null)
+          ? () => { setEditing(null); setTab('existing'); }
           : undefined,
   });
 
@@ -204,7 +209,14 @@ export default function CompanyStaffPage() {
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
-      {editing ? (
+      <RecordTabs
+        createLabel={editing ? 'Edit Employee' : 'Create New Employee'}
+        existingLabel={`Existing Employees${rows ? ` (${rows.length})` : ''}`}
+        active={tab}
+        onChange={setTab}
+      />
+
+      {tab === 'create' && (editing ? (
         <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
           <h3 style={{ marginTop: 0 }}>Edit — {editing.full_name}</h3>
           <form onSubmit={saveEdit} onKeyDown={formEnterChain} data-enter-chain>
@@ -232,7 +244,7 @@ export default function CompanyStaffPage() {
             </div>
             <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
               <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? 'Saving…' : 'Save changes'}</button>
-              <button type="button" className="gv-btn-secondary" onClick={() => setEditing(null)}>Cancel</button>
+              <button type="button" className="gv-btn-secondary" onClick={() => { setEditing(null); setTab('existing'); }}>Cancel</button>
             </div>
           </form>
 
@@ -260,7 +272,6 @@ export default function CompanyStaffPage() {
         </div>
       ) : (
         <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
-          <h3 style={{ marginTop: 0 }}>Add a staff account</h3>
           <form onSubmit={create} onKeyDown={formEnterChain} data-enter-chain>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(14rem, 100%), 1fr))', gap: '0 1rem' }}>
               <div className="gv-field"><label>Full name</label><input ref={createNameRef} required value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} /></div>
@@ -286,8 +297,10 @@ export default function CompanyStaffPage() {
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? 'Creating…' : 'Add staff account'}</button>
           </form>
         </div>
-      )}
+      ))}
 
+      {tab === 'existing' && (
+      <>
       <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer', marginBottom: '0.75rem' }}>
         <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted
       </label>
@@ -352,6 +365,8 @@ export default function CompanyStaffPage() {
         </table>
         </div>
         </>
+      )}
+      </>
       )}
     </div>
   );

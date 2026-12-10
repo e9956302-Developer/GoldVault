@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 
 interface Company {
   id: string;
@@ -121,6 +122,7 @@ function OwnerReset({ companyId, owner }: { companyId: string; owner: DetailOwne
 }
 
 export default function AdminCompaniesPage() {
+  const [tab, setTab] = useState<RecordTabKey>('existing');
   const [companies, setCompanies] = useState<Company[] | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -194,7 +196,12 @@ export default function AdminCompaniesPage() {
       );
       setForm({ name: '', branchName: '', branchCode: '', adminName: '', adminEmail: '', adminPassword: '', planId: '' });
       await load();
-      if (!res.subscription) openModules(res.companyId);
+      if (!res.subscription) {
+        // No plan: the module-grant panel is the next step, and it lives
+        // in the Existing tab — switch there so it is actually visible.
+        openModules(res.companyId);
+        setTab('existing');
+      }
     } catch (err: any) {
       setError(err.message);
     } finally {
@@ -419,8 +426,15 @@ export default function AdminCompaniesPage() {
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)', margin: '0.5rem 0' }}>{notice}</p>}
 
+      <RecordTabs
+        createLabel="Create New Company"
+        existingLabel={`Existing Companies${companies ? ` (${companies.length})` : ''}`}
+        active={tab}
+        onChange={setTab}
+      />
+
+      {tab === 'create' && (
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
-        <h3 style={{ marginTop: 0 }}>Create a company</h3>
         <form onSubmit={createCompany}>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field">
@@ -467,8 +481,10 @@ export default function AdminCompaniesPage() {
           </button>
         </form>
       </div>
+      )}
 
-      <h3>Existing companies</h3>
+      {tab === 'existing' && (
+      <>
       {!companies && <p className="gv-muted">Loading…</p>}
       {companies && companies.length === 0 && <p className="gv-muted">No companies yet.</p>}
       {companies && companies.length > 0 && <RecordPagerBar pager={pager} noun="companies" />}
@@ -680,6 +696,8 @@ export default function AdminCompaniesPage() {
           </div>
         ))}
       </div>
+      </>
+      )}
     </div>
   );
 }

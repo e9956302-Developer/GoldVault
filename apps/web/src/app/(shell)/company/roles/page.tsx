@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 
 interface Role { id: string; name: string; rights: string[]; employee_count: number; deleted_at?: string | null; delete_reason?: string | null }
 interface ModuleRow { module_key: string; display_name: string; granted_to_company: boolean }
@@ -29,6 +30,7 @@ export default function CompanyRolesPage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
+  const [tab, setTab] = useState<RecordTabKey>('existing');
 
   const load = useCallback(async () => {
     try {
@@ -52,7 +54,7 @@ export default function CompanyRolesPage() {
     setBusy(true); setError(''); setNotice('');
     try {
       await api('/company/roles', { method: 'POST', body: JSON.stringify({ name: newName }) });
-      setNewName(''); setNotice('Role created. Now set its permissions below.');
+      setNewName(''); setNotice('Role created. Open Existing Roles and choose Permissions to set its permissions.');
       load();
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
@@ -89,7 +91,7 @@ export default function CompanyRolesPage() {
   }
 
   async function openRights(role: Role) {
-    setRightsRole(role); setError(''); setNotice('');
+    setRightsRole(role); setError(''); setNotice(''); setTab('create');
     try { setRights(await api<string[]>(`/company/roles/${role.id}/rights`)); }
     catch (err: any) { setError(err.message); }
   }
@@ -100,6 +102,7 @@ export default function CompanyRolesPage() {
     try {
       await api(`/company/roles/${rightsRole.id}/rights`, { method: 'PUT', body: JSON.stringify({ rights }) });
       setNotice(`Permissions saved for ${rightsRole.name}.`);
+      setRightsRole(null); setTab('existing');
       load();
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
@@ -121,91 +124,24 @@ export default function CompanyRolesPage() {
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
-      <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
-        <h3 style={{ marginTop: 0 }}>Add a role</h3>
-        <form onSubmit={create} style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
-          <input required placeholder="Role name, e.g. Manager, Cashier" value={newName} onChange={(e) => setNewName(e.target.value)} style={{ ...inputStyle, flex: '0 1 20rem' }} />
-          <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>Add role</button>
-        </form>
-      </div>
+      <RecordTabs
+        createLabel={rightsRole ? 'Edit Role' : 'Create New Role'}
+        existingLabel={`Existing Roles${roles ? ` (${roles.length})` : ''}`}
+        active={tab}
+        onChange={setTab}
+      />
 
-      {!roles && <p className="gv-muted">Loading…</p>}
-      {roles && roles.length === 0 && <p className="gv-muted">No roles yet.</p>}
-      {roles && roles.length > 0 && (
-        <>
-        <RecordPagerBar pager={pager} noun="roles" />
-        <div className="gv-table-wrap">
-        <table className="gv-table">
-          <thead><tr><th>Role</th><th className="gv-num">Staff</th><th>Permissions</th><th></th></tr></thead>
-          <tbody>
-            {pager.pageRows.map((r) => (
-              <tr key={r.id}>
-                <td>
-                  {renamingId === r.id
-                    ? <input autoFocus value={renameText} onChange={(e) => setRenameText(e.target.value)} style={inputStyle} />
-                    : r.name}
-                </td>
-                <td className="gv-num">{r.employee_count}</td>
-                <td>{r.rights.includes('*') ? 'All rights (*)' : r.rights.length === 0 ? '—' : `${r.rights.length} right${r.rights.length === 1 ? '' : 's'}`}</td>
-                <td style={{ whiteSpace: 'nowrap' }}>
-                  <button className="gv-btn-secondary" onClick={() => openRights(r)}>Permissions</button>{' '}
-                  {renamingId === r.id ? (
-                    <>
-                      <button className="gv-btn-secondary" disabled={busy} onClick={() => rename(r.id)}>Save</button>{' '}
-                      <button className="gv-btn-secondary" onClick={() => setRenamingId(null)}>Cancel</button>
-                    </>
-                  ) : (
-                    <button className="gv-btn-secondary" onClick={() => { setRenamingId(r.id); setRenameText(r.name); }}>Rename</button>
-                  )}{' '}
-                  {deletingId === r.id ? (
-                    <>
-                      <input autoFocus placeholder="Reason (required)" value={deleteReason} onChange={(e) => setDeleteReason(e.target.value)} style={inputStyle} />{' '}
-                      <button className="gv-btn-secondary" disabled={busy} onClick={() => doDelete(r.id)}>Confirm delete</button>{' '}
-                      <button className="gv-btn-secondary" onClick={() => setDeletingId(null)}>Cancel</button>
-                    </>
-                  ) : (
-                    <button className="gv-btn-secondary" onClick={() => { setDeletingId(r.id); setDeleteReason(''); }}>Delete</button>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      {tab === 'create' && !rightsRole && (
+        <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
+          <form onSubmit={create} style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+            <input required placeholder="Role name, e.g. Manager, Cashier" value={newName} onChange={(e) => setNewName(e.target.value)} style={{ ...inputStyle, flex: '0 1 20rem' }} />
+            <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>Add role</button>
+          </form>
         </div>
-        </>
-      )}
-      <p className="gv-muted">A role can only be deleted once no staff member holds it.</p>
-      <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
-        <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted
-      </label>
-      {showDeleted && (
-        deletedRoles.length === 0
-          ? <p className="gv-muted">No deleted roles.</p>
-          : (
-            <>
-            <RecordPagerBar pager={pager2} noun="deleted roles" />
-            <div className="gv-table-wrap">
-            <table className="gv-table" style={{ marginTop: '0.5rem' }}>
-              <thead><tr><th>Role</th><th>Reason</th><th></th></tr></thead>
-              <tbody>
-                {pager2.pageRows.map((r) => (
-                  <tr key={r.id}>
-                    <td>{r.name}</td>
-                    <td className="gv-muted">{r.delete_reason ?? ''}</td>
-                    <td style={{ whiteSpace: 'nowrap' }}>
-                      <button className="gv-btn-secondary" disabled={busy} onClick={() => restore(r.id)}>Restore</button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            </div>
-            </>
-          )
       )}
 
-      {rightsRole && (
-        <div className="gv-card" style={{ padding: '1rem', marginTop: '1.25rem' }}>
+      {tab === 'create' && rightsRole && (
+        <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
           <h3 style={{ marginTop: 0 }}>Permissions — {rightsRole.name}</h3>
           {rights.includes('*') && (
             <p>This role holds <strong>* (all rights)</strong>.{rightsRole.name !== 'Owner' ? ' Only the Owner role may hold it — saving will be refused by the server unless it is removed.' : ''}</p>
@@ -242,9 +178,88 @@ export default function CompanyRolesPage() {
           </div>
           <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem', flexWrap: 'wrap' }}>
             <button className="gv-btn" disabled={busy} onClick={saveRights} style={{ width: 'auto' }}>{busy ? 'Saving…' : 'Save permissions'}</button>
-            <button className="gv-btn-secondary" onClick={() => setRightsRole(null)}>Close</button>
+            <button className="gv-btn-secondary" onClick={() => { setRightsRole(null); setTab('existing'); }}>Close</button>
           </div>
         </div>
+      )}
+
+      {tab === 'existing' && (
+        <>
+          {!roles && <p className="gv-muted">Loading…</p>}
+          {roles && roles.length === 0 && <p className="gv-muted">No roles yet.</p>}
+          {roles && roles.length > 0 && (
+            <>
+            <RecordPagerBar pager={pager} noun="roles" />
+            <div className="gv-table-wrap">
+            <table className="gv-table">
+              <thead><tr><th>Role</th><th className="gv-num">Staff</th><th>Permissions</th><th></th></tr></thead>
+              <tbody>
+                {pager.pageRows.map((r) => (
+                  <tr key={r.id}>
+                    <td>
+                      {renamingId === r.id
+                        ? <input autoFocus value={renameText} onChange={(e) => setRenameText(e.target.value)} style={inputStyle} />
+                        : r.name}
+                    </td>
+                    <td className="gv-num">{r.employee_count}</td>
+                    <td>{r.rights.includes('*') ? 'All rights (*)' : r.rights.length === 0 ? '—' : `${r.rights.length} right${r.rights.length === 1 ? '' : 's'}`}</td>
+                    <td style={{ whiteSpace: 'nowrap' }}>
+                      <button className="gv-btn-secondary" onClick={() => openRights(r)}>Permissions</button>{' '}
+                      {renamingId === r.id ? (
+                        <>
+                          <button className="gv-btn-secondary" disabled={busy} onClick={() => rename(r.id)}>Save</button>{' '}
+                          <button className="gv-btn-secondary" onClick={() => setRenamingId(null)}>Cancel</button>
+                        </>
+                      ) : (
+                        <button className="gv-btn-secondary" onClick={() => { setRenamingId(r.id); setRenameText(r.name); }}>Rename</button>
+                      )}{' '}
+                      {deletingId === r.id ? (
+                        <>
+                          <input autoFocus placeholder="Reason (required)" value={deleteReason} onChange={(e) => setDeleteReason(e.target.value)} style={inputStyle} />{' '}
+                          <button className="gv-btn-secondary" disabled={busy} onClick={() => doDelete(r.id)}>Confirm delete</button>{' '}
+                          <button className="gv-btn-secondary" onClick={() => setDeletingId(null)}>Cancel</button>
+                        </>
+                      ) : (
+                        <button className="gv-btn-secondary" onClick={() => { setDeletingId(r.id); setDeleteReason(''); }}>Delete</button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            </div>
+            </>
+          )}
+          <p className="gv-muted">A role can only be deleted once no staff member holds it.</p>
+          <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
+            <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted
+          </label>
+          {showDeleted && (
+            deletedRoles.length === 0
+              ? <p className="gv-muted">No deleted roles.</p>
+              : (
+                <>
+                <RecordPagerBar pager={pager2} noun="deleted roles" />
+                <div className="gv-table-wrap">
+                <table className="gv-table" style={{ marginTop: '0.5rem' }}>
+                  <thead><tr><th>Role</th><th>Reason</th><th></th></tr></thead>
+                  <tbody>
+                    {pager2.pageRows.map((r) => (
+                      <tr key={r.id}>
+                        <td>{r.name}</td>
+                        <td className="gv-muted">{r.delete_reason ?? ''}</td>
+                        <td style={{ whiteSpace: 'nowrap' }}>
+                          <button className="gv-btn-secondary" disabled={busy} onClick={() => restore(r.id)}>Restore</button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                </div>
+                </>
+              )
+          )}
+        </>
       )}
     </div>
   );

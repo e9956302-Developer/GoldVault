@@ -2,6 +2,7 @@
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { ModuleAccessSwitch, type ModuleSwitchState } from '@/components/module-access-switch';
 
 // Page placement map (owner, 10 Dec 2026): the plan form and Details draw
@@ -319,6 +320,7 @@ export default function AdminPlansPage() {
   const [showDeleted, setShowDeleted] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [tab, setTab] = useState<RecordTabKey>('existing');
 
   const [form, setForm] = useState<PlanForm>(emptyForm);
   const [selectedPages, setSelectedPages] = useState<string[]>([]);
@@ -390,7 +392,7 @@ export default function AdminPlansPage() {
           : detail.modules?.flatMap((item) => (item.pages ?? []).filter((page) => page.ticked).map((page) => page.page_key)) ?? [],
       );
       setFeatureFlagError('');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      setTab('create');
     } catch (err: any) {
       setError(err.message);
     } finally {
@@ -459,8 +461,10 @@ export default function AdminPlansPage() {
         await api('/admin/plans', { method: 'POST', body: JSON.stringify(payload) });
         setNotice(`Plan “${payload.name}” created.`);
       }
+      const wasEditing = Boolean(editingId);
       resetForm();
       await load();
+      if (wasEditing) setTab('existing');
     } catch (err: any) {
       setError(err.message);
     } finally {
@@ -588,13 +592,19 @@ export default function AdminPlansPage() {
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)', margin: '0.5rem 0' }}>{notice}</p>}
 
+      <RecordTabs
+        createLabel={editingId ? 'Edit Plan' : 'Create New Plan'}
+        existingLabel={`Existing Plans${plans ? ` (${plans.length})` : ''}`}
+        active={tab}
+        onChange={setTab}
+      />
+
+      {tab === 'create' && (
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
         <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.75rem', flexWrap: 'wrap' }}>
-          <h3 style={{ marginTop: 0 }}>{editingId ? 'Edit plan template' : 'Create a plan'}</h3>
-          {editingId && <Badge tone="muted">Editing</Badge>}
           <span style={{ flex: 1 }} />
           {editingId && (
-            <button type="button" className="gv-btn-secondary" onClick={resetForm}>
+            <button type="button" className="gv-btn-secondary" onClick={() => { resetForm(); setTab('existing'); }}>
               Cancel edit
             </button>
           )}
@@ -727,7 +737,10 @@ export default function AdminPlansPage() {
           </button>
         </form>
       </div>
+      )}
 
+      {tab === 'existing' && (
+      <>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.75rem', flexWrap: 'wrap' }}>
         <h3>{showDeleted ? 'Deleted plans' : 'Existing plans'}</h3>
         <span style={{ flex: 1 }} />
@@ -966,6 +979,8 @@ export default function AdminPlansPage() {
             </table>
           </div>
         </>
+      )}
+      </>
       )}
     </div>
   );

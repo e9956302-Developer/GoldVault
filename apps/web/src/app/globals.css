@@ -825,6 +825,10 @@ html[data-landing-mode="night"] .gv-lp-mode-icon-moon { display: flex; }
   gap: 0.75rem; margin-top: 0.55rem; padding-top: 0.5rem;
   border-top: 1px solid var(--gv-line); padding-bottom: 0.45rem; border-bottom: 1px solid var(--gv-border); }
 .gv-mod-tile-modname { font-size: 1.02rem; font-weight: 700; color: var(--gv-accent-strong); }
+.gv-record-tabs { display: flex; gap: 0.25rem; border-bottom: 1px solid var(--gv-line); margin-bottom: 1rem; }
+.gv-record-tab { appearance: none; background: none; border: 0; border-bottom: 3px solid transparent; margin-bottom: -1px; padding: 0.55rem 0.9rem; font: inherit; font-weight: 600; color: var(--gv-muted); cursor: pointer; }
+.gv-record-tab:hover { color: var(--gv-ink); }
+.gv-record-tab.is-active { color: var(--gv-accent-strong); border-bottom-color: var(--gv-accent); }
 .gv-mod-bands { display: flex; flex-direction: column; gap: 0.6rem; }
 .gv-chip-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0.4rem; }
 @media (max-width: 72rem) { .gv-chip-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }

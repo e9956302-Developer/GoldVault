@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 
 // SaaS Admin accounts (three-part structure Part 1; REQ-140): the platform's
 // own admin accounts — create, reset password / authenticator, deactivate
@@ -23,6 +24,7 @@ export default function AdminAccountsPage() {
   const [resetForm, setResetForm] = useState({ newPassword: '', resetTotp: false });
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [deleteReason, setDeleteReason] = useState('');
+  const [tab, setTab] = useState<RecordTabKey>('existing');
 
   const fail = (err: any) => { setError(err.message ?? String(err)); setNotice(''); };
   const note = (msg: string) => { setNotice(msg); setError(''); };
@@ -86,8 +88,15 @@ export default function AdminAccountsPage() {
       {error && <p className="gv-error">{error}</p>}
       {notice && <p className="gv-notice">{notice}</p>}
 
+      <RecordTabs
+        createLabel="Create New Account"
+        existingLabel={`Existing Accounts${accounts ? ` (${accounts.length})` : ''}`}
+        active={tab}
+        onChange={setTab}
+      />
+
+      {tab === 'create' && (
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1rem' }}>
-        <h3 style={{ marginTop: 0 }}>New SaaS Admin</h3>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(13rem, 100%), 1fr))', gap: '0 1rem' }}>
           <div className="gv-field">
             <label>Full name</label>
@@ -106,7 +115,10 @@ export default function AdminAccountsPage() {
           Create account
         </button>
       </div>
+      )}
 
+      {tab === 'existing' && (
+      <>
       {accounts === null && <p className="gv-muted">Loading…</p>}
       {accounts && accounts.length === 0 && <p className="gv-muted">No SaaS Admin accounts.</p>}
       {accounts && accounts.length > 0 && (
@@ -153,6 +165,8 @@ export default function AdminAccountsPage() {
           </table>
         </div>
         </>
+      )}
+      </>
       )}
     </div>
   );
