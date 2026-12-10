@@ -827,6 +827,17 @@ html[data-landing-mode="night"] .gv-lp-mode-icon-moon { display: flex; }
   border-top: 1px solid var(--gv-line);
 }
 .gv-mod-tile-modname { font-size: 1.02rem; font-weight: 700; color: var(--gv-accent-strong); }
+.gv-mod-bands { display: flex; flex-direction: column; gap: 1rem; }
+.gv-chip-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0.5rem; }
+@media (max-width: 72rem) { .gv-chip-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 48rem) { .gv-chip-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 34rem) { .gv-chip-grid { grid-template-columns: minmax(0, 1fr); } }
+.gv-chip-block-head { grid-column: 1 / -1; }
+.gv-page-chip { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; min-height: 2.75rem; padding: 0.5rem 0.75rem; border: 1px solid var(--gv-border); border-radius: 0.7rem; background: var(--gv-surface); cursor: pointer; }
+.gv-page-chip.is-on { border-color: var(--gv-accent); background: color-mix(in srgb, var(--gv-accent) 10%, var(--gv-surface)); }
+.gv-page-chip.is-readonly { cursor: default; }
+.gv-page-chip-name { font-weight: 550; line-height: 1.25; }
+.gv-page-chip.is-off .gv-page-chip-name { color: var(--gv-muted); }
 .gv-mod-tile-name { font-size: 1.08rem; font-weight: 700; line-height: 1.25; }
 .gv-mod-tile .gv-mod-row { min-height: 2.4rem; padding: 0.2rem 0; }
 .gv-mod-tile .gv-mod-row:last-child { border-bottom: 0; }

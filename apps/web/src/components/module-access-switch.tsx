@@ -14,11 +14,13 @@ export function ModuleAccessSwitch({
   label,
   checked,
   disabled,
+  hideWord,
   onToggle,
 }: {
   label: string;
   checked: ModuleSwitchState;
   disabled?: boolean;
+  hideWord?: boolean;
   onToggle?: () => void;
 }) {
   const word = checked === 'mixed' ? 'Partial' : checked ? 'Included' : 'Not included';
@@ -29,19 +31,21 @@ export function ModuleAccessSwitch({
         type="button"
         role="switch"
         aria-checked={checked === 'mixed' ? 'mixed' : checked}
-        aria-label={label}
+        aria-label={hideWord ? `${label}: ${word}` : label}
         aria-disabled={disabled || undefined}
         disabled={disabled}
         className={`gv-mod-switch${stateClass}`}
-        onClick={onToggle}
+        onClick={(event) => { event.stopPropagation(); onToggle?.(); }}
       >
         <span className="gv-mod-track">
           <span className="gv-mod-knob" />
         </span>
       </button>
-      <span className="gv-mod-word" aria-hidden="true">
-        {word}
-      </span>
+      {!hideWord && (
+        <span className="gv-mod-word" aria-hidden="true">
+          {word}
+        </span>
+      )}
     </span>
   );
 }
