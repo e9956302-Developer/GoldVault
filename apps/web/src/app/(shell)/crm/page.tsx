@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { useCompanyPages, sectionVisible } from '@/components/use-company-pages';
 
 // CRM — Reminders & Messages (spec 9.9). Everything is generated from data
@@ -82,6 +83,8 @@ export default function CrmPage() {
   const [tplKind, setTplKind] = useState('balance_followup');
   const [tplBody, setTplBody] = useState('');
   const [tplBusy, setTplBusy] = useState(false);
+  const [tplTab, setTplTab] = useState<RecordTabKey>('existing');
+  const [tplEditing, setTplEditing] = useState(false);
 
   // Follow-ups
   const [days, setDays] = useState('30');
@@ -160,6 +163,8 @@ export default function CrmPage() {
       await api('/crm/templates', { method: 'POST', body: JSON.stringify({ kind: tplKind, body: tplBody }) });
       setNotice('Template saved — this version is now the one in use for that message type.');
       setTplBody('');
+      if (tplEditing) setTplTab('existing');
+      setTplEditing(false);
       loadTemplates();
     } catch (err: any) { setError(err.message); } finally { setTplBusy(false); }
   }
@@ -272,6 +277,13 @@ export default function CrmPage() {
       {sectionVisible(pages, 'crm_reminders.message_templates') && (<>
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
         <h3 style={{ marginTop: 0 }}>Message templates</h3>
+        <RecordTabs
+          createLabel={tplEditing ? 'Edit Message Template' : 'Create New Message Template'}
+          existingLabel={`Existing Message Templates${templates ? ` (${templates.length})` : ''}`}
+          active={tplTab}
+          onChange={setTplTab}
+        />
+        {tplTab === 'create' && (
         <form onSubmit={saveTemplate}>
           <div style={gridStyle}>
             <div className="gv-field">
@@ -299,8 +311,17 @@ export default function CrmPage() {
           <button className="gv-btn" type="submit" disabled={tplBusy} style={{ width: 'auto' }}>
             {tplBusy ? 'Saving…' : 'Save template'}
           </button>
+          {tplEditing && (
+            <button type="button" className="gv-btn-secondary" style={{ marginLeft: '0.5rem' }}
+              onClick={() => { setTplBody(''); setTplEditing(false); setTplTab('existing'); }}>
+              Cancel edit
+            </button>
+          )}
         </form>
+        )}
 
+        {tplTab === 'existing' && (
+        <>
         {!templates && <p className="gv-muted">Loading templates…</p>}
         {templates && templates.length === 0 && <p className="gv-muted">No templates yet.</p>}
         {templates && templates.length > 0 && (
@@ -318,7 +339,7 @@ export default function CrmPage() {
                     <td style={{ whiteSpace: 'pre-wrap', maxWidth: '30rem' }}>{t.body}</td>
                     <td className="gv-muted">{new Date(t.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}</td>
                     <td style={{ whiteSpace: 'nowrap' }}>
-                      <button className="gv-btn-secondary" type="button" onClick={() => { setTplKind(t.kind); setTplBody(t.body); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>Edit as new version</button>{' '}
+                      <button className="gv-btn-secondary" type="button" onClick={() => { setTplKind(t.kind); setTplBody(t.body); setTplEditing(true); setTplTab('create'); }}>Edit as new version</button>{' '}
                       <button className="gv-btn-secondary" type="button" disabled={tplBusy} onClick={() => toggleTemplate(t)}>{t.is_active ? 'Switch off' : 'Switch on'}</button>
                     </td>
                   </tr>
@@ -328,6 +349,8 @@ export default function CrmPage() {
           </table>
           </div>
           </>
+        )}
+        </>
         )}
       </div>
 

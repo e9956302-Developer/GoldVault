@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
+import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
 
@@ -19,6 +20,10 @@ import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
 // The list endpoint returns document headers only (no line totals), so the
 // list shows — for the totals; the View and Post panels load the detail,
 // which carries both line sets and the per-set totals.
+//
+// Two tabs (owner rule, 10 Dec 2026): Create New Stock Conversion /
+// Existing Stock Conversions; the page opens on Create and both panels
+// stay mounted (display:none) so an in-progress form survives switching.
 
 interface Branch { id: string; name: string; code: string; is_opened: boolean }
 interface ProductOpt { id: string; name: string; sku: string | null }
@@ -94,9 +99,9 @@ export default function StockConversionsPage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
+  const [tab, setTab] = useState<RecordTabKey>('create');
 
-  // form state
-  const [panelOpen, setPanelOpen] = useState(false);
+  // form state (preserved across tab switches)
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editBranchId, setEditBranchId] = useState('');
   const [fBranchId, setFBranchId] = useState('');
@@ -183,12 +188,6 @@ export default function StockConversionsPage() {
     setOutLines([blankLine()]); setInLines([blankLine()]);
   }
 
-  function openCreate() {
-    resetForm();
-    setPanelOpen(true);
-    setView(null); setPostConfirm(null); setReturnFor(null);
-  }
-
   function toEditLines(rows: ScLineRow[]): EditLine[] {
     return rows.map((r) => {
       lineKey += 1;
@@ -205,8 +204,8 @@ export default function StockConversionsPage() {
       setFNarration(d.narration ?? '');
       setOutLines(toEditLines(d.outLines));
       setInLines(toEditLines(d.inLines));
-      setPanelOpen(true); setView(null); setPostConfirm(null); setReturnFor(null);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      setView(null); setPostConfirm(null); setReturnFor(null);
+      setTab('create');
     } catch (err: any) { fail(err.message); }
   }
 
@@ -303,7 +302,8 @@ export default function StockConversionsPage() {
         await api('/stock-conversions', { method: 'POST', body: JSON.stringify(body) });
         notify('Draft created. It has no document number yet — numbers are assigned when it is posted.');
       }
-      setPanelOpen(false); setEditingId(null);
+      resetForm();
+      setTab('existing');
       await reload();
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
   }
@@ -347,7 +347,7 @@ export default function StockConversionsPage() {
       await api(`/stock-conversions/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: deleteReason.trim() }) });
       setDeletingId(null); setDeleteReason('');
       notify('Draft deleted (it can be restored from the deleted view).');
-      if (editingId === id) { setPanelOpen(false); setEditingId(null); }
+      if (editingId === id) resetForm();
       await reload();
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
   }
@@ -395,10 +395,17 @@ export default function StockConversionsPage() {
   }
 
   usePageShortcuts({
-    onSave: panelOpen ? () => formRef.current?.requestSubmit() : undefined,
+    onSave: tab === 'create' ? () => formRef.current?.requestSubmit() : undefined,
     saveEnabled: !busy,
-    onF8: panelOpen ? () => { firstOutProductRef.current?.focus(); } : undefined,
+    onF8: tab === 'create' ? () => { firstOutProductRef.current?.focus(); } : undefined,
   });
+
+  function changeTab(next: RecordTabKey) {
+    setTab(next);
+    if (next === 'create') setTimeout(() => (branchRef.current ?? dateRef.current)?.focus(), 60);
+  }
+
+  const existingCount = showDeleted ? deletedDocs?.length : docs?.length;
 
   function lineEditor(title: string, which: 'out' | 'in', lines: EditLine[], setter: React.Dispatch<React.SetStateAction<EditLine[]>>, totals: { qty: number; weight: number }) {
     return (
@@ -474,25 +481,16 @@ export default function StockConversionsPage() {
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
-      {/* ---------- filter row ---------- */}
-      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
-        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
-          <option value="">All statuses</option>
-          <option value="draft">Draft</option>
-          <option value="posted">Posted</option>
-        </select>
-        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
-          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted
-        </label>
-        {!showDeleted && (
-          <button className="gv-btn" style={{ width: 'auto', marginLeft: 'auto' }} onClick={openCreate}>New conversion</button>
-        )}
-      </div>
+      <RecordTabs
+        createLabel="Create New Stock Conversion"
+        existingLabel={`Existing Stock Conversions${existingCount !== undefined ? ` (${existingCount})` : ''}`}
+        active={tab}
+        onChange={changeTab}
+      />
 
-      {/* ---------- create / edit panel ---------- */}
-      {panelOpen && !showDeleted && (
+      {/* ================= CREATE TAB ================= */}
+      <div style={{ display: tab === 'create' ? undefined : 'none' }}>
         <form ref={formRef} onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
-          <h3 style={{ marginTop: 0 }}>{editingId ? 'Edit draft — Stock Conversion' : 'New Stock Conversion'}</h3>
           <ShortcutStrip keys={entryStripKeys({ f8Label: 'Product field', escLabel: null })} />
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             {!editingId && (
@@ -534,16 +532,30 @@ export default function StockConversionsPage() {
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
               {busy ? 'Saving…' : editingId ? 'Save changes' : 'Create draft'}
             </button>
-            <button type="button" className="gv-btn-secondary" onClick={() => { setPanelOpen(false); setEditingId(null); }}>Cancel</button>
+            <button type="button" className="gv-btn-secondary" onClick={() => { resetForm(); setTab('existing'); }}>Cancel</button>
           </div>
         </form>
-      )}
+      </div>
+
+      {/* ================= EXISTING TAB ================= */}
+      <div style={{ display: tab === 'existing' ? undefined : 'none' }}>
+      {/* ---------- filter row ---------- */}
+      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
+        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
+          <option value="">All statuses</option>
+          <option value="draft">Draft</option>
+          <option value="posted">Posted</option>
+        </select>
+        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
+          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted
+        </label>
+      </div>
 
       {/* ---------- document list ---------- */}
       {!showDeleted && (
         <>
           {docs === null && <p className="gv-muted">Loading…</p>}
-          {docs !== null && docs.length === 0 && <p className="gv-muted">No conversions match this filter yet — create the first one above.</p>}
+          {docs !== null && docs.length === 0 && <p className="gv-muted">No conversions match this filter yet — create the first one in the Create New Stock Conversion tab.</p>}
           {docs !== null && docs.length > 0 && (
             <>
             <RecordPagerBar pager={docsPager} noun="documents" />
@@ -707,6 +719,7 @@ export default function StockConversionsPage() {
           )}
         </div>
       )}
+      </div>
     </div>
   );
 }

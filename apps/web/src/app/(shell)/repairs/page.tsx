@@ -5,6 +5,7 @@ import { AttachmentsSection, uploadAttachment } from '@/components/attachments';
 import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
 import { formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, type StripKey } from '@/components/shortcut-strip';
+import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 
 // Repair Jobs (spec section 9.7) + Return (section 5A) — RP / RPR.
 // A customer's own item taken in for repair. There is NO draft state: the
@@ -98,8 +99,10 @@ export default function RepairsPage() {
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
 
+  // two-tab record pattern: transaction page, opens on Create
+  const [tab, setTab] = useState<RecordTabKey>('create');
+
   // intake form state
-  const [panelOpen, setPanelOpen] = useState(false);
   const [fBranchId, setFBranchId] = useState('');
   const [fPartyId, setFPartyId] = useState('');
   const [fDate, setFDate] = useState(today());
@@ -215,7 +218,7 @@ export default function RepairsPage() {
     try {
       const r = await api<any>('/repairs', { method: 'POST', body: JSON.stringify(body) });
       const photo = fPhotoFile;
-      setPanelOpen(false);
+      setTab('existing');
       setFItem(''); setFProblem(''); setFGrossWeight(''); setFEstCharges('');
       setFPromisedDate(''); setFPhotoFile(null); setPhotoKey((k) => k + 1); setFNarration(''); setFPartyId('');
       let photoNote = '';
@@ -321,10 +324,10 @@ export default function RepairsPage() {
     finally { setBusy(false); }
   }
 
-  // REQ-139 shortcuts: active only while the intake form is the open entry
+  // REQ-139 shortcuts: active only while the Create tab shows the intake
   // form (deliver/return panels keep their existing behaviour — F10 still
   // focuses the deliver "Paid now" field via the shell's data-hotkey scheme).
-  const intakeActive = panelOpen && !showDeleted && !deliverFor && !returnFor;
+  const intakeActive = tab === 'create' && !deliverFor && !returnFor;
   const intakeKeys: StripKey[] = [
     { kbd: 'Enter', label: 'Next field' },
     { kbd: 'F2', label: 'Save Transaction' },
@@ -336,6 +339,12 @@ export default function RepairsPage() {
     onF8: () => { branchRef.current?.focus(); },
   } : {});
 
+  function changeTab(next: RecordTabKey) {
+    setTab(next);
+    if (next === 'create') setTimeout(() => branchRef.current?.focus(), 60);
+  }
+
+  const existingCount = showDeleted ? deletedJobs?.length : jobs?.length;
   const deliverSessions = deliverFor ? openSessionsFor(deliverFor.branch_id) : [];
   const returnSessions = returnFor ? openSessionsFor(returnFor.branch_id) : [];
   const canReturn = (j: RepairRow) => !j.is_return && j.status !== 'cancelled';
@@ -343,32 +352,21 @@ export default function RepairsPage() {
   return (
     <div>
       <h1 style={{ marginTop: 0 }}>Repair Jobs</h1>
-      {intakeActive && <ShortcutStrip keys={intakeKeys} />}
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
-      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
-        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
-          <option value="">All statuses</option>
-          <option value="received">Received</option>
-          <option value="in_workshop">In workshop</option>
-          <option value="ready">Ready</option>
-          <option value="delivered">Delivered</option>
-          <option value="cancelled">Cancelled</option>
-        </select>
-        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
-          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted
-        </label>
-        {!showDeleted && (
-          <button className="gv-btn" style={{ width: 'auto', marginLeft: 'auto' }} onClick={() => { setPanelOpen(true); setView(null); setDeliverFor(null); setReturnFor(null); }}>New repair intake</button>
-        )}
-      </div>
+      <RecordTabs
+        createLabel="Create New Repair Job"
+        existingLabel={`Existing Repair Jobs${existingCount !== undefined ? ` (${existingCount})` : ''}`}
+        active={tab}
+        onChange={changeTab}
+      />
+      {intakeActive && <ShortcutStrip keys={intakeKeys} />}
 
-      {/* ---------- intake panel ---------- */}
-      {panelOpen && !showDeleted && (
+      {/* ================= CREATE TAB ================= */}
+      <div style={{ display: tab === 'create' ? undefined : 'none' }}>
         <form onSubmit={doIntake} onKeyDown={formEnterChain} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
-          <h3 style={{ marginTop: 0 }}>New Repair Intake</h3>
-          <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
+          <p className="gv-muted" style={{ marginTop: 0 }}>
             The job number is allocated on save — there is no draft.
           </p>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
@@ -428,16 +426,32 @@ export default function RepairsPage() {
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
               {busy ? 'Saving…' : 'Take in — allocate job number'}
             </button>
-            <button type="button" className="gv-btn-secondary" onClick={() => setPanelOpen(false)}>Cancel</button>
+            <button type="button" className="gv-btn-secondary" onClick={() => setTab('existing')}>Cancel</button>
           </div>
         </form>
-      )}
+      </div>
+
+      {/* ================= EXISTING TAB ================= */}
+      <div style={{ display: tab === 'existing' ? undefined : 'none' }}>
+      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
+        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
+          <option value="">All statuses</option>
+          <option value="received">Received</option>
+          <option value="in_workshop">In workshop</option>
+          <option value="ready">Ready</option>
+          <option value="delivered">Delivered</option>
+          <option value="cancelled">Cancelled</option>
+        </select>
+        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
+          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted
+        </label>
+      </div>
 
       {/* ---------- job list ---------- */}
       {!showDeleted && (
         <>
           {jobs === null && <p className="gv-muted">Loading…</p>}
-          {jobs !== null && jobs.length === 0 && <p className="gv-muted">No repair jobs match this filter yet — take the first one in above.</p>}
+          {jobs !== null && jobs.length === 0 && <p className="gv-muted">No repair jobs match this filter yet — take the first one in from the Create New Repair Job tab.</p>}
           {jobs !== null && jobs.length > 0 && (
             <>
             <RecordPagerBar pager={jobsPager} noun="jobs" />
@@ -727,6 +741,7 @@ export default function RepairsPage() {
           )}
         </div>
       )}
+      </div>
     </div>
   );
 }

@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, getToken } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 
 // Design Library — product picture sharing (spec 9.10). A design card is a
 // product plus its photos and design details (wastage, impurity, labour) —
@@ -67,6 +68,7 @@ function CardPhoto({ productId, hasPhoto }: { productId: string; hasPhoto: boole
 export default function SharingPage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [tab, setTab] = useState<RecordTabKey>('existing');
   const [myCompanyId, setMyCompanyId] = useState<string | null>(null);
 
   // Settings
@@ -244,9 +246,16 @@ export default function SharingPage() {
         )}
       </div>
 
+      <RecordTabs
+        createLabel="Create New Shared Design"
+        existingLabel={`Existing Designs${cards ? ` (${cards.length})` : ''}`}
+        active={tab}
+        onChange={setTab}
+      />
+
       {/* ---------- Flag a design ---------- */}
+      {tab === 'create' && (
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
-        <h3 style={{ marginTop: 0 }}>Share one of your designs</h3>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(15rem, 100%), 1fr))', gap: '0 1rem' }}>
           <div className="gv-field">
             <label>Product</label>
@@ -278,7 +287,11 @@ export default function SharingPage() {
         </div>
       </div>
 
+      )}
+
       {/* ---------- Library ---------- */}
+      {tab === 'existing' && (
+      <>
       <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'end', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
         <div className="gv-field" style={{ marginBottom: 0, width: '14rem' }}>
           <label>Category</label>
@@ -310,6 +323,8 @@ export default function SharingPage() {
           <RecordPagerBar pager={crossPager} noun="designs" />
           {cardGrid(crossPager.pageRows, false)}
         </>
+      )}
+      </>
       )}
     </div>
   );

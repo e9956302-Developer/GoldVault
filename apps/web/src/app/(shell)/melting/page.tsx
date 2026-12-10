@@ -4,6 +4,7 @@ import { api } from '@/lib/api';
 import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, type StripKey } from '@/components/shortcut-strip';
+import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 
 // Melting & Refining (spec section 9.6) + Return (section 5A) — ML / MLR.
 // The workshop pattern applied to a refiner party: issuing a job takes the
@@ -131,7 +132,8 @@ export default function MeltingPage() {
   const [busy, setBusy] = useState(false);
 
   // form state
-  const [panelOpen, setPanelOpen] = useState(false);
+  const [tab, setTab] = useState<RecordTabKey>('create');
+  const [panelOpen, setPanelOpen] = useState(true);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editBranchId, setEditBranchId] = useState('');
   const [fBranchId, setFBranchId] = useState('');
@@ -228,7 +230,7 @@ export default function MeltingPage() {
     setLines([newLine()]);
   }
   function openCreate() {
-    resetForm(); setPanelOpen(true);
+    resetForm(); setPanelOpen(true); setTab('create');
     setView(null); setIssueConfirm(null); setReturnFor(null);
   }
   async function openEdit(job: JobRow) {
@@ -242,7 +244,7 @@ export default function MeltingPage() {
       setFChargeBasis(d.charge_basis ?? ''); setFNarration(d.narration ?? '');
       setLines(d.lines.map((l) => ({ key: ++lineKey, productId: l.product_id, qty: String(l.qty), grossWeight: String(l.gross_weight), purity: String(l.purity) })));
       setPanelOpen(true); setView(null); setIssueConfirm(null); setReturnFor(null);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      setTab('create');
     } catch (err: any) { fail(err.message); }
   }
   async function openView(job: JobRow) {
@@ -307,7 +309,7 @@ export default function MeltingPage() {
         await api('/melting', { method: 'POST', body: JSON.stringify(body) });
         notify('Draft created. Nothing has moved yet — the material leaves stock when the job is issued.');
       }
-      setPanelOpen(false); setEditingId(null);
+      setPanelOpen(false); setEditingId(null); setTab('existing');
       await reload();
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
   }
@@ -454,7 +456,7 @@ export default function MeltingPage() {
     setTimeout(() => focusRow(idx, 'product'), 50);
   };
 
-  const formOpen = panelOpen && !showDeleted;
+  const formOpen = panelOpen && tab === 'create';
   usePageShortcuts({
     // F2 saves the draft exactly as the form's Save button does — but only in
     // the plain create/edit context: when an issue/return/view panel is open,
@@ -470,6 +472,15 @@ export default function MeltingPage() {
     // line rows ARE the cart here — there is no separate entry row to clear.
   });
 
+  function changeTab(next: RecordTabKey) {
+    // A closed form panel (after save/cancel) reopens blank on the Create
+    // tab; an open one (mid-entry or mid-edit) is preserved as-is.
+    if (next === 'create' && !panelOpen) openCreate();
+    setTab(next);
+    if (next === 'create') setTimeout(() => (branchRef.current ?? refinerRef.current)?.focus(), 60);
+  }
+  const existingCount = showDeleted ? deletedJobs?.length : jobs?.length;
+
   const mlStripKeys: StripKey[] = [
     { kbd: 'Enter', label: 'Next field · on the last line field, adds the line' },
     { kbd: 'F2', label: 'Save Transaction' },
@@ -482,28 +493,18 @@ export default function MeltingPage() {
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
-      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
-        <select value={branchFilter} onChange={(e) => setBranchFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
-          <option value="">All branches</option>
-          {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
-        </select>
-        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
-          <option value="">All statuses</option>
-          <option value="draft">Draft</option>
-          <option value="open">Open (issued)</option>
-          <option value="partially_received">Partially received</option>
-          <option value="closed">Closed</option>
-        </select>
-        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
-          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted
-        </label>
-        {!showDeleted && (
-          <button className="gv-btn" style={{ width: 'auto', marginLeft: 'auto' }} onClick={openCreate}>New melting job</button>
-        )}
-      </div>
+      <RecordTabs
+        createLabel="Create New Melting & Refining"
+        existingLabel={`Existing Melting & Refining${existingCount !== undefined ? ` (${existingCount})` : ''}`}
+        active={tab}
+        onChange={changeTab}
+      />
+
+      {/* ================= CREATE TAB ================= */}
+      <div style={{ display: tab === 'create' ? undefined : 'none' }}>
 
       {/* ---------- create / edit panel ---------- */}
-      {panelOpen && !showDeleted && (
+      {panelOpen && (
         <form onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
           <h3 style={{ marginTop: 0 }}>{editingId ? 'Edit draft melting job' : 'New Melting Job'}</h3>
           <ShortcutStrip keys={mlStripKeys} />
@@ -599,16 +600,40 @@ export default function MeltingPage() {
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
               {busy ? 'Saving…' : editingId ? 'Save changes' : 'Create draft'}
             </button>
-            <button type="button" className="gv-btn-secondary" onClick={() => { setPanelOpen(false); setEditingId(null); }}>Cancel</button>
+            <button type="button" className="gv-btn-secondary" onClick={() => { setPanelOpen(false); setEditingId(null); setTab('existing'); }}>Cancel</button>
           </div>
         </form>
       )}
+
+      </div>
+
+      {/* ================= EXISTING TAB ================= */}
+      <div style={{ display: tab === 'existing' ? undefined : 'none' }}>
+      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
+        <select value={branchFilter} onChange={(e) => setBranchFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
+          <option value="">All branches</option>
+          {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
+        </select>
+        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
+          <option value="">All statuses</option>
+          <option value="draft">Draft</option>
+          <option value="open">Open (issued)</option>
+          <option value="partially_received">Partially received</option>
+          <option value="closed">Closed</option>
+        </select>
+        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
+          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted
+        </label>
+        {!showDeleted && (
+          <button className="gv-btn" style={{ width: 'auto', marginLeft: 'auto' }} onClick={openCreate}>New melting job</button>
+        )}
+      </div>
 
       {/* ---------- job list ---------- */}
       {!showDeleted && (
         <>
           {jobs === null && <p className="gv-muted">Loading…</p>}
-          {jobs !== null && jobs.length === 0 && <p className="gv-muted">No melting jobs match these filters yet — create the first one above.</p>}
+          {jobs !== null && jobs.length === 0 && <p className="gv-muted">No melting jobs match these filters yet — create the first one in the Create tab.</p>}
           {jobs !== null && jobs.length > 0 && (
             <>
             <RecordPagerBar pager={jobsPager} noun="jobs" />
@@ -960,6 +985,7 @@ export default function MeltingPage() {
           )}
         </div>
       )}
+      </div>
     </div>
   );
 }

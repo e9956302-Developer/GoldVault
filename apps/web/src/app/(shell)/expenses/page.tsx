@@ -4,6 +4,7 @@ import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
+import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 
 // Expenses (EXP / EXPR) and Gold Expenses (GE / GER) — spec section 5.
 // Expenses are shop costs: posting moves cash (and/or gold) OUT of the
@@ -78,6 +79,7 @@ function round2(v: number): number {
 
 export default function ExpensesPage() {
   const [kind, setKind] = useState<Kind>('cash');
+  const [tab, setTab] = useState<RecordTabKey>('create');
   const [branches, setBranches] = useState<Branch[]>([]);
   const [counters, setCounters] = useState<CounterRow[]>([]);
   const [types, setTypes] = useState<ExpenseType[]>([]);
@@ -90,7 +92,6 @@ export default function ExpensesPage() {
   const [busy, setBusy] = useState(false);
 
   // form state
-  const [panelOpen, setPanelOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editBranchId, setEditBranchId] = useState('');
   const [fBranchId, setFBranchId] = useState('');
@@ -203,7 +204,7 @@ export default function ExpensesPage() {
 
   function switchKind(k: Kind) {
     setKind(k);
-    setPanelOpen(false); setEditingId(null);
+    resetForm();
     setView(null); setPostConfirm(null); setReturnFor(null);
     setDeletingId(null);
   }
@@ -212,12 +213,6 @@ export default function ExpensesPage() {
     setEditingId(null); setEditBranchId('');
     setFDate(today()); setFTypeId(''); setFDescription('');
     setFAmount(''); setFGoldWeight(''); setFGoldRate(''); setFSessionId('');
-  }
-
-  function openCreate() {
-    resetForm();
-    setPanelOpen(true);
-    setView(null); setPostConfirm(null); setReturnFor(null);
   }
 
   async function openEdit(doc: DocRow) {
@@ -232,7 +227,7 @@ export default function ExpensesPage() {
       setFGoldWeight(String(d.gold_weight ?? '0'));
       setFGoldRate(d.gold_rate !== null && d.gold_rate !== undefined ? String(d.gold_rate) : '');
       setFSessionId(d.counter_session_id ?? '');
-      setPanelOpen(true); setView(null); setPostConfirm(null); setReturnFor(null);
+      setTab('create'); setView(null); setPostConfirm(null); setReturnFor(null);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err: any) { fail(err.message); }
   }
@@ -312,7 +307,7 @@ export default function ExpensesPage() {
         await api(endpoint, { method: 'POST', body: JSON.stringify(body) });
         notify('Draft created. It has no document number yet — numbers are assigned when it is posted.');
       }
-      setPanelOpen(false); setEditingId(null);
+      resetForm(); setTab('existing');
       await reload();
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
   }
@@ -360,7 +355,7 @@ export default function ExpensesPage() {
       await api(`${endpoint}/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: deleteReason.trim() }) });
       setDeletingId(null); setDeleteReason('');
       notify('Draft deleted (it can be restored from the deleted view).');
-      if (editingId === id) { setPanelOpen(false); setEditingId(null); }
+      if (editingId === id) { resetForm(); }
       await reload();
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
   }
@@ -444,9 +439,9 @@ export default function ExpensesPage() {
   }
 
   usePageShortcuts({
-    onSave: panelOpen ? () => formRef.current?.requestSubmit() : undefined,
+    onSave: tab === 'create' ? () => formRef.current?.requestSubmit() : undefined,
     saveEnabled: !busy,
-    onF8: panelOpen ? () => { (editingId ? dateRef : branchRef).current?.focus(); } : undefined,
+    onF8: tab === 'create' ? () => { (editingId ? dateRef : branchRef).current?.focus(); } : undefined,
   });
 
   return (
@@ -469,21 +464,18 @@ export default function ExpensesPage() {
             </button>
           ))}
         </div>
-        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
-          <option value="">All statuses</option>
-          <option value="draft">Draft</option>
-          <option value="posted">Posted</option>
-        </select>
-        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
-          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted
-        </label>
-        {!showDeleted && (
-          <button className="gv-btn" style={{ width: 'auto', marginLeft: 'auto' }} onClick={openCreate}>New {kind === 'cash' ? 'cash' : 'gold'} expense</button>
-        )}
       </div>
 
-      {/* ---------- create / edit panel ---------- */}
-      {panelOpen && !showDeleted && (
+      <RecordTabs
+        createLabel="Create New Expense"
+        existingLabel={`Existing Expenses${docs ? ` (${docs.length})` : ''}`}
+        active={tab}
+        onChange={setTab}
+      />
+
+      {/* ---------- Create tab: create / edit panel (kept mounted so the
+          in-progress form survives tab switches) ---------- */}
+      <div style={{ display: tab === 'create' ? undefined : 'none' }}>
         <form ref={formRef} onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
           <h3 style={{ marginTop: 0 }}>{editingId ? `Edit draft — ${KIND_LABEL[kind]}` : `New ${KIND_LABEL[kind]}`}</h3>
           <ShortcutStrip keys={entryStripKeys({ f8Label: 'First field', enterLabel: 'Next field', escLabel: null })} />
@@ -582,16 +574,30 @@ export default function ExpensesPage() {
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
               {busy ? 'Saving…' : editingId ? 'Save changes' : 'Create draft'}
             </button>
-            <button type="button" className="gv-btn-secondary" onClick={() => { setPanelOpen(false); setEditingId(null); }}>Cancel</button>
+            <button type="button" className="gv-btn-secondary" onClick={() => { resetForm(); setTab('existing'); }}>Cancel</button>
           </div>
         </form>
-      )}
+      </div>
+
+      {/* ---------- Existing tab: filters, document list, deleted view,
+          post/return/view panels and the expense-types manager ---------- */}
+      <div style={{ display: tab === 'existing' ? undefined : 'none' }}>
+      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
+        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
+          <option value="">All statuses</option>
+          <option value="draft">Draft</option>
+          <option value="posted">Posted</option>
+        </select>
+        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
+          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted
+        </label>
+      </div>
 
       {/* ---------- document list ---------- */}
       {!showDeleted && (
         <>
           {docs === null && <p className="gv-muted">Loading…</p>}
-          {docs !== null && docs.length === 0 && <p className="gv-muted">No {kind} expenses match this filter yet — create the first one above.</p>}
+          {docs !== null && docs.length === 0 && <p className="gv-muted">No {kind} expenses match this filter yet — create the first one in the Create New Expense tab.</p>}
           {docs !== null && docs.length > 0 && (
             <div className="gv-table-wrap">
               <RecordPagerBar pager={docsPager} noun="documents" />
@@ -852,6 +858,7 @@ export default function ExpensesPage() {
               </div>
             )
         )}
+      </div>
       </div>
     </div>
   );

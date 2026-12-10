@@ -4,6 +4,7 @@ import { api } from '@/lib/api';
 import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
 import { formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
+import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { useCompanyPages, sectionVisible } from '@/components/use-company-pages';
 
 // Jewellery Workshop (spec section 7) — job cards (WJ) and returns (WR).
@@ -143,7 +144,7 @@ export default function WorkshopPage() {
   const [deletedJobs, setDeletedJobs] = useState<JobRow[] | null>(null);
   const [statusFilter, setStatusFilter] = useState('');
   const [showDeleted, setShowDeleted] = useState(false);
-  const [panelOpen, setPanelOpen] = useState(false);
+  const [tab, setTab] = useState<RecordTabKey>('create');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [fBranchId, setFBranchId] = useState('');
   const [fKarigarType, setFKarigarType] = useState<'employee' | 'party'>('employee');
@@ -314,10 +315,6 @@ export default function WorkshopPage() {
     setFDate(today()); setFWork(''); setFExpected(''); setFOrderRef(''); setFNarration('');
     setLines([newIssueLine()]);
   }
-  function openCreate() {
-    resetForm(); setPanelOpen(true);
-    setView(null); setPostConfirm(null); setReturnFor(null); setCloseFor(null);
-  }
   async function openEdit(doc: JobRow) {
     fail(''); setNotice('');
     try {
@@ -331,8 +328,8 @@ export default function WorkshopPage() {
       setLines(d.lines.length > 0 ? d.lines.map((l) => ({
         key: ++lineKey, productId: l.product_id, purity: String(l.purity), qty: String(l.qty), weight: String(l.weight), source: l.source,
       })) : [newIssueLine()]);
-      setPanelOpen(true); setView(null); setPostConfirm(null); setReturnFor(null); setCloseFor(null);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      setTab('create'); setView(null); setPostConfirm(null); setReturnFor(null); setCloseFor(null);
+      setTimeout(() => karigarTypeRef.current?.focus(), 60);
     } catch (err: any) { fail(err.message); }
   }
   async function openView(doc: JobRow) {
@@ -410,7 +407,7 @@ export default function WorkshopPage() {
         await api('/workshop', { method: 'POST', body: JSON.stringify(body) });
         notify('Draft job card created. It has no number yet — the WJ number is assigned when the material is issued (Post).');
       }
-      setPanelOpen(false); setEditingId(null);
+      resetForm(); setTab('existing');
       await reload();
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
   }
@@ -498,7 +495,7 @@ export default function WorkshopPage() {
       await api(`/workshop/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: deleteReason.trim() }) });
       setDeletingId(null); setDeleteReason('');
       notify('Draft job card deleted (it can be restored from the deleted view).');
-      if (editingId === id) { setPanelOpen(false); setEditingId(null); }
+      if (editingId === id) { resetForm(); }
       await reload();
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
   }
@@ -515,7 +512,8 @@ export default function WorkshopPage() {
   // confirmation is open nothing is registered here, so F2 keeps its
   // existing meaning there (the shell clicks the Confirm issue button via
   // data-hotkey="post"); the return/close panels are likewise untouched.
-  const jobFormActive = panelOpen && !showDeleted && !postConfirm && !returnFor && !closeFor;
+  const jobCardsVisible = sectionVisible(pages, 'workshop.job_cards');
+  const jobFormActive = jobCardsVisible && tab === 'create' && !postConfirm && !returnFor && !closeFor;
   function clearLastLine() {
     setLines((ls) => {
       if (ls.length === 0) return ls;
@@ -542,6 +540,11 @@ export default function WorkshopPage() {
   });
 
   const retUnaccountedAfter = returnFor ? Number(returnFor.figures.unsettled) - retTotal : 0;
+  const existingJobCount = showDeleted ? deletedJobs?.length : jobs?.length;
+  function changeJobTab(next: RecordTabKey) {
+    setTab(next);
+    if (next === 'create') setTimeout(() => (branchRef.current ?? karigarTypeRef.current)?.focus(), 60);
+  }
 
   return (
     <div>
@@ -551,28 +554,19 @@ export default function WorkshopPage() {
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
       {/* ================= JOB CARDS ================= */}
-      {sectionVisible(pages, 'workshop.job_cards') && (<>
+      {jobCardsVisible && (<>
       <h2>Job Cards (WJ)</h2>
-      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
-        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
-          <option value="">All statuses</option>
-          <option value="draft">Draft</option>
-          <option value="open">Open</option>
-          <option value="partially_returned">Partly returned</option>
-          <option value="completed">Completed</option>
-          <option value="closed">Closed</option>
-        </select>
-        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
-          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted
-        </label>
-        {!showDeleted && (
-          <button className="gv-btn" style={{ width: 'auto', marginLeft: 'auto' }} onClick={openCreate}>New job card</button>
-        )}
-      </div>
+      <RecordTabs
+        createLabel="Create New Job Card"
+        existingLabel={`Existing Job Cards${existingJobCount !== undefined ? ` (${existingJobCount})` : ''}`}
+        active={tab}
+        onChange={changeJobTab}
+      />
 
-      {panelOpen && !showDeleted && (
+      {/* ================= CREATE TAB ================= */}
+      <div style={{ display: tab === 'create' ? undefined : 'none' }}>
+      {(
         <form ref={jobFormRef} onSubmit={saveDraft} onKeyDown={formEnterChain} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
-          <h3 style={{ marginTop: 0 }}>{editingId ? 'Edit draft job card (WJ)' : 'New Job Card (WJ)'}</h3>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             {!editingId && (
               <div className="gv-field">
@@ -677,15 +671,32 @@ export default function WorkshopPage() {
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
               {busy ? 'Saving…' : editingId ? 'Save changes' : 'Create draft'}
             </button>
-            <button type="button" className="gv-btn-secondary" onClick={() => { setPanelOpen(false); setEditingId(null); }}>Cancel</button>
+            <button type="button" className="gv-btn-secondary" onClick={() => { resetForm(); setTab('existing'); }}>Cancel</button>
           </div>
         </form>
       )}
+      </div>
+
+      {/* ================= EXISTING TAB ================= */}
+      <div style={{ display: tab === 'existing' ? undefined : 'none' }}>
+      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
+        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
+          <option value="">All statuses</option>
+          <option value="draft">Draft</option>
+          <option value="open">Open</option>
+          <option value="partially_returned">Partly returned</option>
+          <option value="completed">Completed</option>
+          <option value="closed">Closed</option>
+        </select>
+        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
+          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted
+        </label>
+      </div>
 
       {!showDeleted && (
         <>
           {jobs === null && <p className="gv-muted">Loading…</p>}
-          {jobs !== null && jobs.length === 0 && <p className="gv-muted">No job cards match this filter yet — create the first one above.</p>}
+          {jobs !== null && jobs.length === 0 && <p className="gv-muted">No job cards match this filter yet — create the first one in the Create New Job Card tab.</p>}
           {jobs !== null && jobs.length > 0 && (
             <>
             <RecordPagerBar pager={jobsPager} noun="job cards" />
@@ -1005,6 +1016,8 @@ export default function WorkshopPage() {
           )}
         </div>
       )}
+
+      </div>
 
       {/* ================= KARIGAR BALANCES ================= */}
       </>)}

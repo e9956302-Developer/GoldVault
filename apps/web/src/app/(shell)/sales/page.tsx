@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
 import { useCompanyPages, sectionVisible } from '@/components/use-company-pages';
@@ -151,7 +152,7 @@ export default function SalesPage() {
   const [itemDeleteReason, setItemDeleteReason] = useState('');
   const [itemStatusFilter, setItemStatusFilter] = useState('');
   const [showDeletedItems, setShowDeletedItems] = useState(false);
-  const [tagPanelOpen, setTagPanelOpen] = useState(false);
+  const [itemTab, setItemTab] = useState<RecordTabKey>('existing');
   const [tBranchId, setTBranchId] = useState('');
   const [tProductId, setTProductId] = useState('');
   const [tTagNo, setTTagNo] = useState('');
@@ -166,9 +167,9 @@ export default function SalesPage() {
   const [deletedDocs, setDeletedDocs] = useState<DocRow[] | null>(null);
   const [statusFilter, setStatusFilter] = useState('');
   const [showDeleted, setShowDeleted] = useState(false);
+  const [saleTab, setSaleTab] = useState<RecordTabKey>('create');
 
   // form state
-  const [panelOpen, setPanelOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editBranchId, setEditBranchId] = useState('');
   const [fBranchId, setFBranchId] = useState('');
@@ -355,7 +356,6 @@ export default function SalesPage() {
       const r = await api<{ id: string; tagNo: string }>(`/stock-items`, { method: 'POST', body: JSON.stringify(body) });
       notify(`Tagged ${r.tagNo} — the item is in stock, and one piece at its gross weight was added to the branch stock.`);
       setTTagNo(''); setTGross(''); setTNet(''); setTPurity(''); setTLabour(''); setTStones('');
-      setTagPanelOpen(false);
       await loadItems();
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
   }
@@ -370,8 +370,9 @@ export default function SalesPage() {
 
   function openCreate() {
     resetForm();
-    setPanelOpen(true);
+    setSaleTab('create');
     setView(null); setPostConfirm(null); setReturnFor(null);
+    setTimeout(() => tagRef.current?.focus(), 60);
   }
 
   async function openEdit(doc: DocRow) {
@@ -396,8 +397,8 @@ export default function SalesPage() {
         stoneCharges: String(l.stone_charges),
         discount: String(l.discount),
       })));
-      setPanelOpen(true); setView(null); setPostConfirm(null); setReturnFor(null);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      setSaleTab('create'); setView(null); setPostConfirm(null); setReturnFor(null);
+      setTimeout(() => tagRef.current?.focus(), 60);
     } catch (err: any) { fail(err.message); }
   }
 
@@ -514,7 +515,7 @@ export default function SalesPage() {
         await api('/sales', { method: 'POST', body: JSON.stringify(body) });
         notify('Draft created. It has no document number yet — numbers are assigned when it is posted.');
       }
-      setPanelOpen(false); setEditingId(null);
+      setEditingId(null); setSaleTab('existing');
       await reloadDocs();
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
   }
@@ -562,7 +563,7 @@ export default function SalesPage() {
       await api(`/sales/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: deleteReason.trim() }) });
       setDeletingId(null); setDeleteReason('');
       notify('Draft deleted (it can be restored from the deleted view).');
-      if (editingId === id) { setPanelOpen(false); setEditingId(null); }
+      if (editingId === id) setEditingId(null);
       await reloadDocs();
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
   }
@@ -600,7 +601,12 @@ export default function SalesPage() {
     };
   }
 
-  const formOpen = panelOpen && !showDeleted;
+  function changeSaleTab(next: RecordTabKey) {
+    setSaleTab(next);
+    if (next === 'create') setTimeout(() => tagRef.current?.focus(), 60);
+  }
+
+  const formOpen = saleTab === 'create' && sectionVisible(pages, 'ready_made_sales.counter');
   usePageShortcuts({
     // F2 saves the draft exactly as the form's Save button does — but only in
     // the plain create/edit context: when a post/return/view panel is open,
@@ -664,25 +670,14 @@ export default function SalesPage() {
       {/* ================= STOCK ITEMS ================= */}
       {sectionVisible(pages, 'ready_made_sales.stock_items') && (<>
       <h2 style={{ marginBottom: '0.5rem' }}>Stock items (tags)</h2>
-      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
-        <select value={itemStatusFilter} onChange={(e) => setItemStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
-          <option value="">All items</option>
-          <option value="in_stock">In stock</option>
-          <option value="sold">Sold</option>
-        </select>
-        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
-          <input type="checkbox" checked={showDeletedItems} onChange={(e) => setShowDeletedItems(e.target.checked)} /> Show deleted tags
-        </label>
-        {!showDeletedItems && (
-          <button className="gv-btn" style={{ width: 'auto', marginLeft: 'auto' }} onClick={() => setTagPanelOpen((v) => !v)}>
-            {tagPanelOpen ? 'Close tag form' : 'Tag a new item'}
-          </button>
-        )}
-      </div>
-
-      {tagPanelOpen && !showDeletedItems && (
+      <RecordTabs
+        createLabel="Create New Tagged Stock Item"
+        existingLabel={`Existing Tagged Stock Items${(showDeletedItems ? deletedItems : items) ? ` (${(showDeletedItems ? deletedItems : items)!.length})` : ''}`}
+        active={itemTab}
+        onChange={setItemTab}
+      />
+      <div style={{ display: itemTab === 'create' ? undefined : 'none' }}>
         <form onSubmit={saveTag} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
-          <h3 style={{ marginTop: 0 }}>Tag a new stock item</h3>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field">
               <label>Branch</label>
@@ -728,15 +723,27 @@ export default function SalesPage() {
           </p>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.5rem' }}>
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? 'Tagging…' : 'Tag item'}</button>
-            <button type="button" className="gv-btn-secondary" onClick={() => setTagPanelOpen(false)}>Cancel</button>
+            <button type="button" className="gv-btn-secondary" onClick={() => setItemTab('existing')}>Cancel</button>
           </div>
         </form>
-      )}
+      </div>
+
+      <div style={{ display: itemTab === 'existing' ? undefined : 'none' }}>
+      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
+        <select value={itemStatusFilter} onChange={(e) => setItemStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
+          <option value="">All items</option>
+          <option value="in_stock">In stock</option>
+          <option value="sold">Sold</option>
+        </select>
+        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
+          <input type="checkbox" checked={showDeletedItems} onChange={(e) => setShowDeletedItems(e.target.checked)} /> Show deleted tags
+        </label>
+      </div>
 
       {!showDeletedItems && (
         <>
           {items === null && <p className="gv-muted">Loading…</p>}
-          {items !== null && items.length === 0 && <p className="gv-muted">No stock items match this filter yet — tag the first one above.</p>}
+          {items !== null && items.length === 0 && <p className="gv-muted">No stock items match this filter yet — tag the first one in the Create tab.</p>}
           {items !== null && items.length > 0 && (<><RecordPagerBar pager={itemsPager} noun="items" />{itemTable(itemsPager.pageRows, 'live')}</>)}
         </>
       )}
@@ -748,27 +755,21 @@ export default function SalesPage() {
           <p className="gv-muted" style={{ fontSize: '0.85rem' }}>A sold tag cannot be deleted or restored — its correction is the sale&apos;s Return.</p>
         </>
       )}
+      </div>
 
       {/* ================= SALES DOCUMENTS ================= */}
       </>)}
       {sectionVisible(pages, 'ready_made_sales.counter') && (<>
       <h2 style={{ margin: '2rem 0 0.5rem' }}>Sales</h2>
-      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
-        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
-          <option value="">All statuses</option>
-          <option value="draft">Draft</option>
-          <option value="posted">Posted</option>
-        </select>
-        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
-          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted
-        </label>
-        {!showDeleted && (
-          <button className="gv-btn" style={{ width: 'auto', marginLeft: 'auto' }} onClick={openCreate}>New Sale</button>
-        )}
-      </div>
+      <RecordTabs
+        createLabel="Create New Sale"
+        existingLabel={`Existing Sales${(showDeleted ? deletedDocs : docs) ? ` (${(showDeleted ? deletedDocs : docs)!.length})` : ''}`}
+        active={saleTab}
+        onChange={changeSaleTab}
+      />
 
       {/* ---------- create / edit panel ---------- */}
-      {panelOpen && !showDeleted && (
+      <div style={{ display: saleTab === 'create' ? undefined : 'none' }}>
         <form onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
           <h3 style={{ marginTop: 0 }}>{editingId ? 'Edit draft — Ready-made Sale (SL)' : 'New Ready-made Sale (SL)'}</h3>
           <ShortcutStrip keys={entryStripKeys({ f8Label: 'Tag number', f9Label: 'Discount', f10Label: 'Payment' })} />
@@ -927,16 +928,31 @@ export default function SalesPage() {
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
               {busy ? 'Saving…' : editingId ? 'Save changes' : 'Create draft'}
             </button>
-            <button type="button" className="gv-btn-secondary" onClick={() => { setPanelOpen(false); setEditingId(null); }}>Cancel</button>
+            <button type="button" className="gv-btn-secondary" onClick={() => { setEditingId(null); setSaleTab('existing'); }}>Cancel</button>
           </div>
         </form>
-      )}
+      </div>
+
+      <div style={{ display: saleTab === 'existing' ? undefined : 'none' }}>
+      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
+        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
+          <option value="">All statuses</option>
+          <option value="draft">Draft</option>
+          <option value="posted">Posted</option>
+        </select>
+        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
+          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted
+        </label>
+        {!showDeleted && (
+          <button className="gv-btn" style={{ width: 'auto', marginLeft: 'auto' }} onClick={openCreate}>New Sale</button>
+        )}
+      </div>
 
       {/* ---------- document list ---------- */}
       {!showDeleted && (
         <>
           {docs === null && <p className="gv-muted">Loading…</p>}
-          {docs !== null && docs.length === 0 && <p className="gv-muted">No sales match this filter yet — create the first one above.</p>}
+          {docs !== null && docs.length === 0 && <p className="gv-muted">No sales match this filter yet — create the first one in the Create tab.</p>}
           {docs !== null && docs.length > 0 && (
             <div style={{ overflowX: 'auto' }}>
               <div className="gv-table-wrap">
@@ -1167,6 +1183,7 @@ export default function SalesPage() {
           )}
         </div>
       )}
+      </div>
       </>)}
     </div>
   );

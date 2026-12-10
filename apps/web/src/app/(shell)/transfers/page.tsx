@@ -4,8 +4,12 @@ import { api } from '@/lib/api';
 import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, type StripKey } from '@/components/shortcut-strip';
+import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 
-// Transfers (spec sections 9.3 + 9.5).
+// Transfers (spec sections 9.3 + 9.5). Two entities on one page, each
+// with its own Create New / Existing tab pair (owner rule, 10 Dec 2026),
+// both opening on Create; panels stay mounted (display:none) so an
+// in-progress form survives tab switches.
 // Inter-Branch Transfer (TR / TRR): draft -> dispatch -> receive. Dispatch
 // allocates the dual numbers and takes the stock OUT of the source branch —
 // while in transit the goods are in NEITHER branch's sellable stock. At the
@@ -100,7 +104,7 @@ export default function TransfersPage() {
   const [deletedDocs, setDeletedDocs] = useState<TransferRow[] | null>(null);
   const [statusFilter, setStatusFilter] = useState('');
   const [showDeleted, setShowDeleted] = useState(false);
-  const [panelOpen, setPanelOpen] = useState(false);
+  const [trTab, setTrTab] = useState<RecordTabKey>('create');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [fFromBranchId, setFFromBranchId] = useState('');
   const [fToBranchId, setFToBranchId] = useState('');
@@ -122,7 +126,7 @@ export default function TransfersPage() {
   const [ctDeleted, setCtDeleted] = useState<CTRow[] | null>(null);
   const [ctStatusFilter, setCtStatusFilter] = useState('');
   const [ctShowDeleted, setCtShowDeleted] = useState(false);
-  const [ctPanelOpen, setCtPanelOpen] = useState(false);
+  const [ctTab, setCtTab] = useState<RecordTabKey>('create');
   const [ctEditingId, setCtEditingId] = useState<string | null>(null);
   const [ctBranchId, setCtBranchId] = useState('');
   const [ctFromSessionId, setCtFromSessionId] = useState('');
@@ -228,10 +232,6 @@ export default function TransfersPage() {
     setFDate(today()); setFNarration('');
     setLines([newLine()]);
   }
-  function openCreate() {
-    resetForm(); setPanelOpen(true);
-    setView(null); setDispatchConfirm(null); setReceiveFor(null); setReturnFor(null);
-  }
   async function openEdit(doc: TransferRow) {
     fail(''); setNotice('');
     try {
@@ -240,8 +240,9 @@ export default function TransfersPage() {
       setFFromBranchId(d.from_branch_id); setFToBranchId(d.to_branch_id);
       setFDate(String(d.doc_date).slice(0, 10)); setFNarration(d.narration ?? '');
       setLines(d.lines.map((l) => ({ key: ++lineKey, productId: l.product_id, qty: String(l.qty), weight: String(l.weight) })));
-      setPanelOpen(true); setView(null); setDispatchConfirm(null); setReceiveFor(null); setReturnFor(null);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      setView(null); setDispatchConfirm(null); setReceiveFor(null); setReturnFor(null);
+      setTrTab('create');
+      setTimeout(() => fromBranchRef.current?.focus(), 60);
     } catch (err: any) { fail(err.message); }
   }
   async function openView(doc: TransferRow) {
@@ -301,7 +302,8 @@ export default function TransfersPage() {
         await api('/transfers', { method: 'POST', body: JSON.stringify(body) });
         notify('Draft created. It has no document number yet — numbers are assigned on dispatch.');
       }
-      setPanelOpen(false); setEditingId(null);
+      resetForm();
+      setTrTab('existing');
       await reload();
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
   }
@@ -365,7 +367,7 @@ export default function TransfersPage() {
       await api(`/transfers/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: deleteReason.trim() }) });
       setDeletingId(null); setDeleteReason('');
       notify('Draft deleted (it can be restored from the deleted view).');
-      if (editingId === id) { setPanelOpen(false); setEditingId(null); }
+      if (editingId === id) resetForm();
       await reload();
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
   }
@@ -385,10 +387,6 @@ export default function TransfersPage() {
     setCtDate(today()); setCtGold(''); setCtCash(''); setCtNarration('');
     setCtFromSessionId(''); setCtToSessionId('');
   }
-  function openCtCreate() {
-    resetCtForm(); setCtPanelOpen(true);
-    setCtView(null); setCtPostConfirm(null);
-  }
   function openCtEdit(doc: CTRow) {
     setCtEditingId(doc.id);
     setCtBranchId(doc.branch_id);
@@ -398,8 +396,9 @@ export default function TransfersPage() {
     setCtNarration(doc.narration ?? '');
     setCtCorrectsId(doc.corrects_document_id);
     setCtCorrectsNo('');
-    setCtPanelOpen(true); setCtView(null); setCtPostConfirm(null);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    setCtView(null); setCtPostConfirm(null);
+    setCtTab('create');
+    setTimeout(() => ctBranchRef.current?.focus(), 60);
   }
   function openTransferBack(doc: CTRow) {
     resetCtForm();
@@ -408,8 +407,9 @@ export default function TransfersPage() {
     setCtGold(String(doc.gold_weight)); setCtCash(String(doc.cash_amount));
     setCtNarration(`Transfer back of ${doc.company_doc_no ?? 'counter transfer'}`);
     setCtCorrectsId(doc.id); setCtCorrectsNo(doc.company_doc_no ?? '');
-    setCtPanelOpen(true); setCtView(null); setCtPostConfirm(null);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    setCtView(null); setCtPostConfirm(null);
+    setCtTab('create');
+    setTimeout(() => ctBranchRef.current?.focus(), 60);
     notify('New counter transfer pre-filled as the reverse of the original — check the sessions are still open, then save the draft and post it.');
   }
 
@@ -444,7 +444,8 @@ export default function TransfersPage() {
         await api('/counter-transfers', { method: 'POST', body: JSON.stringify(body) });
         notify('Counter transfer draft created. It has no document number yet — numbers are assigned when it is posted.');
       }
-      setCtPanelOpen(false); setCtEditingId(null); setCtCorrectsId(null);
+      resetCtForm();
+      setCtTab('existing');
       await reload();
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
   }
@@ -468,7 +469,7 @@ export default function TransfersPage() {
       await api(`/counter-transfers/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: ctDeleteReason.trim() }) });
       setCtDeletingId(null); setCtDeleteReason('');
       notify('Counter transfer draft deleted (it can be restored from the deleted view).');
-      if (ctEditingId === id) { setCtPanelOpen(false); setCtEditingId(null); }
+      if (ctEditingId === id) resetCtForm();
       await reload();
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
   }
@@ -521,8 +522,8 @@ export default function TransfersPage() {
     setTimeout(() => focusRow(idx, 'product'), 50);
   };
 
-  const trFormOpen = panelOpen && !showDeleted;
-  const ctFormOpen = ctPanelOpen && !ctShowDeleted;
+  const trFormOpen = trTab === 'create';
+  const ctFormOpen = ctTab === 'create';
   usePageShortcuts({
     // F2 saves the open form's draft exactly as its Save button does — but
     // only in the plain create/edit context: when a dispatch/receive/return/
@@ -548,6 +549,9 @@ export default function TransfersPage() {
     { kbd: 'F2', label: 'Save Transaction' },
     { kbd: 'F8', label: 'From branch' },
   ];
+  const trExistingCount = showDeleted ? deletedDocs?.length : docs?.length;
+  const ctExistingCount = ctShowDeleted ? ctDeleted?.length : ctDocs?.length;
+
   const ctStripKeys: StripKey[] = [
     { kbd: 'Enter', label: 'Next field' },
     { kbd: 'F2', label: 'Save Transaction' },
@@ -562,22 +566,13 @@ export default function TransfersPage() {
 
       {/* ================= INTER-BRANCH ================= */}
       <h2>Inter-Branch Transfers (TR)</h2>
-      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
-        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
-          <option value="">All statuses</option>
-          <option value="draft">Draft</option>
-          <option value="in_transit">In transit</option>
-          <option value="received">Received</option>
-        </select>
-        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
-          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted
-        </label>
-        {!showDeleted && (
-          <button className="gv-btn" style={{ width: 'auto', marginLeft: 'auto' }} onClick={openCreate}>New transfer</button>
-        )}
-      </div>
-
-      {panelOpen && !showDeleted && (
+      <RecordTabs
+        createLabel="Create New Inter-Branch Transfer"
+        existingLabel={`Existing Inter-Branch Transfers${trExistingCount !== undefined ? ` (${trExistingCount})` : ''}`}
+        active={trTab}
+        onChange={setTrTab}
+      />
+      <div style={{ display: trTab === 'create' ? undefined : 'none' }}>
         <form onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
           <h3 style={{ marginTop: 0 }}>{editingId ? 'Edit draft transfer' : 'New Inter-Branch Transfer'}</h3>
           <ShortcutStrip keys={trStripKeys} />
@@ -643,10 +638,23 @@ export default function TransfersPage() {
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
               {busy ? 'Saving…' : editingId ? 'Save changes' : 'Create draft'}
             </button>
-            <button type="button" className="gv-btn-secondary" onClick={() => { setPanelOpen(false); setEditingId(null); }}>Cancel</button>
+            <button type="button" className="gv-btn-secondary" onClick={() => { resetForm(); setTrTab('existing'); }}>Cancel</button>
           </div>
         </form>
-      )}
+      </div>
+      <div style={{ display: trTab === 'existing' ? undefined : 'none' }}>
+      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
+        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
+          <option value="">All statuses</option>
+          <option value="draft">Draft</option>
+          <option value="in_transit">In transit</option>
+          <option value="received">Received</option>
+        </select>
+        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
+          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted
+        </label>
+      </div>
+
 
       {!showDeleted && (
         <>
@@ -900,23 +908,17 @@ export default function TransfersPage() {
         </div>
       )}
 
-      {/* ================= COUNTER TRANSFERS ================= */}
-      <h2 style={{ marginTop: '2rem' }}>Counter Transfers (CT)</h2>
-      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
-        <select value={ctStatusFilter} onChange={(e) => setCtStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
-          <option value="">All statuses</option>
-          <option value="draft">Draft</option>
-          <option value="posted">Posted</option>
-        </select>
-        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
-          <input type="checkbox" checked={ctShowDeleted} onChange={(e) => setCtShowDeleted(e.target.checked)} /> Show deleted
-        </label>
-        {!ctShowDeleted && (
-          <button className="gv-btn" style={{ width: 'auto', marginLeft: 'auto' }} onClick={openCtCreate}>New counter transfer</button>
-        )}
       </div>
 
-      {ctPanelOpen && !ctShowDeleted && (
+      {/* ================= COUNTER TRANSFERS ================= */}
+      <h2 style={{ marginTop: '2rem' }}>Counter Transfers (CT)</h2>
+      <RecordTabs
+        createLabel="Create New Counter Transfer"
+        existingLabel={`Existing Counter Transfers${ctExistingCount !== undefined ? ` (${ctExistingCount})` : ''}`}
+        active={ctTab}
+        onChange={setCtTab}
+      />
+      <div style={{ display: ctTab === 'create' ? undefined : 'none' }}>
         <form onSubmit={saveCtDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
           <h3 style={{ marginTop: 0 }}>
             {ctEditingId ? 'Edit draft counter transfer' : ctCorrectsId ? 'New counter transfer — transfer back' : 'New Counter Transfer'}
@@ -989,10 +991,22 @@ export default function TransfersPage() {
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
               {busy ? 'Saving…' : ctEditingId ? 'Save changes' : 'Create draft'}
             </button>
-            <button type="button" className="gv-btn-secondary" onClick={() => { setCtPanelOpen(false); setCtEditingId(null); setCtCorrectsId(null); }}>Cancel</button>
+            <button type="button" className="gv-btn-secondary" onClick={() => { resetCtForm(); setCtTab('existing'); }}>Cancel</button>
           </div>
         </form>
-      )}
+      </div>
+      <div style={{ display: ctTab === 'existing' ? undefined : 'none' }}>
+      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
+        <select value={ctStatusFilter} onChange={(e) => setCtStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
+          <option value="">All statuses</option>
+          <option value="draft">Draft</option>
+          <option value="posted">Posted</option>
+        </select>
+        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
+          <input type="checkbox" checked={ctShowDeleted} onChange={(e) => setCtShowDeleted(e.target.checked)} /> Show deleted
+        </label>
+      </div>
+
 
       {!ctShowDeleted && (
         <>
@@ -1134,6 +1148,7 @@ export default function TransfersPage() {
           )}
         </div>
       )}
+      </div>
     </div>
   );
 }

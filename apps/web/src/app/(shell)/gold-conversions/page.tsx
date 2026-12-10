@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
+import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
 
@@ -90,8 +91,10 @@ export default function GoldConversionsPage() {
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
 
+  // tab state (two-tab record pattern; transaction pages open on Create)
+  const [tab, setTab] = useState<RecordTabKey>('create');
+
   // form state
-  const [panelOpen, setPanelOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editBranchId, setEditBranchId] = useState('');
   const [fBranchId, setFBranchId] = useState('');
@@ -184,12 +187,6 @@ export default function GoldConversionsPage() {
     setFDirection('G'); setFGiven(''); setFRate(''); setFNarration('');
   }
 
-  function openCreate() {
-    resetForm();
-    setPanelOpen(true);
-    setView(null); setPostConfirm(null); setReturnFor(null);
-  }
-
   async function openEdit(doc: DocRow) {
     fail(''); setNotice('');
     try {
@@ -202,8 +199,9 @@ export default function GoldConversionsPage() {
       setFGiven(d.direction === 'G' ? String(d.conv_gold) : String(d.conv_amount));
       setFRate(String(d.gold_rate));
       setFNarration(d.narration ?? '');
-      setPanelOpen(true); setView(null); setPostConfirm(null); setReturnFor(null);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      setView(null); setPostConfirm(null); setReturnFor(null);
+      setTab('create');
+      setTimeout(() => partyRef.current?.focus(), 60);
     } catch (err: any) { fail(err.message); }
   }
 
@@ -264,7 +262,8 @@ export default function GoldConversionsPage() {
         await api('/gold-conversions', { method: 'POST', body: JSON.stringify(body) });
         notify('Draft created. It has no document number yet — numbers are assigned when it is posted.');
       }
-      setPanelOpen(false); setEditingId(null);
+      resetForm();
+      setTab('existing');
       await reload();
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
   }
@@ -308,7 +307,7 @@ export default function GoldConversionsPage() {
       await api(`/gold-conversions/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: deleteReason.trim() }) });
       setDeletingId(null); setDeleteReason('');
       notify('Draft deleted (it can be restored from the deleted view).');
-      if (editingId === id) { setPanelOpen(false); setEditingId(null); }
+      if (editingId === id) { resetForm(); }
       await reload();
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
   }
@@ -338,10 +337,17 @@ export default function GoldConversionsPage() {
   }
 
   usePageShortcuts({
-    onSave: panelOpen ? () => formRef.current?.requestSubmit() : undefined,
+    onSave: tab === 'create' ? () => formRef.current?.requestSubmit() : undefined,
     saveEnabled: !busy,
-    onF8: panelOpen ? () => { (editingId ? partyRef : branchRef).current?.focus(); } : undefined,
+    onF8: tab === 'create' ? () => { (editingId ? partyRef : branchRef).current?.focus(); } : undefined,
   });
+
+  function changeTab(next: RecordTabKey) {
+    setTab(next);
+    if (next === 'create') setTimeout(() => { (editingId ? partyRef : branchRef).current?.focus(); }, 60);
+  }
+
+  const existingCount = showDeleted ? deletedDocs?.length : docs?.length;
 
   return (
     <div>
@@ -349,25 +355,17 @@ export default function GoldConversionsPage() {
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
-      {/* ---------- filter row ---------- */}
-      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
-        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
-          <option value="">All statuses</option>
-          <option value="draft">Draft</option>
-          <option value="posted">Posted</option>
-        </select>
-        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
-          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted
-        </label>
-        {!showDeleted && (
-          <button className="gv-btn" style={{ width: 'auto', marginLeft: 'auto' }} onClick={openCreate}>New conversion</button>
-        )}
-      </div>
+      <RecordTabs
+        createLabel="Create New Gold Conversion"
+        existingLabel={`Existing Gold Conversions${existingCount !== undefined ? ` (${existingCount})` : ''}`}
+        active={tab}
+        onChange={changeTab}
+      />
 
-      {/* ---------- create / edit panel ---------- */}
-      {panelOpen && !showDeleted && (
+      {/* ---------- create / edit tab ---------- */}
+      <div style={{ display: tab === 'create' ? undefined : 'none' }}>
         <form ref={formRef} onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
-          <h3 style={{ marginTop: 0 }}>{editingId ? 'Edit draft — Gold Conversion' : 'New Gold Conversion'}</h3>
+          {editingId && <h3 style={{ marginTop: 0 }}>Edit draft — Gold Conversion</h3>}
           <ShortcutStrip keys={entryStripKeys({ f8Label: 'First field', enterLabel: 'Next field', escLabel: null })} />
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             {!editingId && (
@@ -462,16 +460,30 @@ export default function GoldConversionsPage() {
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
               {busy ? 'Saving…' : editingId ? 'Save changes' : 'Create draft'}
             </button>
-            <button type="button" className="gv-btn-secondary" onClick={() => { setPanelOpen(false); setEditingId(null); }}>Cancel</button>
+            <button type="button" className="gv-btn-secondary" onClick={() => { const wasEditing = Boolean(editingId); resetForm(); if (wasEditing) setTab('existing'); }}>Cancel</button>
           </div>
         </form>
-      )}
+      </div>
+
+      {/* ---------- existing tab ---------- */}
+      <div style={{ display: tab === 'existing' ? undefined : 'none' }}>
+      {/* ---------- filter row ---------- */}
+      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
+        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
+          <option value="">All statuses</option>
+          <option value="draft">Draft</option>
+          <option value="posted">Posted</option>
+        </select>
+        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
+          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted
+        </label>
+      </div>
 
       {/* ---------- document list ---------- */}
       {!showDeleted && (
         <>
           {docs === null && <p className="gv-muted">Loading…</p>}
-          {docs !== null && docs.length === 0 && <p className="gv-muted">No conversions match this filter yet — create the first one above.</p>}
+          {docs !== null && docs.length === 0 && <p className="gv-muted">No conversions match this filter yet.</p>}
           {docs !== null && docs.length > 0 && (
             <>
             <RecordPagerBar pager={docsPager} noun="documents" />
@@ -650,6 +662,7 @@ export default function GoldConversionsPage() {
           )}
         </div>
       )}
+      </div>
     </div>
   );
 }

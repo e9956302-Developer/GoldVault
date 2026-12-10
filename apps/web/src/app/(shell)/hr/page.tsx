@@ -5,6 +5,7 @@ import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
 import { formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, type StripKey } from '@/components/shortcut-strip';
 import { useCompanyPages, sectionVisible } from '@/components/use-company-pages';
+import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 
 // HR & Payroll (spec sections 6.1-6.5). Employee accounts themselves are
 // managed under Company Admin -> Staff; this screen is the money side:
@@ -127,9 +128,9 @@ export default function HrPage() {
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
 
-  // REQ-139: this page has several independent entry forms and no tabs, so
-  // F2/F8 bind to the form the user last opened or focused (see the
-  // usePageShortcuts call below for the exact binding rules).
+  // REQ-139: this page has several independent entry forms (one per
+  // section tab pair), so F2/F8 bind to the form the user last opened or
+  // focused (see the usePageShortcuts call below for the exact rules).
   type HrForm = 'salary' | 'attendance' | 'advance' | 'bonus';
   const [activeForm, setActiveForm] = useState<HrForm>('attendance');
   const salEmpRef = useRef<HTMLSelectElement>(null);
@@ -193,6 +194,7 @@ export default function HrPage() {
   const [salAmount, setSalAmount] = useState('');
   const [salFrom, setSalFrom] = useState(today());
   const [salNote, setSalNote] = useState('');
+  const [salTab, setSalTab] = useState<RecordTabKey>('existing');
 
   const loadSalary = useCallback(async (employeeId: string) => {
     if (!employeeId) { setSalHistory(null); return; }
@@ -243,6 +245,7 @@ export default function HrPage() {
   const [attNote, setAttNote] = useState('');
   const [importText, setImportText] = useState('');
   const [importResult, setImportResult] = useState('');
+  const [attTab, setAttTab] = useState<RecordTabKey>('create');
 
   const loadAttSummary = useCallback(async () => {
     if (!attBranchId || !attMonth) { setAttSummary(null); setAttLocked(null); setAttDaily(null); return; }
@@ -327,7 +330,7 @@ export default function HrPage() {
   const [advShowDeleted, setAdvShowDeleted] = useState(false);
   const [advStatusFilter, setAdvStatusFilter] = useState('');
   const [outstanding, setOutstanding] = useState<OutstandingRow[] | null>(null);
-  const [advPanel, setAdvPanel] = useState(false);
+  const [advTab, setAdvTab] = useState<RecordTabKey>('existing');
   const [advEditingId, setAdvEditingId] = useState<string | null>(null);
   const [advBranchId, setAdvBranchId] = useState('');
   const [advEmpId, setAdvEmpId] = useState('');
@@ -352,18 +355,12 @@ export default function HrPage() {
   useEffect(() => { loadAdvances(); }, [loadAdvances]);
   useEffect(() => { if (advShowDeleted) loadAdvDeleted(); }, [advShowDeleted, loadAdvDeleted]);
 
-  function openAdvCreate() {
-    setActiveForm('advance');
-    setAdvEditingId(null); setAdvEmpId(''); setAdvDate(today()); setAdvAmount(''); setAdvSessionId(''); setAdvReason('');
-    setAdvPanel(true); setAdvPostConfirm(null);
-  }
   function openAdvEdit(d: AdvanceRow) {
     setActiveForm('advance');
     setAdvEditingId(d.id); setAdvBranchId(d.branch_id); setAdvEmpId(d.employee_id);
     setAdvDate(String(d.doc_date).slice(0, 10)); setAdvAmount(String(d.amount));
     setAdvSessionId(d.counter_session_id ?? ''); setAdvReason(d.reason ?? '');
-    setAdvPanel(true); setAdvPostConfirm(null);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    setAdvTab('create'); setAdvPostConfirm(null);
   }
   async function saveAdvance(e?: React.FormEvent) {
     e?.preventDefault();
@@ -387,7 +384,13 @@ export default function HrPage() {
         await api('/hr/advances', { method: 'POST', body: JSON.stringify(body) });
         notify('Draft advance created. Posting it pays the money out (from the chosen counter session) and puts it on the employee\'s outstanding balance.');
       }
-      setAdvPanel(false); setAdvEditingId(null);
+      if (advEditingId) {
+        setAdvEditingId(null);
+        setAdvTab('existing');
+      } else {
+        // Create stays on the Create tab with the form cleared.
+        setAdvEmpId(''); setAdvDate(today()); setAdvAmount(''); setAdvSessionId(''); setAdvReason('');
+      }
       await loadAdvances();
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
   }
@@ -409,7 +412,7 @@ export default function HrPage() {
       await api(`/hr/advances/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: advDeleteReason.trim() }) });
       setAdvDeletingId(null); setAdvDeleteReason('');
       notify('Draft advance deleted (restorable from the deleted view).');
-      if (advEditingId === id) { setAdvPanel(false); setAdvEditingId(null); }
+      if (advEditingId === id) { setAdvEditingId(null); setAdvTab('existing'); }
       await loadAdvances(); if (advShowDeleted) await loadAdvDeleted();
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
   }
@@ -426,7 +429,7 @@ export default function HrPage() {
   const [bonusRows, setBonusRows] = useState<BonusRow[] | null>(null);
   const [bonusDeleted, setBonusDeleted] = useState<BonusRow[] | null>(null);
   const [bonusShowDeleted, setBonusShowDeleted] = useState(false);
-  const [bonusPanel, setBonusPanel] = useState(false);
+  const [bonusTab, setBonusTab] = useState<RecordTabKey>('existing');
   const [bonusEditingId, setBonusEditingId] = useState<string | null>(null);
   const [bonusBranchId, setBonusBranchId] = useState('');
   const [bonusEmpId, setBonusEmpId] = useState('');
@@ -447,20 +450,13 @@ export default function HrPage() {
   useEffect(() => { loadBonuses(); }, [loadBonuses]);
   useEffect(() => { if (bonusShowDeleted) loadBonusDeleted(); }, [bonusShowDeleted, loadBonusDeleted]);
 
-  function openBonusCreate() {
-    setActiveForm('bonus');
-    setBonusEditingId(null); setBonusEmpId(''); setBonusDate(today()); setBonusOccasion('');
-    setBonusAmount(''); setBonusMode('with_salary'); setBonusSessionId('');
-    setBonusPanel(true);
-  }
   function openBonusEdit(d: BonusRow) {
     setActiveForm('bonus');
     setBonusEditingId(d.id); setBonusBranchId(d.branch_id); setBonusEmpId(d.employee_id);
     setBonusDate(String(d.bonus_date).slice(0, 10)); setBonusOccasion(d.occasion ?? '');
     setBonusAmount(String(d.amount)); setBonusMode(d.pay_mode === 'immediate' ? 'immediate' : 'with_salary');
     setBonusSessionId(d.counter_session_id ?? '');
-    setBonusPanel(true);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    setBonusTab('create');
   }
   async function saveBonus(e?: React.FormEvent) {
     e?.preventDefault();
@@ -488,7 +484,14 @@ export default function HrPage() {
             : 'Bonus recorded as immediate but no counter session was chosen, so nothing has been paid yet; edit it and choose a session to pay it.')
           : 'Bonus recorded — it will be added to the payroll of its month and locked once that payroll finalises.');
       }
-      setBonusPanel(false); setBonusEditingId(null);
+      if (bonusEditingId) {
+        setBonusEditingId(null);
+        setBonusTab('existing');
+      } else {
+        // Create stays on the Create tab with the form cleared.
+        setBonusEmpId(''); setBonusDate(today()); setBonusOccasion('');
+        setBonusAmount(''); setBonusMode('with_salary'); setBonusSessionId('');
+      }
       await loadBonuses();
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
   }
@@ -499,7 +502,7 @@ export default function HrPage() {
       await api(`/hr/bonuses/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: bonusDeleteReason.trim() }) });
       setBonusDeletingId(null); setBonusDeleteReason('');
       notify('Bonus deleted (restorable from the deleted view).');
-      if (bonusEditingId === id) { setBonusPanel(false); setBonusEditingId(null); }
+      if (bonusEditingId === id) { setBonusEditingId(null); setBonusTab('existing'); }
       await loadBonuses(); if (bonusShowDeleted) await loadBonusDeleted();
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
   }
@@ -524,6 +527,7 @@ export default function HrPage() {
   const [paySessionId, setPaySessionId] = useState('');
   const [payDeletingId, setPayDeletingId] = useState<string | null>(null);
   const [payDeleteReason, setPayDeleteReason] = useState('');
+  const [payTab, setPayTab] = useState<RecordTabKey>('existing');
 
   const loadPayrolls = useCallback(async () => {
     try {
@@ -557,10 +561,11 @@ export default function HrPage() {
     try {
       const r = await api<any>('/payroll/prepare', { method: 'POST', body: JSON.stringify({ branchId: payBranchId, month: payMonth }) });
       notify(r.reused
-        ? `A draft payroll already exists for ${branchName(payBranchId)} — ${monthLabel(payMonth)}; opened it below.`
+        ? `A draft payroll already exists for ${branchName(payBranchId)} — ${monthLabel(payMonth)}; opened it in Existing Payrolls.`
         : `Payroll prepared for ${branchName(payBranchId)} — ${monthLabel(payMonth)}. Lines are computed from salary and attendance; type each employee's advance deduction, then save.`);
       await loadPayrolls();
       await openPayroll(r.id);
+      setPayTab('existing');
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
   }
 
@@ -658,26 +663,29 @@ export default function HrPage() {
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
   }
 
-  // REQ-139 shortcuts. This page has several independent entry forms and
-  // no tabs, so F2/F8 bind to ONE form at a time: the one the user last
-  // opened (New advance / New bonus buttons) or last focused into. When the
-  // bound form is not currently rendered (e.g. Salary before an employee is
-  // chosen, or a closed Advance/Bonus panel) the binding falls back to the
-  // always-visible Attendance entry form. While the advance post
+  // REQ-139 shortcuts. This page has several independent entry forms (one
+  // per section tab pair), so F2/F8 bind to ONE form at a time: the one the
+  // user last opened (its Create tab) or last focused into. A form counts
+  // as rendered only while its section is grant-visible and its Create tab
+  // shows (Salary also needs an employee chosen). When the bound form is
+  // not rendered the binding falls back to the Attendance entry form while
+  // its Create tab shows, and to nothing otherwise. While the advance post
   // confirmation or a payroll document is open, nothing is bound here at
   // all — those keep their existing behaviour exactly (in particular F2 on
   // an open draft payroll still clicks Confirm finalise via the shell's
   // data-hotkey="post" scheme, and the payroll lines are saved with their
   // own Save lines button).
   const formRendered: Record<HrForm, boolean> = {
-    salary: !!salEmployeeId,
-    attendance: true,
-    advance: advPanel,
-    bonus: bonusPanel,
+    salary: sectionVisible(pages, 'hr_payroll.salary_setup') && !!salEmployeeId && salTab === 'create',
+    attendance: sectionVisible(pages, 'hr_payroll.attendance') && attTab === 'create',
+    advance: sectionVisible(pages, 'hr_payroll.advances') && advTab === 'create',
+    bonus: sectionVisible(pages, 'hr_payroll.bonuses') && bonusTab === 'create',
   };
   const boundForm: HrForm | null = (advPostConfirm || payDetail)
     ? null
-    : (formRendered[activeForm] ? activeForm : 'attendance');
+    : formRendered[activeForm] ? activeForm
+    : formRendered.attendance ? 'attendance'
+    : null;
   const hrF8Label = boundForm === 'advance'
     ? (advEditingId ? 'Employee' : 'Branch')
     : boundForm === 'bonus'
@@ -760,7 +768,7 @@ export default function HrPage() {
             </select>
             {salEmployeeId && (
               <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
-                Current salary: {currentSalary ? <>Rs {fmtRs(currentSalary.monthly_salary)} since {fmtDate(currentSalary.effective_from)}</> : 'no salary set yet — add the first entry below.'}
+                Current salary: {currentSalary ? <>Rs {fmtRs(currentSalary.monthly_salary)} since {fmtDate(currentSalary.effective_from)}</> : 'no salary set yet — add the first entry in Create New Salary Entry.'}
                 {' '}Pay method: {staffById.get(salEmployeeId)?.pay_method === 'daily' ? 'Daily' : staffById.get(salEmployeeId)?.pay_method ? 'Monthly' : '—'}{staffById.get(salEmployeeId)?.employee_code ? ` · Code: ${staffById.get(salEmployeeId)?.employee_code}` : ''}.
               </span>
             )}
@@ -768,6 +776,14 @@ export default function HrPage() {
         </div>
         {salEmployeeId && (
           <>
+            <RecordTabs
+              createLabel="Create New Salary Entry"
+              existingLabel={`Existing Salary Entries${salHistory ? ` (${salHistory.length})` : ''}`}
+              active={salTab}
+              onChange={(t) => { setSalTab(t); if (t === 'create') setActiveForm('salary'); }}
+            />
+            {salTab === 'existing' && (
+            <>
             {salHistory === null && <p className="gv-muted">Loading…</p>}
             {salHistory !== null && salHistory.length === 0 && <p className="gv-muted">No salary entries yet for this employee.</p>}
             {salHistory !== null && salHistory.length > 0 && (
@@ -792,8 +808,10 @@ export default function HrPage() {
               </div>
               </>
             )}
-            <form onSubmit={saveSalary} onFocus={() => setActiveForm('salary')} onKeyDown={formEnterChain} style={{ marginTop: '1rem' }}>
-              <h4 style={{ margin: '0 0 0.5rem' }}>Add a salary entry (new salary / increment)</h4>
+            </>
+            )}
+            {salTab === 'create' && (
+            <form onSubmit={saveSalary} onFocus={() => setActiveForm('salary')} onKeyDown={formEnterChain}>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
                 <div className="gv-field">
                   <label>Monthly salary (Rs)</label>
@@ -810,6 +828,7 @@ export default function HrPage() {
               </div>
               <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? 'Saving…' : 'Save salary entry'}</button>
             </form>
+            )}
           </>
         )}
       </div>
@@ -842,6 +861,15 @@ export default function HrPage() {
         Unlocking requires the HR override right.
       </p>
 
+      <RecordTabs
+        createLabel="Create New Attendance Entry"
+        existingLabel={`Existing Attendance${attDaily ? ` (${attDaily.length})` : ''}`}
+        active={attTab}
+        onChange={(t) => { setAttTab(t); if (t === 'create') setActiveForm('attendance'); }}
+      />
+
+      {attTab === 'existing' && (
+      <>
       {attSummary === null && <p className="gv-muted">Loading…</p>}
       {attSummary !== null && attSummary.length === 0 && <p className="gv-muted">No active employees in this branch yet.</p>}
       {attSummary !== null && attSummary.length > 0 && (
@@ -906,7 +934,12 @@ export default function HrPage() {
           )
       )}
 
-      <form onSubmit={saveAttEntry} onFocus={() => setActiveForm('attendance')} onKeyDown={formEnterChain} className="gv-card" style={{ padding: '1.25rem', marginTop: '1rem' }}>
+      </>
+      )}
+
+      {attTab === 'create' && (
+      <>
+      <form onSubmit={saveAttEntry} onFocus={() => setActiveForm('attendance')} onKeyDown={formEnterChain} className="gv-card" style={{ padding: '1.25rem' }}>
         <h4 style={{ marginTop: 0 }}>Record / correct a day</h4>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
           <div className="gv-field">
@@ -957,6 +990,8 @@ export default function HrPage() {
           <button className="gv-btn" disabled={busy} onClick={doImport} style={{ width: 'auto' }}>{busy ? 'Importing…' : 'Import rows'}</button>
         </div>
       </div>
+      </>
+      )}
 
       {/* ================= ADVANCES ================= */}
       </>)}
@@ -966,6 +1001,14 @@ export default function HrPage() {
         Recovered manually — the payroll operator types how much to deduct each month; there is no automatic
         instalment schedule. A posted advance has no Return document.
       </p>
+      <RecordTabs
+        createLabel={advEditingId ? 'Edit Salary Advance' : 'Create New Salary Advance'}
+        existingLabel={`Existing Salary Advances${advRows ? ` (${advRows.length})` : ''}`}
+        active={advTab}
+        onChange={(t) => { setAdvTab(t); if (t === 'create') setActiveForm('advance'); }}
+      />
+      {advTab === 'existing' && (
+      <>
       {outstanding !== null && outstanding.length > 0 && (
         <>
         <RecordPagerBar pager={outstandingPager} noun="employees" />
@@ -994,14 +1037,12 @@ export default function HrPage() {
         <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
           <input type="checkbox" checked={advShowDeleted} onChange={(e) => setAdvShowDeleted(e.target.checked)} /> Show deleted
         </label>
-        {!advShowDeleted && (
-          <button className="gv-btn" style={{ width: 'auto', marginLeft: 'auto' }} onClick={openAdvCreate}>New advance</button>
-        )}
       </div>
+      </>
+      )}
 
-      {advPanel && !advShowDeleted && (
+      {advTab === 'create' && (
         <form onSubmit={saveAdvance} onFocus={() => setActiveForm('advance')} onKeyDown={formEnterChain} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
-          <h3 style={{ marginTop: 0 }}>{advEditingId ? 'Edit draft advance' : 'New Advance (ADV)'}</h3>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             {!advEditingId && (
               <div className="gv-field">
@@ -1044,11 +1085,13 @@ export default function HrPage() {
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.5rem' }}>
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? 'Saving…' : advEditingId ? 'Save changes' : 'Create draft'}</button>
-            <button type="button" className="gv-btn-secondary" onClick={() => { setAdvPanel(false); setAdvEditingId(null); }}>Cancel</button>
+            <button type="button" className="gv-btn-secondary" onClick={() => { setAdvEditingId(null); setAdvEmpId(''); setAdvDate(today()); setAdvAmount(''); setAdvSessionId(''); setAdvReason(''); setAdvTab('existing'); }}>Cancel</button>
           </div>
         </form>
       )}
 
+      {advTab === 'existing' && (
+      <>
       {!advShowDeleted && (
         <>
           {advRows === null && <p className="gv-muted">Loading…</p>}
@@ -1140,6 +1183,8 @@ export default function HrPage() {
           </div>
         </div>
       )}
+      </>
+      )}
 
       {/* ================= BONUSES ================= */}
       </>)}
@@ -1149,18 +1194,22 @@ export default function HrPage() {
         <strong>Immediate</strong> bonuses pay from a counter session at entry. <strong>With salary</strong>
         bonuses are added to the payroll of their month. A paid bonus cannot be edited or deleted.
       </p>
+      <RecordTabs
+        createLabel={bonusEditingId ? 'Edit Bonus' : 'Create New Bonus'}
+        existingLabel={`Existing Bonuses${bonusRows ? ` (${bonusRows.length})` : ''}`}
+        active={bonusTab}
+        onChange={(t) => { setBonusTab(t); if (t === 'create') setActiveForm('bonus'); }}
+      />
+      {bonusTab === 'existing' && (
       <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
         <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
           <input type="checkbox" checked={bonusShowDeleted} onChange={(e) => setBonusShowDeleted(e.target.checked)} /> Show deleted
         </label>
-        {!bonusShowDeleted && (
-          <button className="gv-btn" style={{ width: 'auto', marginLeft: 'auto' }} onClick={openBonusCreate}>New bonus</button>
-        )}
       </div>
+      )}
 
-      {bonusPanel && !bonusShowDeleted && (
+      {bonusTab === 'create' && (
         <form onSubmit={saveBonus} onFocus={() => setActiveForm('bonus')} onKeyDown={formEnterChain} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
-          <h3 style={{ marginTop: 0 }}>{bonusEditingId ? 'Edit bonus (unpaid)' : 'New Bonus'}</h3>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             {!bonusEditingId && (
               <>
@@ -1214,11 +1263,13 @@ export default function HrPage() {
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.5rem' }}>
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? 'Saving…' : bonusEditingId ? 'Save changes' : 'Record bonus'}</button>
-            <button type="button" className="gv-btn-secondary" onClick={() => { setBonusPanel(false); setBonusEditingId(null); }}>Cancel</button>
+            <button type="button" className="gv-btn-secondary" onClick={() => { setBonusEditingId(null); setBonusEmpId(''); setBonusDate(today()); setBonusOccasion(''); setBonusAmount(''); setBonusMode('with_salary'); setBonusSessionId(''); setBonusTab('existing'); }}>Cancel</button>
           </div>
         </form>
       )}
 
+      {bonusTab === 'existing' && (
+      <>
       {!bonusShowDeleted && (
         <>
           {bonusRows === null && <p className="gv-muted">Loading…</p>}
@@ -1294,10 +1345,20 @@ export default function HrPage() {
         </>
       )}
 
+      </>
+      )}
+
       {/* ================= PAYROLL ================= */}
       </>)}
       {sectionVisible(pages, 'hr_payroll.payroll') && (<>
       <h2 style={{ marginTop: '2rem' }}>Payroll (PAY)</h2>
+      <RecordTabs
+        createLabel="Create New Payroll"
+        existingLabel={`Existing Payrolls${payRows ? ` (${payRows.length})` : ''}`}
+        active={payTab}
+        onChange={setPayTab}
+      />
+      {payTab === 'create' && (
       <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'end', flexWrap: 'wrap', marginBottom: '1rem' }}>
         <div className="gv-field" style={{ minWidth: 'min(16rem, 100%)' }}>
           <label>Branch</label>
@@ -1311,6 +1372,11 @@ export default function HrPage() {
           <input type="month" value={payMonth} onChange={(e) => setPayMonth(e.target.value)} style={inputStyle} />
         </div>
         <button className="gv-btn" disabled={busy} onClick={doPrepare} style={{ width: 'auto' }}>{busy ? 'Preparing…' : 'Prepare payroll'}</button>
+      </div>
+      )}
+      {payTab === 'existing' && (
+      <>
+      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
         <select value={payStatusFilter} onChange={(e) => setPayStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
           <option value="">All statuses</option>
           <option value="draft">Draft</option>
@@ -1324,7 +1390,7 @@ export default function HrPage() {
       {!payShowDeleted && (
         <>
           {payRows === null && <p className="gv-muted">Loading…</p>}
-          {payRows !== null && payRows.length === 0 && <p className="gv-muted">No payrolls yet — prepare the first one above.</p>}
+          {payRows !== null && payRows.length === 0 && <p className="gv-muted">No payrolls yet — prepare the first one in Create New Payroll.</p>}
           {payRows !== null && payRows.length > 0 && (
             <>
             <RecordPagerBar pager={payPager} noun="payrolls" />
@@ -1538,6 +1604,8 @@ export default function HrPage() {
             </div>
           )}
         </div>
+      )}
+      </>
       )}
       </>)}
     </div>
