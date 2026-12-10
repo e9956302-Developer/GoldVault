@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import { api, getToken, setToken } from '@/lib/api';
 import { applyGvTheme } from '@/lib/theme';
+import NotificationBell from '@/components/notification-bell';
 
 // Sidebar icons (build-standards Rule 13, owner 10 Dec 2026): one
 // thin-line SVG per nav link, currentColor, decorative — the label (or
@@ -384,9 +385,16 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
   const pageHref = allHrefs
     .filter((href) => matchesPath(href))
     .sort((a, b) => b.length - a.length)[0] ?? null;
-  const routeDenied = isAdmin
-    ? !pathname.startsWith('/admin')
-    : pathname.startsWith('/admin') || (pageHref !== null && !linkVisible(pageHref));
+  // Notifications (Batch 0): the bell and its full page belong to
+  // every signed-in user in all three panels — there is no
+  // notifications right to grant (plan §6), so /notifications is
+  // exempt from the guard for SaaS Admin and company accounts alike.
+  // Deep links FROM a notification still land on the guard above.
+  const routeDenied = pathname === '/notifications' || pathname.startsWith('/notifications/')
+    ? false
+    : isAdmin
+      ? !pathname.startsWith('/admin')
+      : pathname.startsWith('/admin') || (pageHref !== null && !linkVisible(pageHref));
   // Sidebar sections stay collapsed to their headings; hovering (or tapping /
   // keyboard-toggling) a heading slides its pages open. The section holding
   // the current page is the resting state and its heading is tinted.
@@ -418,6 +426,7 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
           {homeBranch ? ` — ${homeBranch.name}` : ''}
         </span>
         <span className="spacer" />
+        <NotificationBell />
         <span className="gv-muted">{me.roles.join(', ')}</span>
         <button className="gv-btn-secondary" onClick={signOut}>Sign out</button>
       </header>

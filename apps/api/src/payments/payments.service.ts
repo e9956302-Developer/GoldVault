@@ -10,6 +10,7 @@ import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
+import { NotificationsService, NotificationRow } from '../notifications/notifications.service';
 
 export interface PaymentInput {
   invoiceId: string;
@@ -42,6 +43,7 @@ export class PaymentsService {
   constructor(
     private readonly db: DbService,
     private readonly audit: AuditService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   private requirePlatform(user: AuthedUser) {
@@ -596,7 +598,8 @@ export class PaymentsService {
   async submitCompanyPayment(user: AuthedUser, dto: PaymentInput) {
     requireRight(user, MANAGE);
     this.assertPayableAmount(dto.amount);
-    return this.db.withTenant(user.companyId, async (client) => {
+    let noteRows: NotificationRow[] = [];
+    const payment = await this.db.withTenant(user.companyId, async (client) => {
       const inv = await client.query(
         'SELECT * FROM subscription_invoices WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL',
         [dto.invoiceId, user.companyId],
@@ -619,7 +622,18 @@ export class PaymentsService {
         action: 'create',
         newValue: `${this.fmt(dto.amount)} via ${dto.method} against invoice ${invoice.invoice_no} (pending verification)`,
       });
+      const company = await client.query('SELECT name FROM companies WHERE id = $1', [user.companyId]);
+      noteRows = await this.notifications.notify(client, 'payment_submitted', {
+        title: 'Payment submitted',
+        body: `${this.fmt(dto.amount)} · ${company.rows[0]?.name ?? ''} · invoice ${invoice.invoice_no}`,
+        linkPath: '/admin/payments',
+        companyId: user.companyId,
+        entityTable: 'subscription_payments',
+        entityId: payment.id,
+      });
       return payment;
     });
+    await this.notifications.emit(noteRows);
+    return payment;
   }
 }

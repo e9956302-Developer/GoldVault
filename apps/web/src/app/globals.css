@@ -1040,3 +1040,80 @@ html[data-landing-mode="night"] .gv-lp-mode-icon-moon { display: flex; }
   .gv-dash-groups > section { padding: 0; }
   .gv-dash-groups > section + section { border-left: 0; border-top: 1px solid var(--gv-line); padding-top: 0.75rem; }
 }
+
+/* ——— Notification bell + dropdown (Batch 0, plan §5): identical in
+   all three panels via the shared shell header. Rule 12: the panel
+   never exceeds the viewport minus a margin. Arrival highlight is
+   disabled under prefers-reduced-motion by the global rule above. ——— */
+.gv-notif-wrap { position: relative; flex: none; }
+.gv-notif-bell {
+  position: relative; display: inline-flex; align-items: center; justify-content: center;
+  width: 2.4rem; height: 2.4rem; padding: 0;
+  background: none; border: 1px solid var(--gv-line); border-radius: var(--gv-radius);
+  color: var(--gv-ink); cursor: pointer;
+}
+.gv-notif-bell svg { width: 1.25rem; height: 1.25rem; }
+.gv-notif-bell:hover { background: var(--gv-surface-2); }
+.gv-notif-badge {
+  position: absolute; top: -0.4rem; right: -0.4rem;
+  min-width: 1.15rem; height: 1.15rem; padding: 0 0.3rem;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--gv-danger); color: #fff; border-radius: 999rem;
+  font-size: 0.72rem; font-weight: 700; line-height: 1;
+}
+.gv-notif-panel {
+  position: absolute; right: 0; top: calc(100% + 0.5rem); z-index: 60;
+  width: 22rem; max-width: min(22rem, calc(100vw - 2rem));
+  background: var(--gv-surface); color: var(--gv-ink);
+  border: 1px solid var(--gv-line); border-radius: calc(var(--gv-radius) * 2);
+  box-shadow: 0 1rem 2.5rem rgba(0, 0, 0, 0.22);
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.gv-notif-head {
+  display: flex; align-items: center; gap: 0.75rem;
+  padding: 0.65rem 0.9rem; border-bottom: 1px solid var(--gv-line);
+}
+.gv-notif-head .spacer { flex: 1; }
+.gv-notif-markall {
+  background: none; border: 0; padding: 0.2rem 0; cursor: pointer;
+  color: var(--gv-accent-strong); font-size: 0.88rem; font-weight: 600;
+}
+.gv-notif-markall:disabled { color: var(--gv-muted); cursor: default; }
+.gv-notif-list { overflow-y: auto; max-height: min(28rem, calc(100dvh - 10rem)); }
+.gv-notif-empty { margin: 0; padding: 0.9rem; }
+.gv-notif-group {
+  margin: 0; padding: 0.45rem 0.9rem 0.15rem;
+  font-size: 0.78rem; font-weight: 700; text-transform: uppercase;
+  letter-spacing: 0.04em; color: var(--gv-muted);
+}
+.gv-notif-row {
+  display: flex; gap: 0.6rem; width: 100%; text-align: left;
+  background: none; border: 0; border-bottom: 1px solid var(--gv-line);
+  border-left: 0.22rem solid transparent;
+  padding: 0.6rem 0.9rem; cursor: pointer; color: inherit;
+}
+.gv-notif-row:last-child { border-bottom: 0; }
+.gv-notif-row:hover { background: var(--gv-surface-2); }
+.gv-notif-row.is-unread { background: var(--gv-accent-soft); border-left-color: var(--gv-accent); }
+.gv-notif-row.is-unread:hover { background: var(--gv-surface-2); }
+.gv-notif-row.is-new { animation: gv-notif-arrive 1.2s ease; }
+@keyframes gv-notif-arrive {
+  from { background: var(--gv-accent-soft); }
+  to { background: transparent; }
+}
+.gv-notif-dot { width: 0.55rem; height: 0.55rem; border-radius: 50%; flex: 0 0 auto; margin-top: 0.4rem; }
+.gv-notif-row-main { display: flex; flex-direction: column; gap: 0.1rem; min-width: 0; flex: 1; }
+.gv-notif-row-top { display: flex; align-items: baseline; gap: 0.6rem; }
+.gv-notif-row-top strong { overflow-wrap: anywhere; }
+.gv-notif-tone { margin-left: auto; font-size: 0.78rem; font-weight: 700; white-space: nowrap; }
+.gv-notif-body {
+  color: var(--gv-muted); font-size: 0.9rem;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.gv-notif-time { color: var(--gv-muted); font-size: 0.8rem; }
+.gv-notif-footer {
+  background: none; border: 0; border-top: 1px solid var(--gv-line);
+  padding: 0.65rem 0.9rem; cursor: pointer; width: 100%;
+  color: var(--gv-accent-strong); font-weight: 600; font-size: 0.92rem;
+}
+.gv-notif-footer:hover { background: var(--gv-surface-2); }

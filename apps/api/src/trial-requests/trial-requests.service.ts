@@ -3,6 +3,7 @@ import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthedUser } from '../auth/auth.types';
 import { ModulesService } from '../modules/modules.service';
+import { NotificationsService, NotificationRow } from '../notifications/notifications.service';
 
 export interface TrialRequestDto {
   fullName: string;
@@ -33,6 +34,7 @@ export class TrialRequestsService {
     private readonly db: DbService,
     private readonly audit: AuditService,
     private readonly modules: ModulesService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   private requirePlatform(user: AuthedUser) {
@@ -56,18 +58,33 @@ export class TrialRequestsService {
         throw new BadRequestException('branchesWanted: must be a whole number between 1 and 1000');
       }
     }
-    const rows = await this.db.platformQuery(
-      `INSERT INTO trial_requests (full_name, shop_name, email, phone, whatsapp, city, address, branches_wanted, notes)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id, created_at`,
-      [
-        fullName, shopName, email, phone, whatsapp,
-        (dto.city ?? '').trim() || null,
-        (dto.address ?? '').trim() || null,
-        dto.branchesWanted ?? null,
-        (dto.notes ?? '').trim() || null,
-      ],
-    );
-    return { id: rows[0].id, createdAt: rows[0].created_at };
+    const city = (dto.city ?? '').trim() || null;
+    let noteRows: NotificationRow[] = [];
+    const created = await this.db.withTransaction(async (client) => {
+      const res = await client.query(
+        `INSERT INTO trial_requests (full_name, shop_name, email, phone, whatsapp, city, address, branches_wanted, notes)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id, created_at`,
+        [
+          fullName, shopName, email, phone, whatsapp,
+          city,
+          (dto.address ?? '').trim() || null,
+          dto.branchesWanted ?? null,
+          (dto.notes ?? '').trim() || null,
+        ],
+      );
+      const row = res.rows[0];
+      noteRows = await this.notifications.notify(client, 'trial_request_received', {
+        title: 'Trial request received',
+        body: [shopName, city, dto.branchesWanted ? `${dto.branchesWanted} branch(es)` : null]
+          .filter(Boolean).join(' · '),
+        linkPath: '/admin/trial-requests',
+        entityTable: 'trial_requests',
+        entityId: row.id,
+      });
+      return { id: row.id, createdAt: row.created_at };
+    });
+    await this.notifications.emit(noteRows);
+    return created;
   }
 
   async list(user: AuthedUser, status?: string, includeDeleted = false) {

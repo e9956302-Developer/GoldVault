@@ -8,6 +8,7 @@ import { dNeg, MONEY_SCALE } from '../posting/dec';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
 import { vDocDate, vNonNeg } from '../common/validate';
+import { NotificationsService, NotificationRow } from '../notifications/notifications.service';
 
 /**
  * Repair Jobs (spec section 9.7) + Return (section 5A). A customer's own item
@@ -25,6 +26,7 @@ export class RepairsService {
     private readonly audit: AuditService,
     private readonly numbering: NumberingService,
     private readonly posting: PostingService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   private ctx(user: AuthedUser) {
@@ -73,7 +75,8 @@ export class RepairsService {
       in_workshop: ['ready', 'in_workshop'],
       ready: ['in_workshop'],
     };
-    return this.db.withTenant(user.companyId, async (client) => {
+    let noteRows: NotificationRow[] = [];
+    const result = await this.db.withTenant(user.companyId, async (client) => {
       const docRes = await client.query('SELECT * FROM repair_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [id]);
       const doc = docRes.rows[0];
       if (!doc) throw new NotFoundException('Job not found');
@@ -88,8 +91,22 @@ export class RepairsService {
         ...this.ctx(user), branchId: doc.branch_id, entityId: id, action: 'edit',
         documentNo: doc.company_doc_no, oldValue: doc.status, newValue: dto.status,
       });
+      if (dto.status === 'ready') {
+        noteRows = await this.notifications.notify(client, 'repair_ready', {
+          title: 'Repair ready',
+          body: `${doc.company_doc_no} · ${doc.item_description}`,
+          linkPath: '/repairs',
+          companyId: user.companyId,
+          branchId: doc.branch_id,
+          entityTable: 'repair_documents',
+          entityId: id,
+          excludeEmployeeId: user.employeeId,
+        });
+      }
       return { id, status: dto.status };
     });
+    await this.notifications.emit(noteRows);
+    return result;
   }
 
   async deliver(user: AuthedUser, id: string, dto: any) {
