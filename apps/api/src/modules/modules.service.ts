@@ -57,13 +57,54 @@ export class ModulesService {
   }
 
   // ---------- SaaS admin surface (spec section 16) ----------
-  async listCompanies(user: AuthedUser) {
+  async listCompanies(user: AuthedUser, deletedOnly = false) {
     this.requirePlatform(user);
+    // Existing Companies tabular redesign (owner, 10 Dec 2026): live
+    // companies by default, ?deleted=1 returns soft-deleted ones for the
+    // Show-deleted view, mirroring Plans/Accounts.
     return this.db.platformQuery(
-      `SELECT c.id, c.name, c.status, c.created_at,
+      `SELECT c.id, c.name, c.status, c.created_at, c.deleted_at, c.delete_reason,
               (SELECT COUNT(*) FROM branches b WHERE b.company_id = c.id AND b.deleted_at IS NULL) AS branch_count
-         FROM companies c WHERE c.deleted_at IS NULL ORDER BY c.created_at DESC`,
+         FROM companies c
+        WHERE ${deletedOnly ? 'c.deleted_at IS NOT NULL' : 'c.deleted_at IS NULL'}
+        ORDER BY c.created_at DESC`,
     );
+  }
+
+  async deleteCompany(user: AuthedUser, id: string, reason: string) {
+    this.requirePlatform(user);
+    if (!reason?.trim() || reason.trim().length < 3) {
+      throw new BadRequestException('A reason is required to delete a company');
+    }
+    return this.db.withTransaction(async (client) => {
+      const platformId = await this.platformCompanyId(client);
+      if (id === platformId) throw new BadRequestException('The platform company cannot be deleted');
+      const res = await client.query(
+        'UPDATE companies SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1 AND deleted_at IS NULL RETURNING id',
+        [id, user.employeeId, reason.trim()],
+      );
+      if (!res.rows[0]) throw new NotFoundException('Company not found');
+      await this.audit.log(client, {
+        companyId: id, employeeId: user.employeeId, entityTable: 'companies', entityId: id,
+        action: 'delete', newValue: reason.trim(),
+      });
+      return { ok: true };
+    });
+  }
+
+  async restoreCompany(user: AuthedUser, id: string) {
+    this.requirePlatform(user);
+    return this.db.withTransaction(async (client) => {
+      const res = await client.query(
+        'UPDATE companies SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND deleted_at IS NOT NULL RETURNING id',
+        [id],
+      );
+      if (!res.rows[0]) throw new NotFoundException('Deleted company not found');
+      await this.audit.log(client, {
+        companyId: id, employeeId: user.employeeId, entityTable: 'companies', entityId: id, action: 'restore',
+      });
+      return { ok: true };
+    });
   }
 
   async createCompany(

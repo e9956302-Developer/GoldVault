@@ -76,8 +76,18 @@ export class ModulesController {
   }
 
   @Get('admin/companies')
-  listCompanies(@CurrentUser() user: AuthedUser) {
-    return this.modules.listCompanies(user);
+  listCompanies(@CurrentUser() user: AuthedUser, @Query('deleted') deleted?: string) {
+    return this.modules.listCompanies(user, deleted === '1' || deleted === 'true');
+  }
+
+  @Delete('admin/companies/:id')
+  deleteCompany(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: DeleteAdminAccountDto) {
+    return this.modules.deleteCompany(user, id, dto.reason);
+  }
+
+  @Post('admin/companies/:id/restore')
+  restoreCompany(@CurrentUser() user: AuthedUser, @Param('id') id: string) {
+    return this.modules.restoreCompany(user, id);
   }
 
   @Post('admin/companies')

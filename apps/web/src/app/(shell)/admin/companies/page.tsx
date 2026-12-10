@@ -1,8 +1,13 @@
 'use client';
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
+import {
+  ACTION_COLORS, ActionButton, ActionStack, DeletedBadge, DetailsRow, IconEye,
+  IconPencil, IconRestore, IconTrash, InlineDeleteConfirm, ListEmpty, ListLoading,
+  ShowDeletedToggle, ToneBadge, useEscapeClose,
+} from '@/components/record-actions';
 
 interface Company {
   id: string;
@@ -10,12 +15,8 @@ interface Company {
   status: string;
   created_at: string;
   branch_count: string;
-}
-
-interface ModuleGrant {
-  module_key: string;
-  display_name: string;
-  granted: boolean;
+  deleted_at?: string | null;
+  delete_reason?: string | null;
 }
 
 interface BranchSubscriptionInfo {
@@ -132,10 +133,15 @@ export default function AdminCompaniesPage() {
   const [creating, setCreating] = useState(false);
   const [plans, setPlans] = useState<{ id: string; name: string; duration_months: number; price: string; is_active: boolean }[]>([]);
 
-  // module editor
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [grants, setGrants] = useState<ModuleGrant[] | null>(null);
-  const [savingModules, setSavingModules] = useState(false);
+  // Existing table (owner, 10 Dec 2026): Show-deleted view, inline delete
+  // confirmation, Edit tab. Module/page access is granted only through the
+  // Plans page — there is no per-company module editor here any more.
+  const [showDeleted, setShowDeleted] = useState(false);
+  const [deletedCompanies, setDeletedCompanies] = useState<Company[] | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deleteReason, setDeleteReason] = useState('');
+  const [editingCompanyId, setEditingCompanyId] = useState<string | null>(null);
+  const [registry, setRegistry] = useState<{ module_key: string; display_name: string }[]>([]);
 
   // manage panel (company lifecycle: detail, branding, suspend, overrides)
   const [manageId, setManageId] = useState<string | null>(null);
@@ -155,16 +161,30 @@ export default function AdminCompaniesPage() {
       try {
         const ps = await api<any[]>('/admin/plans');
         setPlans(ps.filter((p) => p.is_active));
-      } catch { /* plans are optional at onboarding; the picker just stays empty */ }
+      } catch { /* the plan picker just stays empty */ }
+      try {
+        setRegistry(await api<{ module_key: string; display_name: string }[]>('/modules'));
+      } catch { /* read-only access view falls back to module keys */ }
+    } catch (err: any) {
+      setError(err.message);
+    }
+  }, []);
+
+  const loadDeleted = useCallback(async () => {
+    try {
+      setDeletedCompanies(await api<Company[]>('/admin/companies?deleted=1'));
     } catch (err: any) {
       setError(err.message);
     }
   }, []);
 
   useEffect(() => { load(); }, [load]);
+  useEffect(() => { if (showDeleted) loadDeleted(); }, [showDeleted, loadDeleted]);
 
-  const pager = useRecordPager(companies ?? [], (c) => [
+  const shownCompanies = showDeleted ? deletedCompanies : companies;
+  const pager = useRecordPager(shownCompanies ?? [], (c) => [
     c.name, c.status, `${c.branch_count} branches`, new Date(c.created_at).toLocaleDateString(),
+    c.delete_reason ?? '',
   ].join(' '));
 
   function set<K extends keyof typeof form>(key: K, value: string) {
@@ -178,6 +198,7 @@ export default function AdminCompaniesPage() {
     if (!form.branchCode.trim()) { setError('Branch code is required.'); return; }
     if (!form.adminName.trim()) { setError('Admin name is required.'); return; }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.adminEmail.trim())) { setError('Admin email must be a valid email address.'); return; }
+    if (!form.planId) { setError('Select a subscription plan — module and page access is granted through the plan.'); return; }
     setCreating(true);
     setError('');
     setNotice('');
@@ -188,59 +209,19 @@ export default function AdminCompaniesPage() {
       });
       setNotice(
         res.subscription
-          ? `Company “${form.name}” created on its plan — modules granted from the plan, subscription ${res.subscription.status} until ${res.subscription.periodEnds}` +
+          ? `Company “${form.name}” created on its plan — modules and pages granted from the plan, subscription ${res.subscription.status} until ${res.subscription.periodEnds}` +
             `${res.subscription.invoiceNo ? `, invoice ${res.subscription.invoiceNo} raised` : ''}. Its admin can now sign in with ${form.adminEmail} ` +
             `and the password you set (authenticator setup on first login).`
           : `Company “${form.name}” created. Its admin can now sign in with ${form.adminEmail} and the password you set ` +
-            `(they will be asked to set up an authenticator app on first login). Next: grant the company its modules below.`,
+            `(they will be asked to set up an authenticator app on first login).`,
       );
       setForm({ name: '', branchName: '', branchCode: '', adminName: '', adminEmail: '', adminPassword: '', planId: '' });
       await load();
-      if (!res.subscription) {
-        // No plan: the module-grant panel is the next step, and it lives
-        // in the Existing tab — switch there so it is actually visible.
-        openModules(res.companyId);
-        setTab('existing');
-      }
+      setTab('existing');
     } catch (err: any) {
       setError(err.message);
     } finally {
       setCreating(false);
-    }
-  }
-
-  async function openModules(companyId: string) {
-    if (editingId === companyId) { setEditingId(null); setGrants(null); return; }
-    setEditingId(companyId);
-    setGrants(null);
-    setError('');
-    try {
-      setGrants(await api<ModuleGrant[]>(`/admin/companies/${companyId}/modules`));
-    } catch (err: any) {
-      setError(err.message);
-    }
-  }
-
-  function toggleGrant(key: string) {
-    setGrants((g) => (g ? g.map((m) => (m.module_key === key ? { ...m, granted: !m.granted } : m)) : g));
-  }
-
-  async function saveModules() {
-    if (!editingId || !grants) return;
-    setSavingModules(true);
-    setError('');
-    try {
-      await api(`/admin/companies/${editingId}/modules`, {
-        method: 'POST',
-        body: JSON.stringify({ modules: grants.filter((m) => m.granted).map((m) => m.module_key) }),
-      });
-      setNotice('Module grants saved.');
-      setEditingId(null);
-      setGrants(null);
-    } catch (err: any) {
-      setError(err.message);
-    } finally {
-      setSavingModules(false);
     }
   }
 
@@ -303,6 +284,10 @@ export default function AdminCompaniesPage() {
       });
       setNotice('Company details saved.');
       await load();
+      if (editingCompanyId) {
+        setEditingCompanyId(null);
+        setTab('existing');
+      }
       await refreshManage();
     } catch (err: any) {
       setError(err.message);
@@ -419,6 +404,69 @@ export default function AdminCompaniesPage() {
     }
   }
 
+  async function openEdit(companyId: string) {
+    setError('');
+    try {
+      applyDetail(await api<CompanyDetail>(`/admin/companies/${companyId}`));
+      setManageId(companyId);
+      setEditingCompanyId(companyId);
+      setTab('create');
+    } catch (err: any) {
+      setError(err.message);
+    }
+  }
+
+  function cancelEdit() {
+    setEditingCompanyId(null);
+    setTab('existing');
+  }
+
+  async function doDeleteCompany(company: Company) {
+    if (deleteReason.trim().length < 3) { setError('A delete reason is required.'); return; }
+    setManageBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      await api(`/admin/companies/${company.id}`, {
+        method: 'DELETE',
+        body: JSON.stringify({ reason: deleteReason.trim() }),
+      });
+      setDeletingId(null);
+      setDeleteReason('');
+      if (manageId === company.id) { setManageId(null); setDetail(null); }
+      setNotice(`Company “${company.name}” deleted. It can be restored from Show deleted.`);
+      await load();
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setManageBusy(false);
+    }
+  }
+
+  async function doRestoreCompany(company: Company) {
+    setManageBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      await api(`/admin/companies/${company.id}/restore`, { method: 'POST', body: '{}' });
+      setNotice(`Company “${company.name}” restored.`);
+      await load();
+      await loadDeleted();
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setManageBusy(false);
+    }
+  }
+
+  useEscapeClose(manageId !== null || deletingId !== null, () => {
+    setManageId(null);
+    setDetail(null);
+    setDeletingId(null);
+  });
+
+  const moduleName = (key: string) => registry.find((m) => m.module_key === key)?.display_name ?? key;
+
   return (
     <div>
       <h1 style={{ marginTop: 0 }}>Companies</h1>
@@ -427,13 +475,13 @@ export default function AdminCompaniesPage() {
       {notice && <p style={{ color: 'var(--gv-accent)', margin: '0.5rem 0' }}>{notice}</p>}
 
       <RecordTabs
-        createLabel="Create New Company"
-        existingLabel={`Existing Companies${companies ? ` (${companies.length})` : ''}`}
+        createLabel={editingCompanyId ? 'Edit Company' : 'Create New Company'}
+        existingLabel={`Existing Companies${shownCompanies ? ` (${shownCompanies.length})` : ''}`}
         active={tab}
         onChange={setTab}
       />
 
-      {tab === 'create' && (
+      {tab === 'create' && !editingCompanyId && (
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
         <form onSubmit={createCompany}>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
@@ -462,9 +510,9 @@ export default function AdminCompaniesPage() {
               <input required type="password" minLength={8} value={form.adminPassword} onChange={(e) => set('adminPassword', e.target.value)} />
             </div>
             <div className="gv-field">
-              <label>Subscription plan (optional)</label>
-              <select value={form.planId} onChange={(e) => set('planId', e.target.value)}>
-                <option value="">No plan — grant modules manually</option>
+              <label>Subscription plan</label>
+              <select required value={form.planId} onChange={(e) => set('planId', e.target.value)}>
+                <option value="">Select a plan</option>
                 {plans.map((p) => (
                   <option key={p.id} value={p.id}>{p.name} — {p.duration_months} month(s), Rs {Number(p.price).toLocaleString()}</option>
                 ))}
@@ -483,219 +531,349 @@ export default function AdminCompaniesPage() {
       </div>
       )}
 
+      {tab === 'create' && editingCompanyId && (
+      <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
+        <form onSubmit={saveBranding}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
+            <div className="gv-field">
+              <label>Company name</label>
+              <input required value={brandForm.name} onChange={(e) => setBrand('name', e.target.value)} />
+            </div>
+            <div className="gv-field">
+              <label>Company code</label>
+              <input value={brandForm.code} onChange={(e) => setBrand('code', e.target.value)} placeholder="e.g. TJ" />
+            </div>
+            <div className="gv-field">
+              <label>Software name (app header)</label>
+              <input value={brandForm.softwareName} onChange={(e) => setBrand('softwareName', e.target.value)} placeholder="e.g. Test Jewellers POS" />
+            </div>
+            <div className="gv-field">
+              <label>Tagline</label>
+              <input value={brandForm.tagline} onChange={(e) => setBrand('tagline', e.target.value)} />
+            </div>
+            <div className="gv-field">
+              <label>Receipt footer</label>
+              <input value={brandForm.receiptFooter} onChange={(e) => setBrand('receiptFooter', e.target.value)} placeholder="e.g. Thank you for your business" />
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+            <button className="gv-btn" type="submit" disabled={manageBusy} style={{ width: 'auto' }}>
+              {manageBusy ? 'Saving…' : 'Save company details'}
+            </button>
+            <button type="button" className="gv-btn-secondary" onClick={cancelEdit}>Cancel edit</button>
+          </div>
+        </form>
+      </div>
+      )}
+
       {tab === 'existing' && (
       <>
-      {!companies && <p className="gv-muted">Loading…</p>}
-      {companies && companies.length === 0 && <p className="gv-muted">No companies yet.</p>}
-      {companies && companies.length > 0 && <RecordPagerBar pager={pager} noun="companies" />}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-        {pager.pageRows.map((c) => (
-          <div key={c.id} className="gv-card" style={{ padding: '1rem' }}>
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.75rem', flexWrap: 'wrap' }}>
-              <strong>{c.name}</strong>
-              <span className="gv-muted">{c.status}</span>
-              <span className="gv-muted">{c.branch_count} branch(es)</span>
-              <span className="gv-muted">since {new Date(c.created_at).toLocaleDateString()}</span>
-              <span style={{ flex: 1 }} />
-              <button className="gv-btn-secondary" onClick={() => openManage(c.id)}>
-                {manageId === c.id ? 'Close manage' : 'Manage'}
-              </button>
-              <button className="gv-btn-secondary" onClick={() => openModules(c.id)}>
-                {editingId === c.id ? 'Close modules' : 'Modules'}
-              </button>
-            </div>
-            {editingId === c.id && (
-              <div style={{ marginTop: '0.75rem' }}>
-                {!grants && <p className="gv-muted">Loading modules…</p>}
-                {grants && (
-                  <>
-                    <div style={{ display: 'flex', gap: '0.5rem', marginBottom: '0.5rem', flexWrap: 'wrap' }}>
-                      <button type="button" className="gv-btn-secondary" onClick={() => setGrants(grants.map((m) => ({ ...m, granted: true })))}>Select all</button>
-                      <button type="button" className="gv-btn-secondary" onClick={() => setGrants(grants.map((m) => ({ ...m, granted: false })))}>Clear all</button>
-                    </div>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(13rem, 100%), 1fr))', gap: '0.35rem 1rem' }}>
-                      {grants.map((m) => (
-                        <label key={m.module_key} style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', cursor: 'pointer' }}>
-                          <input type="checkbox" checked={m.granted} onChange={() => toggleGrant(m.module_key)} />
-                          {m.display_name}
-                        </label>
-                      ))}
-                    </div>
-                    <button className="gv-btn" onClick={saveModules} disabled={savingModules} style={{ width: 'auto', marginTop: '0.75rem' }}>
-                      {savingModules ? 'Saving…' : 'Save module grants'}
-                    </button>
-                  </>
-                )}
-              </div>
-            )}
-            {manageId === c.id && (
-              <div style={{ marginTop: '0.75rem', borderTop: '1px solid var(--gv-line)', paddingTop: '0.75rem' }}>
-                {!detail && <p className="gv-muted">Loading company detail…</p>}
-                {detail && (
-                  <>
-                    <div style={{ display: 'flex', gap: '1.5rem', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
-                      <span>
-                        <strong>Subscription:</strong>{' '}
-                        {detail.subscription ? (
-                          <>
-                            {detail.subscription.status} · {fmtDate(detail.subscription.starts_on)} → {fmtDate(detail.subscription.expires_on)}
-                            {detail.subscription.snapshot?.plan_name ?? detail.subscription.snapshot?.name
-                              ? ` · ${detail.subscription.snapshot.plan_name ?? detail.subscription.snapshot.name}`
-                              : ''}
-                          </>
-                        ) : (
-                          <span className="gv-muted">none yet</span>
-                        )}
-                      </span>
-                      <span>
-                        <strong>Branches:</strong> {detail.usage.branchCount}
-                        {detail.usage.branchLimit !== null ? ` of ${detail.usage.branchLimit}` : ' (no limit recorded)'}
-                      </span>
-                      <span>
-                        <strong>Employees:</strong> {detail.usage.employeeCount}
-                        {detail.usage.employeeLimit !== null ? ` of ${detail.usage.employeeLimit}` : ' (no limit recorded)'}
-                      </span>
-                    </div>
-
-                    <h4 style={{ margin: '0.5rem 0 0.25rem' }}>Branches &amp; their subscriptions</h4>
-                    {detail.branches.length === 0 && <p className="gv-muted">No branches.</p>}
-                    <ul style={{ margin: '0.25rem 0 0.75rem', paddingLeft: '1.25rem' }}>
-                      {detail.branches.map((b) => (
-                        <li key={b.id}>
-                          {b.name} <span className="gv-muted">({b.code})</span>
-                          {!b.is_active && <span className="gv-muted"> · inactive</span>}
-                          {b.subscription ? (
-                            <span className="gv-muted">
-                              {' '}· subscription {b.subscription.status}, current period ends {fmtDate(b.subscription.current_period_end)}
-                              {b.subscription.trial_ends_on ? `, trial ends ${fmtDate(b.subscription.trial_ends_on)}` : ''}
-                            </span>
-                          ) : (
-                            <span className="gv-muted"> · no branch subscription</span>
-                          )}
-                        </li>
-                      ))}
-                    </ul>
-
-                    <h4 style={{ margin: '0.5rem 0 0.25rem' }}>Admin (Owner) accounts</h4>
-                    {detail.owners.length === 0 && <p className="gv-muted">No Owner accounts.</p>}
-                    <ul style={{ margin: '0.25rem 0 0.75rem', paddingLeft: '1.25rem' }}>
-                      {detail.owners.map((o) => (
-                        <li key={o.id}>
-                          {o.full_name} <span className="gv-muted">{o.login_email ?? ''}{o.is_active ? '' : ' · inactive'}</span>
-                          <OwnerReset companyId={detail.company.id} owner={o} />
-                        </li>
-                      ))}
-                    </ul>
-
-                    <h4 style={{ margin: '0.75rem 0 0.25rem' }}>Company name &amp; branding</h4>
-                    <form onSubmit={saveBranding}>
-                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
-                        <div className="gv-field">
-                          <label>Company name</label>
-                          <input required value={brandForm.name} onChange={(e) => setBrand('name', e.target.value)} />
-                        </div>
-                        <div className="gv-field">
-                          <label>Company code</label>
-                          <input value={brandForm.code} onChange={(e) => setBrand('code', e.target.value)} placeholder="e.g. TJ" />
-                        </div>
-                        <div className="gv-field">
-                          <label>Software name (app header)</label>
-                          <input value={brandForm.softwareName} onChange={(e) => setBrand('softwareName', e.target.value)} placeholder="e.g. Test Jewellers POS" />
-                        </div>
-                        <div className="gv-field">
-                          <label>Tagline</label>
-                          <input value={brandForm.tagline} onChange={(e) => setBrand('tagline', e.target.value)} />
-                        </div>
-                        <div className="gv-field">
-                          <label>Receipt footer</label>
-                          <input value={brandForm.receiptFooter} onChange={(e) => setBrand('receiptFooter', e.target.value)} placeholder="e.g. Thank you for your business" />
-                        </div>
-                      </div>
-                      <button className="gv-btn" type="submit" disabled={manageBusy} style={{ width: 'auto' }}>
-                        {manageBusy ? 'Saving…' : 'Save company details'}
-                      </button>
-                    </form>
-
-                    <h4 style={{ margin: '1rem 0 0.25rem' }}>Branch limit override</h4>
-                    <form onSubmit={saveOverride}>
-                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
-                        <div className="gv-field">
-                          <label>Branch limit override (blank = plan default{detail.subscription?.branch_limit_override != null ? `; currently ${detail.subscription.branch_limit_override}` : ''})</label>
-                          <input type="number" min={0} step={1} value={overrideValue} onChange={(e) => setOverrideValue(e.target.value)} placeholder="Plan default" />
-                        </div>
-                        <div className="gv-field">
-                          <label>Reason (required, recorded in the audit log)</label>
-                          <input required value={overrideReason} onChange={(e) => setOverrideReason(e.target.value)} placeholder="e.g. Second shop opening approved" />
-                        </div>
-                      </div>
-                      <button className="gv-btn-secondary" type="submit" disabled={manageBusy || !detail.subscription}>
-                        Save override
-                      </button>
-                      {!detail.subscription && <span className="gv-muted" style={{ marginLeft: '0.5rem' }}>Available once the company has a subscription.</span>}
-                    </form>
-
-                    <h4 style={{ margin: '1rem 0 0.25rem' }}>Suspend / reactivate</h4>
-                    {detail.company.status === 'blocked' ? (
-                      <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
-                        <span className="gv-error" style={{ margin: 0 }}>This company is suspended (blocked).</span>
-                        <button className="gv-btn" onClick={doReactivate} disabled={manageBusy} style={{ width: 'auto' }}>
-                          Reactivate company
-                        </button>
-                      </div>
-                    ) : (
-                      <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'flex-end', flexWrap: 'wrap' }}>
-                        <div className="gv-field" style={{ flex: '1 1 16rem', marginBottom: 0 }}>
-                          <label>Reason for suspending (required, recorded in the audit log)</label>
-                          <input value={suspendReason} onChange={(e) => setSuspendReason(e.target.value)} placeholder="e.g. Payment overdue" />
-                        </div>
-                        <button
-                          className="gv-btn-secondary"
-                          onClick={doSuspend}
-                          disabled={manageBusy || suspendReason.trim().length < 3}
-                          style={{ color: 'var(--gv-danger)', borderColor: 'var(--gv-danger)' }}
-                        >
-                          Suspend company
-                        </button>
-                      </div>
-                    )}
-
-                    <h4 style={{ margin: '1rem 0 0.25rem' }}>Extend subscription</h4>
-                    <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'flex-end', flexWrap: 'wrap' }}>
-                      <div className="gv-field" style={{ flex: '0 1 10rem', marginBottom: 0 }}>
-                        <label>Days to add</label>
-                        <input type="number" min={1} max={366} step={1} value={extendDays} onChange={(e) => setExtendDays(e.target.value)} placeholder="e.g. 30" />
-                      </div>
-                      <div className="gv-field" style={{ flex: '1 1 16rem', marginBottom: 0 }}>
-                        <label>Reason (recorded in the audit log)</label>
-                        <input value={extendReason} onChange={(e) => setExtendReason(e.target.value)} placeholder="e.g. Goodwill extension" />
-                      </div>
-                      <button className="gv-btn-secondary" onClick={doExtend} disabled={manageBusy || !extendDays}>
-                        Extend subscription
-                      </button>
-                    </div>
-
-                    <h4 style={{ margin: '1rem 0 0.25rem' }}>Cancel company</h4>
-                    <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'flex-end', flexWrap: 'wrap' }}>
-                      <div className="gv-field" style={{ flex: '1 1 16rem', marginBottom: 0 }}>
-                        <label>Reason for cancelling (required, recorded in the audit log)</label>
-                        <input value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} placeholder="e.g. Customer closed the business" />
-                      </div>
-                      <button
-                        className="gv-btn-secondary"
-                        onClick={doCancel}
-                        disabled={manageBusy || cancelReason.trim().length < 3}
-                        style={{ color: 'var(--gv-danger)', borderColor: 'var(--gv-danger)' }}
-                      >
-                        Cancel company
-                      </button>
-                    </div>
-                  </>
-                )}
-              </div>
-            )}
-          </div>
-        ))}
+      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
+        <h3 style={{ margin: 0 }}>{showDeleted ? 'Deleted Companies' : 'Existing Companies'}</h3>
+        <span style={{ flex: 1 }} />
+        <ShowDeletedToggle
+          showDeleted={showDeleted}
+          noun="companies"
+          onToggle={() => {
+            setShowDeleted((value) => !value);
+            setManageId(null);
+            setDetail(null);
+            setDeletingId(null);
+          }}
+        />
       </div>
+      {shownCompanies === null && <ListLoading />}
+      {shownCompanies !== null && shownCompanies.length === 0 && (
+        <ListEmpty>{showDeleted ? 'No deleted companies.' : 'No companies yet.'}</ListEmpty>
+      )}
+      {shownCompanies !== null && shownCompanies.length > 0 && (
+        <>
+          <RecordPagerBar pager={pager} noun="companies" />
+          <div className="gv-table-wrap">
+            <table className="gv-table" style={{ width: '100%' }}>
+              <thead>
+                <tr><th>Company</th><th>Status</th><th className="gv-num">Branches</th><th>Created</th><th>Action</th></tr>
+              </thead>
+              <tbody>
+                {pager.pageRows.map((c) => (
+                  <Fragment key={c.id}>
+                    <tr>
+                      <td>
+                        <strong>{c.name}</strong>
+                        <br />
+                        <span className="gv-muted">since {new Date(c.created_at).toLocaleDateString()} · {c.branch_count} branch(es)</span>
+                      </td>
+                      <td>
+                        {showDeleted
+                          ? <DeletedBadge />
+                          : c.status === 'active'
+                            ? <ToneBadge tone="ok">Active</ToneBadge>
+                            : c.status === 'blocked'
+                              ? <ToneBadge tone="danger">Blocked</ToneBadge>
+                              : <ToneBadge tone="muted">{c.status}</ToneBadge>}
+                      </td>
+                      <td className="gv-num">{c.branch_count}</td>
+                      <td>{new Date(c.created_at).toLocaleDateString()}</td>
+                      <td>
+                        {deletingId === c.id ? (
+                          <InlineDeleteConfirm
+                            impact={`Delete ${c.name} — ${c.branch_count} branch(es), status ${c.status}. The record is kept and can be restored from Show deleted.`}
+                            reason={deleteReason}
+                            onReasonChange={setDeleteReason}
+                            onConfirm={() => void doDeleteCompany(c)}
+                            onCancel={() => setDeletingId(null)}
+                            busy={manageBusy}
+                            reasonLabel="Delete reason"
+                          />
+                        ) : (
+                          <ActionStack>
+                            <ActionButton color={ACTION_COLORS.details} onClick={() => void openManage(c.id)}>
+                              <IconEye />
+                              {manageId === c.id ? 'Close' : 'Details'}
+                            </ActionButton>
+                            {!showDeleted && (
+                              <>
+                                <ActionButton color={ACTION_COLORS.edit} onClick={() => void openEdit(c.id)}>
+                                  <IconPencil />
+                                  Edit
+                                </ActionButton>
+                                <ActionButton color={ACTION_COLORS.delete} onClick={() => { setDeletingId(c.id); setDeleteReason(''); }}>
+                                  <IconTrash />
+                                  Delete
+                                </ActionButton>
+                              </>
+                            )}
+                            {showDeleted && (
+                              <ActionButton color={ACTION_COLORS.restore} disabled={manageBusy} onClick={() => void doRestoreCompany(c)}>
+                                <IconRestore />
+                                Restore
+                              </ActionButton>
+                            )}
+                          </ActionStack>
+                        )}
+                      </td>
+                    </tr>
+                    {manageId === c.id && (
+                      <DetailsRow colSpan={5}>
+                        {!detail && <p className="gv-muted" style={{ margin: 0 }}>Loading company detail…</p>}
+                        {detail && detail.company.id === c.id && (
+                          <>
+                            <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+                              <span>
+                                <span className="gv-muted">Subscription: </span>
+                                {detail.subscription ? (
+                                  <>
+                                    {detail.subscription.snapshot?.plan_name ?? detail.subscription.snapshot?.name ?? 'Plan'}
+                                    {' · '}{detail.subscription.status}
+                                    {' · '}{fmtDate(detail.subscription.starts_on)} → {fmtDate(detail.subscription.expires_on)}
+                                  </>
+                                ) : 'none yet'}
+                              </span>
+                              <span>
+                                <span className="gv-muted">Branches: </span>
+                                {detail.usage.branchCount}
+                                {detail.usage.branchLimit !== null ? ` of ${detail.usage.branchLimit}` : ' (no limit recorded)'}
+                              </span>
+                              <span>
+                                <span className="gv-muted">Employees: </span>
+                                {detail.usage.employeeCount}
+                                {detail.usage.employeeLimit !== null ? ` of ${detail.usage.employeeLimit}` : ' (no limit recorded)'}
+                              </span>
+                              {detail.company.code && (
+                                <span><span className="gv-muted">Company code: </span>{detail.company.code}</span>
+                              )}
+                              {showDeleted && c.delete_reason && (
+                                <span><span className="gv-muted">Delete reason: </span>{c.delete_reason}</span>
+                              )}
+                            </div>
+
+                            <h4 style={{ margin: '1rem 0 0.25rem' }}>Branches &amp; their subscriptions</h4>
+                            {detail.branches.length === 0 && <p className="gv-muted">No branches.</p>}
+                            {detail.branches.length > 0 && (
+                              <div className="gv-table-wrap">
+                                <table className="gv-table" style={{ width: '100%' }}>
+                                  <thead>
+                                    <tr><th>Branch</th><th>Status</th><th>Subscription</th><th>Current period ends</th><th>Trial ends</th></tr>
+                                  </thead>
+                                  <tbody>
+                                    {detail.branches.map((b) => (
+                                      <tr key={b.id}>
+                                        <td>
+                                          <strong>{b.name}</strong>
+                                          <br />
+                                          <span className="gv-muted">{b.code}</span>
+                                        </td>
+                                        <td>
+                                          {b.is_active
+                                            ? <ToneBadge tone="ok">Active</ToneBadge>
+                                            : <ToneBadge tone="muted">Inactive</ToneBadge>}
+                                          {' '}
+                                          {b.is_opened
+                                            ? <ToneBadge tone="ok">Opened</ToneBadge>
+                                            : <ToneBadge tone="muted">Not opened</ToneBadge>}
+                                        </td>
+                                        <td>{b.subscription ? b.subscription.status : <span className="gv-muted">none</span>}</td>
+                                        <td>{b.subscription ? fmtDate(b.subscription.current_period_end) : '—'}</td>
+                                        <td>{b.subscription?.trial_ends_on ? fmtDate(b.subscription.trial_ends_on) : '—'}</td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                            )}
+
+                            <h4 style={{ margin: '1rem 0 0.25rem' }}>Admin (Owner) accounts</h4>
+                            {detail.owners.length === 0 && <p className="gv-muted">No Owner accounts.</p>}
+                            {detail.owners.length > 0 && (
+                              <div className="gv-table-wrap">
+                                <table className="gv-table" style={{ width: '100%' }}>
+                                  <thead>
+                                    <tr><th>Owner</th><th>Status</th><th>Action</th></tr>
+                                  </thead>
+                                  <tbody>
+                                    {detail.owners.map((o) => (
+                                      <tr key={o.id}>
+                                        <td>
+                                          <strong>{o.full_name}</strong>
+                                          <br />
+                                          <span className="gv-muted">{o.login_email ?? ''}</span>
+                                        </td>
+                                        <td>
+                                          {o.is_active
+                                            ? <ToneBadge tone="ok">Active</ToneBadge>
+                                            : <ToneBadge tone="muted">Inactive</ToneBadge>}
+                                        </td>
+                                        <td>
+                                          <OwnerReset companyId={detail.company.id} owner={o} />
+                                        </td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                            )}
+
+                            <h4 style={{ margin: '1rem 0 0.25rem' }}>Plan access</h4>
+                            {detail.subscription ? (
+                              <>
+                                <p style={{ margin: '0.25rem 0' }}>
+                                  {detail.subscription.snapshot?.plan_name ?? detail.subscription.snapshot?.name ?? 'Plan'}
+                                  {' — '}{(detail.subscription.snapshot?.modules ?? detail.modules).length} module(s)
+                                </p>
+                                <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
+                                  {(detail.subscription.snapshot?.modules ?? detail.modules).map((key: string) => (
+                                    <span
+                                      key={key}
+                                      style={{
+                                        border: '1px solid var(--gv-line)',
+                                        borderRadius: '999px',
+                                        padding: '0.1rem 0.55rem',
+                                        fontSize: '0.85rem',
+                                        opacity: detail.modules.includes(key) ? 1 : 0.55,
+                                      }}
+                                    >
+                                      {moduleName(key)}{detail.modules.includes(key) ? '' : ' — not included'}
+                                    </span>
+                                  ))}
+                                </div>
+                                {(detail.subscription.snapshot?.modules ?? []).some((key: string) => !detail.modules.includes(key)) && (
+                                  <p className="gv-muted" style={{ margin: '0.35rem 0 0' }}>
+                                    Access is narrower than the plan (set before plan-only access) and is unchanged.
+                                  </p>
+                                )}
+                              </>
+                            ) : (
+                              <p className="gv-muted" style={{ margin: '0.25rem 0' }}>No plan assigned.</p>
+                            )}
+
+                            {!showDeleted && (
+                              <>
+                            <h4 style={{ margin: '1rem 0 0.25rem' }}>Branch limit override</h4>
+                            <form onSubmit={saveOverride}>
+                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
+                                <div className="gv-field">
+                                  <label>Branch limit override (blank = plan default{detail.subscription?.branch_limit_override != null ? `; currently ${detail.subscription.branch_limit_override}` : ''})</label>
+                                  <input type="number" min={0} step={1} value={overrideValue} onChange={(e) => setOverrideValue(e.target.value)} placeholder="Plan default" />
+                                </div>
+                                <div className="gv-field">
+                                  <label>Reason (required, recorded in the audit log)</label>
+                                  <input required value={overrideReason} onChange={(e) => setOverrideReason(e.target.value)} placeholder="e.g. Second shop opening approved" />
+                                </div>
+                              </div>
+                              <button className="gv-btn-secondary" type="submit" disabled={manageBusy || !detail.subscription}>
+                                Save override
+                              </button>
+                              {!detail.subscription && <span className="gv-muted" style={{ marginLeft: '0.5rem' }}>Available once the company has a subscription.</span>}
+                            </form>
+
+                            <h4 style={{ margin: '1rem 0 0.25rem' }}>Suspend / reactivate</h4>
+                            {detail.company.status === 'blocked' ? (
+                              <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                                <span className="gv-error" style={{ margin: 0 }}>This company is suspended (blocked).</span>
+                                <button className="gv-btn" onClick={doReactivate} disabled={manageBusy} style={{ width: 'auto' }}>
+                                  Reactivate company
+                                </button>
+                              </div>
+                            ) : (
+                              <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'flex-end', flexWrap: 'wrap' }}>
+                                <div className="gv-field" style={{ flex: '1 1 16rem', marginBottom: 0 }}>
+                                  <label>Reason for suspending (required, recorded in the audit log)</label>
+                                  <input value={suspendReason} onChange={(e) => setSuspendReason(e.target.value)} placeholder="e.g. Payment overdue" />
+                                </div>
+                                <button
+                                  className="gv-btn-secondary"
+                                  onClick={doSuspend}
+                                  disabled={manageBusy || suspendReason.trim().length < 3}
+                                  style={{ color: 'var(--gv-danger)', borderColor: 'var(--gv-danger)' }}
+                                >
+                                  Suspend company
+                                </button>
+                              </div>
+                            )}
+
+                            <h4 style={{ margin: '1rem 0 0.25rem' }}>Extend subscription</h4>
+                            <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'flex-end', flexWrap: 'wrap' }}>
+                              <div className="gv-field" style={{ flex: '0 1 10rem', marginBottom: 0 }}>
+                                <label>Days to add</label>
+                                <input type="number" min={1} max={366} step={1} value={extendDays} onChange={(e) => setExtendDays(e.target.value)} placeholder="e.g. 30" />
+                              </div>
+                              <div className="gv-field" style={{ flex: '1 1 16rem', marginBottom: 0 }}>
+                                <label>Reason (recorded in the audit log)</label>
+                                <input value={extendReason} onChange={(e) => setExtendReason(e.target.value)} placeholder="e.g. Goodwill extension" />
+                              </div>
+                              <button className="gv-btn-secondary" onClick={doExtend} disabled={manageBusy || !extendDays}>
+                                Extend subscription
+                              </button>
+                            </div>
+
+                            <h4 style={{ margin: '1rem 0 0.25rem' }}>Cancel company</h4>
+                            <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'flex-end', flexWrap: 'wrap' }}>
+                              <div className="gv-field" style={{ flex: '1 1 16rem', marginBottom: 0 }}>
+                                <label>Reason for cancelling (required, recorded in the audit log)</label>
+                                <input value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} placeholder="e.g. Customer closed the business" />
+                              </div>
+                              <button
+                                className="gv-btn-secondary"
+                                onClick={doCancel}
+                                disabled={manageBusy || cancelReason.trim().length < 3}
+                                style={{ color: 'var(--gv-danger)', borderColor: 'var(--gv-danger)' }}
+                              >
+                                Cancel company
+                              </button>
+                            </div>
+                              </>
+                            )}
+                          </>
+                        )}
+                      </DetailsRow>
+                    )}
+                  </Fragment>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
       </>
       )}
     </div>
