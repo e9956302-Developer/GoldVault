@@ -8,7 +8,7 @@ import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { useCompanyPages, sectionVisible } from '@/components/use-company-pages';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ACTION_COLORS, ActionButton, ActionStack, DeletedBadge, DetailsRow, IconCheck, IconEye, IconPencil,
+  ACTION_COLORS, ActionButton, ActionStack, ConfirmAction, DeletedBadge, DetailsRow, IconCheck, IconEye, IconPencil,
   IconRestore, IconTrash, IconX, InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle,
   useEscapeClose,
 } from '@/components/record-actions';
@@ -55,6 +55,8 @@ export default function ProductsPage() {
   const [renamingCat, setRenamingCat] = useState<string | null>(null);
   const [renameText, setRenameText] = useState('');
   const [deletingCat, setDeletingCat] = useState<string | null>(null);
+  const [restoring, setRestoring] = useState<Product | null>(null);
+  const [restoringCat, setRestoringCat] = useState<Category | null>(null);
   const [catReason, setCatReason] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -347,7 +349,7 @@ export default function ProductsPage() {
                           </>
                         )}
                         {showDeletedCats && (
-                          <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => void restoreCategory(c.id)}>
+                          <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setRestoringCat(c)}>
                             <IconRestore />
                             Restore
                           </ActionButton>
@@ -491,7 +493,7 @@ export default function ProductsPage() {
                         </>
                       )}
                       {showDeleted && (
-                        <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => void restore(p.id)}>
+                        <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setRestoring(p)}>
                           <IconRestore />
                           Restore
                         </ActionButton>
@@ -526,6 +528,31 @@ export default function ProductsPage() {
       )}
       </>)}
       </>)}
+
+      {restoringCat && (
+        <ConfirmAction
+          title="Restore this category?"
+          impact={`${restoringCat.name} returns to the category list. Products uncategorised at deletion stay uncategorised.`}
+          confirmLabel="Restore"
+          busyLabel="Restoring…"
+          confirmColor={ACTION_COLORS.restore}
+          busy={busy}
+          onConfirm={() => { const id = restoringCat.id; setRestoringCat(null); void restoreCategory(id); }}
+          onCancel={() => setRestoringCat(null)}
+        />
+      )}
+      {restoring && (
+        <ConfirmAction
+          title="Restore this product?"
+          impact={`${restoring.name} returns to product pickers. Stock on record: ${num(restoring.stock_qty, 3)} qty / ${num(restoring.stock_weight, 3)} g.`}
+          confirmLabel="Restore"
+          busyLabel="Restoring…"
+          confirmColor={ACTION_COLORS.restore}
+          busy={busy}
+          onConfirm={() => { const id = restoring.id; setRestoring(null); void restore(id); }}
+          onCancel={() => setRestoring(null)}
+        />
+      )}
     </div>
   );
 }

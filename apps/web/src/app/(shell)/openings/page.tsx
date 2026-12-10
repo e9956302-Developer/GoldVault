@@ -6,7 +6,7 @@ import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ACTION_COLORS, ActionButton, DeletedBadge, DetailsRow, IconCheck, IconEye, IconPencil, IconRestore,
+  ACTION_COLORS, ActionButton, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow, IconCheck, IconEye, IconPencil, IconRestore,
   IconTrash, InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle, ToneBadge, useEscapeClose,
 } from '@/components/record-actions';
 
@@ -301,6 +301,7 @@ function BalanceSection(props: SectionShared & {
   const [zeroConfirmed, setZeroConfirmed] = useState(false);
   const [view, setView] = useState<BalanceDetail | null>(null);
   const [confirm, setConfirm] = useState<{ doc: DocRow; detail: BalanceDetail } | null>(null);
+  const [restoring, setRestoring] = useState<DocRow | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteReason, setDeleteReason] = useState('');
   const shownDocs = props.showDeleted ? props.deletedDocs : docs;
@@ -667,7 +668,7 @@ function BalanceSection(props: SectionShared & {
                               </>
                             )}
                             {props.showDeleted && (
-                              <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => void restore(d.id)}>
+                              <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setRestoring(d)}>
                                 <IconRestore />
                                 Restore
                               </ActionButton>
@@ -721,8 +722,7 @@ function BalanceSection(props: SectionShared & {
           )}
 
           {confirm && (
-            <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
-              <h4 style={{ marginTop: 0 }}>Post this Opening Balance document?</h4>
+            <ConfirmDialog title="Post this Opening Balance document?" onCancel={() => setConfirm(null)}>
               <p style={{ margin: '0.25rem 0' }}>Branch: <strong>{branch.name} ({branch.code})</strong> · Lines: <strong>{confirm.detail.lines.length}</strong>
                 {confirm.doc.is_adjustment ? <> · <strong>Adjustment</strong>{confirm.detail.adjustment_reason ? ` — ${confirm.detail.adjustment_reason}` : ''}</> : ''}</p>
               <p style={{ margin: '0.25rem 0', fontSize: '1.15rem' }}>As-of date: <strong>{fmtDate(confirm.doc.as_of_date)}</strong></p>
@@ -739,7 +739,20 @@ function BalanceSection(props: SectionShared & {
                 <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
                 <button className="gv-btn-secondary" disabled={busy} onClick={() => setConfirm(null)}>Cancel</button>
               </div>
-            </div>
+            </ConfirmDialog>
+          )}
+
+          {restoring && (
+            <ConfirmAction
+              title="Restore this Opening Balance draft?"
+              impact={`${branch.name} (${branch.code}) · As-of date ${fmtDate(restoring.as_of_date)} · Lines: ${restoring.line_count}${restoring.is_adjustment ? ' · Adjustment' : ''}${restoring.total_gold !== undefined ? ` · Totals — Gold: ${fmtGold(restoring.total_gold)} g · Amount: Rs ${fmtRs(restoring.total_amount ?? 0)}` : ''}. The draft returns to the list, still unposted.`}
+              confirmLabel="Restore"
+              busyLabel="Restoring…"
+              confirmColor={ACTION_COLORS.restore}
+              busy={busy}
+              onConfirm={() => { const id = restoring.id; setRestoring(null); void restore(id); }}
+              onCancel={() => setRestoring(null)}
+            />
           )}
         </>
       )}
@@ -774,6 +787,7 @@ function StockSection(props: SectionShared & {
   const [zeroConfirmed, setZeroConfirmed] = useState(false);
   const [view, setView] = useState<StockDetail | null>(null);
   const [confirm, setConfirm] = useState<{ doc: DocRow; detail: StockDetail } | null>(null);
+  const [restoring, setRestoring] = useState<DocRow | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteReason, setDeleteReason] = useState('');
   const shownDocs = props.showDeleted ? props.deletedDocs : docs;
@@ -1142,7 +1156,7 @@ function StockSection(props: SectionShared & {
                               </>
                             )}
                             {props.showDeleted && (
-                              <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => void restore(d.id)}>
+                              <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setRestoring(d)}>
                                 <IconRestore />
                                 Restore
                               </ActionButton>
@@ -1196,8 +1210,7 @@ function StockSection(props: SectionShared & {
           )}
 
           {confirm && (
-            <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
-              <h4 style={{ marginTop: 0 }}>Post this Opening Stock document?</h4>
+            <ConfirmDialog title="Post this Opening Stock document?" onCancel={() => setConfirm(null)}>
               <p style={{ margin: '0.25rem 0' }}>Branch: <strong>{branch.name} ({branch.code})</strong> · Lines: <strong>{confirm.detail.lines.length}</strong>
                 {confirm.doc.is_adjustment ? <> · <strong>Adjustment</strong>{confirm.detail.adjustment_reason ? ` — ${confirm.detail.adjustment_reason}` : ''}</> : ''}</p>
               <p style={{ margin: '0.25rem 0', fontSize: '1.15rem' }}>As-of date: <strong>{fmtDate(confirm.doc.as_of_date)}</strong></p>
@@ -1214,7 +1227,20 @@ function StockSection(props: SectionShared & {
                 <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
                 <button className="gv-btn-secondary" disabled={busy} onClick={() => setConfirm(null)}>Cancel</button>
               </div>
-            </div>
+            </ConfirmDialog>
+          )}
+
+          {restoring && (
+            <ConfirmAction
+              title="Restore this Opening Stock draft?"
+              impact={`${branch.name} (${branch.code}) · As-of date ${fmtDate(restoring.as_of_date)} · Lines: ${restoring.line_count}${restoring.is_adjustment ? ' · Adjustment' : ''}${restoring.total_qty !== undefined ? ` · Totals — Qty: ${fmtQty(restoring.total_qty)} · Weight: ${fmtGold(restoring.total_weight ?? 0)} g` : ''}. The draft returns to the list, still unposted.`}
+              confirmLabel="Restore"
+              busyLabel="Restoring…"
+              confirmColor={ACTION_COLORS.restore}
+              busy={busy}
+              onConfirm={() => { const id = restoring.id; setRestoring(null); void restore(id); }}
+              onCancel={() => setRestoring(null)}
+            />
           )}
         </>
       )}

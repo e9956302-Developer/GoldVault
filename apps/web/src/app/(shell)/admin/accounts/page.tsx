@@ -4,8 +4,9 @@ import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ACTION_COLORS, ActionButton, ActionStack, DeletedBadge, DetailsRow, IconEye, IconPencil, IconRestore, IconTrash,
-  InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle, StatusSwitch, useEscapeClose,
+  ACTION_COLORS, ActionButton, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow, IconEye,
+  IconPencil, IconRestore, IconTrash, InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle,
+  StatusSwitch, useEscapeClose,
 } from '@/components/record-actions';
 
 // SaaS Admin accounts (three-part structure Part 1; REQ-140): the platform's
@@ -36,6 +37,7 @@ export default function AdminAccountsPage() {
   const [resetForm, setResetForm] = useState({ newPassword: '', resetTotp: false });
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [deleteReason, setDeleteReason] = useState('');
+  const [restoreId, setRestoreId] = useState<string | null>(null);
   const [detailsId, setDetailsId] = useState<string | null>(null);
   const [tab, setTab] = useState<RecordTabKey>('existing');
 
@@ -48,9 +50,9 @@ export default function AdminAccountsPage() {
   }, [showDeleted]);
   useEffect(() => { void load(); }, [load]);
 
+  // Confirmatory actions open pop-up windows (rule 14) which handle
+  // their own Escape; only the Details expansion needs this hook.
   useEscapeClose(detailsId !== null, () => setDetailsId(null));
-  useEscapeClose(deleteId !== null, () => { setDeleteId(null); setDeleteReason(''); });
-  useEscapeClose(resetId !== null, () => setResetId(null));
 
   const pager = useRecordPager(accounts ?? [], (a) => [
     a.full_name, a.login_email, a.totp_enrolled ? 'Enrolled' : 'Not enrolled',
@@ -94,6 +96,7 @@ export default function AdminAccountsPage() {
     setBusy(true);
     try {
       await api(`/admin/accounts/${id}/restore`, { method: 'POST', body: '{}' });
+      setRestoreId(null);
       note('Account restored.');
       await load();
     } catch (err: any) { fail(err); } finally { setBusy(false); }
@@ -147,6 +150,7 @@ export default function AdminAccountsPage() {
             setDeleteId(null);
             setDeleteReason('');
             setResetId(null);
+            setRestoreId(null);
             setDetailsId(null);
           }}
         />
@@ -200,7 +204,10 @@ export default function AdminAccountsPage() {
                           reasonLabel="Reason for deactivating this account"
                         />
                       ) : resetId === a.id && !a.deleted_at ? (
-                        <div style={{ minWidth: 'min(16rem, 70vw)', maxWidth: '22rem', whiteSpace: 'normal' }}>
+                        <ConfirmDialog title={`Reset password — ${a.full_name}`} onCancel={() => setResetId(null)}>
+                          <p style={{ margin: '0 0 0.7rem' }}>
+                            Set a new password for {a.full_name} ({a.login_email}). All live sessions for this account are signed out.
+                          </p>
                           <input
                             type="password"
                             placeholder="New password"
@@ -209,19 +216,19 @@ export default function AdminAccountsPage() {
                             onChange={(e) => setResetForm({ ...resetForm, newPassword: e.target.value })}
                             style={{ width: '100%', marginBottom: '0.45rem' }}
                           />
-                          <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', marginBottom: '0.45rem' }}>
+                          <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', marginBottom: '0.9rem' }}>
                             <input type="checkbox" checked={resetForm.resetTotp} onChange={(e) => setResetForm({ ...resetForm, resetTotp: e.target.checked })} />
                             Reset authenticator
                           </label>
-                          <ActionStack>
-                            <ActionButton color={ACTION_COLORS.confirm} disabled={busy || resetForm.newPassword.length < 8} onClick={() => void resetPassword(a.id)}>
-                              {busy ? 'Resetting…' : 'Confirm'}
-                            </ActionButton>
+                          <div style={{ display: 'flex', gap: '0.6rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
                             <ActionButton color={ACTION_COLORS.cancel} onClick={() => setResetId(null)}>
                               Cancel
                             </ActionButton>
-                          </ActionStack>
-                        </div>
+                            <ActionButton color={ACTION_COLORS.confirm} disabled={busy || resetForm.newPassword.length < 8} onClick={() => void resetPassword(a.id)}>
+                              {busy ? 'Resetting…' : 'Confirm'}
+                            </ActionButton>
+                          </div>
+                        </ConfirmDialog>
                       ) : (
                         <>
                           <ActionButton color={ACTION_COLORS.details} onClick={() => setDetailsId(detailsId === a.id ? null : a.id)}>
@@ -241,10 +248,22 @@ export default function AdminAccountsPage() {
                             </>
                           )}
                           {a.deleted_at && (
-                            <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => void restore(a.id)}>
+                            <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setRestoreId(a.id)}>
                               <IconRestore />
                               Restore
                             </ActionButton>
+                          )}
+                          {restoreId === a.id && a.deleted_at && (
+                            <ConfirmAction
+                              title="Restore account"
+                              impact={`Restore ${a.full_name} (${a.login_email}) — deleted ${fmtWhen(a.deleted_at)}. This SaaS Admin sign-in works again.`}
+                              confirmLabel="Restore"
+                              busyLabel="Restoring…"
+                              confirmColor={ACTION_COLORS.restore}
+                              busy={busy}
+                              onConfirm={() => void restore(a.id)}
+                              onCancel={() => setRestoreId(null)}
+                            />
                           )}
                         </>
                       )}

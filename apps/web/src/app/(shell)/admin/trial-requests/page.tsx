@@ -3,7 +3,7 @@ import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import {
-  ACTION_COLORS, ActionButton, ActionStack, DeletedBadge, DetailsRow, IconCheck, IconEye, IconRestore, IconTrash, IconX,
+  ACTION_COLORS, ActionButton, ActionStack, ConfirmAction, DeletedBadge, DetailsRow, IconCheck, IconEye, IconRestore, IconTrash, IconX,
   InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle, ToneBadge, useEscapeClose,
 } from '@/components/record-actions';
 
@@ -61,6 +61,8 @@ export default function TrialRequestsPage() {
   const [branchCode, setBranchCode] = useState('');
   const [adminPassword, setAdminPassword] = useState('');
   const [busy, setBusy] = useState(false);
+  const [pendingConfirm, setPendingConfirm] = useState<{ kind: 'dismiss' | 'restore'; row: TrialRequest } | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -82,7 +84,7 @@ export default function TrialRequestsPage() {
   }, []);
 
   useEscapeClose(expansion !== null, () => setExpansion(null));
-  useEscapeClose(deleteId !== null, () => { setDeleteId(null); setDeleteReason(''); });
+  // Confirmation pop-ups (rule 14) handle their own Escape/backdrop cancel.
 
   async function setStatus(r: TrialRequest, status: string) {
     setError(''); setNotice('');
@@ -113,6 +115,18 @@ export default function TrialRequestsPage() {
       setNotice(`Request from ${r.shop_name} restored.`);
       load();
     } catch (e) { setError(e instanceof Error ? e.message : 'Restore failed'); }
+  }
+
+  async function runPendingConfirm() {
+    if (!pendingConfirm) return;
+    setConfirmBusy(true);
+    try {
+      if (pendingConfirm.kind === 'dismiss') await setStatus(pendingConfirm.row, 'dismissed');
+      else await restore(pendingConfirm.row);
+    } finally {
+      setConfirmBusy(false);
+      setPendingConfirm(null);
+    }
   }
 
   function startConvert(r: TrialRequest) {
@@ -230,7 +244,7 @@ export default function TrialRequestsPage() {
                                 </ActionButton>
                               )}
                               {r.status !== 'dismissed' && (
-                                <ActionButton color={ACTION_COLORS.neutral} onClick={() => void setStatus(r, 'dismissed')}>
+                                <ActionButton color={ACTION_COLORS.neutral} onClick={() => setPendingConfirm({ kind: 'dismiss', row: r })}>
                                   <IconX />
                                   Dismiss
                                 </ActionButton>
@@ -247,7 +261,7 @@ export default function TrialRequestsPage() {
                             </>
                           )}
                           {r.deleted_at && (
-                            <ActionButton color={ACTION_COLORS.restore} onClick={() => void restore(r)}>
+                            <ActionButton color={ACTION_COLORS.restore} onClick={() => setPendingConfirm({ kind: 'restore', row: r })}>
                               <IconRestore />
                               Restore
                             </ActionButton>
@@ -319,6 +333,23 @@ export default function TrialRequestsPage() {
           </table>
         </div>
         </>
+      )}
+
+      {pendingConfirm && (
+        <ConfirmAction
+          title={pendingConfirm.kind === 'dismiss' ? 'Dismiss trial request' : 'Restore trial request'}
+          impact={
+            pendingConfirm.kind === 'dismiss'
+              ? `Dismissing the trial request from ${pendingConfirm.row.shop_name} takes it out of the working queue. It can be reopened later.`
+              : `Restoring the trial request from ${pendingConfirm.row.shop_name} returns it to the queue with status ${STATUS_LABEL[pendingConfirm.row.status]}.`
+          }
+          confirmLabel={pendingConfirm.kind === 'dismiss' ? 'Confirm dismiss' : 'Confirm restore'}
+          busyLabel={pendingConfirm.kind === 'dismiss' ? 'Dismissing…' : 'Restoring…'}
+          confirmColor={pendingConfirm.kind === 'dismiss' ? ACTION_COLORS.neutral : ACTION_COLORS.confirm}
+          busy={confirmBusy}
+          onConfirm={() => void runPendingConfirm()}
+          onCancel={() => setPendingConfirm(null)}
+        />
       )}
     </div>
   );

@@ -3,7 +3,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { api } from '@/lib/api';
 import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
 import {
-  ACTION_COLORS, ActionButton, ActionStack, DeletedBadge, DetailsRow, IconCheck, IconEye,
+  ACTION_COLORS, ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow, IconCheck, IconEye,
   IconPencil, IconRestore, IconTrash, InlineDeleteConfirm, ListEmpty, ListLoading,
   ShowDeletedToggle, ToneBadge, useEscapeClose,
 } from '@/components/record-actions';
@@ -123,6 +123,8 @@ export default function StockConversionsPage() {
   const [returnNarration, setReturnNarration] = useState('');
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteReason, setDeleteReason] = useState('');
+  const [restoring, setRestoring] = useState<DocRow | null>(null);
+  const [cancelFormConfirm, setCancelFormConfirm] = useState(false);
 
   const fail = useCallback((msg: string) => { setNotice(''); setError(msg); }, []);
   const notify = useCallback((msg: string) => { setError(''); setNotice(msg); }, []);
@@ -417,6 +419,16 @@ export default function StockConversionsPage() {
 
   const existingCount = showDeleted ? deletedDocs?.length : docs?.length;
 
+  // Form Cancel discards entered lines, so it confirms in a pop-up first
+  // (owner rule 14) — but only when there is something to lose; cancelling
+  // an untouched new form goes straight back to the list.
+  const formHasEntries = editingId !== null || fNarration.trim() !== ''
+    || [...outLines, ...inLines].some((l) => l.productId !== '' || l.qty.trim() !== '' || l.weight.trim() !== '');
+  function cancelForm() {
+    resetForm();
+    setTab('existing');
+  }
+
   function lineEditor(title: string, which: 'out' | 'in', lines: EditLine[], setter: React.Dispatch<React.SetStateAction<EditLine[]>>, totals: { qty: number; weight: number }) {
     return (
       <div>
@@ -542,7 +554,7 @@ export default function StockConversionsPage() {
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
               {busy ? 'Saving…' : editingId ? 'Save changes' : 'Create draft'}
             </button>
-            <button type="button" className="gv-btn-secondary" onClick={() => { resetForm(); setTab('existing'); }}>Cancel</button>
+            <button type="button" className="gv-btn-secondary" onClick={() => (formHasEntries ? setCancelFormConfirm(true) : cancelForm())}>Cancel</button>
           </div>
         </form>
       </div>
@@ -642,7 +654,7 @@ export default function StockConversionsPage() {
                                 </ActionButton>
                               )}
                               {showDeleted && (
-                                <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => void restore(d.id)}>
+                                <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setRestoring(d)}>
                                   <IconRestore />
                                   Restore
                                 </ActionButton>
@@ -689,25 +701,6 @@ export default function StockConversionsPage() {
           </>
         )}
 
-      {/* ---------- post confirmation ---------- */}
-      {postConfirm && (
-        <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
-          <h4 style={{ marginTop: 0 }}>Post this Stock Conversion?</h4>
-          <p style={{ margin: '0.25rem 0' }}>
-            Branch: <strong>{branchName(postConfirm.branch_id)}</strong> · Date: <strong>{fmtDate(postConfirm.doc_date)}</strong> ·{' '}
-            Out: <strong>{fmtQty(postConfirm.totals.out_qty)} pcs · {fmtGold(postConfirm.totals.out_weight)} g</strong> ·{' '}
-            In: <strong>{fmtQty(postConfirm.totals.in_qty)} pcs · {fmtGold(postConfirm.totals.in_weight)} g</strong>
-          </p>
-          <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
-            Posting cannot be undone — a mistake is corrected with the paired Return (SCR).
-          </p>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
-            <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
-            <button className="gv-btn-secondary" disabled={busy} onClick={() => setPostConfirm(null)}>Cancel</button>
-          </div>
-        </div>
-      )}
-
       {/* ---------- return panel ---------- */}
       {returnFor && (
         <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
@@ -733,6 +726,49 @@ export default function StockConversionsPage() {
         </div>
       )}
       </div>
+
+      {/* ---------- confirmation pop-ups (owner rule 14) ---------- */}
+      {postConfirm && (
+        <ConfirmDialog title="Post this Stock Conversion?" onCancel={() => { if (!busy) setPostConfirm(null); }}>
+          <p style={{ margin: '0 0 0.5rem' }}>
+            Branch: <strong>{branchName(postConfirm.branch_id)}</strong> · Date: <strong>{fmtDate(postConfirm.doc_date)}</strong> ·{' '}
+            Out: <strong>{fmtQty(postConfirm.totals.out_qty)} pcs · {fmtGold(postConfirm.totals.out_weight)} g</strong> ·{' '}
+            In: <strong>{fmtQty(postConfirm.totals.in_qty)} pcs · {fmtGold(postConfirm.totals.in_weight)} g</strong>
+          </p>
+          <p className="gv-muted" style={{ margin: '0 0 0.9rem' }}>
+            Posting cannot be undone — a mistake is corrected with the paired Return (SCR).
+          </p>
+          <div style={{ display: 'flex', gap: '0.6rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+            <button className="gv-btn-secondary" disabled={busy} onClick={() => setPostConfirm(null)}>Cancel</button>
+            {/* data-hotkey="post" keeps the shell's F2 click working on the open pop-up. */}
+            <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
+          </div>
+        </ConfirmDialog>
+      )}
+
+      {restoring && (
+        <ConfirmAction
+          title="Confirm restore"
+          impact={<>{restoring.company_doc_no ?? 'Draft'} · {fmtDate(restoring.doc_date)} · {branchName(restoring.branch_id)} — out {fmtGold(restoring.out_weight ?? 0)} g, in {fmtGold(restoring.in_weight ?? 0)} g.</>}
+          confirmLabel="Restore"
+          busyLabel="Restoring…"
+          confirmColor={ACTION_COLORS.restore}
+          busy={busy}
+          onConfirm={() => { const id = restoring.id; void restore(id).then(() => setRestoring(null)); }}
+          onCancel={() => { if (!busy) setRestoring(null); }}
+        />
+      )}
+
+      {cancelFormConfirm && (
+        <ConfirmAction
+          title={editingId ? 'Discard changes?' : 'Discard this Stock Conversion?'}
+          impact={<>OUT {fmtGold(outTotals.weight)} g · IN {fmtGold(inTotals.weight)} g</>}
+          confirmLabel="Discard"
+          confirmColor={ACTION_COLORS.destructive}
+          onConfirm={() => { setCancelFormConfirm(false); cancelForm(); }}
+          onCancel={() => setCancelFormConfirm(false)}
+        />
+      )}
     </div>
   );
 }

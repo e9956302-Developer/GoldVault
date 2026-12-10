@@ -6,7 +6,7 @@ import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, type StripKey } from '@/components/shortcut-strip';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ACTION_COLORS, ActionButton, ActionStack, DeletedBadge, DetailsRow, IconCheck, IconEye,
+  ACTION_COLORS, ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow, IconCheck, IconEye,
   IconPencil, IconRestore, IconTrash, InlineDeleteConfirm, ListEmpty, ListLoading,
   ShowDeletedToggle, ToneBadge, useEscapeClose,
 } from '@/components/record-actions';
@@ -125,6 +125,7 @@ export default function TransfersPage() {
   const [returnNarration, setReturnNarration] = useState('');
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteReason, setDeleteReason] = useState('');
+  const [restoreConfirm, setRestoreConfirm] = useState<TransferRow | null>(null);
 
   // ---- counter transfer state ----
   const [ctDocs, setCtDocs] = useState<CTRow[] | null>(null);
@@ -147,6 +148,7 @@ export default function TransfersPage() {
   const [ctPostConfirm, setCtPostConfirm] = useState<CTRow | null>(null);
   const [ctDeletingId, setCtDeletingId] = useState<string | null>(null);
   const [ctDeleteReason, setCtDeleteReason] = useState('');
+  const [ctRestoreConfirm, setCtRestoreConfirm] = useState<CTRow | null>(null);
 
   const fail = useCallback((msg: string) => { setNotice(''); setError(msg); }, []);
   const notify = useCallback((msg: string) => { setError(''); setNotice(msg); }, []);
@@ -536,22 +538,31 @@ export default function TransfersPage() {
 
   const trFormOpen = trTab === 'create';
   const ctFormOpen = ctTab === 'create';
+  // A confirmation pop-up (rule 14) is modal: while one is open F2 must not
+  // also save either entity's form behind it — for dispatch/post the shell
+  // handler clicks the pop-up's data-hotkey="post" Confirm button instead,
+  // exactly as it clicked the old inline panel's. F8 likewise stays put.
+  const confirmOpen = Boolean(dispatchConfirm || ctPostConfirm || restoreConfirm || ctRestoreConfirm || deletingId || ctDeletingId);
   usePageShortcuts({
     // F2 saves the open form's draft exactly as its Save button does — but
     // only in the plain create/edit context: when a dispatch/receive/return/
     // post/view panel is open, F2 keeps its previous meaning (the shell
     // handler clicks the panel's Confirm button).
-    onSave: trFormOpen && !dispatchConfirm && !receiveFor && !returnFor && !view
-      ? () => { void saveDraft({ preventDefault: () => undefined } as unknown as React.FormEvent); }
-      : ctFormOpen && !ctPostConfirm && !ctView
-        ? () => { void saveCtDraft({ preventDefault: () => undefined } as unknown as React.FormEvent); }
-        : undefined,
+    onSave: confirmOpen
+      ? undefined
+      : trFormOpen && !receiveFor && !returnFor && !view
+        ? () => { void saveDraft({ preventDefault: () => undefined } as unknown as React.FormEvent); }
+        : ctFormOpen && !ctView
+          ? () => { void saveCtDraft({ preventDefault: () => undefined } as unknown as React.FormEvent); }
+          : undefined,
     saveEnabled: !busy,
-    onF8: trFormOpen
-      ? () => { fromBranchRef.current?.focus(); }
-      : ctFormOpen
-        ? () => { ctBranchRef.current?.focus(); }
-        : undefined,
+    onF8: confirmOpen
+      ? undefined
+      : trFormOpen
+        ? () => { fromBranchRef.current?.focus(); }
+        : ctFormOpen
+          ? () => { ctBranchRef.current?.focus(); }
+          : undefined,
     // No F9/F10 (no discount or payment area on this page) and no Esc: the
     // line rows ARE the cart here — there is no separate entry row to clear.
   });
@@ -750,7 +761,7 @@ export default function TransfersPage() {
                               </ActionButton>
                             )}
                             {showDeleted && (
-                              <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => void restore(d.id)}>
+                              <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setRestoreConfirm(d)}>
                                 <IconRestore />
                                 Restore
                               </ActionButton>
@@ -820,10 +831,9 @@ export default function TransfersPage() {
         </>
       )}
 
-      {/* dispatch confirmation */}
+      {/* dispatch confirmation pop-up (rule 14) */}
       {dispatchConfirm && (
-        <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
-          <h4 style={{ marginTop: 0 }}>Dispatch this transfer?</h4>
+        <ConfirmDialog title="Dispatch this transfer?" onCancel={() => setDispatchConfirm(null)}>
           <p style={{ margin: '0.25rem 0' }}>
             <strong>{dispatchConfirm.from_branch_name} → {dispatchConfirm.to_branch_name}</strong> · Date: <strong>{fmtDate(dispatchConfirm.doc_date)}</strong> ·{' '}
             {Number(dispatchConfirm.line_count)} line(s).
@@ -831,11 +841,31 @@ export default function TransfersPage() {
           <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
             Dispatching cannot be undone — a mistake is corrected with the paired Return (TRR).
           </p>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
-            <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doDispatch}>{busy ? 'Dispatching…' : 'Confirm dispatch'}</button>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem', justifyContent: 'flex-end' }}>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setDispatchConfirm(null)}>Cancel</button>
+            <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doDispatch}>{busy ? 'Dispatching…' : 'Confirm dispatch'}</button>
           </div>
-        </div>
+        </ConfirmDialog>
+      )}
+
+      {/* restore confirmation pop-up (rule 14) */}
+      {restoreConfirm && (
+        <ConfirmAction
+          title="Restore this transfer?"
+          impact={(
+            <>
+              <strong>{restoreConfirm.from_branch_name} → {restoreConfirm.to_branch_name}</strong> · Date: <strong>{fmtDate(restoreConfirm.doc_date)}</strong> ·{' '}
+              {Number(restoreConfirm.line_count)} line(s).
+              {restoreConfirm.delete_reason && <> · Delete reason: {restoreConfirm.delete_reason}</>}
+            </>
+          )}
+          confirmLabel="Restore"
+          busyLabel="Restoring…"
+          confirmColor={ACTION_COLORS.restore}
+          busy={busy}
+          onConfirm={() => { void (async () => { await restore(restoreConfirm.id); setRestoreConfirm(null); })(); }}
+          onCancel={() => setRestoreConfirm(null)}
+        />
       )}
 
       {/* receive panel */}
@@ -1090,7 +1120,7 @@ export default function TransfersPage() {
                               </ActionButton>
                             )}
                             {ctShowDeleted && (
-                              <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => void restoreCt(d.id)}>
+                              <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setCtRestoreConfirm(d)}>
                                 <IconRestore />
                                 Restore
                               </ActionButton>
@@ -1135,10 +1165,9 @@ export default function TransfersPage() {
         </>
       )}
 
-      {/* counter post confirmation */}
+      {/* counter post confirmation pop-up (rule 14) */}
       {ctPostConfirm && (
-        <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
-          <h4 style={{ marginTop: 0 }}>Post this counter transfer?</h4>
+        <ConfirmDialog title="Post this counter transfer?" onCancel={() => setCtPostConfirm(null)}>
           <p style={{ margin: '0.25rem 0' }}>
             <strong>{ctPostConfirm.from_counter_name} → {ctPostConfirm.to_counter_name}</strong> · Date: <strong>{fmtDate(ctPostConfirm.doc_date)}</strong> ·{' '}
             Gold: <strong>{fmtGold(ctPostConfirm.gold_weight)} g</strong> · Cash: <strong>Rs {fmtRs(ctPostConfirm.cash_amount)}</strong>
@@ -1146,11 +1175,31 @@ export default function TransfersPage() {
           <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
             A posted counter transfer cannot be edited or returned — correct it with a new transfer back.
           </p>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
-            <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doCtPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem', justifyContent: 'flex-end' }}>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setCtPostConfirm(null)}>Cancel</button>
+            <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doCtPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
           </div>
-        </div>
+        </ConfirmDialog>
+      )}
+
+      {/* counter restore confirmation pop-up (rule 14) */}
+      {ctRestoreConfirm && (
+        <ConfirmAction
+          title="Restore this counter transfer?"
+          impact={(
+            <>
+              <strong>{ctRestoreConfirm.from_counter_name} → {ctRestoreConfirm.to_counter_name}</strong> · Date: <strong>{fmtDate(ctRestoreConfirm.doc_date)}</strong> ·{' '}
+              Gold: <strong>{fmtGold(ctRestoreConfirm.gold_weight)} g</strong> · Cash: <strong>Rs {fmtRs(ctRestoreConfirm.cash_amount)}</strong>
+              {ctRestoreConfirm.delete_reason && <> · Delete reason: {ctRestoreConfirm.delete_reason}</>}
+            </>
+          )}
+          confirmLabel="Restore"
+          busyLabel="Restoring…"
+          confirmColor={ACTION_COLORS.restore}
+          busy={busy}
+          onConfirm={() => { void (async () => { await restoreCt(ctRestoreConfirm.id); setCtRestoreConfirm(null); })(); }}
+          onCancel={() => setCtRestoreConfirm(null)}
+        />
       )}
       </div>
     </div>

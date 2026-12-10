@@ -4,8 +4,8 @@ import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ACTION_COLORS, ActionButton, ActionStack, DeletedBadge, DetailsRow, IconCheck, IconEye,
-  IconPencil, IconRestore, IconTrash, InlineDeleteConfirm, ListEmpty, ListLoading,
+  ACTION_COLORS, ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow,
+  IconCheck, IconEye, IconPencil, IconRestore, IconTrash, InlineDeleteConfirm, ListEmpty, ListLoading,
   ShowDeletedToggle, ToneBadge, useEscapeClose,
 } from '@/components/record-actions';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
@@ -200,6 +200,14 @@ export default function SalesPage() {
   const [returnNarration, setReturnNarration] = useState('');
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteReason, setDeleteReason] = useState('');
+  // Rule 14 pop-up confirmations for the actions that used to run at once.
+  const [itemRestoring, setItemRestoring] = useState<StockItem | null>(null);
+  const [restoring, setRestoring] = useState<DocRow | null>(null);
+  const [returnConfirm, setReturnConfirm] = useState(false);
+  const closeItemRestoring = useCallback(() => setItemRestoring(null), []);
+  const closeRestoring = useCallback(() => setRestoring(null), []);
+  const closePostConfirm = useCallback(() => setPostConfirm(null), []);
+  const closeReturnConfirm = useCallback(() => setReturnConfirm(false), []);
 
   const fail = useCallback((msg: string) => { setNotice(''); setError(msg); }, []);
   const notify = useCallback((msg: string) => { setError(''); setNotice(msg); }, []);
@@ -275,9 +283,10 @@ export default function SalesPage() {
     setBusy(true);
     try {
       await api(`/stock-items/${id}/restore`, { method: 'POST', body: '{}' });
+      setItemRestoring(null);
       notify('Stock item restored — its stock is back in the branch.');
       await loadItems(); if (showDeletedItems) await loadDeletedItems();
-    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+    } catch (err: any) { setItemRestoring(null); fail(err.message); } finally { setBusy(false); }
   }
 
   const partyById = useMemo(() => new Map(parties.map((p) => [p.id, p])), [parties]);
@@ -558,10 +567,11 @@ export default function SalesPage() {
       });
       const companyNo = r.companyDocNo ?? r.company_doc_no ?? '';
       const serialNo = r.branchSerialNo ?? r.branch_serial_no ?? '';
+      setReturnConfirm(false);
       setReturnFor(null);
       notify(`Return posted — Company document no. ${companyNo} · Branch serial ${serialNo}. The items are back in stock under the same tags.`);
       await reloadDocs();
-    } catch (err: any) { fail(err.message); }
+    } catch (err: any) { setReturnConfirm(false); fail(err.message); }
     finally { setBusy(false); }
   }
 
@@ -581,9 +591,10 @@ export default function SalesPage() {
     setBusy(true); fail(''); setNotice('');
     try {
       await api(`/sales/${id}/restore`, { method: 'POST', body: '{}' });
+      setRestoring(null);
       notify('Document restored.');
       await reloadDocs();
-    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+    } catch (err: any) { setRestoring(null); fail(err.message); } finally { setBusy(false); }
   }
 
   const customerLabel = (d: DocRow) => d.party_name ?? d.customer_name ?? '—';
@@ -715,7 +726,7 @@ export default function SalesPage() {
         <ShowDeletedToggle
           showDeleted={showDeletedItems}
           noun="tags"
-          onToggle={() => { setShowDeletedItems((value) => !value); setItemDetailsId(null); setItemDeletingId(null); }}
+          onToggle={() => { setShowDeletedItems((value) => !value); setItemDetailsId(null); setItemDeletingId(null); setItemRestoring(null); }}
         />
       </div>
 
@@ -772,7 +783,7 @@ export default function SalesPage() {
                               </ActionButton>
                             )}
                             {showDeletedItems && (
-                              <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => void restoreItem(i.id)}>
+                              <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setItemRestoring(i)}>
                                 <IconRestore />
                                 Restore
                               </ActionButton>
@@ -996,7 +1007,7 @@ export default function SalesPage() {
         <ShowDeletedToggle
           showDeleted={showDeleted}
           noun="sales"
-          onToggle={() => { setShowDeleted((value) => !value); setDetailsId(null); setDeletingId(null); setPostConfirm(null); setReturnFor(null); }}
+          onToggle={() => { setShowDeleted((value) => !value); setDetailsId(null); setDeletingId(null); setPostConfirm(null); setReturnFor(null); setReturnConfirm(false); setRestoring(null); }}
         />
         {!showDeleted && (
           <button className="gv-btn" style={{ width: 'auto' }} onClick={openCreate}>New Sale</button>
@@ -1080,7 +1091,7 @@ export default function SalesPage() {
                               </ActionButton>
                             )}
                             {showDeleted && (
-                              <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => void restore(d.id)}>
+                              <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setRestoring(d)}>
                                 <IconRestore />
                                 Restore
                               </ActionButton>
@@ -1170,11 +1181,11 @@ export default function SalesPage() {
         </>
       )}
 
-      {/* ---------- post confirmation ---------- */}
+      {/* ---------- post confirmation (rule 14 pop-up; the Confirm post
+          button keeps data-hotkey="post" so F2 still clicks it) ---------- */}
       {postConfirm && (
-        <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
-          <h4 style={{ marginTop: 0 }}>Post this Sale?</h4>
-          <p style={{ margin: '0.25rem 0' }}>
+        <ConfirmDialog title="Post this Sale?" onCancel={closePostConfirm}>
+          <p style={{ margin: '0 0 0.5rem' }}>
             Customer: <strong>{customerLabel(postConfirm)}</strong> · Date: <strong>{fmtDate(postConfirm.doc_date)}</strong> ·{' '}
             Items: <strong>{postConfirm.lines.map((l) => l.tag_no).join(', ')}</strong> ·{' '}
             Gold value: <strong>Rs {fmtRs(postConfirm.totals.gold_value)}</strong> · Discount: <strong>Rs {fmtRs(postConfirm.totals.discount)}</strong> ·{' '}
@@ -1183,14 +1194,14 @@ export default function SalesPage() {
               <> · Receivable on the customer: <strong>Rs {fmtRs(Number(postConfirm.total_amount) - Number(postConfirm.received_amount))}</strong></>
             )}
           </p>
-          <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
+          <p className="gv-muted" style={{ margin: '0 0 0.9rem' }}>
             Posting cannot be undone — a mistake is corrected with the paired Return (SLR).
           </p>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
+          <div style={{ display: 'flex', gap: '0.6rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+            <ActionButton color={ACTION_COLORS.cancel} disabled={busy} onClick={closePostConfirm}>Cancel</ActionButton>
             <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
-            <button className="gv-btn-secondary" disabled={busy} onClick={() => setPostConfirm(null)}>Cancel</button>
           </div>
-        </div>
+        </ConfirmDialog>
       )}
 
       {/* ---------- return panel ---------- */}
@@ -1232,13 +1243,59 @@ export default function SalesPage() {
             </div>
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
-            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doReturn}>{busy ? 'Posting return…' : 'Confirm — post the Return'}</button>
+            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={() => { if (!returnDate) { fail('Choose the return date.'); return; } setReturnConfirm(true); }}>{busy ? 'Posting return…' : 'Confirm — post the Return'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setReturnFor(null)}>Cancel</button>
           </div>
         </div>
       )}
       </div>
       </>)}
+
+      {/* ---------- rule 14 pop-up confirmations ---------- */}
+      {itemRestoring && (
+        <ConfirmAction
+          title="Restore tagged stock item?"
+          impact={`Restore tag ${itemRestoring.tag_no} — ${itemRestoring.product_name}, net ${fmtGold(itemRestoring.net_weight)} g, gross ${fmtGold(itemRestoring.gross_weight)} g, labour Rs ${fmtRs(itemRestoring.labour)}. Its stock is back in the branch.`}
+          confirmLabel="Restore"
+          busyLabel="Restoring…"
+          confirmColor={ACTION_COLORS.restore}
+          busy={busy}
+          onConfirm={() => void restoreItem(itemRestoring.id)}
+          onCancel={closeItemRestoring}
+        />
+      )}
+      {restoring && (
+        <ConfirmAction
+          title="Restore sale?"
+          impact={`Restore ${restoring.company_doc_no ?? 'this draft'} — ${customerLabel(restoring)}, ${fmtDate(restoring.doc_date)}, ${restoring.line_count} item(s), total Rs ${fmtRs(restoring.total_amount)}, received Rs ${fmtRs(restoring.received_amount)}.`}
+          confirmLabel="Restore"
+          busyLabel="Restoring…"
+          confirmColor={ACTION_COLORS.restore}
+          busy={busy}
+          onConfirm={() => void restore(restoring.id)}
+          onCancel={closeRestoring}
+        />
+      )}
+      {returnFor && returnConfirm && (
+        <ConfirmAction
+          title={`Post the Return for ${returnFor.company_doc_no ?? 'this document'}?`}
+          impact={<>
+            The Return (SLR) fully reverses this sale — customer <strong>{customerLabel(returnFor)}</strong>,{' '}
+            total <strong>Rs {fmtRs(returnFor.total_amount)}</strong>, received <strong>Rs {fmtRs(returnFor.received_amount)}</strong>
+            {returnFor.posted_amount_delta !== null && <>, recorded cash effect <strong>Rs {fmtRs(returnFor.posted_amount_delta)}</strong></>},{' '}
+            tags <strong>{returnFor.lines.map((l) => l.tag_no).join(', ')}</strong>.{' '}
+            Return date: <strong>{fmtDate(returnDate)}</strong> · Counter session:{' '}
+            <strong>{returnSessions.find((c) => c.open_session_id === returnSessionId)?.name ?? 'No counter movement'}</strong>
+            {returnNarration.trim() !== '' && <> · Narration: <strong>{returnNarration.trim()}</strong></>}.
+          </>}
+          confirmLabel="Confirm — post the Return"
+          busyLabel="Posting return…"
+          confirmColor={ACTION_COLORS.modify}
+          busy={busy}
+          onConfirm={() => void doReturn()}
+          onCancel={closeReturnConfirm}
+        />
+      )}
     </div>
   );
 }

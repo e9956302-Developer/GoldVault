@@ -7,7 +7,7 @@ import { formEnterChain, usePageShortcuts } from '@/components/use-page-shortcut
 import { ShortcutStrip, type StripKey } from '@/components/shortcut-strip';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ACTION_COLORS, ActionButton, ActionStack, DeletedBadge, DetailsRow, IconCheck, IconEye,
+  ACTION_COLORS, ActionButton, ActionStack, ConfirmAction, DeletedBadge, DetailsRow, IconCheck, IconEye,
   IconRestore, ListEmpty, ListLoading, ShowDeletedToggle, ToneBadge, useEscapeClose,
 } from '@/components/record-actions';
 
@@ -131,6 +131,12 @@ export default function RepairsPage() {
   const [returnDate, setReturnDate] = useState(today());
   const [returnSessionId, setReturnSessionId] = useState('');
   const [returnNarration, setReturnNarration] = useState('');
+
+  // rule 14 pop-up confirmations: lifecycle steps and the final confirm
+  // inside the deliver / return data-entry panels
+  const [statusConfirm, setStatusConfirm] = useState<{ job: RepairRow; status: 'in_workshop' | 'ready'; label: string } | null>(null);
+  const [deliverConfirm, setDeliverConfirm] = useState(false);
+  const [returnConfirm, setReturnConfirm] = useState(false);
 
   const fail = useCallback((msg: string) => { setNotice(''); setError(msg); }, []);
   const notify = useCallback((msg: string) => { setError(''); setNotice(msg); }, []);
@@ -257,7 +263,7 @@ export default function RepairsPage() {
       await reload();
       if (view && view.id === job.id) await refreshView(job.id);
     } catch (err: any) { fail(err.message); }
-    finally { setBusy(false); }
+    finally { setBusy(false); setStatusConfirm(null); }
   }
 
   function openDeliver(job: RepairRow) {
@@ -269,19 +275,26 @@ export default function RepairsPage() {
     setReturnFor(null);
   }
 
-  async function doDeliver() {
-    if (!deliverFor) return;
+  function validateDeliver(): { final: number; paid: number | null; weight: number } | null {
     const final = parseNum(dFinalCharges); const paid = parseNum(dPaidAmount); const weight = parseNum(dDeliveryWeight);
-    if (final === null || Number.isNaN(final)) { fail('Enter the final charges.'); return; }
-    if (paid !== null && Number.isNaN(paid)) { fail('The amount paid must be a number.'); return; }
-    if (weight === null || Number.isNaN(weight)) { fail('Enter the weight at delivery — it is compared with the intake weight.'); return; }
-    if (final < 0) { fail('The final charges cannot be negative.'); return; }
-    if ((paid ?? 0) < 0) { fail('The amount paid cannot be negative.'); return; }
-    if (weight < 0) { fail('The delivery weight cannot be negative.'); return; }
+    if (final === null || Number.isNaN(final)) { fail('Enter the final charges.'); return null; }
+    if (paid !== null && Number.isNaN(paid)) { fail('The amount paid must be a number.'); return null; }
+    if (weight === null || Number.isNaN(weight)) { fail('Enter the weight at delivery — it is compared with the intake weight.'); return null; }
+    if (final < 0) { fail('The final charges cannot be negative.'); return null; }
+    if ((paid ?? 0) < 0) { fail('The amount paid cannot be negative.'); return null; }
+    if (weight < 0) { fail('The delivery weight cannot be negative.'); return null; }
     if ((paid ?? 0) > 0 && !dSessionId) {
       fail('The customer is paying part of the charges now — choose the counter session the cash goes into.');
-      return;
+      return null;
     }
+    return { final, paid, weight };
+  }
+
+  async function doDeliver() {
+    if (!deliverFor) return;
+    const valid = validateDeliver();
+    if (!valid) { setDeliverConfirm(false); return; }
+    const { final, paid, weight } = valid;
     setBusy(true); fail(''); setNotice('');
     try {
       const r = await api<any>(`/repairs/${deliverFor.id}/deliver`, {
@@ -299,7 +312,7 @@ export default function RepairsPage() {
       await reload();
       if (view && view.id === jobId) await refreshView(jobId);
     } catch (err: any) { fail(err.message); }
-    finally { setBusy(false); }
+    finally { setBusy(false); setDeliverConfirm(false); }
   }
 
   function openReturn(job: RepairRow) {
@@ -308,10 +321,15 @@ export default function RepairsPage() {
     setDeliverFor(null);
   }
 
+  function validateReturn(): boolean {
+    if (!returnDate) { fail('Choose the return date.'); return false; }
+    if (returnDate > today()) { fail('The return date cannot be in the future.'); return false; }
+    return true;
+  }
+
   async function doReturn() {
     if (!returnFor) return;
-    if (!returnDate) { fail('Choose the return date.'); return; }
-    if (returnDate > today()) { fail('The return date cannot be in the future.'); return; }
+    if (!validateReturn()) { setReturnConfirm(false); return; }
     setBusy(true); fail(''); setNotice('');
     try {
       const r = await api<any>(`/repairs/${returnFor.id}/return`, {
@@ -328,7 +346,7 @@ export default function RepairsPage() {
       await reload();
       if (view && view.id === jobId) await refreshView(jobId);
     } catch (err: any) { fail(err.message); }
-    finally { setBusy(false); }
+    finally { setBusy(false); setReturnConfirm(false); }
   }
 
   useEscapeClose(detailsId !== null, () => setDetailsId(null));
@@ -336,7 +354,7 @@ export default function RepairsPage() {
   // REQ-139 shortcuts: active only while the Create tab shows the intake
   // form (deliver/return panels keep their existing behaviour — F10 still
   // focuses the deliver "Paid now" field via the shell's data-hotkey scheme).
-  const intakeActive = tab === 'create' && !deliverFor && !returnFor;
+  const intakeActive = tab === 'create' && !deliverFor && !returnFor && !statusConfirm && !deliverConfirm && !returnConfirm;
   const intakeKeys: StripKey[] = [
     { kbd: 'Enter', label: 'Next field' },
     { kbd: 'F2', label: 'Save Transaction' },
@@ -512,13 +530,13 @@ export default function RepairsPage() {
                             {detailsId === j.id ? 'Close' : 'Details'}
                           </ActionButton>
                           {!showDeleted && !j.is_return && j.status === 'received' && (
-                            <ActionButton color={ACTION_COLORS.positive} disabled={busy} onClick={() => void doStatus(j, 'in_workshop')}>
+                            <ActionButton color={ACTION_COLORS.positive} disabled={busy} onClick={() => setStatusConfirm({ job: j, status: 'in_workshop', label: 'Start work' })}>
                               <IconCheck />
                               Start work
                             </ActionButton>
                           )}
                           {!showDeleted && !j.is_return && j.status === 'in_workshop' && (
-                            <ActionButton color={ACTION_COLORS.positive} disabled={busy} onClick={() => void doStatus(j, 'ready')}>
+                            <ActionButton color={ACTION_COLORS.positive} disabled={busy} onClick={() => setStatusConfirm({ job: j, status: 'ready', label: 'Mark ready' })}>
                               <IconCheck />
                               Mark ready
                             </ActionButton>
@@ -529,7 +547,7 @@ export default function RepairsPage() {
                                 <IconCheck />
                                 Deliver
                               </ActionButton>
-                              <ActionButton color={ACTION_COLORS.neutral} disabled={busy} onClick={() => void doStatus(j, 'in_workshop')}>
+                              <ActionButton color={ACTION_COLORS.neutral} disabled={busy} onClick={() => setStatusConfirm({ job: j, status: 'in_workshop', label: 'Back to workshop' })}>
                                 <IconRestore />
                                 Back to workshop
                               </ActionButton>
@@ -686,7 +704,7 @@ export default function RepairsPage() {
             </div>
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
-            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doDeliver}>{busy ? 'Delivering…' : 'Confirm delivery'}</button>
+            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={() => { if (validateDeliver()) { setError(''); setDeliverConfirm(true); } }}>{busy ? 'Delivering…' : 'Confirm delivery'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setDeliverFor(null)}>Cancel</button>
           </div>
         </div>
@@ -738,12 +756,77 @@ export default function RepairsPage() {
             </div>
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
-            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doReturn}>{busy ? 'Posting return…' : 'Confirm — cancel the job'}</button>
+            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={() => { if (validateReturn()) { setError(''); setReturnConfirm(true); } }}>{busy ? 'Posting return…' : 'Confirm — cancel the job'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setReturnFor(null)}>Cancel</button>
           </div>
         </div>
       )}
       </div>
+
+      {/* ---------- rule 14 confirmation pop-ups ---------- */}
+      {statusConfirm && (
+        <ConfirmAction
+          title={`${statusConfirm.label}?`}
+          confirmLabel={statusConfirm.label}
+          confirmColor={statusConfirm.label === 'Back to workshop' ? ACTION_COLORS.neutral : ACTION_COLORS.positive}
+          busy={busy}
+          onConfirm={() => void doStatus(statusConfirm.job, statusConfirm.status)}
+          onCancel={() => { if (!busy) setStatusConfirm(null); }}
+          impact={<>
+            Job <strong>{statusConfirm.job.company_doc_no ?? '—'}</strong>
+            {statusConfirm.job.branch_serial_no && <> · {statusConfirm.job.branch_serial_no}</>}
+            <br />Customer: <strong>{statusConfirm.job.customer_name}</strong>
+            <br />Item: {statusConfirm.job.item_description}
+            <br />Estimated charges: Rs {fmtRs(statusConfirm.job.estimated_charges)} · Promised: {fmtDate(statusConfirm.job.promised_date)}
+            <br />Status: {STATUS_LABEL[statusConfirm.job.status] ?? statusConfirm.job.status} → {STATUS_LABEL[statusConfirm.status] ?? statusConfirm.status}
+          </>}
+        />
+      )}
+      {deliverFor && deliverConfirm && (
+        <ConfirmAction
+          title="Confirm delivery"
+          confirmLabel="Confirm delivery"
+          busyLabel="Delivering…"
+          confirmColor={ACTION_COLORS.positive}
+          busy={busy}
+          onConfirm={() => void doDeliver()}
+          onCancel={() => { if (!busy) setDeliverConfirm(false); }}
+          impact={<>
+            Job <strong>{deliverFor.company_doc_no ?? '—'}</strong>
+            {deliverFor.branch_serial_no && <> · {deliverFor.branch_serial_no}</>}
+            <br />Customer: <strong>{deliverFor.customer_name}</strong>
+            <br />Item: {deliverFor.item_description}
+            <br />Final charges: Rs {fmtRs(parseNum(dFinalCharges) ?? 0)} · Paid now: Rs {fmtRs(parseNum(dPaidAmount) ?? 0)}
+            <br />Balance to the customer&apos;s account: Rs {fmtRs(Math.max(0, (parseNum(dFinalCharges) ?? 0) - (parseNum(dPaidAmount) ?? 0)))}
+            <br />Weight: {fmtGold(deliverFor.gross_weight_intake)} g at intake → {fmtGold(parseNum(dDeliveryWeight) ?? 0)} g at delivery
+            {dSessionId && <><br />Counter: {deliverSessions.find((c) => c.open_session_id === dSessionId)?.name ?? ''}</>}
+          </>}
+        />
+      )}
+      {returnFor && returnConfirm && (
+        <ConfirmAction
+          title={`Cancel job ${returnFor.company_doc_no ?? ''} with its Return (RPR)?`}
+          confirmLabel="Confirm — cancel the job"
+          busyLabel="Posting return…"
+          confirmColor={ACTION_COLORS.modify}
+          busy={busy}
+          onConfirm={() => void doReturn()}
+          onCancel={() => { if (!busy) setReturnConfirm(false); }}
+          impact={<>
+            Job <strong>{returnFor.company_doc_no ?? '—'}</strong>
+            {returnFor.branch_serial_no && <> · {returnFor.branch_serial_no}</>}
+            <br />Customer: <strong>{returnFor.customer_name}</strong>
+            <br />Item: {returnFor.item_description}
+            <br />Status: {STATUS_LABEL[returnFor.status] ?? returnFor.status} → Cancelled · Return date: {fmtDate(returnDate)}
+            {returnFor.status === 'delivered' && (
+              <><br />Receivable reversed: Rs {fmtRs(returnFor.posted_amount_delta ?? '0')}
+              {Number(returnFor.paid_amount ?? '0') !== 0 && <> · Paid at delivery taken back: Rs {fmtRs(returnFor.paid_amount ?? '0')}</>}</>
+            )}
+            {returnSessionId && <><br />Counter: {returnSessions.find((c) => c.open_session_id === returnSessionId)?.name ?? ''}</>}
+            {returnNarration.trim() && <><br />Narration: {returnNarration.trim()}</>}
+          </>}
+        />
+      )}
     </div>
   );
 }

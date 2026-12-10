@@ -4,7 +4,7 @@ import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ACTION_COLORS, ActionButton, ActionStack, DetailsRow, IconCheck, IconEye, IconPencil, IconRestore,
+  ACTION_COLORS, ActionButton, ActionStack, ConfirmAction, DetailsRow, IconCheck, IconEye, IconPencil, IconRestore,
   IconTrash, IconX, InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle, useEscapeClose,
 } from '@/components/record-actions';
 
@@ -27,6 +27,7 @@ export default function CompanyRolesPage() {
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameText, setRenameText] = useState('');
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [confirmRestore, setConfirmRestore] = useState<Role | null>(null);
   const [deleteReason, setDeleteReason] = useState('');
   const [rightsRole, setRightsRole] = useState<Role | null>(null);
   const [rights, setRights] = useState<string[]>([]);
@@ -284,7 +285,7 @@ export default function CompanyRolesPage() {
                             </>
                           )}
                           {showDeleted && (
-                            <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => void restore(r.id)}>
+                            <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setConfirmRestore(r)}>
                               <IconRestore />
                               Restore
                             </ActionButton>
@@ -322,6 +323,19 @@ export default function CompanyRolesPage() {
             </>
           )}
         </>
+      )}
+
+      {confirmRestore && (
+        <ConfirmAction
+          title="Restore role"
+          impact={`${confirmRestore.name} returns to the role list with its ${confirmRestore.rights.length} right(s).`}
+          confirmLabel="Restore"
+          busyLabel="Working…"
+          confirmColor={ACTION_COLORS.restore}
+          busy={busy}
+          onConfirm={async () => { await restore(confirmRestore.id); setConfirmRestore(null); }}
+          onCancel={() => setConfirmRestore(null)}
+        />
       )}
     </div>
   );

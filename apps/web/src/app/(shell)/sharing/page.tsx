@@ -4,7 +4,7 @@ import { api, getToken } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ACTION_COLORS, ActionButton, ActionStack, DetailsRow, IconCheck, IconEye, IconRestore,
+  ACTION_COLORS, ActionButton, ActionStack, ConfirmAction, DetailsRow, IconCheck, IconEye, IconRestore,
   IconTrash, ListEmpty, ListLoading, ToneBadge, useEscapeClose,
 } from '@/components/record-actions';
 
@@ -93,6 +93,11 @@ export default function SharingPage() {
   const [categoryFilter, setCategoryFilter] = useState('');
   const [busyCardId, setBusyCardId] = useState<string | null>(null);
   const [detailsId, setDetailsId] = useState<string | null>(null);
+  // Rule 14: share / stop-sharing confirmations open in the pop-up window.
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    title: string; impact: React.ReactNode; confirmLabel: string; busyLabel: string;
+    confirmColor: string; run: () => void;
+  } | null>(null);
 
   const loadSettings = useCallback(async () => {
     try { setSettings(await api<Settings>('/sharing/settings')); } catch (err: any) { setError(err.message); }
@@ -155,6 +160,23 @@ export default function SharingPage() {
       setNotice(shared ? 'Design card sharing updated.' : 'Design card removed from sharing.');
       loadLibrary(categoryFilter);
     } catch (err: any) { setError(err.message); } finally { setFlagBusy(false); }
+  }
+
+  function confirmApplyFlag(shared: boolean) {
+    if (!flagProduct) { setError('Choose a product first.'); return; }
+    if (!flagWithin && !flagCross) { setError('Tick at least one sharing scope.'); return; }
+    const productName = products.find((p) => p.id === flagProduct)?.name ?? 'This design';
+    const scopes = [flagWithin ? 'within my company' : null, flagCross ? 'across companies' : null].filter(Boolean).join(' and ');
+    setPendingConfirm({
+      title: shared ? 'Share this design?' : 'Stop sharing this design?',
+      impact: shared
+        ? `“${productName}” will be shared ${scopes}${flagCategory ? ` under library category “${flagCategory}”` : ''}.`
+        : `“${productName}” will stop being shared ${scopes}.`,
+      confirmLabel: shared ? 'Share design' : 'Stop sharing',
+      busyLabel: 'Working…',
+      confirmColor: shared ? ACTION_COLORS.positive : ACTION_COLORS.delete,
+      run: () => void applyFlag(shared),
+    });
   }
 
   async function cardFlag(card: Card, scope: 'within' | 'cross', shared: boolean) {
@@ -223,15 +245,36 @@ export default function SharingPage() {
                       </ActionButton>
                       {own ? (
                         <>
-                          <ActionButton color={ACTION_COLORS.positive} disabled={busyCardId === c.id} onClick={() => void cardFlag(c, 'cross', true)}>
+                          <ActionButton color={ACTION_COLORS.positive} disabled={busyCardId === c.id} onClick={() => setPendingConfirm({
+                            title: 'Share across companies?',
+                            impact: `“${c.name}”${c.category ? ` (${c.category})` : ''} will be flagged for cross-company sharing — other companies with a receive-in grant can see the design card (photo and design details, never prices or stock) while your cross-company switch and the operator's share-out grant are in force.`,
+                            confirmLabel: 'Share across companies',
+                            busyLabel: 'Working…',
+                            confirmColor: ACTION_COLORS.positive,
+                            run: () => void cardFlag(c, 'cross', true),
+                          })}>
                             <IconCheck />
                             Share across companies
                           </ActionButton>
-                          <ActionButton color={ACTION_COLORS.modify} disabled={busyCardId === c.id} onClick={() => void cardFlag(c, 'cross', false)}>
+                          <ActionButton color={ACTION_COLORS.modify} disabled={busyCardId === c.id} onClick={() => setPendingConfirm({
+                            title: 'Stop cross-company sharing?',
+                            impact: `“${c.name}”${c.category ? ` (${c.category})` : ''} will no longer be shared across companies. Sharing within your company is unchanged.`,
+                            confirmLabel: 'Stop cross-company',
+                            busyLabel: 'Working…',
+                            confirmColor: ACTION_COLORS.modify,
+                            run: () => void cardFlag(c, 'cross', false),
+                          })}>
                             <IconTrash />
                             Stop cross-company
                           </ActionButton>
-                          <ActionButton color={ACTION_COLORS.delete} disabled={busyCardId === c.id} onClick={() => void cardFlag(c, 'within', false)}>
+                          <ActionButton color={ACTION_COLORS.delete} disabled={busyCardId === c.id} onClick={() => setPendingConfirm({
+                            title: 'Stop sharing in company?',
+                            impact: `“${c.name}”${c.category ? ` (${c.category})` : ''} will no longer be shared within your company and leaves the design library.`,
+                            confirmLabel: 'Stop sharing in company',
+                            busyLabel: 'Working…',
+                            confirmColor: ACTION_COLORS.delete,
+                            run: () => void cardFlag(c, 'within', false),
+                          })}>
                             <IconTrash />
                             Stop sharing in company
                           </ActionButton>
@@ -334,10 +377,10 @@ export default function SharingPage() {
           </label>
         </div>
         <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-          <button className="gv-btn" type="button" disabled={flagBusy} style={{ width: 'auto' }} onClick={() => applyFlag(true)}>
+          <button className="gv-btn" type="button" disabled={flagBusy} style={{ width: 'auto' }} onClick={() => confirmApplyFlag(true)}>
             {flagBusy ? 'Working…' : 'Share design'}
           </button>
-          <button className="gv-btn-secondary" type="button" disabled={flagBusy} onClick={() => applyFlag(false)}>
+          <button className="gv-btn-secondary" type="button" disabled={flagBusy} onClick={() => confirmApplyFlag(false)}>
             Stop sharing
           </button>
         </div>
@@ -383,6 +426,19 @@ export default function SharingPage() {
         </>
       )}
       </>
+      )}
+
+      {pendingConfirm && (
+        <ConfirmAction
+          title={pendingConfirm.title}
+          impact={pendingConfirm.impact}
+          confirmLabel={pendingConfirm.confirmLabel}
+          busyLabel={pendingConfirm.busyLabel}
+          confirmColor={pendingConfirm.confirmColor}
+          busy={flagBusy || busyCardId !== null}
+          onConfirm={() => { const run = pendingConfirm.run; setPendingConfirm(null); run(); }}
+          onCancel={() => setPendingConfirm(null)}
+        />
       )}
     </div>
   );

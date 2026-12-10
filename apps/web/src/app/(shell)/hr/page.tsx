@@ -7,7 +7,7 @@ import { ShortcutStrip, type StripKey } from '@/components/shortcut-strip';
 import { useCompanyPages, sectionVisible } from '@/components/use-company-pages';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ACTION_COLORS, ActionButton, ActionStack, DeletedBadge, DetailsRow, IconCheck, IconEye,
+  ACTION_COLORS, ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow, IconCheck, IconEye,
   IconPencil, IconRestore, IconTrash, InlineDeleteConfirm, ListEmpty, ListLoading,
   ShowDeletedToggle, ToneBadge, useEscapeClose,
 } from '@/components/record-actions';
@@ -344,6 +344,9 @@ export default function HrPage() {
   const [advSessionId, setAdvSessionId] = useState('');
   const [advReason, setAdvReason] = useState('');
   const [advPostConfirm, setAdvPostConfirm] = useState<AdvanceRow | null>(null);
+  const [restoringAdv, setRestoringAdv] = useState<AdvanceRow | null>(null);
+  const [restoringBonus, setRestoringBonus] = useState<BonusRow | null>(null);
+  const [pendingLock, setPendingLock] = useState<boolean | null>(null);
   const [advDeletingId, setAdvDeletingId] = useState<string | null>(null);
   const [advDetailsId, setAdvDetailsId] = useState<string | null>(null);
   const [advDeleteReason, setAdvDeleteReason] = useState('');
@@ -536,6 +539,12 @@ export default function HrPage() {
   const [payDetailsId, setPayDetailsId] = useState<string | null>(null);
   const [payDeleteReason, setPayDeleteReason] = useState('');
   const [payTab, setPayTab] = useState<RecordTabKey>('existing');
+  const [restoringPay, setRestoringPay] = useState<PayrollRow | null>(null);
+  // Rule 14: finalise/unfinalise confirm in the pop-up window. The
+  // counter-session choice stays inline; F2 opens the pop-up first
+  // (data-hotkey moves to the pop-up's Confirm while it is open).
+  const [finaliseConfirm, setFinaliseConfirm] = useState(false);
+  const [unfinaliseConfirm, setUnfinaliseConfirm] = useState(false);
 
   const loadPayrolls = useCallback(async () => {
     try {
@@ -680,9 +689,10 @@ export default function HrPage() {
   // its Create tab shows, and to nothing otherwise. While the advance post
   // confirmation or a payroll document is open, nothing is bound here at
   // all — those keep their existing behaviour exactly (in particular F2 on
-  // an open draft payroll still clicks Confirm finalise via the shell's
-  // data-hotkey="post" scheme, and the payroll lines are saved with their
-  // own Save lines button).
+  // an open draft payroll clicks Confirm finalise via the shell's
+  // data-hotkey="post" scheme: the first F2 opens the rule-14 pop-up
+  // confirmation, the second F2 confirms inside it, and the payroll
+  // lines are saved with their own Save lines button).
   const formRendered: Record<HrForm, boolean> = {
     salary: sectionVisible(pages, 'hr_payroll.salary_setup') && !!salEmployeeId && salTab === 'create',
     attendance: sectionVisible(pages, 'hr_payroll.attendance') && attTab === 'create',
@@ -890,8 +900,8 @@ export default function HrPage() {
           <input type="month" value={attMonth} onChange={(e) => setAttMonth(e.target.value)} style={inputStyle} />
         </div>
         {attLocked === true
-          ? <button className="gv-btn-secondary" disabled={busy} onClick={() => setLock(false)}>Unlock (override)</button>
-          : <button className="gv-btn-secondary" disabled={busy} onClick={() => setLock(true)}>Lock this month</button>}
+          ? <button className="gv-btn-secondary" disabled={busy} onClick={() => setPendingLock(false)}>Unlock (override)</button>
+          : <button className="gv-btn-secondary" disabled={busy} onClick={() => setPendingLock(true)}>Lock this month</button>}
         {attLocked !== null && <span className="gv-muted">{attLocked ? 'This month is LOCKED — entries are refused.' : 'This month is open for entries.'}</span>}
       </div>
       <p className="gv-muted" style={{ fontSize: '0.85rem', marginTop: '-0.5rem' }}>
@@ -1191,7 +1201,7 @@ export default function HrPage() {
                               </>
                             )}
                             {advShowDeleted && (
-                              <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => void restoreAdvance(d.id)}>
+                              <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setRestoringAdv(d)}>
                                 <IconRestore />
                                 Restore
                               </ActionButton>
@@ -1220,8 +1230,7 @@ export default function HrPage() {
         </>
       )}
       {advPostConfirm && (
-        <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
-          <h4 style={{ marginTop: 0 }}>Post this advance?</h4>
+        <ConfirmDialog title="Post this advance?" onCancel={() => setAdvPostConfirm(null)}>
           <p style={{ margin: '0.25rem 0' }}>
             <strong>{advPostConfirm.employee_name}</strong> · {fmtDate(advPostConfirm.doc_date)} · <strong>Rs {fmtRs(advPostConfirm.amount)}</strong>
             {advPostConfirm.counter_session_id ? ' · paid out of the chosen counter session' : ' · no counter session — no counter movement'}.
@@ -1233,7 +1242,19 @@ export default function HrPage() {
             <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doAdvPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setAdvPostConfirm(null)}>Cancel</button>
           </div>
-        </div>
+        </ConfirmDialog>
+      )}
+      {restoringAdv && (
+        <ConfirmAction
+          title="Restore this advance?"
+          impact={`Advance for ${restoringAdv.employee_name} · ${fmtDate(restoringAdv.doc_date)} · Rs ${fmtRs(restoringAdv.amount)} returns to the list as a draft.`}
+          confirmLabel="Restore"
+          busyLabel="Restoring…"
+          confirmColor={ACTION_COLORS.restore}
+          busy={busy}
+          onConfirm={() => { const id = restoringAdv.id; setRestoringAdv(null); void restoreAdvance(id); }}
+          onCancel={() => setRestoringAdv(null)}
+        />
       )}
       </>
       )}
@@ -1376,7 +1397,7 @@ export default function HrPage() {
                               </>
                             )}
                             {bonusShowDeleted && (
-                              <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => void restoreBonus(d.id)}>
+                              <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setRestoringBonus(d)}>
                                 <IconRestore />
                                 Restore
                               </ActionButton>
@@ -1503,7 +1524,7 @@ export default function HrPage() {
                               </ActionButton>
                             )}
                             {payShowDeleted && (
-                              <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => void restorePayroll(d.id)}>
+                              <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setRestoringPay(d)}>
                                 <IconRestore />
                                 Restore
                               </ActionButton>
@@ -1657,14 +1678,17 @@ export default function HrPage() {
                   </div>
                 </div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
-                  <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doFinalise}>{busy ? 'Finalising…' : 'Confirm finalise'}</button>
+                  <button {...(!finaliseConfirm ? { 'data-hotkey': 'post' } : {})} className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={() => {
+                    if (!paySessionId) { fail('Choose the counter session the salaries are paid from.'); return; }
+                    setFinaliseConfirm(true);
+                  }}>{busy ? 'Finalising…' : 'Confirm finalise'}</button>
                 </div>
               </div>
             </>
           )}
           {payDetail.status === 'finalised' && (
             <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
-              <button className="gv-btn-secondary" disabled={busy} onClick={doUnfinalise}>Unfinalise (override)</button>
+              <button className="gv-btn-secondary" disabled={busy} onClick={() => setUnfinaliseConfirm(true)}>Unfinalise (override)</button>
               <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
                 Needs the HR override right and the original counter session still open.
               </span>
@@ -1675,6 +1699,75 @@ export default function HrPage() {
       </>
       )}
       </>)}
+
+      {pendingLock !== null && (
+        <ConfirmAction
+          title={pendingLock ? 'Lock this attendance month?' : 'Unlock this attendance month?'}
+          impact={pendingLock
+            ? `${monthLabel(attMonth)} attendance for ${branchName(attBranchId)} will be locked — entries for that month will be refused.`
+            : `${monthLabel(attMonth)} attendance for ${branchName(attBranchId)} will be unlocked (override recorded in the audit log). Unlocking requires the HR override right.`}
+          confirmLabel={pendingLock ? 'Lock this month' : 'Unlock (override)'}
+          busyLabel="Working…"
+          confirmColor={pendingLock ? ACTION_COLORS.modify : ACTION_COLORS.positive}
+          busy={busy}
+          onConfirm={() => { const locked = pendingLock; setPendingLock(null); void setLock(locked); }}
+          onCancel={() => setPendingLock(null)}
+        />
+      )}
+      {restoringBonus && (
+        <ConfirmAction
+          title="Restore this bonus?"
+          impact={`Bonus for ${restoringBonus.employee_name} · ${fmtDate(restoringBonus.bonus_date)} · Rs ${fmtRs(restoringBonus.amount)} (${restoringBonus.pay_mode === 'immediate' ? 'Immediate' : 'With salary'}) returns to the list.`}
+          confirmLabel="Restore"
+          busyLabel="Restoring…"
+          confirmColor={ACTION_COLORS.restore}
+          busy={busy}
+          onConfirm={() => { const id = restoringBonus.id; setRestoringBonus(null); void restoreBonus(id); }}
+          onCancel={() => setRestoringBonus(null)}
+        />
+      )}
+      {restoringPay && (
+        <ConfirmAction
+          title="Restore this payroll?"
+          impact={`Draft payroll — ${restoringPay.branch_name}, ${monthLabel(restoringPay.month)}, gross Rs ${fmtRs(restoringPay.total_gross)}, net Rs ${fmtRs(restoringPay.total_net)} — returns to the list as a draft.`}
+          confirmLabel="Restore"
+          busyLabel="Restoring…"
+          confirmColor={ACTION_COLORS.restore}
+          busy={busy}
+          onConfirm={() => { const id = restoringPay.id; setRestoringPay(null); void restorePayroll(id); }}
+          onCancel={() => setRestoringPay(null)}
+        />
+      )}
+      {finaliseConfirm && payDetail && (
+        <ConfirmDialog title="Finalise this payroll?" onCancel={() => setFinaliseConfirm(false)}>
+          <p style={{ margin: '0.25rem 0' }}>
+            {branchName(payDetail.branch_id)} · {monthLabel(payDetail.month)} · {payDetail.lines.length} employee(s) ·{' '}
+            Total net <strong>Rs {fmtRs(payPreviewTotal)}</strong> paid from{' '}
+            <strong>{paySessions.find((c) => c.open_session_id === paySessionId)?.name ?? 'the chosen counter session'}</strong>.
+          </p>
+          <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
+            Finalising pays the total net from the chosen counter session and locks the month&apos;s
+            attendance. It can be undone only with the HR override right while the same counter session
+            is still open.
+          </p>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem', justifyContent: 'flex-end' }}>
+            <button className="gv-btn-secondary" disabled={busy} onClick={() => setFinaliseConfirm(false)}>Cancel</button>
+            <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={() => { setFinaliseConfirm(false); void doFinalise(); }}>{busy ? 'Finalising…' : 'Confirm finalise'}</button>
+          </div>
+        </ConfirmDialog>
+      )}
+      {unfinaliseConfirm && payDetail && (
+        <ConfirmAction
+          title="Unfinalise this payroll?"
+          impact={`${branchName(payDetail.branch_id)} · ${monthLabel(payDetail.month)} · Total net Rs ${fmtRs(payDetail.total_net)}${payDetail.company_doc_no ? ` · ${payDetail.company_doc_no}` : ''}. Unfinalising makes it a draft again, reverses the counter payment, releases bonuses and unlocks the month. It needs the HR override right and the original counter session still open; the server enforces both.`}
+          confirmLabel="Unfinalise"
+          busyLabel="Unfinalising…"
+          confirmColor={ACTION_COLORS.modify}
+          busy={busy}
+          onConfirm={() => { setUnfinaliseConfirm(false); void doUnfinalise(); }}
+          onCancel={() => setUnfinaliseConfirm(false)}
+        />
+      )}
     </div>
   );
 }

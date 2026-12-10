@@ -3,7 +3,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { api } from '@/lib/api';
 import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
 import {
-  ACTION_COLORS, ActionButton, ActionStack, DeletedBadge, DetailsRow, IconCheck, IconEye,
+  ACTION_COLORS, ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow, IconCheck, IconEye,
   IconPencil, IconRestore, IconTrash, InlineDeleteConfirm, ListEmpty, ListLoading,
   ShowDeletedToggle, ToneBadge, useEscapeClose,
 } from '@/components/record-actions';
@@ -118,6 +118,8 @@ export default function GoldConversionsPage() {
   const [returnNarration, setReturnNarration] = useState('');
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteReason, setDeleteReason] = useState('');
+  const [restoreConfirm, setRestoreConfirm] = useState<DocRow | null>(null);
+  const [returnConfirm, setReturnConfirm] = useState(false);
 
   const fail = useCallback((msg: string) => { setNotice(''); setError(msg); }, []);
   const notify = useCallback((msg: string) => { setError(''); setNotice(msg); }, []);
@@ -204,7 +206,7 @@ export default function GoldConversionsPage() {
       setFGiven(d.direction === 'G' ? String(d.conv_gold) : String(d.conv_amount));
       setFRate(String(d.gold_rate));
       setFNarration(d.narration ?? '');
-      setView(null); setPostConfirm(null); setReturnFor(null);
+      setView(null); setPostConfirm(null); setReturnFor(null); setReturnConfirm(false); setRestoreConfirm(null);
       setTab('create');
       setTimeout(() => partyRef.current?.focus(), 60);
     } catch (err: any) { fail(err.message); }
@@ -217,7 +219,7 @@ export default function GoldConversionsPage() {
     fail('');
     try {
       setView(await api<DocDetail>(`/gold-conversions/${doc.id}`));
-      setPostConfirm(null); setReturnFor(null);
+      setPostConfirm(null); setReturnFor(null); setReturnConfirm(false);
     } catch (err: any) { fail(err.message); }
   }
 
@@ -228,7 +230,7 @@ export default function GoldConversionsPage() {
       setReturnFor(d);
       setReturnDate(today());
       setReturnNarration('');
-      setView(null); setPostConfirm(null);
+      setView(null); setPostConfirm(null); setReturnConfirm(false);
     } catch (err: any) { fail(err.message); }
   }
 
@@ -292,7 +294,7 @@ export default function GoldConversionsPage() {
 
   async function doReturn() {
     if (!returnFor) return;
-    if (!returnDate) { fail('Choose the return date.'); return; }
+    if (!returnDate) { setReturnConfirm(false); fail('Choose the return date.'); return; }
     setBusy(true); fail(''); setNotice('');
     try {
       const r = await api<any>(`/gold-conversions/${returnFor.id}/return`, {
@@ -301,10 +303,10 @@ export default function GoldConversionsPage() {
       });
       const companyNo = r.companyDocNo ?? r.company_doc_no ?? '';
       const serialNo = r.branchSerialNo ?? r.branch_serial_no ?? '';
-      setReturnFor(null);
+      setReturnFor(null); setReturnConfirm(false);
       notify(`Return posted — Company document no. ${companyNo} · Branch serial ${serialNo}. The conversion is fully reversed.`);
       await reload();
-    } catch (err: any) { fail(err.message); }
+    } catch (err: any) { setReturnConfirm(false); fail(err.message); }
     finally { setBusy(false); }
   }
 
@@ -324,9 +326,10 @@ export default function GoldConversionsPage() {
     setBusy(true); fail(''); setNotice('');
     try {
       await api(`/gold-conversions/${id}/restore`, { method: 'POST', body: '{}' });
+      setRestoreConfirm(null);
       notify('Document restored.');
       await reload();
-    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+    } catch (err: any) { setRestoreConfirm(null); fail(err.message); } finally { setBusy(false); }
   }
 
   useEscapeClose(detailsId !== null || deletingId !== null, () => { setDetailsId(null); setDeletingId(null); });
@@ -491,7 +494,7 @@ export default function GoldConversionsPage() {
           <ShowDeletedToggle
             showDeleted={showDeleted}
             noun="documents"
-            onToggle={() => { setShowDeleted((value) => !value); setDetailsId(null); setDeletingId(null); setPostConfirm(null); setReturnFor(null); }}
+            onToggle={() => { setShowDeleted((value) => !value); setDetailsId(null); setDeletingId(null); setPostConfirm(null); setReturnFor(null); setReturnConfirm(false); setRestoreConfirm(null); }}
           />
         </div>
 
@@ -553,7 +556,7 @@ export default function GoldConversionsPage() {
                                     <IconPencil />
                                     Edit
                                   </ActionButton>
-                                  <ActionButton color={ACTION_COLORS.positive} disabled={busy} onClick={() => { setPostConfirm(d); setView(null); setReturnFor(null); }}>
+                                  <ActionButton color={ACTION_COLORS.positive} disabled={busy} onClick={() => { setPostConfirm(d); setView(null); setReturnFor(null); setReturnConfirm(false); }}>
                                     <IconCheck />
                                     Post
                                   </ActionButton>
@@ -570,7 +573,7 @@ export default function GoldConversionsPage() {
                                 </ActionButton>
                               )}
                               {showDeleted && (
-                                <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => void restore(d.id)}>
+                                <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setRestoreConfirm(d)}>
                                   <IconRestore />
                                   Restore
                                 </ActionButton>
@@ -630,22 +633,36 @@ export default function GoldConversionsPage() {
           </>
         )}
 
-      {/* ---------- post confirmation ---------- */}
+      {/* ---------- post confirmation (pop-up, rule 14; custom content so the
+          confirm button keeps data-hotkey="post" for the shell's F2) ---------- */}
       {postConfirm && (
-        <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
-          <h4 style={{ marginTop: 0 }}>Post this conversion?</h4>
-          <p style={{ margin: '0.25rem 0' }}>
+        <ConfirmDialog title="Post this conversion?" onCancel={() => setPostConfirm(null)}>
+          <p style={{ margin: '0 0 0.7rem' }}>
             Party: <strong>{partyName(postConfirm.party_id)}</strong> · Date: <strong>{fmtDate(postConfirm.doc_date)}</strong> ·{' '}
             <strong>{DIR_LABEL[postConfirm.direction]}</strong> — {fmtGold(postConfirm.conv_gold)} g for Rs {fmtRs(postConfirm.conv_amount)} @ Rs {fmtRs(postConfirm.gold_rate)}/g
           </p>
-          <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
+          <p className="gv-muted" style={{ margin: '0 0 0.9rem' }}>
             Posting cannot be undone — a mistake is corrected with the paired Return (CVR).
           </p>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
-            <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
+          <div style={{ display: 'flex', gap: '0.6rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setPostConfirm(null)}>Cancel</button>
+            <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
           </div>
-        </div>
+        </ConfirmDialog>
+      )}
+
+      {/* ---------- restore confirmation (pop-up, rule 14) ---------- */}
+      {restoreConfirm && (
+        <ConfirmAction
+          title="Restore this document?"
+          impact={`${partyName(restoreConfirm.party_id)} · ${fmtDate(restoreConfirm.doc_date)} · ${DIR_LABEL[restoreConfirm.direction]} — ${fmtGold(restoreConfirm.conv_gold)} g for Rs ${fmtRs(restoreConfirm.conv_amount)} @ Rs ${fmtRs(restoreConfirm.gold_rate)}/g${restoreConfirm.delete_reason ? ` · Delete reason: ${restoreConfirm.delete_reason}` : ''}`}
+          confirmLabel="Restore"
+          busyLabel="Restoring…"
+          confirmColor={ACTION_COLORS.restore}
+          busy={busy}
+          onConfirm={() => void restore(restoreConfirm.id)}
+          onCancel={() => setRestoreConfirm(null)}
+        />
       )}
 
       {/* ---------- return panel ---------- */}
@@ -668,10 +685,28 @@ export default function GoldConversionsPage() {
             </div>
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
-            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doReturn}>{busy ? 'Posting return…' : 'Confirm — post the Return'}</button>
-            <button className="gv-btn-secondary" disabled={busy} onClick={() => setReturnFor(null)}>Cancel</button>
+            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={() => { if (!returnDate) { fail('Choose the return date.'); return; } setReturnConfirm(true); }}>{busy ? 'Posting return…' : 'Post the Return'}</button>
+            <button className="gv-btn-secondary" disabled={busy} onClick={() => { setReturnFor(null); setReturnConfirm(false); }}>Cancel</button>
           </div>
         </div>
+      )}
+
+      {/* ---------- return confirmation (pop-up, rule 14; the date/narration
+          entry above stays inline) ---------- */}
+      {returnFor && returnConfirm && (
+        <ConfirmAction
+          title={`Post the Return for ${returnFor.company_doc_no ?? 'this document'}?`}
+          impact={<>
+            {returnFor.party_name} · Return date: <strong>{fmtDate(returnDate)}</strong> · The Return (CVR) <strong>fully reverses</strong> this conversion — recorded effect
+            {returnFor.posted_gold_delta !== null && <> (gold {fmtGold(returnFor.posted_gold_delta)} g · cash Rs {fmtRs(returnFor.posted_amount_delta ?? '0')})</>}.
+            The original stays posted.
+          </>}
+          confirmLabel="Confirm — post the Return"
+          busyLabel="Posting return…"
+          busy={busy}
+          onConfirm={() => void doReturn()}
+          onCancel={() => setReturnConfirm(false)}
+        />
       )}
       </div>
     </div>

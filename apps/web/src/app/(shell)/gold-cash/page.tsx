@@ -5,7 +5,7 @@ import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
 import {
-  ACTION_COLORS, ActionButton, ActionStack, DeletedBadge, DetailsRow, IconCheck, IconEye,
+  ACTION_COLORS, ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow, IconCheck, IconEye,
   IconPencil, IconRestore, IconTrash, InlineDeleteConfirm, ListEmpty, ListLoading,
   ShowDeletedToggle, ToneBadge, useEscapeClose,
 } from '@/components/record-actions';
@@ -132,6 +132,7 @@ export default function GoldCashPage() {
   const [view, setView] = useState<DocDetail | null>(null);
   const [detailsId, setDetailsId] = useState<string | null>(null);
   const [postConfirm, setPostConfirm] = useState<DocRow | null>(null);
+  const [restoring, setRestoring] = useState<DocRow | null>(null);
   const [returnFor, setReturnFor] = useState<DocDetail | null>(null);
   const [returnDate, setReturnDate] = useState(today());
   const [returnSessionId, setReturnSessionId] = useState('');
@@ -361,6 +362,7 @@ export default function GoldCashPage() {
   }
 
   async function restore(id: string) {
+    setRestoring(null);
     setBusy(true); fail(''); setNotice('');
     try {
       await api(`/gold-cash/${id}/restore`, { method: 'POST', body: '{}' });
@@ -681,7 +683,7 @@ export default function GoldCashPage() {
                                 </ActionButton>
                               )}
                               {showDeleted && (
-                                <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => void restore(d.id)}>
+                                <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setRestoring(d)}>
                                   <IconRestore />
                                   Restore
                                 </ActionButton>
@@ -747,8 +749,7 @@ export default function GoldCashPage() {
 
       {/* ---------- post confirmation ---------- */}
       {postConfirm && (
-        <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
-          <h4 style={{ marginTop: 0 }}>Post this {postConfirm.kind === 'receive' ? 'Receive' : 'Payment'} document?</h4>
+        <ConfirmDialog title={`Post this ${postConfirm.kind === 'receive' ? 'Receive' : 'Payment'} document?`} onCancel={() => setPostConfirm(null)}>
           <p style={{ margin: '0.25rem 0' }}>
             Party: <strong>{postConfirm.party_name}</strong> · Date: <strong>{fmtDate(postConfirm.doc_date)}</strong> ·{' '}
             Gold: <strong>{fmtGold(legGoldTotal(postConfirm))} g</strong> · Cash: <strong>Rs {fmtRs(legAmountTotal(postConfirm))}</strong>
@@ -757,11 +758,24 @@ export default function GoldCashPage() {
           <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
             Posting cannot be undone — a mistake is corrected with the paired Return.
           </p>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.9rem', justifyContent: 'flex-end' }}>
             <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setPostConfirm(null)}>Cancel</button>
           </div>
-        </div>
+        </ConfirmDialog>
+      )}
+      {/* ---------- restore confirmation (pop-up, rule 14) ---------- */}
+      {restoring && (
+        <ConfirmAction
+          title="Restore this document?"
+          impact={`Restore the deleted ${restoring.kind === 'receive' ? 'Receive' : 'Payment'} draft for ${restoring.party_name} dated ${fmtDate(restoring.doc_date)} — gold ${fmtGold(legGoldTotal(restoring))} g, cash Rs ${fmtRs(legAmountTotal(restoring))}. It returns to the Existing list as a draft; no balances change.`}
+          confirmLabel="Restore"
+          busyLabel="Restoring…"
+          confirmColor={ACTION_COLORS.restore}
+          busy={busy}
+          onConfirm={() => void restore(restoring.id)}
+          onCancel={() => setRestoring(null)}
+        />
       )}
 
       {/* ---------- return panel ---------- */}

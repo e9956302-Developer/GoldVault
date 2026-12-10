@@ -6,7 +6,7 @@ import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, type StripKey } from '@/components/shortcut-strip';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ACTION_COLORS, ActionButton, ActionStack, DeletedBadge, DetailsRow, IconCheck, IconEye,
+  ACTION_COLORS, ActionButton, ActionStack, ConfirmAction, DeletedBadge, DetailsRow, IconCheck, IconEye,
   IconPencil, IconRestore, IconTrash, InlineDeleteConfirm, ListEmpty, ListLoading,
   ShowDeletedToggle, ToneBadge, useEscapeClose,
 } from '@/components/record-actions';
@@ -158,6 +158,7 @@ export default function MeltingPage() {
   const [returnNarration, setReturnNarration] = useState('');
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteReason, setDeleteReason] = useState('');
+  const [restoreConfirm, setRestoreConfirm] = useState<JobRow | null>(null);
 
   // receipt entry state (inside the view panel)
   const [rDate, setRDate] = useState(today());
@@ -424,9 +425,10 @@ export default function MeltingPage() {
     setBusy(true); fail(''); setNotice('');
     try {
       await api(`/melting/${id}/restore`, { method: 'POST', body: '{}' });
+      setRestoreConfirm(null);
       notify('Job restored.');
       await reload();
-    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+    } catch (err: any) { fail(err.message); setRestoreConfirm(null); } finally { setBusy(false); }
   }
 
   const viewIsOpen = view && (view.status === 'open' || view.status === 'partially_received');
@@ -469,11 +471,16 @@ export default function MeltingPage() {
   const formOpen = panelOpen && tab === 'create';
   usePageShortcuts({
     // F2 saves the draft exactly as the form's Save button does — but only in
-    // the plain create/edit context: when an issue/return/view panel is open,
-    // F2 keeps its previous meaning (the shell handler clicks Confirm issue).
-    onSave: formOpen && !issueConfirm && !returnFor && !view
-      ? () => { void saveDraft({ preventDefault: () => undefined } as unknown as React.FormEvent); }
-      : undefined,
+    // the plain create/edit context. While the issue confirmation pop-up is
+    // open, F2 (and Ctrl+Enter) confirms the issue, as F2 did when the shell
+    // handler clicked the inline panel's data-hotkey="post" button; the
+    // pop-up's Confirm button carries no data-hotkey, so there is no double
+    // fire. With a return/view panel open, F2 does nothing, as before.
+    onSave: issueConfirm
+      ? () => { void doIssue(); }
+      : formOpen && !returnFor && !view
+        ? () => { void saveDraft({ preventDefault: () => undefined } as unknown as React.FormEvent); }
+        : undefined,
     saveEnabled: !busy,
     // The Branch select only exists on a new job; on a draft the first
     // editable field is the Refiner.
@@ -723,7 +730,7 @@ export default function MeltingPage() {
                               </ActionButton>
                             )}
                             {showDeleted && (
-                              <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => void restore(j.id)}>
+                              <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setRestoreConfirm(j)}>
                                 <IconRestore />
                                 Restore
                               </ActionButton>
@@ -950,22 +957,45 @@ export default function MeltingPage() {
         </>
       )}
 
-      {/* ---------- issue confirmation ---------- */}
+      {/* ---------- issue confirmation (pop-up, rule 14) ---------- */}
       {issueConfirm && (
-        <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
-          <h4 style={{ marginTop: 0 }}>Issue this job to {issueConfirm.refiner_name}?</h4>
-          <p style={{ margin: '0.25rem 0' }}>
-            Date: <strong>{fmtDate(issueConfirm.doc_date)}</strong> · Gross issued: <strong>{fmtGold(issueConfirm.total_gross_weight)} g</strong> ·{' '}
-            Pure content: <strong>{fmtGold4(issueConfirm.total_issued_pure)} g</strong>
-          </p>
-          <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
-            Issuing cannot be undone — the job then runs through receipts and a closing decision.
-          </p>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
-            <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doIssue}>{busy ? 'Issuing…' : 'Confirm issue'}</button>
-            <button className="gv-btn-secondary" disabled={busy} onClick={() => setIssueConfirm(null)}>Cancel</button>
-          </div>
-        </div>
+        <ConfirmAction
+          title={`Issue this job to ${issueConfirm.refiner_name}?`}
+          impact={(
+            <>
+              Date: <strong>{fmtDate(issueConfirm.doc_date)}</strong> · Gross issued: <strong>{fmtGold(issueConfirm.total_gross_weight)} g</strong> ·{' '}
+              Pure content: <strong>{fmtGold4(issueConfirm.total_issued_pure)} g</strong>
+              <span className="gv-muted" style={{ display: 'block', marginTop: '0.25rem' }}>
+                Issuing cannot be undone — the job then runs through receipts and a closing decision.
+              </span>
+            </>
+          )}
+          confirmLabel="Confirm issue"
+          busyLabel="Issuing…"
+          confirmColor={ACTION_COLORS.positive}
+          onConfirm={() => void doIssue()}
+          onCancel={() => setIssueConfirm(null)}
+          busy={busy}
+        />
+      )}
+
+      {/* ---------- restore confirmation (pop-up, rule 14) ---------- */}
+      {restoreConfirm && (
+        <ConfirmAction
+          title="Restore this job?"
+          impact={(
+            <>
+              Refiner: <strong>{restoreConfirm.refiner_name}</strong> · Date: <strong>{fmtDate(restoreConfirm.doc_date)}</strong> ·{' '}
+              Issued pure: <strong>{fmtGold4(restoreConfirm.total_issued_pure)} g</strong>
+            </>
+          )}
+          confirmLabel="Restore"
+          busyLabel="Restoring…"
+          confirmColor={ACTION_COLORS.restore}
+          onConfirm={() => void restore(restoreConfirm.id)}
+          onCancel={() => setRestoreConfirm(null)}
+          busy={busy}
+        />
       )}
 
       {/* ---------- return panel ---------- */}

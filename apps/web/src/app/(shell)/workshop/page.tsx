@@ -6,7 +6,7 @@ import { formEnterChain, usePageShortcuts } from '@/components/use-page-shortcut
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ACTION_COLORS, ActionButton, ActionStack, DeletedBadge, DetailsRow, IconCheck, IconEye,
+  ACTION_COLORS, ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow, IconCheck, IconEye,
   IconPencil, IconRestore, IconTrash, IconX, InlineDeleteConfirm, ListEmpty, ListLoading,
   ShowDeletedToggle, ToneBadge, useEscapeClose,
 } from '@/components/record-actions';
@@ -165,6 +165,11 @@ export default function WorkshopPage() {
   const [view, setView] = useState<JobDetail | null>(null);
   const [detailsId, setDetailsId] = useState<string | null>(null);
   const [postConfirm, setPostConfirm] = useState<JobRow | null>(null);
+  const [restoring, setRestoring] = useState<JobRow | null>(null);
+  // Rule 14: the final confirmatory step of the return/close panels
+  // opens in the pop-up window; entry stays inline.
+  const [returnConfirm, setReturnConfirm] = useState(false);
+  const [closeConfirm, setCloseConfirm] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteReason, setDeleteReason] = useState('');
 
@@ -354,7 +359,7 @@ export default function WorkshopPage() {
       setReturnFor(d);
       setRetDate(today()); setRetLines([newRetLine()]); setRetNarration('');
       setRetSettleOn(false); setRetSettle({ ...EMPTY_SETTLE });
-      setView(null); setPostConfirm(null); setCloseFor(null);
+      setView(null); setPostConfirm(null); setCloseFor(null); setReturnConfirm(false); setCloseConfirm(false);
     } catch (err: any) { fail(err.message); }
   }
   async function openClose(doc: JobRow) {
@@ -363,7 +368,7 @@ export default function WorkshopPage() {
       const d = await api<JobDetail>(`/workshop/${doc.id}`);
       setCloseFor(d);
       setCloseSettle({ ...EMPTY_SETTLE, amount: d.figures.unsettled });
-      setView(null); setPostConfirm(null); setReturnFor(null);
+      setView(null); setPostConfirm(null); setReturnFor(null); setReturnConfirm(false); setCloseConfirm(false);
     } catch (err: any) { fail(err.message); }
   }
 
@@ -494,6 +499,48 @@ export default function WorkshopPage() {
       await reload();
     } catch (err: any) { fail(err.message); }
     finally { setBusy(false); }
+  }
+
+  // Rule 14: validate exactly as doReturn/doClose will, then open the
+  // pop-up confirmation; Confirm runs the unchanged handler.
+  function confirmReturn() {
+    if (!returnFor) return;
+    if (!retDate) { fail('Choose the return date.'); return; }
+    if (retDate > today()) { fail('The return date cannot be in the future.'); return; }
+    const complete = retLines.filter((l) => l.productId);
+    for (let i = 0; i < complete.length; i++) {
+      const w = parseNum(complete[i].weight);
+      if (w === null || Number.isNaN(w) || w <= 0) { fail(`Return line ${i + 1}: enter the returned weight.`); return; }
+      const q = parseNum(complete[i].qty);
+      if (q !== null && (Number.isNaN(q) || q < 0 || !Number.isInteger(q))) { fail(`Return line ${i + 1}: the quantity must be a whole number, 0 or more.`); return; }
+    }
+    const returnedNow = complete.reduce((s, l) => s + (parseNum(l.weight) ?? 0), 0);
+    const unaccountedAfter = Number(returnFor.figures.unsettled) - returnedNow;
+    if (unaccountedAfter < -0.0005) {
+      fail(`This return brings back ${fmtGold(returnedNow)} g but only ${fmtGold(returnFor.figures.unsettled)} g is unaccounted on the job.`);
+      return;
+    }
+    if (retSettleOn) {
+      const problem = settleProblem(retSettle, Math.max(0, unaccountedAfter));
+      if (problem) { fail(problem); return; }
+    }
+    setError('');
+    setReturnConfirm(true);
+  }
+
+  function confirmClose() {
+    if (!closeFor) return;
+    const unsettled = Number(closeFor.figures.unsettled);
+    if (unsettled > 0) {
+      const problem = settleProblem(closeSettle, unsettled);
+      if (problem) { fail(problem); return; }
+      if (Math.abs((parseNum(closeSettle.amount) ?? 0) - unsettled) > 0.0005) {
+        fail(`To close, the whole unaccounted ${fmtGold(unsettled)} g must be settled as loss.`);
+        return;
+      }
+    }
+    setError('');
+    setCloseConfirm(true);
   }
 
   async function doDelete(id: string) {
@@ -792,7 +839,7 @@ export default function WorkshopPage() {
                                 </>
                               )}
                               {showDeleted && (
-                                <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => void restore(d.id)}>
+                                <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setRestoring(d)}>
                                   <IconRestore />
                                   Restore
                                 </ActionButton>
@@ -901,8 +948,7 @@ export default function WorkshopPage() {
 
       {/* issue (post) confirmation */}
       {postConfirm && (
-        <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
-          <h4 style={{ marginTop: 0 }}>Issue this job card?</h4>
+        <ConfirmDialog title="Issue this job card?" onCancel={() => setPostConfirm(null)}>
           <p style={{ margin: '0.25rem 0' }}>
             Karigar: <strong>{karigarName(postConfirm)}</strong> · Date: <strong>{fmtDate(postConfirm.doc_date)}</strong> ·{' '}
             Issued: <strong>{fmtGold(postConfirm.total_issued)} g</strong>
@@ -915,7 +961,20 @@ export default function WorkshopPage() {
             <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Issuing…' : 'Confirm issue'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setPostConfirm(null)}>Cancel</button>
           </div>
-        </div>
+        </ConfirmDialog>
+      )}
+
+      {restoring && (
+        <ConfirmAction
+          title="Restore this job card?"
+          impact={`Draft job card for ${karigarName(restoring)} · Date ${fmtDate(restoring.doc_date)} · Issued ${fmtGold(restoring.total_issued)} g returns to the list as a draft. Nothing has been issued yet, so no balances change.`}
+          confirmLabel="Restore"
+          busyLabel="Restoring…"
+          confirmColor={ACTION_COLORS.restore}
+          busy={busy}
+          onConfirm={() => { const id = restoring.id; setRestoring(null); void restore(id); }}
+          onCancel={() => setRestoring(null)}
+        />
       )}
 
       {/* return panel */}
@@ -995,7 +1054,7 @@ export default function WorkshopPage() {
             </div>
           )}
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
-            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doReturn}>{busy ? 'Posting return…' : 'Confirm — post the Return'}</button>
+            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={confirmReturn}>{busy ? 'Posting return…' : 'Confirm — post the Return'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setReturnFor(null)}>Cancel</button>
           </div>
         </div>
@@ -1024,10 +1083,33 @@ export default function WorkshopPage() {
             </p>
           )}
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
-            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doClose}>{busy ? 'Closing…' : 'Confirm close'}</button>
+            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={confirmClose}>{busy ? 'Closing…' : 'Confirm close'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setCloseFor(null)}>Cancel</button>
           </div>
         </div>
+      )}
+
+      {returnConfirm && returnFor && (
+        <ConfirmAction
+          title="Post this Return?"
+          impact={`Return to ${returnFor.company_doc_no ?? 'this job'} (${karigarName(returnFor)}) dated ${fmtDate(retDate)} — returning ${fmtGold(retTotal)} g; unaccounted after this return: ${fmtGold(Math.max(0, retUnaccountedAfter))} g.${retSettleOn ? ` Loss settlement of ${fmtGold(parseNum(retSettle.amount) ?? 0)} g: waive ${fmtGold(parseNum(retSettle.waive) ?? 0)} g, charge in gold ${fmtGold(parseNum(retSettle.chargeGold) ?? 0)} g, charge in cash ${fmtGold(parseNum(retSettle.chargeCashWeight) ?? 0)} g${retSettle.goldRate ? ` at Rs ${fmtRs(retSettle.goldRate)}` : ''}.` : ''}`}
+          confirmLabel="Confirm — post the Return"
+          busyLabel="Posting return…"
+          busy={busy}
+          onConfirm={() => { setReturnConfirm(false); void doReturn(); }}
+          onCancel={() => setReturnConfirm(false)}
+        />
+      )}
+      {closeConfirm && closeFor && (
+        <ConfirmAction
+          title={`Close job ${closeFor.company_doc_no ?? ''}?`}
+          impact={`${karigarName(closeFor)} — issued ${fmtGold(closeFor.total_issued)} g, returned ${fmtGold(closeFor.figures.returned)} g, settled loss ${fmtGold(closeFor.figures.settledLoss)} g.${Number(closeFor.figures.unsettled) > 0 ? ` The remaining unaccounted ${fmtGold(closeFor.figures.unsettled)} g is settled as loss: waive ${fmtGold(parseNum(closeSettle.waive) ?? 0)} g, charge in gold ${fmtGold(parseNum(closeSettle.chargeGold) ?? 0)} g, charge in cash ${fmtGold(parseNum(closeSettle.chargeCashWeight) ?? 0)} g${closeSettle.goldRate ? ` at Rs ${fmtRs(closeSettle.goldRate)}` : ''}.` : ' Nothing is unaccounted.'}${Number(closeFor.figures.chargedGold) > 0 ? ` The karigar still owes ${fmtGold(closeFor.figures.chargedGold)} g charged back in gold.` : ''}`}
+          confirmLabel="Confirm close"
+          busyLabel="Closing…"
+          busy={busy}
+          onConfirm={() => { setCloseConfirm(false); void doClose(); }}
+          onCancel={() => setCloseConfirm(false)}
+        />
       )}
 
       </div>

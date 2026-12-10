@@ -4,8 +4,8 @@ import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ACTION_COLORS, ActionButton, ActionStack, DeletedBadge, DetailsRow, IconEye,
-  IconPencil, IconRestore, IconTrash, InlineDeleteConfirm, ListEmpty, ListLoading,
+  ACTION_COLORS, ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow,
+  IconEye, IconPencil, IconRestore, IconTrash, InlineDeleteConfirm, ListEmpty, ListLoading,
   ShowDeletedToggle, StatusSwitch, ToneBadge, useEscapeClose,
 } from '@/components/record-actions';
 
@@ -85,8 +85,8 @@ function fmtDate(v: string | null | undefined): string {
 // a tenant company (with its first branch and Owner admin account) and grants
 // the modules in its subscription. Access is enforced server-side
 // (platform-only endpoints); this page is simply the working surface.
-/** Inline Owner password reset (lockout recovery from the SaaS side).
- *  Two-step inline confirm, no modal — per the admin UI rules. */
+/** Owner password reset (lockout recovery from the SaaS side).
+ *  Opens in the confirmation pop-up window (rule 14). */
 function OwnerReset({ companyId, owner }: { companyId: string; owner: DetailOwner }) {
   const [open, setOpen] = useState(false);
   const [pw, setPw] = useState('');
@@ -110,15 +110,32 @@ function OwnerReset({ companyId, owner }: { companyId: string; owner: DetailOwne
   if (done) return <span className="gv-muted"> · {done}</span>;
   if (!open) return <> · <button type="button" className="gv-btn-secondary" onClick={() => setOpen(true)}>Reset password</button></>;
   return (
-    <span style={{ display: 'inline-flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginLeft: '0.5rem' }}>
-      <input type="password" minLength={8} placeholder="New password (min 8)" value={pw} onChange={(e) => setPw(e.target.value)} style={{ width: '13rem' }} />
-      <label className="gv-muted" style={{ display: 'inline-flex', gap: '0.25rem', alignItems: 'center' }}>
+    <ConfirmDialog title={`Reset password — ${owner.full_name}`} onCancel={() => setOpen(false)}>
+      <p style={{ margin: '0 0 0.7rem' }}>
+        Set a new password for {owner.full_name}{owner.login_email ? ` (${owner.login_email})` : ''}. All live sessions for this owner are signed out.
+      </p>
+      <input
+        type="password"
+        minLength={8}
+        placeholder="New password (min 8)"
+        aria-label={`New password for ${owner.full_name}`}
+        value={pw}
+        onChange={(e) => setPw(e.target.value)}
+        style={{ width: '100%', marginBottom: '0.45rem' }}
+      />
+      <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', marginBottom: '0.9rem' }}>
         <input type="checkbox" checked={totp} onChange={(e) => setTotp(e.target.checked)} /> also reset authenticator (TOTP)
       </label>
-      <button type="button" disabled={busy || pw.length < 8} onClick={submit}>{busy ? 'Resetting…' : 'Confirm reset'}</button>
-      <button type="button" className="gv-btn-secondary" onClick={() => setOpen(false)}>Cancel</button>
-      {error && <span className="gv-error">{error}</span>}
-    </span>
+      {error && <p className="gv-error" style={{ margin: '0 0 0.7rem' }}>{error}</p>}
+      <div style={{ display: 'flex', gap: '0.6rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+        <ActionButton color={ACTION_COLORS.cancel} onClick={() => setOpen(false)}>
+          Cancel
+        </ActionButton>
+        <ActionButton color={ACTION_COLORS.confirm} disabled={busy || pw.length < 8} onClick={() => void submit()}>
+          {busy ? 'Resetting…' : 'Confirm reset'}
+        </ActionButton>
+      </div>
+    </ConfirmDialog>
   );
 }
 
@@ -143,6 +160,8 @@ export default function AdminCompaniesPage() {
   const [editingCompanyId, setEditingCompanyId] = useState<string | null>(null);
   const [toggleId, setToggleId] = useState<string | null>(null);
   const [toggleReason, setToggleReason] = useState('');
+  const [reactivateId, setReactivateId] = useState<string | null>(null);
+  const [restoreId, setRestoreId] = useState<string | null>(null);
   const [registry, setRegistry] = useState<{ module_key: string; display_name: string }[]>([]);
 
   // manage panel (company lifecycle: detail, branding, suspend, overrides)
@@ -150,9 +169,13 @@ export default function AdminCompaniesPage() {
   const [detail, setDetail] = useState<CompanyDetail | null>(null);
   const [brandForm, setBrandForm] = useState({ name: '', code: '', softwareName: '', tagline: '', receiptFooter: '' });
   const [suspendReason, setSuspendReason] = useState('');
+  const [suspendOpen, setSuspendOpen] = useState(false);
+  const [reactivateOpen, setReactivateOpen] = useState(false);
   const [cancelReason, setCancelReason] = useState('');
+  const [cancelOpen, setCancelOpen] = useState(false);
   const [extendDays, setExtendDays] = useState('');
   const [extendReason, setExtendReason] = useState('');
+  const [extendOpen, setExtendOpen] = useState(false);
   const [overrideValue, setOverrideValue] = useState('');
   const [overrideReason, setOverrideReason] = useState('');
   const [manageBusy, setManageBusy] = useState(false);
@@ -239,6 +262,10 @@ export default function AdminCompaniesPage() {
     setOverrideValue(d.subscription?.branch_limit_override != null ? String(d.subscription.branch_limit_override) : '');
     setSuspendReason('');
     setOverrideReason('');
+    setSuspendOpen(false);
+    setReactivateOpen(false);
+    setCancelOpen(false);
+    setExtendOpen(false);
   }
 
   async function openManage(companyId: string) {
@@ -308,6 +335,7 @@ export default function AdminCompaniesPage() {
         method: 'POST',
         body: JSON.stringify({ reason: suspendReason.trim() }),
       });
+      setSuspendOpen(false);
       setNotice('Company suspended — its subscription is suspended and the action is recorded in the audit log.');
       await load();
       await refreshManage();
@@ -329,6 +357,7 @@ export default function AdminCompaniesPage() {
         body: JSON.stringify({ reason: cancelReason.trim() }),
       });
       setCancelReason('');
+      setCancelOpen(false);
       setNotice(`Company cancelled — ${res.subscriptionsCancelled} subscription(s) cancelled and the action is recorded in the audit log. Reactivating will not revive a cancelled subscription.`);
       await load();
       await refreshManage();
@@ -353,6 +382,7 @@ export default function AdminCompaniesPage() {
       });
       setExtendDays('');
       setExtendReason('');
+      setExtendOpen(false);
       setNotice(`Subscription extended by ${days} day(s) — ${res.branchSubscriptionsExtended} branch subscription(s) now end ${res.newPeriodEnd ?? '—'}.`);
       await load();
       await refreshManage();
@@ -370,6 +400,7 @@ export default function AdminCompaniesPage() {
     setNotice('');
     try {
       await api(`/admin/companies/${manageId}/reactivate`, { method: 'POST' });
+      setReactivateOpen(false);
       setNotice('Company reactivated.');
       await load();
       await refreshManage();
@@ -408,6 +439,7 @@ export default function AdminCompaniesPage() {
     setNotice('');
     try {
       await api(`/admin/companies/${c.id}/reactivate`, { method: 'POST' });
+      setReactivateId(null);
       setNotice(`${c.name} is now Active.`);
       await load();
       if (manageId === c.id) await refreshManage();
@@ -489,6 +521,7 @@ export default function AdminCompaniesPage() {
     setNotice('');
     try {
       await api(`/admin/companies/${company.id}/restore`, { method: 'POST', body: '{}' });
+      setRestoreId(null);
       setNotice(`Company “${company.name}” restored.`);
       await load();
       await loadDeleted();
@@ -499,11 +532,11 @@ export default function AdminCompaniesPage() {
     }
   }
 
-  useEscapeClose(manageId !== null || deletingId !== null || toggleId !== null, () => {
-    setToggleId(null);
+  // Confirmatory actions open pop-up windows (rule 14) which handle
+  // their own Escape; only the Details expansion needs this hook.
+  useEscapeClose(manageId !== null, () => {
     setManageId(null);
     setDetail(null);
-    setDeletingId(null);
   });
 
   const moduleName = (key: string) => registry.find((m) => m.module_key === key)?.display_name ?? key;
@@ -620,6 +653,9 @@ export default function AdminCompaniesPage() {
             setManageId(null);
             setDetail(null);
             setDeletingId(null);
+            setToggleId(null);
+            setReactivateId(null);
+            setRestoreId(null);
           }}
         />
       </div>
@@ -650,24 +686,26 @@ export default function AdminCompaniesPage() {
                           : c.status === 'active'
                             ? <StatusSwitch checked ariaLabel={`${c.name} active`} disabled={manageBusy} onToggle={() => { setToggleId(c.id); setToggleReason(''); setDeletingId(null); }} />
                             : c.status === 'blocked'
-                              ? <StatusSwitch checked={false} ariaLabel={`${c.name} inactive`} disabled={manageBusy} onToggle={() => void doToggleReactivate(c)} />
+                              ? <StatusSwitch checked={false} ariaLabel={`${c.name} inactive`} disabled={manageBusy} onToggle={() => setReactivateId(c.id)} />
                               : <ToneBadge tone="muted">{c.status.charAt(0).toUpperCase() + c.status.slice(1)}</ToneBadge>}
                       </td>
                       <td className="gv-num">{c.branch_count}</td>
                       <td>{new Date(c.created_at).toLocaleDateString()}</td>
                       <td>
                         {toggleId === c.id ? (
-                          <div style={{ minWidth: 'min(14rem, 70vw)' }}>
-                            <p style={{ margin: '0 0 0.5rem' }}>Make {c.name} Inactive — operations are blocked, data intact.</p>
-                            <label>Reason (required, recorded in the audit log)</label>
-                            <input value={toggleReason} onChange={(e) => setToggleReason(e.target.value)} placeholder="e.g. Payment overdue" />
-                            <div style={{ marginTop: '0.5rem' }}>
-                              <ActionStack>
-                                <ActionButton color={ACTION_COLORS.confirm} disabled={manageBusy || toggleReason.trim().length < 3} onClick={() => void doToggleSuspend(c)}>Confirm</ActionButton>
-                                <ActionButton color={ACTION_COLORS.cancel} disabled={manageBusy} onClick={() => setToggleId(null)}>Cancel</ActionButton>
-                              </ActionStack>
-                            </div>
-                          </div>
+                          <InlineDeleteConfirm
+                            title="Make company Inactive"
+                            impact={`Make ${c.name} Inactive — operations are blocked for its ${c.branch_count} branch(es), data intact.`}
+                            reason={toggleReason}
+                            onReasonChange={setToggleReason}
+                            onConfirm={() => void doToggleSuspend(c)}
+                            onCancel={() => setToggleId(null)}
+                            busy={manageBusy}
+                            confirmLabel="Confirm"
+                            busyLabel="Suspending…"
+                            reasonLabel="Reason (required, recorded in the audit log)"
+                            reasonPlaceholder="e.g. Payment overdue"
+                          />
                         ) : deletingId === c.id ? (
                           <InlineDeleteConfirm
                             impact={`Delete ${c.name} — ${c.branch_count} branch(es), status ${c.status}. The record is kept and can be restored from Show deleted.`}
@@ -697,12 +735,35 @@ export default function AdminCompaniesPage() {
                               </>
                             )}
                             {showDeleted && (
-                              <ActionButton color={ACTION_COLORS.restore} disabled={manageBusy} onClick={() => void doRestoreCompany(c)}>
+                              <ActionButton color={ACTION_COLORS.restore} disabled={manageBusy} onClick={() => setRestoreId(c.id)}>
                                 <IconRestore />
                                 Restore
                               </ActionButton>
                             )}
                           </ActionStack>
+                        )}
+                        {reactivateId === c.id && (
+                          <ConfirmAction
+                            title="Make company Active"
+                            impact={`Make ${c.name} Active again — operations resume for its ${c.branch_count} branch(es).`}
+                            confirmLabel="Reactivate"
+                            busyLabel="Reactivating…"
+                            busy={manageBusy}
+                            onConfirm={() => void doToggleReactivate(c)}
+                            onCancel={() => setReactivateId(null)}
+                          />
+                        )}
+                        {restoreId === c.id && (
+                          <ConfirmAction
+                            title="Restore company"
+                            impact={`Restore company “${c.name}” (${c.branch_count} branch(es), status ${c.status}) — it returns to Existing Companies.`}
+                            confirmLabel="Restore"
+                            busyLabel="Restoring…"
+                            confirmColor={ACTION_COLORS.restore}
+                            busy={manageBusy}
+                            onConfirm={() => void doRestoreCompany(c)}
+                            onCancel={() => setRestoreId(null)}
+                          />
                         )}
                       </td>
                     </tr>
@@ -863,56 +924,112 @@ export default function AdminCompaniesPage() {
                             {detail.company.status === 'blocked' ? (
                               <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
                                 <span className="gv-error" style={{ margin: 0 }}>This company is suspended (blocked).</span>
-                                <button className="gv-btn" onClick={doReactivate} disabled={manageBusy} style={{ width: 'auto' }}>
+                                <button className="gv-btn" onClick={() => setReactivateOpen(true)} disabled={manageBusy} style={{ width: 'auto' }}>
                                   Reactivate company
                                 </button>
+                                {reactivateOpen && (
+                                  <ConfirmAction
+                                    title="Reactivate company"
+                                    impact={`Reactivate ${detail.company.name} — operations resume for its ${detail.usage.branchCount} branch(es) and ${detail.usage.employeeCount} employee(s).`}
+                                    confirmLabel="Reactivate company"
+                                    busyLabel="Reactivating…"
+                                    busy={manageBusy}
+                                    onConfirm={() => void doReactivate()}
+                                    onCancel={() => setReactivateOpen(false)}
+                                  />
+                                )}
                               </div>
                             ) : (
-                              <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'flex-end', flexWrap: 'wrap' }}>
-                                <div className="gv-field" style={{ flex: '1 1 16rem', marginBottom: 0 }}>
-                                  <label>Reason for suspending (required, recorded in the audit log)</label>
-                                  <input value={suspendReason} onChange={(e) => setSuspendReason(e.target.value)} placeholder="e.g. Payment overdue" />
-                                </div>
+                              <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
                                 <button
                                   className="gv-btn-secondary"
-                                  onClick={doSuspend}
-                                  disabled={manageBusy || suspendReason.trim().length < 3}
+                                  onClick={() => setSuspendOpen(true)}
+                                  disabled={manageBusy}
                                   style={{ color: 'var(--gv-danger)', borderColor: 'var(--gv-danger)' }}
                                 >
                                   Suspend company
                                 </button>
+                                {suspendOpen && (
+                                  <InlineDeleteConfirm
+                                    title="Suspend company"
+                                    impact={`Suspend ${detail.company.name} — operations are blocked for its ${detail.usage.branchCount} branch(es) and ${detail.usage.employeeCount} employee(s), data intact.`}
+                                    reason={suspendReason}
+                                    onReasonChange={setSuspendReason}
+                                    onConfirm={() => void doSuspend()}
+                                    onCancel={() => setSuspendOpen(false)}
+                                    busy={manageBusy}
+                                    confirmLabel="Suspend company"
+                                    busyLabel="Suspending…"
+                                    reasonLabel="Reason for suspending (required, recorded in the audit log)"
+                                    reasonPlaceholder="e.g. Payment overdue"
+                                  />
+                                )}
                               </div>
                             )}
 
                             <h4 style={{ margin: '1rem 0 0.25rem' }}>Extend subscription</h4>
-                            <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'flex-end', flexWrap: 'wrap' }}>
-                              <div className="gv-field" style={{ flex: '0 1 10rem', marginBottom: 0 }}>
-                                <label>Days to add</label>
-                                <input type="number" min={1} max={366} step={1} value={extendDays} onChange={(e) => setExtendDays(e.target.value)} placeholder="e.g. 30" />
-                              </div>
-                              <div className="gv-field" style={{ flex: '1 1 16rem', marginBottom: 0 }}>
-                                <label>Reason (recorded in the audit log)</label>
-                                <input value={extendReason} onChange={(e) => setExtendReason(e.target.value)} placeholder="e.g. Goodwill extension" />
-                              </div>
-                              <button className="gv-btn-secondary" onClick={doExtend} disabled={manageBusy || !extendDays}>
+                            <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                              <button className="gv-btn-secondary" onClick={() => setExtendOpen(true)} disabled={manageBusy}>
                                 Extend subscription
                               </button>
+                              {extendOpen && (
+                                <ConfirmDialog title="Extend subscription" onCancel={() => setExtendOpen(false)}>
+                                  <p style={{ margin: '0 0 0.7rem' }}>
+                                    Extend {detail.company.name}&rsquo;s subscription
+                                    {detail.subscription
+                                      ? ` (${detail.subscription.snapshot?.plan_name ?? detail.subscription.snapshot?.name ?? 'Plan'}, ${detail.subscription.status}, currently ends ${fmtDate(detail.subscription.expires_on)})`
+                                      : ' (no subscription recorded)'}
+                                    {' '}across its {detail.usage.branchCount} branch(es).
+                                  </p>
+                                  <div className="gv-field">
+                                    <label>Days to add</label>
+                                    <input type="number" min={1} max={366} step={1} value={extendDays} onChange={(e) => setExtendDays(e.target.value)} placeholder="e.g. 30" />
+                                  </div>
+                                  <div className="gv-field">
+                                    <label>Reason (recorded in the audit log)</label>
+                                    <input value={extendReason} onChange={(e) => setExtendReason(e.target.value)} placeholder="e.g. Goodwill extension" />
+                                  </div>
+                                  <div style={{ display: 'flex', gap: '0.6rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                                    <ActionButton color={ACTION_COLORS.cancel} onClick={() => setExtendOpen(false)}>
+                                      Cancel
+                                    </ActionButton>
+                                    <ActionButton
+                                      color={ACTION_COLORS.confirm}
+                                      disabled={manageBusy || !Number.isInteger(Number(extendDays)) || Number(extendDays) < 1 || Number(extendDays) > 366}
+                                      onClick={() => void doExtend()}
+                                    >
+                                      {manageBusy ? 'Extending…' : 'Extend subscription'}
+                                    </ActionButton>
+                                  </div>
+                                </ConfirmDialog>
+                              )}
                             </div>
 
                             <h4 style={{ margin: '1rem 0 0.25rem' }}>Cancel company</h4>
-                            <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'flex-end', flexWrap: 'wrap' }}>
-                              <div className="gv-field" style={{ flex: '1 1 16rem', marginBottom: 0 }}>
-                                <label>Reason for cancelling (required, recorded in the audit log)</label>
-                                <input value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} placeholder="e.g. Customer closed the business" />
-                              </div>
+                            <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
                               <button
                                 className="gv-btn-secondary"
-                                onClick={doCancel}
-                                disabled={manageBusy || cancelReason.trim().length < 3}
+                                onClick={() => setCancelOpen(true)}
+                                disabled={manageBusy}
                                 style={{ color: 'var(--gv-danger)', borderColor: 'var(--gv-danger)' }}
                               >
                                 Cancel company
                               </button>
+                              {cancelOpen && (
+                                <InlineDeleteConfirm
+                                  title="Cancel company"
+                                  impact={`Cancel ${detail.company.name} — its ${detail.usage.branchCount} branch subscription(s) are cancelled. Reactivating will not revive a cancelled subscription.`}
+                                  reason={cancelReason}
+                                  onReasonChange={setCancelReason}
+                                  onConfirm={() => void doCancel()}
+                                  onCancel={() => setCancelOpen(false)}
+                                  busy={manageBusy}
+                                  confirmLabel="Cancel company"
+                                  busyLabel="Cancelling…"
+                                  reasonLabel="Reason for cancelling (required, recorded in the audit log)"
+                                  reasonPlaceholder="e.g. Customer closed the business"
+                                />
+                              )}
                             </div>
                               </>
                             )}

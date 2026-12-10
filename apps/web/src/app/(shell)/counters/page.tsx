@@ -6,7 +6,7 @@ import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ACTION_COLORS, ActionButton, ActionStack, DeletedBadge, DetailsRow, IconCheck, IconEye, IconPencil,
+  ACTION_COLORS, ActionButton, ActionStack, ConfirmAction, DeletedBadge, DetailsRow, IconCheck, IconEye, IconPencil,
   IconRestore, IconTrash, IconX, InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle,
   ToneBadge, useEscapeClose,
 } from '@/components/record-actions';
@@ -70,6 +70,14 @@ export default function CountersPage() {
   const [showDeleted, setShowDeleted] = useState(false);
   const [detailsId, setDetailsId] = useState<string | null>(null);
   const [panelId, setPanelId] = useState<string | null>(null);
+  const [restoring, setRestoring] = useState<Counter | null>(null);
+  // Rule 14: the final confirmatory step of the close-session and
+  // verify/reject panels opens in the pop-up window; the counted
+  // amounts / notes are still entered inline first.
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    title: string; impact: React.ReactNode; confirmLabel: string; busyLabel: string;
+    confirmColor: string; run: () => void;
+  } | null>(null);
   useEscapeClose(detailsId !== null, () => setDetailsId(null));
   useEscapeClose(panelId !== null, () => setPanelId(null));
   const [busy, setBusy] = useState(false);
@@ -349,7 +357,22 @@ export default function CountersPage() {
                       <input inputMode="decimal" aria-label="Counted cash in rupees" placeholder="Counted cash (Rs)" value={cf.cash} onChange={(e) => setCloseForm((s) => ({ ...s, [c.open_session_id!]: { ...cf, cash: e.target.value } }))} style={{ ...panelInput, marginBottom: '0.45rem' }} />
                       <input aria-label="Difference note" placeholder="Difference note (if any)" value={cf.note} onChange={(e) => setCloseForm((s) => ({ ...s, [c.open_session_id!]: { ...cf, note: e.target.value } }))} style={{ ...panelInput, marginBottom: '0.45rem' }} />
                       <ActionStack>
-                        <ActionButton color={ACTION_COLORS.confirm} disabled={busy} onClick={() => void close(c)}>
+                        <ActionButton color={ACTION_COLORS.confirm} disabled={busy} onClick={() => {
+                          const g = cf.gold.trim() === '' ? 0 : Number(cf.gold);
+                          const ca = cf.cash.trim() === '' ? 0 : Number(cf.cash);
+                          if (Number.isNaN(g)) { setError('The counted gold value is not a number.'); return; }
+                          if (Number.isNaN(ca)) { setError('The counted cash value is not a number.'); return; }
+                          if (g < 0) { setError('Counted gold cannot be negative.'); return; }
+                          if (ca < 0) { setError('Counted cash cannot be negative.'); return; }
+                          setPendingConfirm({
+                            title: 'Close this counter session?',
+                            impact: `${c.name} (${branchName(c.branch_id)}) — counted ${g.toFixed(3)} g gold and Rs ${ca.toLocaleString('en-PK', { minimumFractionDigits: 2 })} cash${cf.note.trim() ? `, difference note: ${cf.note.trim()}` : ''}. In hand on record: ${c.gold_in_hand !== null && c.gold_in_hand !== undefined ? Number(c.gold_in_hand).toFixed(3) : '—'} g / Rs ${c.cash_in_hand !== null && c.cash_in_hand !== undefined ? Number(c.cash_in_hand).toLocaleString('en-PK', { minimumFractionDigits: 2 }) : '—'}. The closed session then sits pending verification.`,
+                            confirmLabel: 'Close session',
+                            busyLabel: 'Closing…',
+                            confirmColor: ACTION_COLORS.confirm,
+                            run: () => void close(c),
+                          });
+                        }}>
                           <IconCheck />
                           {busy ? 'Closing…' : 'Close session'}
                         </ActionButton>
@@ -392,7 +415,7 @@ export default function CountersPage() {
                         </>
                       )}
                       {showDeleted && (
-                        <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => void restore(c.id)}>
+                        <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setRestoring(c)}>
                           <IconRestore />
                           Restore
                         </ActionButton>
@@ -461,11 +484,28 @@ export default function CountersPage() {
                       <input autoFocus aria-label="Verify note" placeholder="Verify note (optional)" value={vf.note} onChange={(e) => setVerifyForm((st) => ({ ...st, [s.id]: { ...vf, note: e.target.value } }))} style={{ ...panelInput, marginBottom: '0.45rem' }} />
                       <input aria-label="Reject reason" placeholder="Reject reason (required to reject)" value={vf.reason} onChange={(e) => setVerifyForm((st) => ({ ...st, [s.id]: { ...vf, reason: e.target.value } }))} style={{ ...panelInput, marginBottom: '0.45rem' }} />
                       <ActionStack>
-                        <ActionButton color={ACTION_COLORS.positive} disabled={busy} onClick={() => void verify(s)}>
+                        <ActionButton color={ACTION_COLORS.positive} disabled={busy} onClick={() => setPendingConfirm({
+                          title: 'Verify this counter session?',
+                          impact: `${s.counter_name} (${branchName(s.branch_id)}) — opened ${new Date(s.opened_at).toLocaleString()}${s.opened_by_name ? ` by ${s.opened_by_name}` : ''}, counted ${Number(s.counted_gold).toFixed(3)} g gold and Rs ${Number(s.counted_cash).toLocaleString('en-PK', { minimumFractionDigits: 2 })} cash${s.difference_note ? `, difference note: ${s.difference_note}` : ''}${vf.note.trim() ? `. Verify note: ${vf.note.trim()}` : ''}.`,
+                          confirmLabel: 'Verify',
+                          busyLabel: 'Working…',
+                          confirmColor: ACTION_COLORS.positive,
+                          run: () => void verify(s),
+                        })}>
                           <IconCheck />
                           {busy ? 'Working…' : 'Verify'}
                         </ActionButton>
-                        <ActionButton color={ACTION_COLORS.destructive} disabled={busy} onClick={() => void rejectVerification(s)}>
+                        <ActionButton color={ACTION_COLORS.destructive} disabled={busy} onClick={() => {
+                          if (vf.reason.trim().length < 3) { setError('A reject reason of at least 3 characters is required.'); return; }
+                          setPendingConfirm({
+                            title: 'Reject this verification?',
+                            impact: `${s.counter_name} (${branchName(s.branch_id)}) — counted ${Number(s.counted_gold).toFixed(3)} g gold and Rs ${Number(s.counted_cash).toLocaleString('en-PK', { minimumFractionDigits: 2 })} cash. Rejecting re-opens the session. Reason: ${vf.reason.trim()}`,
+                            confirmLabel: 'Reject — re-open session',
+                            busyLabel: 'Working…',
+                            confirmColor: ACTION_COLORS.destructive,
+                            run: () => void rejectVerification(s),
+                          });
+                        }}>
                           <IconX />
                           Reject — re-open session
                         </ActionButton>
@@ -512,6 +552,31 @@ export default function CountersPage() {
         </>
       )}
       </>
+      )}
+
+      {restoring && (
+        <ConfirmAction
+          title="Restore this counter?"
+          impact={`${restoring.name} (${branchName(restoring.branch_id)}) returns to the counter list. Session history stays on record.`}
+          confirmLabel="Restore"
+          busyLabel="Restoring…"
+          confirmColor={ACTION_COLORS.restore}
+          busy={busy}
+          onConfirm={() => { const id = restoring.id; setRestoring(null); void restore(id); }}
+          onCancel={() => setRestoring(null)}
+        />
+      )}
+      {pendingConfirm && (
+        <ConfirmAction
+          title={pendingConfirm.title}
+          impact={pendingConfirm.impact}
+          confirmLabel={pendingConfirm.confirmLabel}
+          busyLabel={pendingConfirm.busyLabel}
+          confirmColor={pendingConfirm.confirmColor}
+          busy={busy}
+          onConfirm={() => { const run = pendingConfirm.run; setPendingConfirm(null); run(); }}
+          onCancel={() => setPendingConfirm(null)}
+        />
       )}
     </div>
   );

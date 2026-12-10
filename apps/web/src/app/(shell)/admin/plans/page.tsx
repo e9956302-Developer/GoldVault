@@ -5,8 +5,8 @@ import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { ModuleAccessSwitch, type ModuleSwitchState } from '@/components/module-access-switch';
 import {
-  ACTION_COLORS, ActionButton, DeletedBadge, DetailsRow, IconEye, IconPencil, IconRestore, IconTrash,
-  InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle, StatusSwitch, useEscapeClose,
+  ACTION_COLORS, ActionButton, ConfirmAction, DeletedBadge, DetailsRow, IconEye, IconPencil, IconRestore,
+  IconTrash, InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle, StatusSwitch, useEscapeClose,
 } from '@/components/record-actions';
 
 // Page placement map (owner, 10 Dec 2026): the plan form and Details draw
@@ -237,6 +237,8 @@ export default function AdminPlansPage() {
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteReason, setDeleteReason] = useState('');
   const [deleting, setDeleting] = useState(false);
+  const [statusConfirmId, setStatusConfirmId] = useState<string | null>(null);
+  const [restoreConfirmId, setRestoreConfirmId] = useState<string | null>(null);
   const [busyPlanId, setBusyPlanId] = useState<string | null>(null);
   const [detailsId, setDetailsId] = useState<string | null>(null);
   const [details, setDetails] = useState<SubscriptionPlan | null>(null);
@@ -257,8 +259,9 @@ export default function AdminPlansPage() {
 
   useEffect(() => { load(); }, [load]);
 
+  // Confirmatory actions open pop-up windows (rule 14) which handle
+  // their own Escape; only the Details expansion needs this hook.
   useEscapeClose(detailsId !== null, () => { setDetailsId(null); setDetails(null); });
-  useEscapeClose(deletingId !== null, () => { setDeletingId(null); setDeleteReason(''); });
 
   function set<K extends keyof PlanForm>(key: K, value: string) {
     setForm((current) => ({ ...current, [key]: value }));
@@ -386,6 +389,7 @@ export default function AdminPlansPage() {
     setNotice('');
     try {
       await api(`/admin/plans/${plan.id}/${plan.is_active ? 'deactivate' : 'activate'}`, { method: 'POST' });
+      setStatusConfirmId(null);
       setNotice(`Plan “${plan.name}” ${plan.is_active ? 'deactivated' : 'activated'}.`);
       await load();
     } catch (err: any) {
@@ -423,6 +427,7 @@ export default function AdminPlansPage() {
     setNotice('');
     try {
       await api(`/admin/plans/${plan.id}/restore`, { method: 'POST' });
+      setRestoreConfirmId(null);
       setNotice(`Plan “${plan.name}” restored. Switch back to live plans to use it.`);
       await load();
     } catch (err: any) {
@@ -659,6 +664,8 @@ export default function AdminPlansPage() {
             setShowDeleted((value) => !value);
             setDeletingId(null);
             setDeleteReason('');
+            setStatusConfirmId(null);
+            setRestoreConfirmId(null);
             setDetailsId(null);
             setDetails(null);
           }}
@@ -702,7 +709,7 @@ export default function AdminPlansPage() {
                             checked={plan.is_active}
                             ariaLabel={`${plan.name} active`}
                             disabled={busyPlanId === plan.id}
-                            onToggle={() => void setPlanActive(plan)}
+                            onToggle={() => setStatusConfirmId(plan.id)}
                           />
                         )}
                       </td>
@@ -750,10 +757,35 @@ export default function AdminPlansPage() {
                               </>
                             )}
                             {plan.deleted_at && (
-                              <ActionButton color={ACTION_COLORS.restore} onClick={() => void restorePlan(plan)} disabled={busyPlanId === plan.id}>
+                              <ActionButton color={ACTION_COLORS.restore} onClick={() => setRestoreConfirmId(plan.id)} disabled={busyPlanId === plan.id}>
                                 <IconRestore />
-                                {busyPlanId === plan.id ? 'Restoring…' : 'Restore'}
+                                Restore
                               </ActionButton>
+                            )}
+                            {statusConfirmId === plan.id && !plan.deleted_at && (
+                              <ConfirmAction
+                                title={plan.is_active ? 'Deactivate plan' : 'Activate plan'}
+                                impact={plan.is_active
+                                  ? `Deactivate “${plan.name}” (${plan.duration_months} month(s) · ${formatPrice(plan.price)}) — it can no longer be assigned to new companies. ${plan.company_count} company subscription(s) and ${plan.active_branch_count ?? 0} active branch(es) keep their snapshots.`
+                                  : `Activate “${plan.name}” (${plan.duration_months} month(s) · ${formatPrice(plan.price)}) — it becomes available for new company assignments.`}
+                                confirmLabel={plan.is_active ? 'Deactivate' : 'Activate'}
+                                busyLabel={plan.is_active ? 'Deactivating…' : 'Activating…'}
+                                busy={busyPlanId === plan.id}
+                                onConfirm={() => void setPlanActive(plan)}
+                                onCancel={() => setStatusConfirmId(null)}
+                              />
+                            )}
+                            {restoreConfirmId === plan.id && plan.deleted_at && (
+                              <ConfirmAction
+                                title="Restore plan"
+                                impact={`Restore “${plan.name}” (${plan.duration_months} month(s) · ${formatPrice(plan.price)}) — it returns to the live plans list${plan.is_active ? ' as Active' : ' as Inactive'}.`}
+                                confirmLabel="Restore"
+                                busyLabel="Restoring…"
+                                confirmColor={ACTION_COLORS.restore}
+                                busy={busyPlanId === plan.id}
+                                onConfirm={() => void restorePlan(plan)}
+                                onCancel={() => setRestoreConfirmId(null)}
+                              />
                             )}
                           </>
                         )}

@@ -6,7 +6,7 @@ import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ACTION_COLORS, ActionButton, ActionStack, DeletedBadge, DetailsRow, IconCheck, IconEye, IconPencil,
+  ACTION_COLORS, ActionButton, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow, IconCheck, IconEye, IconPencil,
   IconRestore, IconTrash, IconX, InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle,
   StatusSwitch, ToneBadge, useEscapeClose,
 } from '@/components/record-actions';
@@ -52,6 +52,8 @@ export default function CompanyStaffPage() {
   const [resetTotpId, setResetTotpId] = useState<string | null>(null);
   const [resetPassword, setResetPassword] = useState('');
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [confirmToggle, setConfirmToggle] = useState<Staff | null>(null);
+  const [confirmRestore, setConfirmRestore] = useState<Staff | null>(null);
   const [detailsId, setDetailsId] = useState<string | null>(null);
   const [detailsOverrides, setDetailsOverrides] = useState<Override[] | null>(null);
   useEscapeClose(detailsId !== null, () => setDetailsId(null));
@@ -204,7 +206,7 @@ export default function CompanyStaffPage() {
 
   // REQ-139 shortcuts: the create / edit form lives on the Create tab,
   // so F2 saves it only while that tab is showing — and never while the
-  // inline password-reset or delete-reason prompt is open on the
+  // password-reset pop-up or delete-reason prompt is open on the
   // Existing tab. F8 focuses the form's Full name field on the Create
   // tab. Esc cancels the reset / delete prompt, else closes the edit
   // form and returns to the Existing tab.
@@ -366,7 +368,7 @@ export default function CompanyStaffPage() {
                       checked={s.is_active}
                       ariaLabel={`${s.full_name} active`}
                       disabled={busy}
-                      onToggle={() => void toggleActive(s)}
+                      onToggle={() => setConfirmToggle(s)}
                     />
                   )}
                 </td>
@@ -386,36 +388,6 @@ export default function CompanyStaffPage() {
                       busy={busy}
                       reasonLabel={`Reason for deleting ${s.full_name}`}
                     />
-                  ) : resetId === s.id ? (
-                    <div style={{ minWidth: 'min(14rem, 70vw)', whiteSpace: 'normal' }}>
-                      <input autoFocus type="password" aria-label={`New password for ${s.full_name}`} placeholder="New password (min 8)" value={resetPassword} onChange={(e) => setResetPassword(e.target.value)} style={{ ...inputStyle, width: '100%', marginBottom: '0.45rem' }} />
-                      <ActionStack>
-                        <ActionButton color={ACTION_COLORS.confirm} disabled={busy} onClick={() => void doReset(s.id)}>
-                          <IconCheck />
-                          {busy ? 'Saving…' : 'Save password'}
-                        </ActionButton>
-                        <ActionButton color={ACTION_COLORS.cancel} onClick={() => setResetId(null)}>
-                          <IconX />
-                          Cancel
-                        </ActionButton>
-                      </ActionStack>
-                    </div>
-                  ) : resetTotpId === s.id ? (
-                    <div style={{ minWidth: 'min(14rem, 70vw)', whiteSpace: 'normal' }}>
-                      <p style={{ margin: '0 0 0.45rem', color: 'var(--gv-danger)' }}>
-                        Reset the authenticator for {s.full_name}? Live sessions are revoked and a new authenticator is enrolled at the next sign-in.
-                      </p>
-                      <ActionStack>
-                        <ActionButton color={ACTION_COLORS.confirm} disabled={busy} onClick={() => void doResetTotp(s.id)}>
-                          <IconCheck />
-                          {busy ? 'Resetting…' : 'Confirm reset'}
-                        </ActionButton>
-                        <ActionButton color={ACTION_COLORS.cancel} onClick={() => setResetTotpId(null)}>
-                          <IconX />
-                          Cancel
-                        </ActionButton>
-                      </ActionStack>
-                    </div>
                   ) : (
                     <>
                       <ActionButton color={ACTION_COLORS.details} onClick={() => void toggleDetails(s)}>
@@ -443,7 +415,7 @@ export default function CompanyStaffPage() {
                         </>
                       )}
                       {showDeleted && (
-                        <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => void restore(s.id)}>
+                        <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setConfirmRestore(s)}>
                           <IconRestore />
                           Restore
                         </ActionButton>
@@ -480,6 +452,67 @@ export default function CompanyStaffPage() {
       )}
       </>
       )}
+
+      {confirmToggle && (
+        <ConfirmAction
+          title={confirmToggle.is_active ? 'Deactivate employee' : 'Activate employee'}
+          impact={`${confirmToggle.full_name} will be set to ${confirmToggle.is_active ? 'Inactive' : 'Active'}.`}
+          confirmLabel={confirmToggle.is_active ? 'Deactivate' : 'Activate'}
+          busyLabel="Working…"
+          confirmColor={confirmToggle.is_active ? ACTION_COLORS.modify : ACTION_COLORS.confirm}
+          busy={busy}
+          onConfirm={async () => { await toggleActive(confirmToggle); setConfirmToggle(null); }}
+          onCancel={() => setConfirmToggle(null)}
+        />
+      )}
+      {confirmRestore && (
+        <ConfirmAction
+          title="Restore employee"
+          impact={`${confirmRestore.full_name} returns to the staff list.`}
+          confirmLabel="Restore"
+          busyLabel="Working…"
+          confirmColor={ACTION_COLORS.restore}
+          busy={busy}
+          onConfirm={async () => { await restore(confirmRestore.id); setConfirmRestore(null); }}
+          onCancel={() => setConfirmRestore(null)}
+        />
+      )}
+      {resetTotpId !== null && (() => {
+        const s = rows?.find((x) => x.id === resetTotpId);
+        if (!s) return null;
+        return (
+          <ConfirmAction
+            title="Reset authenticator"
+            impact={`Reset the authenticator for ${s.full_name}? Live sessions are revoked and a new authenticator is enrolled at the next sign-in.`}
+            confirmLabel="Confirm reset"
+            busyLabel="Resetting…"
+            busy={busy}
+            onConfirm={async () => { await doResetTotp(s.id); setResetTotpId(null); }}
+            onCancel={() => setResetTotpId(null)}
+          />
+        );
+      })()}
+      {resetId !== null && (() => {
+        const s = rows?.find((x) => x.id === resetId);
+        if (!s) return null;
+        return (
+          <ConfirmDialog title="Reset password" onCancel={() => { setResetId(null); setResetPassword(''); }}>
+            <p style={{ margin: '0 0 0.7rem' }}>New password for {s.full_name}.</p>
+            <input autoFocus type="password" aria-label={`New password for ${s.full_name}`} placeholder="New password (min 8)" value={resetPassword} onChange={(e) => setResetPassword(e.target.value)} style={{ ...inputStyle, width: '100%', marginBottom: '0.9rem' }} />
+            {error && <p className="gv-error" style={{ margin: '0 0 0.7rem' }}>{error}</p>}
+            <div style={{ display: 'flex', gap: '0.6rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+              <ActionButton color={ACTION_COLORS.cancel} onClick={() => { setResetId(null); setResetPassword(''); }}>
+                <IconX />
+                Cancel
+              </ActionButton>
+              <ActionButton color={ACTION_COLORS.confirm} disabled={busy} onClick={() => void doReset(s.id)}>
+                <IconCheck />
+                {busy ? 'Saving…' : 'Save password'}
+              </ActionButton>
+            </div>
+          </ConfirmDialog>
+        );
+      })()}
     </div>
   );
 }

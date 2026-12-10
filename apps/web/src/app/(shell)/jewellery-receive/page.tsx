@@ -6,7 +6,7 @@ import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ACTION_COLORS, ActionButton, ActionStack, DeletedBadge, DetailsRow, IconCheck, IconEye,
+  ACTION_COLORS, ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow, IconCheck, IconEye,
   IconPencil, IconRestore, IconTrash, InlineDeleteConfirm, ListEmpty, ListLoading,
   ShowDeletedToggle, ToneBadge, useEscapeClose,
 } from '@/components/record-actions';
@@ -218,6 +218,7 @@ export default function JewelleryReceivePage() {
   const [view, setView] = useState<DocDetail | null>(null);
   const [detailsId, setDetailsId] = useState<string | null>(null);
   const [postConfirm, setPostConfirm] = useState<DocDetail | null>(null);
+  const [restoring, setRestoring] = useState<DocRow | null>(null);
   const [returnFor, setReturnFor] = useState<DocDetail | null>(null);
   const [returnDate, setReturnDate] = useState(today());
   const [returnSessionId, setReturnSessionId] = useState('');
@@ -732,6 +733,7 @@ export default function JewelleryReceivePage() {
   }
 
   async function restore(id: string) {
+    setRestoring(null);
     setBusy(true); fail(''); setNotice('');
     try {
       await api(`/jewellery-receive/${id}/restore`, { method: 'POST', body: '{}' });
@@ -1147,7 +1149,7 @@ export default function JewelleryReceivePage() {
                                 </ActionButton>
                               )}
                               {showDeleted && (
-                                <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => void restore(d.id)}>
+                                <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setRestoring(d)}>
                                   <IconRestore />
                                   Restore
                                 </ActionButton>
@@ -1230,8 +1232,7 @@ export default function JewelleryReceivePage() {
 
         {/* ---------- post confirmation ---------- */}
         {postConfirm && postConfirmEffect && (
-          <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
-            <h4 style={{ marginTop: 0 }}>Post this Jewellery Receive?</h4>
+          <ConfirmDialog title="Post this Jewellery Receive?" onCancel={() => setPostConfirm(null)}>
             <p style={{ margin: '0.25rem 0' }}>
               Party: <strong>{postConfirm.party_name}</strong> · Date: <strong>{fmtDate(postConfirm.doc_date)}</strong> ·{' '}
               Cast: <strong>{fmtGold(postConfirm.totals.cast_weight)} g</strong> · Net weight: <strong>{fmtGold4(postConfirm.totals.net_weight)} g</strong> ·{' '}
@@ -1242,11 +1243,24 @@ export default function JewelleryReceivePage() {
               Balance effect: gold {postConfirmEffect.dGold >= 0 ? '+' : ''}{fmtGold(postConfirmEffect.dGold)} g · cash
               {postConfirmEffect.dAmount >= 0 ? ' +' : ' '}Rs {fmtRs(postConfirmEffect.dAmount)}. Posting cannot be undone — a mistake is corrected with the paired Return (JRR).
             </p>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.9rem', justifyContent: 'flex-end' }}>
               <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
               <button className="gv-btn-secondary" disabled={busy} onClick={() => setPostConfirm(null)}>Cancel</button>
             </div>
-          </div>
+          </ConfirmDialog>
+        )}
+        {/* ---------- restore confirmation (pop-up, rule 14) ---------- */}
+        {restoring && (
+          <ConfirmAction
+            title="Restore this document?"
+            impact={`Restore the deleted draft for ${restoring.party_name} dated ${fmtDate(restoring.doc_date)} — net ${fmtGold(restoring.total_net_weight)} g, ${restoring.line_count} line(s). It returns to the Existing list as a draft; no balances change.`}
+            confirmLabel="Restore"
+            busyLabel="Restoring…"
+            confirmColor={ACTION_COLORS.restore}
+            busy={busy}
+            onConfirm={() => void restore(restoring.id)}
+            onCancel={() => setRestoring(null)}
+          />
         )}
 
         {/* ---------- return panel ---------- */}

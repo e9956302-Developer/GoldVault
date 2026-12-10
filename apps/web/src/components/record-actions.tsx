@@ -8,7 +8,7 @@
 // neutral — inline SVG icons plus text labels, never emoji. The
 // vertical stack itself is the shared table CSS (last-cell buttons);
 // ActionStack wraps grouped buttons such as an inline confirmation.
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 
 export const ACTION_COLORS = {
   details: '#2563eb',
@@ -180,10 +180,102 @@ export function StatusSwitch({ checked, ariaLabel, onToggle, disabled, onWord = 
   );
 }
 
-// Delete is never a modal: the action cell itself becomes the
-// confirmation — impact sentence with real figures, a required reason,
-// Confirm above Cancel in the stack.
-export function InlineDeleteConfirm({ impact, reason, onReasonChange, onConfirm, onCancel, busy, confirmLabel = 'Confirm', busyLabel = 'Deleting…', reasonLabel, reasonPlaceholder = 'Reason for deleting (required)' }: {
+// Confirmation pop-up (owner rule 14, 10 Dec 2026): every confirmatory
+// action — Delete, Status Active/Inactive, Restore, Reject, Reverse,
+// Post/Issue, Cancel — opens this centred pop-up window instead of an
+// inline panel. Escape and backdrop click cancel; focus is trapped
+// inside and returns to the invoking button on close; the page behind
+// does not scroll while it is open.
+export function ConfirmDialog({ title, onCancel, children }: {
+  title: string;
+  onCancel: () => void;
+  children: React.ReactNode;
+}) {
+  const boxRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const previouslyFocused = document.activeElement as HTMLElement | null;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const box = boxRef.current;
+    const focusables = () =>
+      box ? Array.from(box.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')) : [];
+    // Focus the first field when there is one (e.g. the reason), else
+    // the Cancel button — the safe choice for a destructive action.
+    const first = focusables();
+    (first.find((el) => el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') ??
+      first.find((el) => el.textContent?.trim() === 'Cancel') ??
+      first[0])?.focus();
+    const handler = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        onCancel();
+      } else if (event.key === 'Tab') {
+        const items = focusables();
+        if (items.length === 0) return;
+        const idx = items.indexOf(document.activeElement as HTMLElement);
+        if (event.shiftKey && idx <= 0) {
+          event.preventDefault();
+          items[items.length - 1].focus();
+        } else if (!event.shiftKey && idx === items.length - 1) {
+          event.preventDefault();
+          items[0].focus();
+        }
+      }
+    };
+    document.addEventListener('keydown', handler, true);
+    return () => {
+      document.removeEventListener('keydown', handler, true);
+      document.body.style.overflow = prevOverflow;
+      previouslyFocused?.focus?.();
+    };
+  }, [onCancel]);
+
+  return (
+    <div
+      onClick={onCancel}
+      style={{
+        position: 'fixed',
+        inset: 0,
+        zIndex: 1000,
+        background: 'rgba(0, 0, 0, 0.45)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: '1rem',
+      }}
+    >
+      <div
+        ref={boxRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        onClick={(e) => e.stopPropagation()}
+        style={{
+          background: 'var(--gv-surface)',
+          color: 'var(--gv-ink)',
+          border: '1px solid var(--gv-line)',
+          borderRadius: 'calc(var(--gv-radius) * 2)',
+          boxShadow: '0 1.5rem 3rem rgba(0, 0, 0, 0.35)',
+          width: 'min(26rem, 100%)',
+          maxHeight: 'calc(100dvh - 2rem)',
+          overflowY: 'auto',
+          padding: '1.1rem 1.25rem 1.25rem',
+          whiteSpace: 'normal',
+        }}
+      >
+        <h3 style={{ margin: '0 0 0.6rem', fontSize: '1.05rem' }}>{title}</h3>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+// Delete confirmation in the pop-up window (rule 14): impact sentence
+// with real figures, a required reason, Confirm and Cancel in the app
+// colour language. Name and props unchanged from the inline era, so
+// every page using it inherits the pop-up.
+export function InlineDeleteConfirm({ impact, reason, onReasonChange, onConfirm, onCancel, busy, confirmLabel = 'Confirm', busyLabel = 'Deleting…', reasonLabel, reasonPlaceholder = 'Reason for deleting (required)', title }: {
   impact: React.ReactNode;
   reason: string;
   onReasonChange: (value: string) => void;
@@ -194,26 +286,56 @@ export function InlineDeleteConfirm({ impact, reason, onReasonChange, onConfirm,
   busyLabel?: string;
   reasonLabel: string;
   reasonPlaceholder?: string;
+  title?: string;
 }) {
   return (
-    <div style={{ minWidth: 'min(16rem, 70vw)', maxWidth: '22rem', whiteSpace: 'normal' }}>
-      <p style={{ margin: '0 0 0.45rem', color: 'var(--gv-danger)' }}>{impact}</p>
+    <ConfirmDialog title={title ?? (confirmLabel === 'Confirm' ? 'Confirm delete' : confirmLabel)} onCancel={onCancel}>
+      <p style={{ margin: '0 0 0.7rem', color: 'var(--gv-danger)' }}>{impact}</p>
       <input
         value={reason}
         onChange={(e) => onReasonChange(e.target.value)}
         placeholder={reasonPlaceholder}
         aria-label={reasonLabel}
-        style={{ width: '100%', marginBottom: '0.45rem' }}
+        style={{ width: '100%', marginBottom: '0.9rem' }}
       />
-      <ActionStack>
-        <ActionButton color={ACTION_COLORS.confirm} onClick={onConfirm} disabled={busy || reason.trim().length < 3}>
-          {busy ? busyLabel : confirmLabel}
-        </ActionButton>
+      <div style={{ display: 'flex', gap: '0.6rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
         <ActionButton color={ACTION_COLORS.cancel} onClick={onCancel}>
           Cancel
         </ActionButton>
-      </ActionStack>
-    </div>
+        <ActionButton color={ACTION_COLORS.confirm} onClick={onConfirm} disabled={busy || reason.trim().length < 3}>
+          {busy ? busyLabel : confirmLabel}
+        </ActionButton>
+      </div>
+    </ConfirmDialog>
+  );
+}
+
+// Simple confirmation in the pop-up window (rule 14): impact sentence
+// with real figures and Confirm/Cancel, no reason field. For status
+// toggles, Post/Issue, Cancel, Restore and similar confirmatory
+// actions. Where a reason is required, use InlineDeleteConfirm.
+export function ConfirmAction({ title, impact, confirmLabel = 'Confirm', busyLabel, confirmColor = ACTION_COLORS.confirm, onConfirm, onCancel, busy }: {
+  title: string;
+  impact: React.ReactNode;
+  confirmLabel?: string;
+  busyLabel?: string;
+  confirmColor?: string;
+  onConfirm: () => void;
+  onCancel: () => void;
+  busy?: boolean;
+}) {
+  return (
+    <ConfirmDialog title={title} onCancel={onCancel}>
+      <p style={{ margin: '0 0 0.9rem' }}>{impact}</p>
+      <div style={{ display: 'flex', gap: '0.6rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+        <ActionButton color={ACTION_COLORS.cancel} onClick={onCancel}>
+          Cancel
+        </ActionButton>
+        <ActionButton color={confirmColor} onClick={onConfirm} disabled={busy}>
+          {busy ? (busyLabel ?? 'Working…') : confirmLabel}
+        </ActionButton>
+      </div>
+    </ConfirmDialog>
   );
 }
 

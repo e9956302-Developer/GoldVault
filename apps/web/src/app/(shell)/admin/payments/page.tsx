@@ -4,7 +4,7 @@ import { api, getToken } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ACTION_COLORS, ActionButton, DetailsRow, IconCheck, IconEye, IconPencil, IconX,
+  ACTION_COLORS, ActionButton, ConfirmAction, DetailsRow, IconCheck, IconEye, IconPencil, IconX,
   InlineDeleteConfirm, ListEmpty, ListLoading, ToneBadge, useEscapeClose,
 } from '@/components/record-actions';
 
@@ -108,6 +108,7 @@ export default function AdminPaymentsPage() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [tab, setTab] = useState<RecordTabKey>('existing');
 
+  const [approvingId, setApprovingId] = useState<string | null>(null);
   const [rejectingId, setRejectingId] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [reversingId, setReversingId] = useState<string | null>(null);
@@ -203,6 +204,7 @@ export default function AdminPaymentsPage() {
       setError(err.message);
     } finally {
       setBusyId(null);
+      setApprovingId(null);
     }
   }
 
@@ -335,8 +337,9 @@ export default function AdminPaymentsPage() {
 
   const [detailsId, setDetailsId] = useState<string | null>(null);
   useEscapeClose(detailsId !== null, () => setDetailsId(null));
-  useEscapeClose(rejectingId !== null, () => { setRejectingId(null); setRejectReason(''); });
-  useEscapeClose(reversingId !== null, () => { setReversingId(null); setReverseReason(''); });
+  // Confirmation pop-ups (rule 14) handle their own Escape/backdrop cancel.
+
+  const approving = queue?.find((p) => p.id === approvingId) ?? null;
 
   const paymentDetails = (p: PaymentRow) => (
     <div>
@@ -457,9 +460,9 @@ export default function AdminPaymentsPage() {
                             <IconEye />
                             {detailsId === p.id ? 'Close' : 'Details'}
                           </ActionButton>
-                          <ActionButton color={ACTION_COLORS.positive} disabled={busyId === p.id} onClick={() => void approve(p)}>
+                          <ActionButton color={ACTION_COLORS.positive} disabled={busyId === p.id} onClick={() => setApprovingId(p.id)}>
                             <IconCheck />
-                            {busyId === p.id ? 'Working…' : 'Approve'}
+                            Approve
                           </ActionButton>
                           <ActionButton
                             color={ACTION_COLORS.destructive}
@@ -643,6 +646,18 @@ export default function AdminPaymentsPage() {
         </>
       )}
       </>
+      )}
+
+      {approving && (
+        <ConfirmAction
+          title="Approve payment"
+          impact={`Approving the ${fmtMoney(approving.amount)} payment from ${approving.company_name} (invoice ${approving.invoice_no}, ${methodLabel(approving.method)}) settles it against the invoice. The subscription period extends only if the invoice is then paid in full.${approving.has_evidence ? '' : ' No evidence is attached to this payment.'}`}
+          confirmLabel="Confirm approve"
+          busyLabel="Approving…"
+          busy={busyId === approving.id}
+          onConfirm={() => void approve(approving)}
+          onCancel={() => setApprovingId(null)}
+        />
       )}
     </div>
   );

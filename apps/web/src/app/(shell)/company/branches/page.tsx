@@ -6,7 +6,7 @@ import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ACTION_COLORS, ActionButton, ActionStack, DeletedBadge, DetailsRow, IconCheck, IconEye, IconPencil,
+  ACTION_COLORS, ActionButton, ActionStack, ConfirmAction, DeletedBadge, DetailsRow, IconCheck, IconEye, IconPencil,
   IconRestore, IconTrash, IconX, InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle,
   StatusSwitch, ToneBadge, useEscapeClose,
 } from '@/components/record-actions';
@@ -53,6 +53,8 @@ export default function CompanyBranchesPage() {
   const [form, setForm] = useState({ name: '', code: '' });
   const [editingId, setEditingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [confirmToggle, setConfirmToggle] = useState<Branch | null>(null);
+  const [confirmRestore, setConfirmRestore] = useState<Branch | null>(null);
   const [detailsId, setDetailsId] = useState<string | null>(null);
   useEscapeClose(detailsId !== null, () => setDetailsId(null));
   const [deleteReason, setDeleteReason] = useState('');
@@ -280,7 +282,7 @@ export default function CompanyBranchesPage() {
                       checked={b.is_active}
                       ariaLabel={`${b.name} active`}
                       disabled={busy}
-                      onToggle={() => void toggle(b)}
+                      onToggle={() => setConfirmToggle(b)}
                     />
                   )}
                 </td>
@@ -349,7 +351,7 @@ export default function CompanyBranchesPage() {
                         </ActionButton>
                       )}
                       {showDeleted ? (
-                        <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => void restore(b.id)}>
+                        <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setConfirmRestore(b)}>
                           <IconRestore />
                           Restore
                         </ActionButton>
@@ -431,6 +433,31 @@ export default function CompanyBranchesPage() {
         </div>
       )}
       </>
+      )}
+
+      {confirmToggle && (
+        <ConfirmAction
+          title={confirmToggle.is_active ? 'Deactivate branch' : 'Activate branch'}
+          impact={`${confirmToggle.name} (${confirmToggle.code}) will be set to ${confirmToggle.is_active ? 'Inactive' : 'Active'}.`}
+          confirmLabel={confirmToggle.is_active ? 'Deactivate' : 'Activate'}
+          busyLabel="Working…"
+          confirmColor={confirmToggle.is_active ? ACTION_COLORS.modify : ACTION_COLORS.confirm}
+          busy={busy}
+          onConfirm={async () => { await toggle(confirmToggle); setConfirmToggle(null); }}
+          onCancel={() => setConfirmToggle(null)}
+        />
+      )}
+      {confirmRestore && (
+        <ConfirmAction
+          title="Restore branch"
+          impact={`${confirmRestore.name} (${confirmRestore.code}) returns to the branch list.`}
+          confirmLabel="Restore"
+          busyLabel="Working…"
+          confirmColor={ACTION_COLORS.restore}
+          busy={busy}
+          onConfirm={async () => { await restore(confirmRestore.id); setConfirmRestore(null); }}
+          onCancel={() => setConfirmRestore(null)}
+        />
       )}
     </div>
   );

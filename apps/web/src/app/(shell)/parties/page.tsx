@@ -6,7 +6,7 @@ import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ACTION_COLORS, ActionButton, DeletedBadge, DetailsRow, IconEye, IconPencil, IconRestore, IconTrash,
+  ACTION_COLORS, ActionButton, ConfirmAction, DeletedBadge, DetailsRow, IconEye, IconPencil, IconRestore, IconTrash,
   InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle, useEscapeClose,
 } from '@/components/record-actions';
 
@@ -38,6 +38,7 @@ export default function PartiesPage() {
   const [opening, setOpening] = useState({ amount: '', gold: '', direction: 'party_owes' as 'party_owes' | 'we_owe' });
   const [editingId, setEditingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [restoring, setRestoring] = useState<Party | null>(null);
   const [detailsId, setDetailsId] = useState<string | null>(null);
   useEscapeClose(detailsId !== null, () => setDetailsId(null));
   const [deleteReason, setDeleteReason] = useState('');
@@ -289,7 +290,7 @@ export default function PartiesPage() {
                         </>
                       )}
                       {showDeleted && (
-                        <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => void restore(p.id)}>
+                        <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setRestoring(p)}>
                           <IconRestore />
                           Restore
                         </ActionButton>
@@ -320,6 +321,19 @@ export default function PartiesPage() {
         </>
       )}
       </>
+      )}
+
+      {restoring && (
+        <ConfirmAction
+          title="Restore this party?"
+          impact={`${restoring.name} returns to pickers and lists with balances on record: ${Number(restoring.gold_balance).toFixed(3)} g gold, Rs ${Number(restoring.amount_balance).toLocaleString('en-PK', { minimumFractionDigits: 2 })}.`}
+          confirmLabel="Restore"
+          busyLabel="Restoring…"
+          confirmColor={ACTION_COLORS.restore}
+          busy={busy}
+          onConfirm={() => { const id = restoring.id; setRestoring(null); void restore(id); }}
+          onCancel={() => setRestoring(null)}
+        />
       )}
     </div>
   );

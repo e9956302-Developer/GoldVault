@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation';
 import { api, setToken } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import {
-  ACTION_COLORS, ActionButton, ActionStack, DetailsRow, IconCheck, IconEye, IconX,
+  ACTION_COLORS, ActionButton, ConfirmAction, DetailsRow, IconEye, IconX,
   ListEmpty, ListLoading, ToneBadge, useEscapeClose,
 } from '@/components/record-actions';
 
@@ -40,7 +40,6 @@ export default function SessionsPage() {
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   useEscapeClose(detailsId !== null, () => setDetailsId(null));
-  useEscapeClose(revokingId !== null, () => setRevokingId(null));
 
   const load = useCallback(async () => {
     try {
@@ -102,36 +101,14 @@ export default function SessionsPage() {
                 <td style={{ whiteSpace: 'nowrap' }}>{fmt(r.created_at)}</td>
                 <td style={{ whiteSpace: 'nowrap' }}>{fmt(r.last_seen_at)}</td>
                 <td style={{ whiteSpace: 'nowrap' }}>
-                  {revokingId === r.id ? (
-                    <div style={{ minWidth: 'min(14rem, 70vw)', whiteSpace: 'normal' }}>
-                      <p style={{ margin: '0 0 0.45rem', color: 'var(--gv-danger)' }}>
-                        {r.current
-                          ? 'Sign out on this device? You will need to sign in again here.'
-                          : `Revoke the session on ${r.device_label ?? 'the unnamed device'}? That device is signed out immediately.`}
-                      </p>
-                      <ActionStack>
-                        <ActionButton color={ACTION_COLORS.confirm} disabled={busy} onClick={() => void revoke(r)}>
-                          <IconCheck />
-                          {busy ? 'Working…' : r.current ? 'Confirm sign out' : 'Confirm revoke'}
-                        </ActionButton>
-                        <ActionButton color={ACTION_COLORS.cancel} onClick={() => setRevokingId(null)}>
-                          <IconX />
-                          Cancel
-                        </ActionButton>
-                      </ActionStack>
-                    </div>
-                  ) : (
-                    <>
-                      <ActionButton color={ACTION_COLORS.details} onClick={() => setDetailsId(detailsId === r.id ? null : r.id)}>
-                        <IconEye />
-                        {detailsId === r.id ? 'Close' : 'Details'}
-                      </ActionButton>
-                      <ActionButton color={ACTION_COLORS.destructive} onClick={() => setRevokingId(r.id)}>
-                        <IconX />
-                        {r.current ? 'Sign out' : 'Revoke'}
-                      </ActionButton>
-                    </>
-                  )}
+                  <ActionButton color={ACTION_COLORS.details} onClick={() => setDetailsId(detailsId === r.id ? null : r.id)}>
+                    <IconEye />
+                    {detailsId === r.id ? 'Close' : 'Details'}
+                  </ActionButton>
+                  <ActionButton color={ACTION_COLORS.destructive} onClick={() => setRevokingId(r.id)}>
+                    <IconX />
+                    {r.current ? 'Sign out' : 'Revoke'}
+                  </ActionButton>
                 </td>
               </tr>
               {detailsId === r.id && (
@@ -152,6 +129,24 @@ export default function SessionsPage() {
         </div>
         </>
       )}
+
+      {revokingId !== null && (() => {
+        const r = rows?.find((x) => x.id === revokingId);
+        if (!r) return null;
+        return (
+          <ConfirmAction
+            title={r.current ? 'Sign out' : 'Revoke session'}
+            impact={r.current
+              ? 'Sign out on this device? You will need to sign in again here.'
+              : `Revoke the session on ${r.device_label ?? 'the unnamed device'}? That device is signed out immediately.`}
+            confirmLabel={r.current ? 'Confirm sign out' : 'Confirm revoke'}
+            busyLabel="Working…"
+            busy={busy}
+            onConfirm={() => void revoke(r)}
+            onCancel={() => setRevokingId(null)}
+          />
+        );
+      })()}
     </div>
   );
 }

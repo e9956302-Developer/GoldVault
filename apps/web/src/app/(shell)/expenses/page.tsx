@@ -5,7 +5,7 @@ import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
 import {
-  ACTION_COLORS, ActionButton, ActionStack, DeletedBadge, DetailsRow, IconCheck, IconEye,
+  ACTION_COLORS, ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow, IconCheck, IconEye,
   IconPencil, IconRestore, IconTrash, IconX, InlineDeleteConfirm, ListEmpty, ListLoading,
   ShowDeletedToggle, ToneBadge, useEscapeClose,
 } from '@/components/record-actions';
@@ -127,6 +127,14 @@ export default function ExpensesPage() {
   const [returnNarration, setReturnNarration] = useState('');
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteReason, setDeleteReason] = useState('');
+  // rule 14 pop-up confirmations for actions that used to run at once
+  const [restoreConfirm, setRestoreConfirm] = useState<DocRow | null>(null);
+  const [restoreTypeConfirm, setRestoreTypeConfirm] = useState<ExpenseType | null>(null);
+  const [returnConfirm, setReturnConfirm] = useState(false);
+  const [discardConfirm, setDiscardConfirm] = useState(false);
+  // snapshot of the form as loaded/reset, so Cancel only asks when the
+  // operator would actually lose typed figures
+  const formSnapshot = useRef([today(), '', '', '', '', '', ''].join('|'));
 
   const fail = useCallback((msg: string) => { setNotice(''); setError(msg); }, []);
   const notify = useCallback((msg: string) => { setError(''); setNotice(msg); }, []);
@@ -211,15 +219,19 @@ export default function ExpensesPage() {
   function switchKind(k: Kind) {
     setKind(k);
     resetForm();
-    setView(null); setPostConfirm(null); setReturnFor(null);
-    setDeletingId(null);
+    setView(null); setPostConfirm(null); setReturnFor(null); setReturnConfirm(false);
+    setDeletingId(null); setRestoreConfirm(null); setRestoreTypeConfirm(null); setDiscardConfirm(false);
   }
 
   function resetForm() {
     setEditingId(null); setEditBranchId('');
     setFDate(today()); setFTypeId(''); setFDescription('');
     setFAmount(''); setFGoldWeight(''); setFGoldRate(''); setFSessionId('');
+    formSnapshot.current = [today(), '', '', '', '', '', ''].join('|');
   }
+
+  const formDirty = () =>
+    [fDate, fTypeId, fDescription, fAmount, fGoldWeight, fGoldRate, fSessionId].join('|') !== formSnapshot.current;
 
   async function openEdit(doc: DocRow) {
     fail(''); setNotice('');
@@ -233,7 +245,13 @@ export default function ExpensesPage() {
       setFGoldWeight(String(d.gold_weight ?? '0'));
       setFGoldRate(d.gold_rate !== null && d.gold_rate !== undefined ? String(d.gold_rate) : '');
       setFSessionId(d.counter_session_id ?? '');
-      setTab('create'); setView(null); setPostConfirm(null); setReturnFor(null);
+      formSnapshot.current = [
+        String(d.doc_date).slice(0, 10), d.expense_type_id ?? '', d.description ?? '',
+        String(d.amount ?? '0'), String(d.gold_weight ?? '0'),
+        d.gold_rate !== null && d.gold_rate !== undefined ? String(d.gold_rate) : '',
+        d.counter_session_id ?? '',
+      ].join('|');
+      setTab('create'); setView(null); setPostConfirm(null); setReturnFor(null); setReturnConfirm(false);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err: any) { fail(err.message); }
   }
@@ -245,7 +263,7 @@ export default function ExpensesPage() {
     fail('');
     try {
       setView(await api<DocRow>(`${endpoint}/${doc.id}`));
-      setPostConfirm(null); setReturnFor(null);
+      setPostConfirm(null); setReturnFor(null); setReturnConfirm(false);
     } catch (err: any) { fail(err.message); }
   }
 
@@ -257,7 +275,7 @@ export default function ExpensesPage() {
       setReturnDate(today());
       setReturnSessionId('');
       setReturnNarration('');
-      setView(null); setPostConfirm(null);
+      setView(null); setPostConfirm(null); setReturnConfirm(false);
     } catch (err: any) { fail(err.message); }
   }
 
@@ -350,10 +368,10 @@ export default function ExpensesPage() {
       });
       const companyNo = r.companyDocNo ?? r.company_doc_no ?? '';
       const serialNo = r.branchSerialNo ?? r.branch_serial_no ?? '';
-      setReturnFor(null);
+      setReturnFor(null); setReturnConfirm(false);
       notify(`Return posted — Company document no. ${companyNo} · Branch serial ${serialNo}. The expense is refunded in full.`);
       await reload();
-    } catch (err: any) { fail(err.message); }
+    } catch (err: any) { fail(err.message); setReturnConfirm(false); }
     finally { setBusy(false); }
   }
 
@@ -450,9 +468,10 @@ export default function ExpensesPage() {
   }
 
   usePageShortcuts({
-    onSave: tab === 'create' ? () => formRef.current?.requestSubmit() : undefined,
-    saveEnabled: !busy,
-    onF8: tab === 'create' ? () => { (editingId ? dateRef : branchRef).current?.focus(); } : undefined,
+    // while the discard pop-up is open, F2/F8 must not act on the form behind it
+    onSave: tab === 'create' && !discardConfirm ? () => formRef.current?.requestSubmit() : undefined,
+    saveEnabled: !busy && !discardConfirm,
+    onF8: tab === 'create' && !discardConfirm ? () => { (editingId ? dateRef : branchRef).current?.focus(); } : undefined,
   });
 
   return (
@@ -585,7 +604,7 @@ export default function ExpensesPage() {
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
               {busy ? 'Saving…' : editingId ? 'Save changes' : 'Create draft'}
             </button>
-            <button type="button" className="gv-btn-secondary" onClick={() => { resetForm(); setTab('existing'); }}>Cancel</button>
+            <button type="button" className="gv-btn-secondary" onClick={() => { if (formDirty()) setDiscardConfirm(true); else { resetForm(); setTab('existing'); } }}>Cancel</button>
           </div>
         </form>
       </div>
@@ -607,7 +626,7 @@ export default function ExpensesPage() {
           <ShowDeletedToggle
             showDeleted={showDeleted}
             noun="documents"
-            onToggle={() => { setShowDeleted((value) => !value); setDetailsId(null); setDeletingId(null); setPostConfirm(null); setReturnFor(null); }}
+            onToggle={() => { setShowDeleted((value) => !value); setDetailsId(null); setDeletingId(null); setPostConfirm(null); setReturnFor(null); setReturnConfirm(false); setRestoreConfirm(null); }}
           />
         </div>
 
@@ -686,7 +705,7 @@ export default function ExpensesPage() {
                                 </ActionButton>
                               )}
                               {showDeleted && (
-                                <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => void restore(d.id)}>
+                                <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setRestoreConfirm(d)}>
                                   <IconRestore />
                                   Restore
                                 </ActionButton>
@@ -749,25 +768,8 @@ export default function ExpensesPage() {
           </>
         )}
 
-      {/* ---------- post confirmation ---------- */}
-      {postConfirm && (
-        <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
-          <h4 style={{ marginTop: 0 }}>Post this {KIND_LABEL[kind]}?</h4>
-          <p style={{ margin: '0.25rem 0' }}>
-            Date: <strong>{fmtDate(postConfirm.doc_date)}</strong> · Type: <strong>{postConfirm.expense_type_name ?? '—'}</strong> ·{' '}
-            Value: <strong>{docFigure(postConfirm)}</strong> · Paid from: <strong>{sessionLabel(postConfirm.counter_session_id)}</strong>
-          </p>
-          <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
-            Posting cannot be undone — a mistake is corrected with the paired Return ({RETURN_LABEL[kind]}).
-          </p>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
-            <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
-            <button className="gv-btn-secondary" disabled={busy} onClick={() => setPostConfirm(null)}>Cancel</button>
-          </div>
-        </div>
-      )}
-
-      {/* ---------- return panel ---------- */}
+      {/* ---------- return panel (data entry — stays inline; its final
+          confirm step is the pop-up at the end of the page) ---------- */}
       {returnFor && (
         <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
           <h4 style={{ marginTop: 0 }}>Create the Return for {returnFor.company_doc_no ?? 'this document'}?</h4>
@@ -804,7 +806,7 @@ export default function ExpensesPage() {
             </div>
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
-            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doReturn}>{busy ? 'Posting return…' : 'Confirm — post the Return'}</button>
+            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={() => { if (!returnDate) { fail('Choose the return date.'); return; } setReturnConfirm(true); }}>Confirm — post the Return</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setReturnFor(null)}>Cancel</button>
           </div>
         </div>
@@ -817,7 +819,7 @@ export default function ExpensesPage() {
           <ShowDeletedToggle
             showDeleted={showDeletedTypes}
             noun="types"
-            onToggle={() => { setShowDeletedTypes((value) => !value); setDetailsTypeId(null); setDeletingType(null); setRenamingType(null); }}
+            onToggle={() => { setShowDeletedTypes((value) => !value); setDetailsTypeId(null); setDeletingType(null); setRenamingType(null); setRestoreTypeConfirm(null); }}
           />
         </div>
         {shownTypes.length === 0 && <ListEmpty>{showDeletedTypes ? 'No deleted expense types.' : 'No expense types yet.'}</ListEmpty>}
@@ -880,7 +882,7 @@ export default function ExpensesPage() {
                                 </>
                               )}
                               {showDeletedTypes && (
-                                <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => void restoreType(t.id)}>
+                                <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setRestoreTypeConfirm(t)}>
                                   <IconRestore />
                                   Restore
                                 </ActionButton>
@@ -913,6 +915,88 @@ export default function ExpensesPage() {
         </form>
       </div>
       </div>
+
+      {/* ---------- confirmation pop-ups (owner rule 14) ---------- */}
+      {postConfirm && (
+        <ConfirmDialog title={`Post this ${KIND_LABEL[kind]}?`} onCancel={() => setPostConfirm(null)}>
+          <p style={{ margin: '0.25rem 0' }}>
+            Date: <strong>{fmtDate(postConfirm.doc_date)}</strong> · Type: <strong>{postConfirm.expense_type_name ?? '—'}</strong> ·{' '}
+            Value: <strong>{docFigure(postConfirm)}</strong> · Paid from: <strong>{sessionLabel(postConfirm.counter_session_id)}</strong>
+          </p>
+          <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
+            Posting cannot be undone — a mistake is corrected with the paired Return ({RETURN_LABEL[kind]}).
+          </p>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem', justifyContent: 'flex-end' }}>
+            <button className="gv-btn-secondary" disabled={busy} onClick={() => setPostConfirm(null)}>Cancel</button>
+            {/* data-hotkey keeps the shell's F2 = click Confirm post behaviour */}
+            <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
+          </div>
+        </ConfirmDialog>
+      )}
+
+      {returnFor && returnConfirm && (
+        <ConfirmAction
+          title={`Post the Return for ${returnFor.company_doc_no ?? 'this document'}?`}
+          impact={<>
+            Return ({RETURN_LABEL[kind]}) refunds <strong>{docFigure(returnFor)}</strong> · Return date: <strong>{fmtDate(returnDate)}</strong> ·{' '}
+            Refund into: <strong>{sessionLabel(returnSessionId || null)}</strong>
+            {returnNarration.trim() && <> · Narration: <strong>{returnNarration.trim()}</strong></>}
+          </>}
+          confirmLabel="Confirm — post the Return"
+          busyLabel="Posting return…"
+          busy={busy}
+          onConfirm={() => void doReturn()}
+          onCancel={() => setReturnConfirm(false)}
+        />
+      )}
+
+      {restoreConfirm && (
+        <ConfirmAction
+          title="Restore this document?"
+          impact={<>
+            {KIND_LABEL[kind]} · Date: <strong>{fmtDate(restoreConfirm.doc_date)}</strong> · Type: <strong>{restoreConfirm.expense_type_name ?? '—'}</strong> ·{' '}
+            Value: <strong>{docFigure(restoreConfirm)}</strong>
+            {restoreConfirm.delete_reason && <> · Delete reason: <strong>{restoreConfirm.delete_reason}</strong></>}
+          </>}
+          confirmLabel="Restore"
+          busyLabel="Restoring…"
+          confirmColor={ACTION_COLORS.restore}
+          busy={busy}
+          onConfirm={() => void (async () => { await restore(restoreConfirm.id); setRestoreConfirm(null); })()}
+          onCancel={() => setRestoreConfirm(null)}
+        />
+      )}
+
+      {restoreTypeConfirm && (
+        <ConfirmAction
+          title="Restore expense type?"
+          impact={<>Expense type: <strong>{restoreTypeConfirm.name}</strong>{restoreTypeConfirm.delete_reason && <> · Delete reason: <strong>{restoreTypeConfirm.delete_reason}</strong></>}</>}
+          confirmLabel="Restore"
+          busyLabel="Restoring…"
+          confirmColor={ACTION_COLORS.restore}
+          busy={busy}
+          onConfirm={() => void (async () => { await restoreType(restoreTypeConfirm.id); setRestoreTypeConfirm(null); })()}
+          onCancel={() => setRestoreTypeConfirm(null)}
+        />
+      )}
+
+      {discardConfirm && (
+        <ConfirmAction
+          title={editingId ? 'Discard changes?' : 'Discard this draft?'}
+          impact={<>
+            {KIND_LABEL[kind]} · Date: <strong>{fmtDate(fDate)}</strong> ·{' '}
+            {kind === 'cash'
+              ? <>Amount: <strong>Rs {fmtRs(parseNum(fAmount) ?? 0)}</strong>{(parseNum(fGoldWeight) ?? 0) !== 0 && <> · Gold: <strong>{fmtGold(parseNum(fGoldWeight) ?? 0)} g</strong></>}</>
+              : <>Gold: <strong>{fmtGold(parseNum(fGoldWeight) ?? 0)} g</strong>{fGoldRate.trim() && <> @ Rs {fmtRs(parseNum(fGoldRate) ?? 0)}</>}</>}
+            {fDescription.trim() && <> · Description: <strong>{fDescription.trim()}</strong></>}
+          </>}
+          confirmLabel="Discard"
+          confirmColor={ACTION_COLORS.destructive}
+          busy={busy}
+          onConfirm={() => { setDiscardConfirm(false); resetForm(); setTab('existing'); }}
+          onCancel={() => setDiscardConfirm(false)}
+        />
+      )}
     </div>
   );
 }
