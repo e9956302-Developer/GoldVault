@@ -85,15 +85,39 @@ button, input, select, textarea { font-family: inherit; }
 .gv-header .gv-company { color: var(--gv-muted); }
 .gv-header .spacer { flex: 1; }
 .gv-shell { display: flex; align-items: stretch; min-height: calc(100vh - 3.2rem); }
+/* ——— Interactive sidebar (build-standards Rule 13, owner 10 Dec 2026):
+   complete states, accordion groups (Company/Employee) with hover-open
+   retained, SaaS Admin flat, collapsible icon rail with tooltips and
+   persistence, mobile slide-over drawer replacing the old strip,
+   independent nav scrolling. Rule 12: never widens the page. ——— */
+.gv-menu-btn {
+  display: none; align-items: center; justify-content: center;
+  width: 2.4rem; height: 2.4rem; padding: 0; flex: none;
+  background: none; border: 1px solid var(--gv-line); border-radius: var(--gv-radius);
+  color: var(--gv-ink); cursor: pointer;
+}
+.gv-menu-btn svg { width: 1.25rem; height: 1.25rem; }
+.gv-menu-btn:hover { background: var(--gv-surface-2); }
 .gv-sidebar {
-  flex: 0 0 13.5rem; background: var(--gv-surface); border-right: 1px solid var(--gv-line);
-  padding: 0.85rem 0.6rem 1.5rem; display: flex; flex-direction: column; gap: 0.35rem;
+  flex: 0 0 13.5rem; width: 13.5rem; background: var(--gv-surface);
+  border-right: 1px solid var(--gv-line);
+  padding: 0.85rem 0.6rem 0.6rem; display: flex; flex-direction: column;
+  position: sticky; top: 3.2rem; align-self: flex-start;
+  height: calc(100dvh - 3.2rem);
+  transition: flex-basis 220ms ease, width 220ms ease;
+}
+.gv-nav-drawer-head { display: none; }
+.gv-nav-scroll {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden;
+  display: flex; flex-direction: column; gap: 0.35rem;
+  scrollbar-width: thin;
 }
 .gv-nav-heading {
   display: flex; align-items: center; justify-content: space-between; width: 100%;
   margin: 0 0 0.2rem; padding: 0.3rem 0.5rem; background: none; border: 0; cursor: pointer;
   font-size: 0.72rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
   color: var(--gv-muted); border-radius: var(--gv-radius); text-align: left;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   transition: background 150ms ease, color 150ms ease;
 }
 .gv-nav-heading:hover { background: var(--gv-surface-2); color: var(--gv-ink); }
@@ -109,26 +133,98 @@ button, input, select, textarea { font-family: inherit; }
   transition: grid-template-rows 220ms ease, visibility 220ms;
 }
 .gv-nav-links.open { grid-template-rows: 1fr; visibility: visible; }
-.gv-nav-links-inner { overflow: hidden; min-height: 0; }
-.gv-nav-group a {
-  display: block; padding: 0.38rem 0.6rem; border-radius: var(--gv-radius);
+.gv-nav-links-inner { overflow: hidden; min-height: 0; display: flex; flex-direction: column; }
+.gv-nav-link {
+  display: flex; align-items: center; gap: 0.55rem;
+  padding: 0.38rem 0.6rem; border-radius: var(--gv-radius);
   color: var(--gv-ink); text-decoration: none; font-size: 0.93rem; line-height: 1.3;
+  white-space: nowrap; cursor: pointer;
   transition: background 150ms ease;
 }
-.gv-nav-group a:hover { background: var(--gv-surface-2); }
-.gv-nav-group a.active { background: var(--gv-accent-soft); color: var(--gv-accent-strong); font-weight: 600; }
-.gv-content { flex: 1 1 auto; min-width: 0; }
-.gv-main { max-width: 76rem; min-width: 0; margin: 0 auto; padding: 1.1rem 1.25rem 2rem; }
+.gv-nav-link:hover { background: var(--gv-surface-2); }
+.gv-nav-link.active { background: var(--gv-accent-soft); color: var(--gv-accent-strong); font-weight: 600; }
+.gv-nav-icon { width: 1.05rem; height: 1.05rem; flex: none; }
+.gv-nav-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gv-nav-heading:focus-visible, .gv-nav-link:focus-visible,
+.gv-nav-collapse:focus-visible, .gv-menu-btn:focus-visible, .gv-nav-close:focus-visible {
+  outline: 2px solid var(--gv-accent); outline-offset: 1px;
+}
+.gv-sidebar-foot {
+  flex: none; margin-top: 0.5rem; padding-top: 0.5rem;
+  border-top: 1px solid var(--gv-line);
+}
+.gv-nav-collapse {
+  display: flex; align-items: center; gap: 0.55rem; width: 100%;
+  padding: 0.38rem 0.6rem; background: none; border: 0; cursor: pointer;
+  border-radius: var(--gv-radius); color: var(--gv-muted);
+  font-size: 0.93rem; line-height: 1.3; text-align: left; white-space: nowrap;
+  transition: background 150ms ease, color 150ms ease;
+}
+.gv-nav-collapse:hover { background: var(--gv-surface-2); color: var(--gv-ink); }
+.gv-nav-collapse svg { width: 1.05rem; height: 1.05rem; flex: none; }
+.gv-nav-tooltip {
+  position: fixed; left: 4.1rem; transform: translateY(-50%); z-index: 70;
+  background: var(--gv-ink); color: var(--gv-surface);
+  padding: 0.28rem 0.6rem; border-radius: var(--gv-radius);
+  font-size: 0.85rem; line-height: 1.3; white-space: nowrap; pointer-events: none;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
+}
+/* Collapsed icon rail (desktop): headings become dividers, every
+   granted link shows as an icon grouped by spacing, labels move to
+   tooltips. The SaaS Admin flat list simply shows its page icons. */
+.gv-sidebar.is-rail { flex-basis: 3.5rem; width: 3.5rem; padding-inline: 0.45rem; }
+.gv-sidebar.is-rail .gv-nav-heading { display: none; }
+.gv-sidebar.is-rail .gv-nav-links { grid-template-rows: 1fr; visibility: visible; }
+.gv-sidebar.is-rail .gv-nav-group + .gv-nav-group {
+  border-top: 1px solid var(--gv-line); padding-top: 0.35rem; margin-top: 0.1rem;
+}
+.gv-sidebar.is-rail .gv-nav-link { justify-content: center; padding: 0.45rem 0; }
+.gv-sidebar.is-rail .gv-nav-label { display: none; }
+.gv-sidebar.is-rail .gv-nav-collapse { justify-content: center; padding: 0.45rem 0; }
+.gv-nav-backdrop { display: none; }
 @media (max-width: 64rem) {
   .gv-shell { flex-direction: column; }
-  .gv-sidebar {
-    flex: none; flex-direction: row; flex-wrap: nowrap; overflow-x: auto; gap: 1.25rem;
-    border-right: 0; border-bottom: 1px solid var(--gv-line); padding: 0.6rem 0.8rem;
+  .gv-menu-btn { display: inline-flex; }
+  .gv-nav-tooltip { display: none; }
+  .gv-nav-backdrop {
+    display: block; position: fixed; inset: 0; z-index: 55;
+    background: rgba(0, 0, 0, 0.45);
   }
-  .gv-nav-group { flex: 0 0 auto; }
-  .gv-nav-group a { white-space: nowrap; }
-  .gv-nav-links { grid-template-rows: 1fr; visibility: visible; }
-  .gv-nav-chevron { display: none; }
+  /* Slide-over drawer: always labelled (rail choice overridden),
+     width capped, internal scrolling, Rule 12 containment. */
+  .gv-sidebar, .gv-sidebar.is-rail {
+    position: fixed; left: 0; top: 0; z-index: 60;
+    flex: none; width: min(17rem, 85vw); height: 100dvh;
+    padding: 0.85rem 0.6rem 0.6rem;
+    box-shadow: 0 0 2rem rgba(0, 0, 0, 0.25);
+    transform: translateX(-105%); visibility: hidden;
+    transition: transform 240ms ease, visibility 240ms;
+  }
+  .gv-sidebar.is-open { transform: translateX(0); visibility: visible; }
+  .gv-sidebar.is-rail .gv-nav-heading { display: flex; }
+  .gv-sidebar.is-rail .gv-nav-links { grid-template-rows: 0fr; visibility: hidden; }
+  .gv-sidebar.is-rail .gv-nav-links.open { grid-template-rows: 1fr; visibility: visible; }
+  .gv-sidebar.is-rail .gv-nav-group + .gv-nav-group { border-top: 0; padding-top: 0; margin-top: 0; }
+  .gv-sidebar.is-rail .gv-nav-link { justify-content: flex-start; padding: 0.38rem 0.6rem; }
+  .gv-sidebar.is-rail .gv-nav-label { display: inline; }
+  .gv-sidebar-foot { display: none; }
+  .gv-nav-drawer-head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 0.5rem 0.6rem; margin-bottom: 0.4rem;
+    border-bottom: 1px solid var(--gv-line);
+  }
+  .gv-nav-close {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 2.2rem; height: 2.2rem; padding: 0;
+    background: none; border: 1px solid var(--gv-line); border-radius: var(--gv-radius);
+    color: var(--gv-ink); cursor: pointer;
+  }
+  .gv-nav-close svg { width: 1.1rem; height: 1.1rem; }
+  .gv-nav-close:hover { background: var(--gv-surface-2); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gv-sidebar, .gv-nav-links, .gv-nav-chevron, .gv-nav-link,
+  .gv-nav-heading, .gv-nav-collapse { transition: none; }
 }
 .gv-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(14rem, 100%), 1fr)); gap: 1rem; }
 .gv-module { padding: 1rem; transition: border-color 150ms ease, box-shadow 150ms ease; }

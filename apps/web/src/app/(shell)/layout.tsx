@@ -1,8 +1,64 @@
 'use client';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import { api, getToken, setToken } from '@/lib/api';
 import { applyGvTheme } from '@/lib/theme';
+
+// Sidebar icons (build-standards Rule 13, owner 10 Dec 2026): one
+// thin-line SVG per nav link, currentColor, decorative — the label (or
+// the rail tooltip) carries the name. One icon per href in one map
+// beside the nav definition; a future page adds its icon here.
+const NAV_ICON_PATHS: Record<string, ReactNode> = {
+  '/home': <><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" /></>,
+  '/company': <><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M3 9h18" /><path d="M9 21V9" /></>,
+  '/parties': <><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20c.8-3.2 3.4-5 6.5-5s5.7 1.8 6.5 5" /><path d="M16 5.2a3.5 3.5 0 0 1 0 5.9" /><path d="M17.8 15.3c2 .7 3.3 2.3 3.7 4.7" /></>,
+  '/products': <><path d="M12.6 2.6 21.4 11.4a2 2 0 0 1 0 2.8l-7.2 7.2a2 2 0 0 1-2.8 0L2.6 12.6A2 2 0 0 1 2 11.2V4a2 2 0 0 1 2-2h7.2a2 2 0 0 1 1.4.6Z" /><circle cx="7.5" cy="7.5" r="1" fill="currentColor" /></>,
+  '/counters': <><rect x="2.5" y="6" width="19" height="12" rx="2" /><circle cx="12" cy="12" r="2.6" /><path d="M6 12h.01M18 12h.01" /></>,
+  '/openings': <><path d="M12 3v18" /><path d="M5 21h14" /><path d="M12 6 5 6l-2.2 5a3.4 3.4 0 0 0 6.4 0L7 6" /><path d="M12 6l7 0 2.2 5a3.4 3.4 0 0 1-6.4 0L17 6" /></>,
+  '/gold-cash': <><path d="M4 7h13l-3.5-3.5" /><path d="M20 17H7l3.5 3.5" /></>,
+  '/gold-cast': <><path d="M12 3c1 3-2.5 4.6-2.5 7.5a2.5 2.5 0 0 0 5 0C14.5 8 13 6.5 13.8 4.6c2.3 1.7 3.7 4 3.7 6.9a5.5 5.5 0 0 1-11 0C6.5 7.6 10.2 6 12 3Z" /></>,
+  '/gold-cast-jewellery': <><path d="M6 3h12l3.5 5.5L12 21 2.5 8.5Z" /><path d="M2.5 8.5h19" /><path d="M12 21 8.5 8.5 12 3l3.5 5.5Z" /></>,
+  '/jewellery-order': <><rect x="5" y="4" width="14" height="17" rx="2" /><path d="M9 4a3 3 0 0 1 6 0" /><path d="M9 11h6M9 15h4" /></>,
+  '/jewellery-receive': <><path d="M3 13h5l1.5 2.5h5L16 13h5" /><path d="M5 5h14l2 8v6a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 19v-6Z" /><path d="M12 3v6M9.5 6.5 12 9l2.5-2.5" /></>,
+  '/old-gold-purchase': <><path d="M20.5 12a8.5 8.5 0 1 1-2.5-6" /><path d="M21 3v5h-5" /></>,
+  '/sales': <><path d="M6 2.5h12V21l-2-1.6-2 1.6-2-1.6-2 1.6-2-1.6L6 21Z" /><path d="M9.5 8h5M9.5 12h5" /></>,
+  '/expenses': <><path d="M3 7a2 2 0 0 1 2-2h13a1.5 1.5 0 0 1 1.5 1.5V8" /><path d="M3 7v10a2 2 0 0 0 2 2h14a1.5 1.5 0 0 0 1.5-1.5v-7A1.5 1.5 0 0 0 19 9H5.5A2.5 2.5 0 0 1 3 7Z" /><path d="M16.5 14h.01" /></>,
+  '/gold-conversions': <><path d="M17 3.5 21 7.5l-4 4" /><path d="M21 7.5H8a5 5 0 0 0-5 5" /><path d="M7 20.5 3 16.5l4-4" /><path d="M3 16.5h13a5 5 0 0 0 5-5" /></>,
+  '/stock-conversions': <><path d="M12 2.8 21 7.5v9L12 21.2 3 16.5v-9Z" /><path d="M3 7.5 12 12l9-4.5" /><path d="M12 12v9.2" /></>,
+  '/transfers': <><path d="M7 20V6M7 6 3.8 9.2M7 6l3.2 3.2" /><path d="M17 4v14M17 18l-3.2-3.2M17 18l3.2-3.2" /></>,
+  '/melting': <><path d="M12 3.2c2.8 3.6 5.8 7.4 5.8 11a5.8 5.8 0 1 1-11.6 0c0-3.6 3-7.4 5.8-11Z" /></>,
+  '/repairs': <><path d="M14.7 6.3a4.5 4.5 0 0 0-6 6L3 18v3h3l5.7-5.7a4.5 4.5 0 0 0 6-6l-3 3-2.5-.5L11.7 9.3Z" /></>,
+  '/workshop': <><path d="m13 11 8.5 8.5a2.1 2.1 0 0 1-3 3L10 14" /><path d="M15.5 5.5 18 3l3 3-2.5 2.5" /><path d="m12 8 4 4" /><path d="M8.5 9.5 11 7l4.5 4.5-2.5 2.5Z" /></>,
+  '/hr': <><rect x="2.5" y="7" width="19" height="13" rx="2" /><path d="M9 7V5a2.5 2.5 0 0 1 2.5-2.5h1A2.5 2.5 0 0 1 15 5v2" /><path d="M2.5 13h19" /></>,
+  '/reports': <><path d="M4 20.5h16.5" /><path d="M7 20.5v-6M12 20.5V6M17 20.5v-9" /></>,
+  '/crm': <><path d="M18 15.5c-.8-.9-1.2-2-1.2-3.8V9.5a4.8 4.8 0 1 0-9.6 0v2.2c0 1.8-.4 2.9-1.2 3.8L5 17h14Z" /><path d="M10 20a2.2 2.2 0 0 0 4 0" /></>,
+  '/sharing': <><rect x="3" y="4" width="18" height="16" rx="2" /><circle cx="9" cy="10" r="1.8" /><path d="m4.5 18 5-5 3 3 3.5-3.5 3.5 3.5" /></>,
+  '/company/branches': <><path d="M4 21V5a1.5 1.5 0 0 1 1.5-1.5h8A1.5 1.5 0 0 1 15 5v16" /><path d="M15 9h3.5A1.5 1.5 0 0 1 20 10.5V21" /><path d="M2.5 21h19" /><path d="M7.5 7.5h.01M11 7.5h.01M7.5 11h.01M11 11h.01M7.5 14.5h.01M11 14.5h.01" /></>,
+  '/company/staff': <><circle cx="10" cy="8" r="3.5" /><path d="M3.5 20c.8-3.2 3.4-5 6.5-5 1.6 0 3 .5 4.1 1.4" /><path d="M17.5 14.5 20 17l-2.5 2.5L15 17Z" /><circle cx="17.5" cy="17" r="0.6" fill="currentColor" /></>,
+  '/company/roles': <><circle cx="8" cy="15.5" r="4.5" /><path d="m11.2 12.3 8.3-8.3" /><path d="M16 7.5l3 3M13.5 10l2 2" /></>,
+  '/company/subscription': <><rect x="2.5" y="5.5" width="19" height="13" rx="2" /><path d="M2.5 10h19" /><path d="M6 15h4" /></>,
+  '/company/sessions': <><rect x="3" y="4" width="18" height="12" rx="2" /><path d="M9 20.5h6M12 16v4.5" /></>,
+  '/company/audit-log': <><path d="M9 6h11M9 12h11M9 18h11" /><path d="m3.5 6 1 1 1.8-1.8M3.5 12l1 1 1.8-1.8M3.5 18l1 1 1.8-1.8" /></>,
+  '/company/branding': <><path d="M12 3a9 9 0 1 0 0 18c1.2 0 1.8-.9 1.8-1.8 0-.8-.6-1.3-.6-2.2 0-1 .8-1.8 1.9-1.8H17a4.5 4.5 0 0 0 4.5-4.5C21.5 6.3 17.2 3 12 3Z" /><circle cx="7.5" cy="10.5" r="1" fill="currentColor" /><circle cx="12" cy="7.5" r="1" fill="currentColor" /><circle cx="16.5" cy="10.5" r="1" fill="currentColor" /></>,
+  '/admin': <><path d="M4 14a8 8 0 1 1 16 0" /><path d="M12 14l4-4" /><path d="M3.5 18.5h17" /></>,
+  '/admin/companies': <><path d="M3 21V8l6-4.5V21" /><path d="M9 21V11l6-3.5V21" /><path d="M15 21v-8l6 3v5" /><path d="M1.5 21h21" /></>,
+  '/admin/plans': <><path d="m12 3 9 4.5-9 4.5-9-4.5Z" /><path d="m3.5 12.5 8.5 4.2 8.5-4.2" /><path d="m3.5 17 8.5 4.2 8.5-4.2" /></>,
+  '/admin/trial-requests': <><path d="M3 13h5l1.5 2.5h5L16 13h5" /><path d="M5 5h14l2 8v6a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 19v-6Z" /></>,
+  '/admin/payments': <><rect x="2.5" y="6" width="19" height="12" rx="2" /><circle cx="12" cy="12" r="2.6" /><path d="M12 9.8v4.4M13 10.8c-.3-.4-1.7-.4-1.7.4 0 1 2.4.5 2.4 1.5 0 .8-1.5.9-2 .3" /></>,
+  '/admin/deleted': <><path d="M4 6.5h16" /><path d="M9.5 6V4a1.5 1.5 0 0 1 1.5-1.5h2A1.5 1.5 0 0 1 14.5 4v2" /><path d="M6 6.5l.8 13A1.5 1.5 0 0 0 8.3 21h7.4a1.5 1.5 0 0 0 1.5-1.5l.8-13" /><path d="M10 11v6M14 11v6" /></>,
+  '/admin/accounts': <><path d="M12 3 5 5.5v5c0 4.6 3 8.4 7 10 4-1.6 7-5.4 7-10v-5Z" /><circle cx="12" cy="10" r="2.2" /><path d="M8.8 16.2c.7-1.4 1.9-2.1 3.2-2.1s2.5.7 3.2 2.1" /></>,
+  '/admin/login-logs': <><path d="M4.5 12a7.5 7.5 0 1 1 2.2 5.3" /><path d="M4 20.5v-4h4" /><path d="M12 8v4.5l3 2" /></>,
+};
+
+function NavIcon({ href }: { href: string }) {
+  const paths = NAV_ICON_PATHS[href];
+  if (!paths) return null;
+  return (
+    <svg className="gv-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {paths}
+    </svg>
+  );
+}
 
 interface Profile {
   company: { id: string; name: string; status: string; code?: string | null; software_name?: string | null; tagline?: string | null; theme_key?: string | null } | null;
@@ -24,7 +80,61 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
   // early return below — a hook after that return changes the hook count
   // when navigating from / into the app and crashes the shell.
   const [openGroup, setOpenGroup] = useState<string | null>(null);
-  useEffect(() => { setOpenGroup(null); }, [pathname]);
+  // A click/tap/keyboard toggle pins the group open; hover only previews.
+  // Without the pin, the mouseenter that precedes every mouse click would
+  // open the group and the click would immediately close it again.
+  const [pinnedGroup, setPinnedGroup] = useState<string | null>(null);
+  useEffect(() => { setOpenGroup(null); setPinnedGroup(null); }, [pathname]);
+  // Interactive sidebar (build-standards Rule 13, owner 10 Dec 2026):
+  // collapsible icon rail on desktop (persisted), slide-over drawer at
+  // <=64rem. Breakpoints override the persisted rail choice — the drawer
+  // always shows labels, and returning to desktop restores the rail.
+  const [collapsed, setCollapsed] = useState<boolean>(() => {
+    try { return localStorage.getItem('gv-sidebar-collapsed') === '1'; } catch { return false; }
+  });
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [railTip, setRailTip] = useState<{ label: string; top: number } | null>(null);
+  const menuBtnRef = useRef<HTMLButtonElement>(null);
+  const drawerCloseRef = useRef<HTMLButtonElement>(null);
+  const navScrollRef = useRef<HTMLDivElement>(null);
+  const toggleCollapsed = () => {
+    setCollapsed((value) => {
+      try { localStorage.setItem('gv-sidebar-collapsed', value ? '0' : '1'); } catch { /* private mode */ }
+      return !value;
+    });
+  };
+  const closeDrawer = (returnFocus: boolean) => {
+    setDrawerOpen(false);
+    if (returnFocus) menuBtnRef.current?.focus();
+  };
+  useEffect(() => { setDrawerOpen(false); }, [pathname]);
+  useEffect(() => {
+    if (!drawerOpen) return;
+    // Focus after the drawer becomes visible — focusing during the
+    // visibility transition silently fails.
+    const raf = requestAnimationFrame(() => drawerCloseRef.current?.focus());
+    const timer = setTimeout(() => drawerCloseRef.current?.focus(), 60);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeDrawer(true);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => {
+      cancelAnimationFrame(raf);
+      clearTimeout(timer);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [drawerOpen]);
+  // Keep the active link visible inside the nav list on load and after
+  // navigation, scrolling only the list — never the page.
+  useEffect(() => {
+    const box = navScrollRef.current;
+    const active = box?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!box || !active) return;
+    const top = active.offsetTop;
+    const bottom = top + active.offsetHeight;
+    if (top < box.scrollTop) box.scrollTop = top;
+    else if (bottom > box.scrollTop + box.clientHeight) box.scrollTop = bottom - box.clientHeight;
+  }, [pathname, profile, collapsed]);
 
   useEffect(() => {
     // Public mode: the landing page at / is served with no auth redirect
@@ -288,6 +398,19 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
   return (
     <div>
       <header className="gv-header">
+        <button
+          ref={menuBtnRef}
+          type="button"
+          className="gv-menu-btn"
+          aria-label="Open navigation menu"
+          aria-expanded={drawerOpen}
+          aria-controls="gv-primary-nav"
+          onClick={() => setDrawerOpen(true)}
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+            <path d="M4 6.5h16M4 12h16M4 17.5h16" />
+          </svg>
+        </button>
         <span className="gv-brand">{profile.company?.software_name || 'GoldVault'}</span>
         <span className="gv-company">
           {profile.company?.name}
@@ -299,52 +422,106 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
         <button className="gv-btn-secondary" onClick={signOut}>Sign out</button>
       </header>
       <div className="gv-shell">
-        <aside className="gv-sidebar" onMouseLeave={() => { if (!isAdmin) setOpenGroup(null); }}>
+        {drawerOpen && (
+          <div className="gv-nav-backdrop" aria-hidden="true" onClick={() => closeDrawer(true)} />
+        )}
+        <nav
+          id="gv-primary-nav"
+          aria-label="Primary navigation"
+          className={`gv-sidebar${collapsed ? ' is-rail' : ''}${drawerOpen ? ' is-open' : ''}`}
+          onMouseLeave={() => { if (!isAdmin && !collapsed) { setOpenGroup(null); setPinnedGroup(null); } }}
+        >
+          <div className="gv-nav-drawer-head">
+            <span className="gv-brand">{profile.company?.software_name || 'GoldVault'}</span>
+            <button
+              ref={drawerCloseRef}
+              type="button"
+              className="gv-nav-close"
+              aria-label="Close navigation menu"
+              onClick={() => closeDrawer(true)}
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                <path d="M18 6 6 18M6 6l12 12" />
+              </svg>
+            </button>
+          </div>
+          <div className="gv-nav-scroll" ref={navScrollRef}>
           {visibleGroups.map((g) => {
             const open = shownGroup === g.title;
             const hasActive = g.title === activeGroup;
+            const links = g.links.map(([href, text]) => (
+              <a
+                key={href}
+                href={href}
+                title={text}
+                data-label={text}
+                aria-current={isActive(href) ? 'page' : undefined}
+                className={`gv-nav-link${isActive(href) ? ' active' : ''}`}
+                onClick={() => setDrawerOpen(false)}
+                onMouseEnter={(e) => { if (collapsed) setRailTip({ label: text, top: e.currentTarget.getBoundingClientRect().top + e.currentTarget.offsetHeight / 2 }); }}
+                onMouseLeave={() => setRailTip(null)}
+                onFocus={(e) => { if (collapsed) setRailTip({ label: text, top: e.currentTarget.getBoundingClientRect().top + e.currentTarget.offsetHeight / 2 }); }}
+                onBlur={() => setRailTip(null)}
+              >
+                <NavIcon href={href} />
+                <span className="gv-nav-label">{text}</span>
+              </a>
+            ));
             if (isAdmin) {
               // SaaS Admin: every page is a main menu — one flat list of
               // plain names, no group heading, nothing nested.
               return (
-                <nav className="gv-nav-group" key={g.title} aria-label={g.title}>
+                <div className="gv-nav-group" key={g.title}>
                   <div className="gv-nav-links open">
-                    <div className="gv-nav-links-inner">
-                      {g.links.map(([href, text]) => (
-                        <a key={href} href={href} className={isActive(href) ? 'active' : undefined}>{text}</a>
-                      ))}
-                    </div>
+                    <div className="gv-nav-links-inner">{links}</div>
                   </div>
-                </nav>
+                </div>
               );
             }
             return (
-              <nav
+              <div
                 className="gv-nav-group"
                 key={g.title}
-                aria-label={g.title}
-                onMouseEnter={() => { if (!isAdmin) setOpenGroup(g.title); }}
+                onMouseEnter={() => { if (!collapsed) setOpenGroup(g.title); }}
               >
                 <button
                   type="button"
                   className={`gv-nav-heading${hasActive ? ' has-active' : ''}`}
                   aria-expanded={open}
-                  onClick={() => { if (!isAdmin) setOpenGroup(open ? '' : g.title); }}
+                  onClick={() => {
+                    if (pinnedGroup === g.title) { setPinnedGroup(null); setOpenGroup(''); }
+                    else { setPinnedGroup(g.title); setOpenGroup(g.title); }
+                  }}
                 >
                   <span>{g.title}</span>
                   <span className={`gv-nav-chevron${open ? ' open' : ''}`} aria-hidden="true" />
                 </button>
                 <div className={`gv-nav-links${open ? ' open' : ''}`}>
-                  <div className="gv-nav-links-inner">
-                    {g.links.map(([href, text]) => (
-                      <a key={href} href={href} className={isActive(href) ? 'active' : undefined}>{text}</a>
-                    ))}
-                  </div>
+                  <div className="gv-nav-links-inner">{links}</div>
                 </div>
-              </nav>
+              </div>
             );
           })}
-        </aside>
+          </div>
+          <div className="gv-sidebar-foot">
+            <button
+              type="button"
+              className="gv-nav-collapse"
+              aria-expanded={!collapsed}
+              aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              onClick={toggleCollapsed}
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d={collapsed ? 'm9 5 7 7-7 7' : 'm15 5-7 7 7 7'} />
+              </svg>
+              <span className="gv-nav-label">Collapse</span>
+            </button>
+          </div>
+        </nav>
+        {collapsed && railTip && (
+          <div className="gv-nav-tooltip" style={{ top: railTip.top }} aria-hidden="true">{railTip.label}</div>
+        )}
         <div className="gv-content">
           {profile.device && !profile.device.label && !labelSaved && (
             <div className="gv-main" style={{ paddingBottom: 0 }}>
