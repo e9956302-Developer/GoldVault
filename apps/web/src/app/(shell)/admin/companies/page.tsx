@@ -6,7 +6,7 @@ import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
   ACTION_COLORS, ActionButton, ActionStack, DeletedBadge, DetailsRow, IconEye,
   IconPencil, IconRestore, IconTrash, InlineDeleteConfirm, ListEmpty, ListLoading,
-  ShowDeletedToggle, ToneBadge, useEscapeClose,
+  ShowDeletedToggle, StatusSwitch, ToneBadge, useEscapeClose,
 } from '@/components/record-actions';
 
 interface Company {
@@ -141,6 +141,8 @@ export default function AdminCompaniesPage() {
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteReason, setDeleteReason] = useState('');
   const [editingCompanyId, setEditingCompanyId] = useState<string | null>(null);
+  const [toggleId, setToggleId] = useState<string | null>(null);
+  const [toggleReason, setToggleReason] = useState('');
   const [registry, setRegistry] = useState<{ module_key: string; display_name: string }[]>([]);
 
   // manage panel (company lifecycle: detail, branding, suspend, overrides)
@@ -378,6 +380,44 @@ export default function AdminCompaniesPage() {
     }
   }
 
+  async function doToggleSuspend(c: Company) {
+    if (toggleReason.trim().length < 3) return;
+    setManageBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      await api(`/admin/companies/${c.id}/suspend`, {
+        method: 'POST',
+        body: JSON.stringify({ reason: toggleReason.trim() }),
+      });
+      setToggleId(null);
+      setToggleReason('');
+      setNotice(`${c.name} is now Inactive — operations are blocked, data intact, and the action is recorded in the audit log.`);
+      await load();
+      if (manageId === c.id) await refreshManage();
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setManageBusy(false);
+    }
+  }
+
+  async function doToggleReactivate(c: Company) {
+    setManageBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      await api(`/admin/companies/${c.id}/reactivate`, { method: 'POST' });
+      setNotice(`${c.name} is now Active.`);
+      await load();
+      if (manageId === c.id) await refreshManage();
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setManageBusy(false);
+    }
+  }
+
   async function saveOverride(e: React.FormEvent) {
     e.preventDefault();
     if (!manageId || !overrideReason.trim()) return;
@@ -459,7 +499,8 @@ export default function AdminCompaniesPage() {
     }
   }
 
-  useEscapeClose(manageId !== null || deletingId !== null, () => {
+  useEscapeClose(manageId !== null || deletingId !== null || toggleId !== null, () => {
+    setToggleId(null);
     setManageId(null);
     setDetail(null);
     setDeletingId(null);
@@ -607,15 +648,27 @@ export default function AdminCompaniesPage() {
                         {showDeleted
                           ? <DeletedBadge />
                           : c.status === 'active'
-                            ? <ToneBadge tone="ok">Active</ToneBadge>
+                            ? <StatusSwitch checked ariaLabel={`${c.name} active`} disabled={manageBusy} onToggle={() => { setToggleId(c.id); setToggleReason(''); setDeletingId(null); }} />
                             : c.status === 'blocked'
-                              ? <ToneBadge tone="danger">Blocked</ToneBadge>
-                              : <ToneBadge tone="muted">{c.status}</ToneBadge>}
+                              ? <StatusSwitch checked={false} ariaLabel={`${c.name} inactive`} disabled={manageBusy} onToggle={() => void doToggleReactivate(c)} />
+                              : <ToneBadge tone="muted">{c.status.charAt(0).toUpperCase() + c.status.slice(1)}</ToneBadge>}
                       </td>
                       <td className="gv-num">{c.branch_count}</td>
                       <td>{new Date(c.created_at).toLocaleDateString()}</td>
                       <td>
-                        {deletingId === c.id ? (
+                        {toggleId === c.id ? (
+                          <div style={{ minWidth: 'min(14rem, 70vw)' }}>
+                            <p style={{ margin: '0 0 0.5rem' }}>Make {c.name} Inactive — operations are blocked, data intact.</p>
+                            <label>Reason (required, recorded in the audit log)</label>
+                            <input value={toggleReason} onChange={(e) => setToggleReason(e.target.value)} placeholder="e.g. Payment overdue" />
+                            <div style={{ marginTop: '0.5rem' }}>
+                              <ActionStack>
+                                <ActionButton color={ACTION_COLORS.confirm} disabled={manageBusy || toggleReason.trim().length < 3} onClick={() => void doToggleSuspend(c)}>Confirm</ActionButton>
+                                <ActionButton color={ACTION_COLORS.cancel} disabled={manageBusy} onClick={() => setToggleId(null)}>Cancel</ActionButton>
+                              </ActionStack>
+                            </div>
+                          </div>
+                        ) : deletingId === c.id ? (
                           <InlineDeleteConfirm
                             impact={`Delete ${c.name} — ${c.branch_count} branch(es), status ${c.status}. The record is kept and can be restored from Show deleted.`}
                             reason={deleteReason}
