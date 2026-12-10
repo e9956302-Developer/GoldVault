@@ -182,6 +182,8 @@ button, input, select, textarea { font-family: inherit; }
 .gv-sidebar.is-rail .gv-nav-label { display: none; }
 .gv-sidebar.is-rail .gv-nav-collapse { justify-content: center; padding: 0.45rem 0; }
 .gv-nav-backdrop { display: none; }
+.gv-content { flex: 1 1 auto; min-width: 0; }
+.gv-main { max-width: 76rem; min-width: 0; margin: 0 auto; padding: 1.1rem 1.25rem 2rem; }
 @media (max-width: 64rem) {
   .gv-shell { flex-direction: column; }
   .gv-menu-btn { display: inline-flex; }
