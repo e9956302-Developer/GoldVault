@@ -4,6 +4,10 @@ import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { ModuleAccessSwitch, type ModuleSwitchState } from '@/components/module-access-switch';
+import {
+  ACTION_COLORS, ActionButton, DeletedBadge, DetailsRow, IconEye, IconPencil, IconRestore, IconTrash,
+  InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle, StatusSwitch, useEscapeClose,
+} from '@/components/record-actions';
 
 // Page placement map (owner, 10 Dec 2026): the plan form and Details draw
 // one box per group, and every page is assigned to exactly one box in a
@@ -204,110 +208,11 @@ const controlStyle: React.CSSProperties = {
   color: 'var(--gv-ink)',
 };
 
-function Badge({ children, tone }: { children: React.ReactNode; tone: 'ok' | 'muted' | 'danger' }) {
-  const color = tone === 'ok' ? 'var(--gv-accent)' : tone === 'danger' ? 'var(--gv-danger)' : 'var(--gv-muted)';
-  return (
-    <span
-      style={{
-        color,
-        border: `1px solid ${color}`,
-        borderRadius: '999rem',
-        padding: '0.12rem 0.55rem',
-        fontSize: '0.8rem',
-        lineHeight: 1.3,
-        whiteSpace: 'nowrap',
-      }}
-    >
-      {children}
-    </span>
-  );
-}
-
 function formatPrice(price: string) {
   const value = Number(price);
   return Number.isFinite(value)
     ? `Rs ${value.toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
     : price;
-}
-
-// Colourful action buttons (build standard rule 10): one colour language
-// app-wide — Details blue, Edit amber, Delete red, Restore/Confirm green,
-// Cancel neutral. Inline SVG icons + text labels, never emoji.
-const ACTION_COLORS = {
-  details: '#2563eb',
-  edit: '#d97706',
-  delete: '#dc2626',
-  restore: '#16a34a',
-  confirm: '#16a34a',
-  cancel: '#6b7280',
-} as const;
-
-function IconEye() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
-      <circle cx="12" cy="12" r="3" />
-    </svg>
-  );
-}
-
-function IconPencil() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
-      <path d="m15 5 4 4" />
-    </svg>
-  );
-}
-
-function IconTrash() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M3 6h18" />
-      <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-      <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
-    </svg>
-  );
-}
-
-function IconRestore() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
-      <path d="M3 3v5h5" />
-    </svg>
-  );
-}
-
-function ActionButton({ color, onClick, disabled, children }: {
-  color: string;
-  onClick: () => void;
-  disabled?: boolean;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      style={{
-        alignItems: 'center',
-        gap: '0.35rem',
-        background: color,
-        color: '#fff',
-        border: 'none',
-        borderRadius: 'var(--gv-radius)',
-        padding: '0.38rem 0.65rem',
-        fontSize: '0.85rem',
-        lineHeight: 1.2,
-        cursor: disabled ? 'default' : 'pointer',
-        opacity: disabled ? 0.55 : 1,
-        whiteSpace: 'nowrap',
-      }}
-    >
-      {children}
-    </button>
-  );
 }
 
 // SaaS Admin portal — subscription plan templates (spec section 16.2).
@@ -351,6 +256,9 @@ export default function AdminPlansPage() {
   }, [showDeleted]);
 
   useEffect(() => { load(); }, [load]);
+
+  useEscapeClose(detailsId !== null, () => { setDetailsId(null); setDetails(null); });
+  useEscapeClose(deletingId !== null, () => { setDeletingId(null); setDeleteReason(''); });
 
   function set<K extends keyof PlanForm>(key: K, value: string) {
     setForm((current) => ({ ...current, [key]: value }));
@@ -744,24 +652,22 @@ export default function AdminPlansPage() {
       <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.75rem', flexWrap: 'wrap' }}>
         <h3>{showDeleted ? 'Deleted plans' : 'Existing plans'}</h3>
         <span style={{ flex: 1 }} />
-        <button
-          type="button"
-          className="gv-btn-secondary"
-          onClick={() => {
+        <ShowDeletedToggle
+          showDeleted={showDeleted}
+          noun="plans"
+          onToggle={() => {
             setShowDeleted((value) => !value);
             setDeletingId(null);
             setDeleteReason('');
             setDetailsId(null);
             setDetails(null);
           }}
-        >
-          {showDeleted ? 'Show live plans' : 'Show deleted'}
-        </button>
+        />
       </div>
 
-      {!plans && <p className="gv-muted">Loading…</p>}
+      {!plans && <ListLoading />}
       {plans && plans.length === 0 && (
-        <p className="gv-muted">{showDeleted ? 'No deleted plans.' : 'No plans yet.'}</p>
+        <ListEmpty>{showDeleted ? 'No deleted plans.' : 'No plans yet.'}</ListEmpty>
       )}
 
       {plans && plans.length > 0 && (
@@ -790,35 +696,14 @@ export default function AdminPlansPage() {
                       </td>
                       <td style={{ whiteSpace: 'nowrap' }}>
                         {plan.deleted_at ? (
-                          <Badge tone="danger">Deleted</Badge>
+                          <DeletedBadge />
                         ) : (
-                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem' }}>
-                            <button
-                              type="button"
-                              role="switch"
-                              aria-checked={plan.is_active}
-                              aria-label={`${plan.name} active`}
-                              disabled={busyPlanId === plan.id}
-                              onClick={() => void setPlanActive(plan)}
-                              style={{
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                width: '2.6rem',
-                                height: '1.4rem',
-                                padding: '0.15rem',
-                                border: 'none',
-                                borderRadius: '999rem',
-                                background: plan.is_active ? '#16a34a' : 'var(--gv-line)',
-                                justifyContent: plan.is_active ? 'flex-end' : 'flex-start',
-                                cursor: busyPlanId === plan.id ? 'default' : 'pointer',
-                                opacity: busyPlanId === plan.id ? 0.55 : 1,
-                                flexShrink: 0,
-                              }}
-                            >
-                              <span style={{ width: '1.1rem', height: '1.1rem', borderRadius: '50%', background: '#fff', display: 'block' }} />
-                            </button>
-                            {plan.is_active ? 'Active' : 'Inactive'}
-                          </span>
+                          <StatusSwitch
+                            checked={plan.is_active}
+                            ariaLabel={`${plan.name} active`}
+                            disabled={busyPlanId === plan.id}
+                            onToggle={() => void setPlanActive(plan)}
+                          />
                         )}
                       </td>
                       <td>{plan.branch_limit}</td>
@@ -827,32 +712,18 @@ export default function AdminPlansPage() {
                       <td>{plan.active_branch_count ?? 0}</td>
                       <td style={{ whiteSpace: 'nowrap' }}>
                         {deletingId === plan.id && !plan.deleted_at ? (
-                          <div style={{ minWidth: '16rem', maxWidth: '22rem', whiteSpace: 'normal' }}>
-                            <p style={{ margin: '0 0 0.45rem', color: 'var(--gv-danger)' }}>
-                              This plan has {plan.company_count} company subscription(s); {plan.active_branch_count ?? 0} branch(es) are currently on it. Existing subscriptions keep their snapshots and are not affected.
-                            </p>
-                            <input
-                              value={deleteReason}
-                              onChange={(e) => setDeleteReason(e.target.value)}
-                              placeholder="Reason for deleting (required)"
-                              aria-label="Reason for deleting this plan"
-                              style={{ width: '100%', marginBottom: '0.45rem' }}
-                            />
-                            <div className="gv-action-stack">
-                              <ActionButton color={ACTION_COLORS.confirm} onClick={() => void confirmDelete(plan)} disabled={deleting || deleteReason.trim().length < 3}>
-                                {deleting ? 'Deleting…' : 'Confirm'}
-                              </ActionButton>
-                              <ActionButton
-                                color={ACTION_COLORS.cancel}
-                                onClick={() => {
-                                  setDeletingId(null);
-                                  setDeleteReason('');
-                                }}
-                              >
-                                Cancel
-                              </ActionButton>
-                            </div>
-                          </div>
+                          <InlineDeleteConfirm
+                            impact={`This plan has ${plan.company_count} company subscription(s); ${plan.active_branch_count ?? 0} branch(es) are currently on it. Existing subscriptions keep their snapshots and are not affected.`}
+                            reason={deleteReason}
+                            onReasonChange={setDeleteReason}
+                            onConfirm={() => void confirmDelete(plan)}
+                            onCancel={() => {
+                              setDeletingId(null);
+                              setDeleteReason('');
+                            }}
+                            busy={deleting}
+                            reasonLabel="Reason for deleting this plan"
+                          />
                         ) : (
                           <>
                             <ActionButton color={ACTION_COLORS.details} onClick={() => void toggleDetails(plan)} disabled={detailsLoadingId === plan.id}>
@@ -889,8 +760,7 @@ export default function AdminPlansPage() {
                       </td>
                     </tr>
                     {detailsId === plan.id && (
-                      <tr>
-                        <td colSpan={7}>
+                      <DetailsRow colSpan={7}>
                           {detailsLoadingId === plan.id && <p className="gv-muted" style={{ margin: 0 }}>Loading…</p>}
                           {details && details.id === plan.id && (
                             <div>
@@ -970,8 +840,7 @@ export default function AdminPlansPage() {
                               </div>
                             </div>
                           )}
-                        </td>
-                      </tr>
+                      </DetailsRow>
                     )}
                   </Fragment>
                 ))}

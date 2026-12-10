@@ -118,7 +118,7 @@ button, input, select, textarea { font-family: inherit; }
 .gv-nav-group a:hover { background: var(--gv-surface-2); }
 .gv-nav-group a.active { background: var(--gv-accent-soft); color: var(--gv-accent-strong); font-weight: 600; }
 .gv-content { flex: 1 1 auto; min-width: 0; }
-.gv-main { max-width: 76rem; margin: 0 auto; padding: 1.1rem 1.25rem 2rem; }
+.gv-main { max-width: 76rem; min-width: 0; margin: 0 auto; padding: 1.1rem 1.25rem 2rem; }
 @media (max-width: 64rem) {
   .gv-shell { flex-direction: column; }
   .gv-sidebar {
@@ -835,10 +835,10 @@ html[data-landing-mode="night"] .gv-lp-mode-icon-moon { display: flex; }
 @media (max-width: 48rem) { .gv-chip-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 34rem) { .gv-chip-grid { grid-template-columns: minmax(0, 1fr); } }
 .gv-chip-block-head { grid-column: 1 / -1; }
-.gv-page-chip { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; min-height: 2.35rem; padding: 0.3rem 0.6rem; border: 1px solid var(--gv-border); border-radius: 0.55rem; background: var(--gv-surface); cursor: pointer; }
+.gv-page-chip { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; min-height: 2.35rem; min-width: 0; padding: 0.3rem 0.6rem; border: 1px solid var(--gv-border); border-radius: 0.55rem; background: var(--gv-surface); cursor: pointer; }
 .gv-page-chip.is-on { border-color: var(--gv-accent); background: color-mix(in srgb, var(--gv-accent) 10%, var(--gv-surface)); }
 .gv-page-chip.is-readonly { cursor: default; }
-.gv-page-chip-name { font-size: 0.95rem; font-weight: 550; line-height: 1.25; }
+.gv-page-chip-name { font-size: 0.95rem; font-weight: 550; line-height: 1.25; min-width: 0; overflow-wrap: anywhere; }
 .gv-page-chip.is-off .gv-page-chip-name { color: var(--gv-muted); }
 .gv-mod-tile-title { display: flex; align-items: baseline; gap: 0.6rem; flex-wrap: wrap; }
 .gv-page-chip.is-off { border-style: solid; border-color: color-mix(in srgb, var(--gv-muted) 50%, var(--gv-border)); }
@@ -878,6 +878,26 @@ html[data-landing-mode="night"] .gv-lp-mode-icon-moon { display: flex; }
 .gv-action-stack > button {
   display: flex; align-items: center; justify-content: flex-start; gap: 0.35rem;
   white-space: nowrap; box-sizing: border-box; text-align: left;
+}
+
+/* ——— Details expansion shell (build-standards Rule 12, owner 10 Dec
+   2026): every page stays within the allowed page width in every
+   state — no horizontal page scrolling; overflow only inside the
+   gv-table-wrap. Inline-size containment keeps the details content
+   out of the table's intrinsic sizing, so opening Details can never
+   widen the table beyond the wrap; the content wraps inside the cell
+   (wrapping grids/chips, min-width: 0 children, long values break).
+   The Plan Details overflow the owner hit is the regression case. ——— */
+.gv-details-shell {
+  min-width: 0; max-width: 100%;
+  contain: inline-size;
+  overflow-wrap: anywhere;
+}
+.gv-details-shell .gv-mod-bands { min-width: 0; }
+@media (max-width: 48rem) {
+  .gv-band { flex-wrap: wrap; }
+  .gv-band-side { flex: 1 1 100%; min-width: 0; }
+  .gv-band-main { flex: 1 1 100%; }
 }
 
 /* ——— SaaS Admin dashboard, dense redesign (owner, 9 Dec 2026) ——— */
