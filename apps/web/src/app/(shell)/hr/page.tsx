@@ -1,11 +1,16 @@
 'use client';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
 import { formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, type StripKey } from '@/components/shortcut-strip';
 import { useCompanyPages, sectionVisible } from '@/components/use-company-pages';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
+import {
+  ACTION_COLORS, ActionButton, ActionStack, DeletedBadge, DetailsRow, IconCheck, IconEye,
+  IconPencil, IconRestore, IconTrash, InlineDeleteConfirm, ListEmpty, ListLoading,
+  ShowDeletedToggle, ToneBadge, useEscapeClose,
+} from '@/components/record-actions';
 
 // HR & Payroll (spec sections 6.1-6.5). Employee accounts themselves are
 // managed under Company Admin -> Staff; this screen is the money side:
@@ -76,7 +81,6 @@ interface PayrollDetail extends PayrollRow {
 interface LineEdit { adv: string; others: OtherDeduction[] }
 
 const selectStyle: React.CSSProperties = { padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%', background: 'var(--gv-surface)' };
-const badgeStyle: React.CSSProperties = { display: 'inline-block', fontSize: '0.8rem', padding: '0.1rem 0.55rem', border: '1px solid var(--gv-line)', borderRadius: '999px' };
 const inputStyle: React.CSSProperties = { padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%', background: 'var(--gv-surface)' };
 
 function fmtDate(s: string | null | undefined): string {
@@ -195,6 +199,7 @@ export default function HrPage() {
   const [salFrom, setSalFrom] = useState(today());
   const [salNote, setSalNote] = useState('');
   const [salTab, setSalTab] = useState<RecordTabKey>('existing');
+  const [salDetailsId, setSalDetailsId] = useState<string | null>(null);
 
   const loadSalary = useCallback(async (employeeId: string) => {
     if (!employeeId) { setSalHistory(null); return; }
@@ -340,6 +345,7 @@ export default function HrPage() {
   const [advReason, setAdvReason] = useState('');
   const [advPostConfirm, setAdvPostConfirm] = useState<AdvanceRow | null>(null);
   const [advDeletingId, setAdvDeletingId] = useState<string | null>(null);
+  const [advDetailsId, setAdvDetailsId] = useState<string | null>(null);
   const [advDeleteReason, setAdvDeleteReason] = useState('');
 
   const loadAdvances = useCallback(async () => {
@@ -439,6 +445,7 @@ export default function HrPage() {
   const [bonusMode, setBonusMode] = useState<'immediate' | 'with_salary'>('with_salary');
   const [bonusSessionId, setBonusSessionId] = useState('');
   const [bonusDeletingId, setBonusDeletingId] = useState<string | null>(null);
+  const [bonusDetailsId, setBonusDetailsId] = useState<string | null>(null);
   const [bonusDeleteReason, setBonusDeleteReason] = useState('');
 
   const loadBonuses = useCallback(async () => {
@@ -526,6 +533,7 @@ export default function HrPage() {
   const [lineEdits, setLineEdits] = useState<Record<string, LineEdit>>({});
   const [paySessionId, setPaySessionId] = useState('');
   const [payDeletingId, setPayDeletingId] = useState<string | null>(null);
+  const [payDetailsId, setPayDetailsId] = useState<string | null>(null);
   const [payDeleteReason, setPayDeleteReason] = useState('');
   const [payTab, setPayTab] = useState<RecordTabKey>('existing');
 
@@ -732,21 +740,29 @@ export default function HrPage() {
     d.company_doc_no ?? '', d.branch_serial_no ?? '', fmtDate(d.doc_date), d.employee_name,
     d.amount, d.reason ?? '', d.status, d.delete_reason ?? '',
   ].join(' '), []);
-  const advPager = useRecordPager(advRows ?? [], advText);
-  const advDeletedPager = useRecordPager(advDeleted ?? [], advText);
+  const advShown = advShowDeleted ? advDeleted : advRows;
+  const advPager = useRecordPager(advShown ?? [], advText);
   const bonusText = useCallback((d: BonusRow) => [
     fmtDate(d.bonus_date), d.employee_name, d.occasion ?? '', d.amount,
     d.pay_mode === 'immediate' ? 'Immediate' : 'With salary', d.is_posted ? 'Paid / locked' : 'Unpaid',
     d.delete_reason ?? '',
   ].join(' '), []);
-  const bonusPager = useRecordPager(bonusRows ?? [], bonusText);
-  const bonusDeletedPager = useRecordPager(bonusDeleted ?? [], bonusText);
+  const bonusShown = bonusShowDeleted ? bonusDeleted : bonusRows;
+  const bonusPager = useRecordPager(bonusShown ?? [], bonusText);
   const payText = useCallback((d: PayrollRow) => [
     d.company_doc_no ?? '', d.branch_serial_no ?? '', d.branch_name, monthLabel(d.month),
     d.total_gross, d.total_bonuses, d.total_deductions, d.total_net, d.status, d.delete_reason ?? '',
   ].join(' '), []);
-  const payPager = useRecordPager(payRows ?? [], payText);
-  const payDeletedPager = useRecordPager(payDeleted ?? [], payText);
+  const payShown = payShowDeleted ? payDeleted : payRows;
+  const payPager = useRecordPager(payShown ?? [], payText);
+  useEscapeClose(
+    salDetailsId !== null || advDetailsId !== null || bonusDetailsId !== null || payDetailsId !== null ||
+    advDeletingId !== null || bonusDeletingId !== null || payDeletingId !== null,
+    () => {
+      setSalDetailsId(null); setAdvDetailsId(null); setBonusDetailsId(null); setPayDetailsId(null);
+      setAdvDeletingId(null); setBonusDeletingId(null); setPayDeletingId(null);
+    },
+  );
 
   return (
     <div>
@@ -784,27 +800,48 @@ export default function HrPage() {
             />
             {salTab === 'existing' && (
             <>
-            {salHistory === null && <p className="gv-muted">Loading…</p>}
-            {salHistory !== null && salHistory.length === 0 && <p className="gv-muted">No salary entries yet for this employee.</p>}
+            <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
+              <h3 style={{ margin: 0 }}>Existing salary entries</h3>
+            </div>
+            {salHistory === null && <ListLoading />}
+            {salHistory !== null && salHistory.length === 0 && <ListEmpty>No salary entries yet for this employee.</ListEmpty>}
             {salHistory !== null && salHistory.length > 0 && (
               <>
               <RecordPagerBar pager={salPager} noun="entries" />
-              <div style={{ overflowX: 'auto' }}>
-                <div className="gv-table-wrap">
-                <table className="gv-table">
-                  <thead><tr><th>Effective from</th><th className="gv-num">Monthly salary (Rs)</th><th>Note</th><th>Recorded</th></tr></thead>
+              <div className="gv-table-wrap">
+                <table className="gv-table" style={{ width: '100%' }}>
+                  <thead><tr><th>Effective from</th><th>Status</th><th className="gv-num">Monthly salary (Rs)</th><th>Note</th><th>Action</th></tr></thead>
                   <tbody>
                     {salPager.pageRows.map((r) => (
-                      <tr key={r.id}>
-                        <td>{fmtDate(r.effective_from)}{currentSalary?.id === r.id && <> <span style={badgeStyle}>Current</span></>}</td>
-                        <td className="gv-num">{fmtRs(r.monthly_salary)}</td>
-                        <td>{r.note ?? '—'}</td>
-                        <td>{fmtDate(r.created_at)}</td>
-                      </tr>
+                      <Fragment key={r.id}>
+                        <tr>
+                          <td><strong>{fmtDate(r.effective_from)}</strong><br /><span className="gv-muted">Recorded {fmtDate(r.created_at)}</span></td>
+                          <td>{currentSalary?.id === r.id ? <ToneBadge tone="ok">Current</ToneBadge> : <ToneBadge tone="muted">Not current</ToneBadge>}</td>
+                          <td className="gv-num">{fmtRs(r.monthly_salary)}</td>
+                          <td>{r.note ?? '—'}</td>
+                          <td>
+                            <ActionStack>
+                              <ActionButton color={ACTION_COLORS.details} onClick={() => setSalDetailsId(salDetailsId === r.id ? null : r.id)}>
+                                <IconEye />
+                                {salDetailsId === r.id ? 'Close' : 'Details'}
+                              </ActionButton>
+                            </ActionStack>
+                          </td>
+                        </tr>
+                        {salDetailsId === r.id && (
+                          <DetailsRow colSpan={5}>
+                            <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+                              <span><span className="gv-muted">Effective from: </span>{fmtDate(r.effective_from)}</span>
+                              <span><span className="gv-muted">Monthly salary: </span>Rs {fmtRs(r.monthly_salary)}</span>
+                              <span><span className="gv-muted">Recorded: </span>{fmtDate(r.created_at)}</span>
+                              {r.note && <span><span className="gv-muted">Note: </span>{r.note}</span>}
+                            </div>
+                          </DetailsRow>
+                        )}
+                      </Fragment>
                     ))}
                   </tbody>
                 </table>
-                </div>
               </div>
               </>
             )}
@@ -919,7 +956,7 @@ export default function HrPage() {
                     <tr key={`${r.employee_id}-${r.att_date}-${ix}`}>
                       <td>{r.full_name}</td>
                       <td>{fmtDate(r.att_date)}</td>
-                      <td>{ATT_STATUSES.find((s) => s.value === r.status)?.label ?? r.status}</td>
+                      <td><ToneBadge tone={r.status === 'present' ? 'ok' : r.status === 'absent' || r.status === 'leave_unpaid' ? 'danger' : 'muted'}>{ATT_STATUSES.find((s) => s.value === r.status)?.label ?? r.status}</ToneBadge></td>
                       <td>{r.in_time ?? '—'}</td>
                       <td>{r.out_time ?? '—'}</td>
                       <td>{r.note ?? '—'}</td>
@@ -1028,16 +1065,6 @@ export default function HrPage() {
       )}
       {outstanding !== null && outstanding.length === 0 && <p className="gv-muted">No outstanding advances.</p>}
 
-      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
-        <select value={advStatusFilter} onChange={(e) => setAdvStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
-          <option value="">All statuses</option>
-          <option value="draft">Draft</option>
-          <option value="posted">Posted</option>
-        </select>
-        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
-          <input type="checkbox" checked={advShowDeleted} onChange={(e) => setAdvShowDeleted(e.target.checked)} /> Show deleted
-        </label>
-      </div>
       </>
       )}
 
@@ -1092,79 +1119,104 @@ export default function HrPage() {
 
       {advTab === 'existing' && (
       <>
-      {!advShowDeleted && (
+      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
+        <h3 style={{ margin: 0 }}>{advShowDeleted ? 'Deleted salary advances' : 'Existing salary advances'}</h3>
+        <span style={{ flex: 1 }} />
+        {!advShowDeleted && (
+          <select value={advStatusFilter} onChange={(e) => setAdvStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }} aria-label="Status filter">
+            <option value="">All statuses</option>
+            <option value="draft">Draft</option>
+            <option value="posted">Posted</option>
+          </select>
+        )}
+        <ShowDeletedToggle
+          showDeleted={advShowDeleted}
+          noun="advances"
+          onToggle={() => { setAdvShowDeleted((value) => !value); setAdvDetailsId(null); setAdvDeletingId(null); setAdvPostConfirm(null); }}
+        />
+      </div>
+      {advShown === null && <ListLoading />}
+      {advShown !== null && advShown.length === 0 && (
+        <ListEmpty>{advShowDeleted ? 'No deleted advances.' : 'No advances match this filter yet.'}</ListEmpty>
+      )}
+      {advShown !== null && advShown.length > 0 && (
         <>
-          {advRows === null && <p className="gv-muted">Loading…</p>}
-          {advRows !== null && advRows.length === 0 && <p className="gv-muted">No advances match this filter yet.</p>}
-          {advRows !== null && advRows.length > 0 && (
-            <>
-            <RecordPagerBar pager={advPager} noun="advances" />
-            <div style={{ overflowX: 'auto' }}>
-              <div className="gv-table-wrap">
-              <table className="gv-table">
-                <thead><tr><th>Number</th><th>Date</th><th>Employee</th><th className="gv-num">Amount (Rs)</th><th>Reason</th><th>Status</th><th></th></tr></thead>
-                <tbody>
-                  {advPager.pageRows.map((d) => (
-                    <tr key={d.id}>
-                      <td>{d.status === 'posted' ? <>{d.company_doc_no ?? '—'}<br /><span className="gv-muted">{d.branch_serial_no ?? ''}</span></> : <span className="gv-muted">Draft</span>}</td>
-                      <td>{fmtDate(d.doc_date)}</td>
-                      <td>{d.employee_name}</td>
+          <RecordPagerBar pager={advPager} noun="advances" />
+          <div className="gv-table-wrap">
+            <table className="gv-table" style={{ width: '100%' }}>
+              <thead><tr><th>Document</th><th>Employee</th><th>Status</th><th className="gv-num">Amount (Rs)</th><th>Action</th></tr></thead>
+              <tbody>
+                {advPager.pageRows.map((d) => (
+                  <Fragment key={d.id}>
+                    <tr>
+                      <td>
+                        <strong>{d.company_doc_no ?? 'Draft'}</strong>
+                        <br />
+                        <span className="gv-muted">{[d.branch_serial_no, fmtDate(d.doc_date)].filter(Boolean).join(' · ')}</span>
+                      </td>
+                      <td><strong>{d.employee_name}</strong>{d.reason ? <><br /><span className="gv-muted">{d.reason}</span></> : null}</td>
+                      <td>{advShowDeleted ? <DeletedBadge /> : d.status === 'posted' ? <ToneBadge tone="ok">Posted</ToneBadge> : <ToneBadge tone="muted">Draft</ToneBadge>}</td>
                       <td className="gv-num">{fmtRs(d.amount)}</td>
-                      <td>{d.reason ?? '—'}</td>
-                      <td><span style={badgeStyle}>{d.status === 'posted' ? 'Posted' : 'Draft'}</span></td>
-                      <td style={{ whiteSpace: 'nowrap' }}>
-                        {d.status === 'draft' && (
-                          <>
-                            <button className="gv-btn-secondary" onClick={() => openAdvEdit(d)}>Edit</button>{' '}
-                            <button className="gv-btn-secondary" disabled={busy} onClick={() => setAdvPostConfirm(d)}>Post</button>{' '}
-                            {advDeletingId === d.id ? (
+                      <td>
+                        {advDeletingId === d.id ? (
+                          <InlineDeleteConfirm
+                            impact={`Delete this draft advance — Rs ${fmtRs(d.amount)} for ${d.employee_name}. Nothing has posted, so no balances change.`}
+                            reason={advDeleteReason}
+                            onReasonChange={setAdvDeleteReason}
+                            onConfirm={() => void doAdvDelete(d.id)}
+                            onCancel={() => setAdvDeletingId(null)}
+                            busy={busy}
+                            reasonLabel="Delete reason"
+                          />
+                        ) : (
+                          <ActionStack>
+                            <ActionButton color={ACTION_COLORS.details} onClick={() => setAdvDetailsId(advDetailsId === d.id ? null : d.id)}>
+                              <IconEye />
+                              {advDetailsId === d.id ? 'Close' : 'Details'}
+                            </ActionButton>
+                            {!advShowDeleted && d.status === 'draft' && (
                               <>
-                                <input autoFocus placeholder="Reason (required)" value={advDeleteReason} onChange={(e) => setAdvDeleteReason(e.target.value)} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />{' '}
-                                <button className="gv-btn-secondary" disabled={busy} onClick={() => doAdvDelete(d.id)}>Confirm delete</button>{' '}
-                                <button className="gv-btn-secondary" onClick={() => setAdvDeletingId(null)}>Cancel</button>
+                                <ActionButton color={ACTION_COLORS.edit} onClick={() => openAdvEdit(d)}>
+                                  <IconPencil />
+                                  Edit
+                                </ActionButton>
+                                <ActionButton color={ACTION_COLORS.positive} disabled={busy} onClick={() => setAdvPostConfirm(d)}>
+                                  <IconCheck />
+                                  Post
+                                </ActionButton>
+                                <ActionButton color={ACTION_COLORS.delete} onClick={() => { setAdvDeletingId(d.id); setAdvDeleteReason(''); }}>
+                                  <IconTrash />
+                                  Delete
+                                </ActionButton>
                               </>
-                            ) : (
-                              <button className="gv-btn-secondary" onClick={() => { setAdvDeletingId(d.id); setAdvDeleteReason(''); }}>Delete</button>
                             )}
-                          </>
+                            {advShowDeleted && (
+                              <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => void restoreAdvance(d.id)}>
+                                <IconRestore />
+                                Restore
+                              </ActionButton>
+                            )}
+                          </ActionStack>
                         )}
                       </td>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-              </div>
-            </div>
-            </>
-          )}
-        </>
-      )}
-      {advShowDeleted && (
-        <>
-          {advDeleted === null && <p className="gv-muted">Loading…</p>}
-          {advDeleted !== null && advDeleted.length === 0 && <p className="gv-muted">No deleted advances.</p>}
-          {advDeleted !== null && advDeleted.length > 0 && (
-            <>
-            <RecordPagerBar pager={advDeletedPager} noun="advances" />
-            <div style={{ overflowX: 'auto' }}>
-              <div className="gv-table-wrap">
-              <table className="gv-table">
-                <thead><tr><th>Date</th><th>Employee</th><th className="gv-num">Amount (Rs)</th><th>Delete reason</th><th></th></tr></thead>
-                <tbody>
-                  {advDeletedPager.pageRows.map((d) => (
-                    <tr key={d.id}>
-                      <td>{fmtDate(d.doc_date)}</td><td>{d.employee_name}</td>
-                      <td className="gv-num">{fmtRs(d.amount)}</td>
-                      <td className="gv-muted">{d.delete_reason ?? ''}</td>
-                      <td><button className="gv-btn-secondary" disabled={busy} onClick={() => restoreAdvance(d.id)}>Restore</button></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              </div>
-            </div>
-            </>
-          )}
+                    {advDetailsId === d.id && (
+                      <DetailsRow colSpan={5}>
+                        <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+                          <span><span className="gv-muted">Employee: </span>{d.employee_name}</span>
+                          <span><span className="gv-muted">Date: </span>{fmtDate(d.doc_date)}</span>
+                          <span><span className="gv-muted">Amount: </span>Rs {fmtRs(d.amount)}</span>
+                          <span><span className="gv-muted">Branch: </span>{branchName(d.branch_id)}</span>
+                          {d.reason && <span><span className="gv-muted">Reason: </span>{d.reason}</span>}
+                          {advShowDeleted && d.delete_reason && <span><span className="gv-muted">Delete reason: </span>{d.delete_reason}</span>}
+                        </div>
+                      </DetailsRow>
+                    )}
+                  </Fragment>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </>
       )}
       {advPostConfirm && (
@@ -1200,13 +1252,6 @@ export default function HrPage() {
         active={bonusTab}
         onChange={(t) => { setBonusTab(t); if (t === 'create') setActiveForm('bonus'); }}
       />
-      {bonusTab === 'existing' && (
-      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
-        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
-          <input type="checkbox" checked={bonusShowDeleted} onChange={(e) => setBonusShowDeleted(e.target.checked)} /> Show deleted
-        </label>
-      </div>
-      )}
 
       {bonusTab === 'create' && (
         <form onSubmit={saveBonus} onFocus={() => setActiveForm('bonus')} onKeyDown={formEnterChain} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
@@ -1270,78 +1315,93 @@ export default function HrPage() {
 
       {bonusTab === 'existing' && (
       <>
-      {!bonusShowDeleted && (
+      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
+        <h3 style={{ margin: 0 }}>{bonusShowDeleted ? 'Deleted bonuses' : 'Existing bonuses'}</h3>
+        <span style={{ flex: 1 }} />
+        <ShowDeletedToggle
+          showDeleted={bonusShowDeleted}
+          noun="bonuses"
+          onToggle={() => { setBonusShowDeleted((value) => !value); setBonusDetailsId(null); setBonusDeletingId(null); }}
+        />
+      </div>
+      {bonusShown === null && <ListLoading />}
+      {bonusShown !== null && bonusShown.length === 0 && (
+        <ListEmpty>{bonusShowDeleted ? 'No deleted bonuses.' : 'No bonuses recorded yet.'}</ListEmpty>
+      )}
+      {bonusShown !== null && bonusShown.length > 0 && (
         <>
-          {bonusRows === null && <p className="gv-muted">Loading…</p>}
-          {bonusRows !== null && bonusRows.length === 0 && <p className="gv-muted">No bonuses recorded yet.</p>}
-          {bonusRows !== null && bonusRows.length > 0 && (
-            <>
-            <RecordPagerBar pager={bonusPager} noun="bonuses" />
-            <div style={{ overflowX: 'auto' }}>
-              <div className="gv-table-wrap">
-              <table className="gv-table">
-                <thead><tr><th>Date</th><th>Employee</th><th>Occasion</th><th className="gv-num">Amount (Rs)</th><th>Pay mode</th><th>State</th><th></th></tr></thead>
-                <tbody>
-                  {bonusPager.pageRows.map((d) => (
-                    <tr key={d.id}>
-                      <td>{fmtDate(d.bonus_date)}</td>
-                      <td>{d.employee_name}</td>
-                      <td>{d.occasion ?? '—'}</td>
+          <RecordPagerBar pager={bonusPager} noun="bonuses" />
+          <div className="gv-table-wrap">
+            <table className="gv-table" style={{ width: '100%' }}>
+              <thead><tr><th>Employee</th><th>Status</th><th className="gv-num">Amount (Rs)</th><th>Pay mode</th><th>Action</th></tr></thead>
+              <tbody>
+                {bonusPager.pageRows.map((d) => (
+                  <Fragment key={d.id}>
+                    <tr>
+                      <td>
+                        <strong>{d.employee_name}</strong>
+                        <br />
+                        <span className="gv-muted">{[d.occasion, fmtDate(d.bonus_date)].filter(Boolean).join(' · ')}</span>
+                      </td>
+                      <td>{bonusShowDeleted ? <DeletedBadge /> : d.is_posted ? <ToneBadge tone="ok">Paid / locked</ToneBadge> : <ToneBadge tone="muted">Unpaid</ToneBadge>}</td>
                       <td className="gv-num">{fmtRs(d.amount)}</td>
                       <td>{d.pay_mode === 'immediate' ? 'Immediate' : 'With salary'}</td>
-                      <td><span style={badgeStyle}>{d.is_posted ? 'Paid / locked' : 'Unpaid'}</span></td>
-                      <td style={{ whiteSpace: 'nowrap' }}>
-                        {!d.is_posted && (
-                          <>
-                            <button className="gv-btn-secondary" onClick={() => openBonusEdit(d)}>Edit</button>{' '}
-                            {bonusDeletingId === d.id ? (
+                      <td>
+                        {bonusDeletingId === d.id ? (
+                          <InlineDeleteConfirm
+                            impact={`Delete this unpaid bonus — Rs ${fmtRs(d.amount)} for ${d.employee_name}. It has not been paid, so no balances change.`}
+                            reason={bonusDeleteReason}
+                            onReasonChange={setBonusDeleteReason}
+                            onConfirm={() => void doBonusDelete(d.id)}
+                            onCancel={() => setBonusDeletingId(null)}
+                            busy={busy}
+                            reasonLabel="Delete reason"
+                          />
+                        ) : (
+                          <ActionStack>
+                            <ActionButton color={ACTION_COLORS.details} onClick={() => setBonusDetailsId(bonusDetailsId === d.id ? null : d.id)}>
+                              <IconEye />
+                              {bonusDetailsId === d.id ? 'Close' : 'Details'}
+                            </ActionButton>
+                            {!bonusShowDeleted && !d.is_posted && (
                               <>
-                                <input autoFocus placeholder="Reason (required)" value={bonusDeleteReason} onChange={(e) => setBonusDeleteReason(e.target.value)} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />{' '}
-                                <button className="gv-btn-secondary" disabled={busy} onClick={() => doBonusDelete(d.id)}>Confirm delete</button>{' '}
-                                <button className="gv-btn-secondary" onClick={() => setBonusDeletingId(null)}>Cancel</button>
+                                <ActionButton color={ACTION_COLORS.edit} onClick={() => openBonusEdit(d)}>
+                                  <IconPencil />
+                                  Edit
+                                </ActionButton>
+                                <ActionButton color={ACTION_COLORS.delete} onClick={() => { setBonusDeletingId(d.id); setBonusDeleteReason(''); }}>
+                                  <IconTrash />
+                                  Delete
+                                </ActionButton>
                               </>
-                            ) : (
-                              <button className="gv-btn-secondary" onClick={() => { setBonusDeletingId(d.id); setBonusDeleteReason(''); }}>Delete</button>
                             )}
-                          </>
+                            {bonusShowDeleted && (
+                              <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => void restoreBonus(d.id)}>
+                                <IconRestore />
+                                Restore
+                              </ActionButton>
+                            )}
+                          </ActionStack>
                         )}
                       </td>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-              </div>
-            </div>
-            </>
-          )}
-        </>
-      )}
-      {bonusShowDeleted && (
-        <>
-          {bonusDeleted === null && <p className="gv-muted">Loading…</p>}
-          {bonusDeleted !== null && bonusDeleted.length === 0 && <p className="gv-muted">No deleted bonuses.</p>}
-          {bonusDeleted !== null && bonusDeleted.length > 0 && (
-            <>
-            <RecordPagerBar pager={bonusDeletedPager} noun="bonuses" />
-            <div style={{ overflowX: 'auto' }}>
-              <div className="gv-table-wrap">
-              <table className="gv-table">
-                <thead><tr><th>Date</th><th>Employee</th><th className="gv-num">Amount (Rs)</th><th>Delete reason</th><th></th></tr></thead>
-                <tbody>
-                  {bonusDeletedPager.pageRows.map((d) => (
-                    <tr key={d.id}>
-                      <td>{fmtDate(d.bonus_date)}</td><td>{d.employee_name}</td>
-                      <td className="gv-num">{fmtRs(d.amount)}</td>
-                      <td className="gv-muted">{d.delete_reason ?? ''}</td>
-                      <td><button className="gv-btn-secondary" disabled={busy} onClick={() => restoreBonus(d.id)}>Restore</button></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              </div>
-            </div>
-            </>
-          )}
+                    {bonusDetailsId === d.id && (
+                      <DetailsRow colSpan={5}>
+                        <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+                          <span><span className="gv-muted">Employee: </span>{d.employee_name}</span>
+                          <span><span className="gv-muted">Date: </span>{fmtDate(d.bonus_date)}</span>
+                          <span><span className="gv-muted">Amount: </span>Rs {fmtRs(d.amount)}</span>
+                          <span><span className="gv-muted">Branch: </span>{branchName(d.branch_id)}</span>
+                          {d.occasion && <span><span className="gv-muted">Occasion: </span>{d.occasion}</span>}
+                          {bonusShowDeleted && d.delete_reason && <span><span className="gv-muted">Delete reason: </span>{d.delete_reason}</span>}
+                        </div>
+                      </DetailsRow>
+                    )}
+                  </Fragment>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </>
       )}
 
@@ -1377,91 +1437,98 @@ export default function HrPage() {
       {payTab === 'existing' && (
       <>
       <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
-        <select value={payStatusFilter} onChange={(e) => setPayStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
-          <option value="">All statuses</option>
-          <option value="draft">Draft</option>
-          <option value="finalised">Finalised</option>
-        </select>
-        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
-          <input type="checkbox" checked={payShowDeleted} onChange={(e) => setPayShowDeleted(e.target.checked)} /> Show deleted
-        </label>
+        <h3 style={{ margin: 0 }}>{payShowDeleted ? 'Deleted payrolls' : 'Existing payrolls'}</h3>
+        <span style={{ flex: 1 }} />
+        {!payShowDeleted && (
+          <select value={payStatusFilter} onChange={(e) => setPayStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }} aria-label="Status filter">
+            <option value="">All statuses</option>
+            <option value="draft">Draft</option>
+            <option value="finalised">Finalised</option>
+          </select>
+        )}
+        <ShowDeletedToggle
+          showDeleted={payShowDeleted}
+          noun="payrolls"
+          onToggle={() => { setPayShowDeleted((value) => !value); setPayDetailsId(null); setPayDeletingId(null); setPayDetail(null); }}
+        />
       </div>
-
-      {!payShowDeleted && (
+      {payShown === null && <ListLoading />}
+      {payShown !== null && payShown.length === 0 && (
+        <ListEmpty>{payShowDeleted ? 'No deleted payrolls.' : 'No payrolls yet — prepare the first one in Create New Payroll.'}</ListEmpty>
+      )}
+      {payShown !== null && payShown.length > 0 && (
         <>
-          {payRows === null && <p className="gv-muted">Loading…</p>}
-          {payRows !== null && payRows.length === 0 && <p className="gv-muted">No payrolls yet — prepare the first one in Create New Payroll.</p>}
-          {payRows !== null && payRows.length > 0 && (
-            <>
-            <RecordPagerBar pager={payPager} noun="payrolls" />
-            <div style={{ overflowX: 'auto' }}>
-              <div className="gv-table-wrap">
-              <table className="gv-table">
-                <thead><tr><th>Number</th><th>Branch</th><th>Month</th><th className="gv-num">Gross (Rs)</th><th className="gv-num">Bonuses (Rs)</th><th className="gv-num">Deductions (Rs)</th><th className="gv-num">Net (Rs)</th><th>Status</th><th></th></tr></thead>
-                <tbody>
-                  {payPager.pageRows.map((d) => (
-                    <tr key={d.id}>
-                      <td>{d.status === 'finalised' ? <>{d.company_doc_no ?? '—'}<br /><span className="gv-muted">{d.branch_serial_no ?? ''}</span></> : <span className="gv-muted">Draft</span>}</td>
-                      <td>{d.branch_name}</td>
-                      <td>{monthLabel(d.month)}</td>
+          <RecordPagerBar pager={payPager} noun="payrolls" />
+          <div className="gv-table-wrap">
+            <table className="gv-table" style={{ width: '100%' }}>
+              <thead><tr><th>Month</th><th>Status</th><th className="gv-num">Gross (Rs)</th><th className="gv-num">Bonuses (Rs)</th><th className="gv-num">Deductions (Rs)</th><th className="gv-num">Net (Rs)</th><th>Action</th></tr></thead>
+              <tbody>
+                {payPager.pageRows.map((d) => (
+                  <Fragment key={d.id}>
+                    <tr>
+                      <td>
+                        <strong>{monthLabel(d.month)}</strong>
+                        <br />
+                        <span className="gv-muted">{[d.branch_name, d.company_doc_no, d.branch_serial_no].filter(Boolean).join(' · ')}</span>
+                      </td>
+                      <td>{payShowDeleted ? <DeletedBadge /> : d.status === 'finalised' ? <ToneBadge tone="ok">Finalised</ToneBadge> : <ToneBadge tone="muted">Draft</ToneBadge>}</td>
                       <td className="gv-num">{fmtRs(d.total_gross)}</td>
                       <td className="gv-num">{fmtRs(d.total_bonuses)}</td>
                       <td className="gv-num">{fmtRs(d.total_deductions)}</td>
                       <td className="gv-num">{fmtRs(d.total_net)}</td>
-                      <td><span style={badgeStyle}>{d.status === 'finalised' ? 'Finalised' : 'Draft'}</span></td>
-                      <td style={{ whiteSpace: 'nowrap' }}>
-                        <button className="gv-btn-secondary" onClick={() => openPayroll(d.id)}>{d.status === 'draft' ? 'Open / edit lines' : 'View'}</button>{' '}
-                        {d.status === 'draft' && (
-                          payDeletingId === d.id ? (
-                            <>
-                              <input autoFocus placeholder="Reason (required)" value={payDeleteReason} onChange={(e) => setPayDeleteReason(e.target.value)} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />{' '}
-                              <button className="gv-btn-secondary" disabled={busy} onClick={() => doPayDelete(d.id)}>Confirm delete</button>{' '}
-                              <button className="gv-btn-secondary" onClick={() => setPayDeletingId(null)}>Cancel</button>
-                            </>
-                          ) : (
-                            <button className="gv-btn-secondary" onClick={() => { setPayDeletingId(d.id); setPayDeleteReason(''); }}>Delete draft</button>
-                          )
+                      <td>
+                        {payDeletingId === d.id ? (
+                          <InlineDeleteConfirm
+                            impact={`Delete this draft payroll — ${d.branch_name}, ${monthLabel(d.month)}, net Rs ${fmtRs(d.total_net)}. Nothing has been paid, so no balances change.`}
+                            reason={payDeleteReason}
+                            onReasonChange={setPayDeleteReason}
+                            onConfirm={() => void doPayDelete(d.id)}
+                            onCancel={() => setPayDeletingId(null)}
+                            busy={busy}
+                            reasonLabel="Delete reason"
+                          />
+                        ) : (
+                          <ActionStack>
+                            <ActionButton
+                              color={ACTION_COLORS.details}
+                              onClick={() => { if (payShowDeleted) setPayDetailsId(payDetailsId === d.id ? null : d.id); else void openPayroll(d.id); }}
+                            >
+                              <IconEye />
+                              {payShowDeleted ? (payDetailsId === d.id ? 'Close' : 'Details') : d.status === 'draft' ? 'Open / edit lines' : 'Details'}
+                            </ActionButton>
+                            {!payShowDeleted && d.status === 'draft' && (
+                              <ActionButton color={ACTION_COLORS.delete} onClick={() => { setPayDeletingId(d.id); setPayDeleteReason(''); }}>
+                                <IconTrash />
+                                Delete draft
+                              </ActionButton>
+                            )}
+                            {payShowDeleted && (
+                              <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => void restorePayroll(d.id)}>
+                                <IconRestore />
+                                Restore
+                              </ActionButton>
+                            )}
+                          </ActionStack>
                         )}
                       </td>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-              </div>
-            </div>
-            </>
-          )}
+                    {payShowDeleted && payDetailsId === d.id && (
+                      <DetailsRow colSpan={7}>
+                        <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+                          <span><span className="gv-muted">Branch: </span>{d.branch_name}</span>
+                          <span><span className="gv-muted">Month: </span>{monthLabel(d.month)}</span>
+                          <span><span className="gv-muted">Net: </span>Rs {fmtRs(d.total_net)}</span>
+                          {d.delete_reason && <span><span className="gv-muted">Delete reason: </span>{d.delete_reason}</span>}
+                        </div>
+                      </DetailsRow>
+                    )}
+                  </Fragment>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </>
       )}
-      {payShowDeleted && (
-        <>
-          {payDeleted === null && <p className="gv-muted">Loading…</p>}
-          {payDeleted !== null && payDeleted.length === 0 && <p className="gv-muted">No deleted payrolls.</p>}
-          {payDeleted !== null && payDeleted.length > 0 && (
-            <>
-            <RecordPagerBar pager={payDeletedPager} noun="payrolls" />
-            <div style={{ overflowX: 'auto' }}>
-              <div className="gv-table-wrap">
-              <table className="gv-table">
-                <thead><tr><th>Branch</th><th>Month</th><th className="gv-num">Net (Rs)</th><th>Delete reason</th><th></th></tr></thead>
-                <tbody>
-                  {payDeletedPager.pageRows.map((d) => (
-                    <tr key={d.id}>
-                      <td>{d.branch_name}</td><td>{monthLabel(d.month)}</td>
-                      <td className="gv-num">{fmtRs(d.total_net)}</td>
-                      <td className="gv-muted">{d.delete_reason ?? ''}</td>
-                      <td><button className="gv-btn-secondary" disabled={busy} onClick={() => restorePayroll(d.id)}>Restore</button></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              </div>
-            </div>
-            </>
-          )}
-        </>
-      )}
-
       {payDetail && (
         <div style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'start', flexWrap: 'wrap', gap: '0.5rem' }}>

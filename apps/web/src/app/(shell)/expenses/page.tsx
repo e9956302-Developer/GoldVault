@@ -1,9 +1,14 @@
 'use client';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
+import {
+  ACTION_COLORS, ActionButton, ActionStack, DeletedBadge, DetailsRow, IconCheck, IconEye,
+  IconPencil, IconRestore, IconTrash, IconX, InlineDeleteConfirm, ListEmpty, ListLoading,
+  ShowDeletedToggle, ToneBadge, useEscapeClose,
+} from '@/components/record-actions';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 
 // Expenses (EXP / EXPR) and Gold Expenses (GE / GER) — spec section 5.
@@ -51,7 +56,6 @@ const RETURN_LABEL: Record<Kind, string> = { cash: 'EXPR', gold: 'GER' };
 const PREFIX: Record<Kind, string> = { cash: 'EXP', gold: 'GE' };
 
 const selectStyle: React.CSSProperties = { padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%', background: 'var(--gv-surface)' };
-const badgeStyle: React.CSSProperties = { display: 'inline-block', fontSize: '0.8rem', padding: '0.1rem 0.55rem', border: '1px solid var(--gv-line)', borderRadius: '999px' };
 
 function fmtDate(s: string | null | undefined): string {
   if (!s) return '—';
@@ -110,10 +114,12 @@ export default function ExpensesPage() {
   const [renamingType, setRenamingType] = useState<string | null>(null);
   const [renameTypeText, setRenameTypeText] = useState('');
   const [deletingType, setDeletingType] = useState<string | null>(null);
+  const [detailsTypeId, setDetailsTypeId] = useState<string | null>(null);
   const [typeReason, setTypeReason] = useState('');
 
   // view / confirm state
   const [view, setView] = useState<DocRow | null>(null);
+  const [detailsId, setDetailsId] = useState<string | null>(null);
   const [postConfirm, setPostConfirm] = useState<DocRow | null>(null);
   const [returnFor, setReturnFor] = useState<DocRow | null>(null);
   const [returnDate, setReturnDate] = useState(today());
@@ -178,10 +184,10 @@ export default function ExpensesPage() {
     return (id: string) => m.get(id) ?? '—';
   }, [branches]);
   const docText = (d: DocRow) => [d.company_doc_no ?? '', d.branch_serial_no ?? '', d.doc_date, branchName(d.branch_id), d.expense_type_name ?? '', d.description ?? '', d.delete_reason ?? '', d.status].join(' ');
-  const docsPager = useRecordPager(docs ?? [], docText);
-  const deletedPager = useRecordPager(deletedDocs ?? [], docText);
-  const typesPager = useRecordPager(types);
-  const deletedTypesPager = useRecordPager(deletedTypes);
+  const shownDocs = showDeleted ? deletedDocs : docs;
+  const docsPager = useRecordPager(shownDocs ?? [], docText);
+  const shownTypes = showDeletedTypes ? deletedTypes : types;
+  const typesPager = useRecordPager(shownTypes);
 
   const openSessionsFor = useCallback((branchId: string) =>
     counters.filter((c) => c.branch_id === branchId && c.open_session_id), [counters]);
@@ -232,7 +238,10 @@ export default function ExpensesPage() {
     } catch (err: any) { fail(err.message); }
   }
 
-  async function openView(doc: DocRow) {
+  async function toggleDetails(doc: DocRow) {
+    if (detailsId === doc.id) { setDetailsId(null); return; }
+    setDetailsId(doc.id);
+    if (showDeleted) return;
     fail('');
     try {
       setView(await api<DocRow>(`${endpoint}/${doc.id}`));
@@ -421,6 +430,8 @@ export default function ExpensesPage() {
 
   const returnSessions = returnFor ? openSessionsFor(returnFor.branch_id) : [];
 
+  useEscapeClose(detailsId !== null || deletingId !== null || detailsTypeId !== null || deletingType !== null, () => { setDetailsId(null); setDeletingId(null); setDetailsTypeId(null); setDeletingType(null); });
+
   // ---------- keyboard scheme (REQ-139, shared hook + strip) ----------
   const formRef = useRef<HTMLFormElement>(null);
   const branchRef = useRef<HTMLSelectElement>(null);
@@ -582,101 +593,161 @@ export default function ExpensesPage() {
       {/* ---------- Existing tab: filters, document list, deleted view,
           post/return/view panels and the expense-types manager ---------- */}
       <div style={{ display: tab === 'existing' ? undefined : 'none' }}>
-      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
-        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
-          <option value="">All statuses</option>
-          <option value="draft">Draft</option>
-          <option value="posted">Posted</option>
-        </select>
-        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
-          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted
-        </label>
-      </div>
+        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
+          <h3 style={{ margin: 0 }}>{showDeleted ? `Deleted ${KIND_LABEL[kind]} documents` : `Existing ${KIND_LABEL[kind]} documents`}</h3>
+          <span style={{ flex: 1 }} />
+          
+          {!showDeleted && (
+            <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }} aria-label="Status filter">
+              <option value="">All statuses</option>
+              <option value="draft">Draft</option>
+              <option value="posted">Posted</option>
+            </select>
+          )}
+          <ShowDeletedToggle
+            showDeleted={showDeleted}
+            noun="documents"
+            onToggle={() => { setShowDeleted((value) => !value); setDetailsId(null); setDeletingId(null); setPostConfirm(null); setReturnFor(null); }}
+          />
+        </div>
 
-      {/* ---------- document list ---------- */}
-      {!showDeleted && (
-        <>
-          {docs === null && <p className="gv-muted">Loading…</p>}
-          {docs !== null && docs.length === 0 && <p className="gv-muted">No {kind} expenses match this filter yet — create the first one in the Create New Expense tab.</p>}
-          {docs !== null && docs.length > 0 && (
+        {shownDocs === null && <ListLoading />}
+        {shownDocs !== null && shownDocs.length === 0 && (
+          <ListEmpty>{showDeleted ? `No deleted ${KIND_LABEL[kind]} documents.` : `No ${KIND_LABEL[kind]} documents match this filter yet.`}</ListEmpty>
+        )}
+        {shownDocs !== null && shownDocs.length > 0 && (
+          <>
+            <RecordPagerBar pager={docsPager} noun="documents" />
             <div className="gv-table-wrap">
-              <RecordPagerBar pager={docsPager} noun="documents" />
-              <table className="gv-table">
+              <table className="gv-table" style={{ width: '100%' }}>
                 <thead>
-                  <tr><th>Number</th><th>Date</th><th>Branch</th><th>Type</th><th>Description</th><th className="gv-num">{kind === 'cash' ? 'Amount' : 'Gold / Equivalent'}</th><th>Status</th><th></th></tr>
+                  <tr><th>Document</th><th>Category</th><th>Status</th><th className="gv-num">{kind === 'cash' ? 'Amount' : 'Gold / Equivalent'}</th><th>Paid from</th><th>Action</th></tr>
                 </thead>
                 <tbody>
                   {docsPager.pageRows.map((d) => (
-                    <tr key={d.id}>
-                      <td>
-                        {d.status === 'posted'
-                          ? <>{d.company_doc_no ?? '—'}<br /><span className="gv-muted">{d.branch_serial_no ?? ''}</span></>
-                          : <span className="gv-muted">Draft</span>}
-                        {d.is_return && <><br /><span className="gv-muted" style={{ fontSize: '0.85rem' }}>Return</span></>}
-                      </td>
-                      <td>{fmtDate(d.doc_date)}</td>
-                      <td>{branchName(d.branch_id)}</td>
-                      <td>{d.expense_type_name ?? <span className="gv-muted">—</span>}</td>
-                      <td>{d.description ?? <span className="gv-muted">—</span>}</td>
-                      <td className="gv-num">{docFigure(d)}</td>
-                      <td><span style={badgeStyle}>{d.status === 'posted' ? 'Posted' : 'Draft'}</span></td>
-                      <td style={{ whiteSpace: 'nowrap' }}>
-                        <button className="gv-btn-secondary" onClick={() => openView(d)}>View</button>{' '}
-                        {d.status === 'draft' && !d.is_return && (
-                          <>
-                            <button className="gv-btn-secondary" onClick={() => openEdit(d)}>Edit</button>{' '}
-                            <button className="gv-btn-secondary" disabled={busy} onClick={() => { setPostConfirm(d); setView(null); setReturnFor(null); }}>Post</button>{' '}
-                            {deletingId === d.id ? (
-                              <>
-                                <input autoFocus placeholder="Reason (required)" value={deleteReason} onChange={(e) => setDeleteReason(e.target.value)} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />{' '}
-                                <button className="gv-btn-secondary" disabled={busy} onClick={() => doDelete(d.id)}>Confirm delete</button>{' '}
-                                <button className="gv-btn-secondary" onClick={() => setDeletingId(null)}>Cancel</button>
-                              </>
-                            ) : (
-                              <button className="gv-btn-secondary" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>Delete</button>
-                            )}
-                          </>
-                        )}
-                        {d.status === 'posted' && !d.is_return && (
-                          <button className="gv-btn-secondary" onClick={() => openReturn(d)}>Create Return</button>
-                        )}
-                      </td>
-                    </tr>
+                    <Fragment key={d.id}>
+                      <tr>
+                        <td>
+                          <strong>{d.company_doc_no ?? 'Draft'}</strong>
+                          <br />
+                          <span className="gv-muted">{[d.branch_serial_no, fmtDate(d.doc_date)].filter(Boolean).join(' · ')}</span>
+                          {d.is_return && <><br /><span className="gv-muted">Return ({RETURN_LABEL[kind]})</span></>}
+                          
+                        </td>
+                        <td><strong>{d.expense_type_name ?? '—'}</strong>{d.description ? <><br /><span className="gv-muted">{d.description}</span></> : null}</td>
+                        <td>
+                          {showDeleted
+                            ? <DeletedBadge />
+                            : d.is_return
+                              ? <ToneBadge tone="muted">Return</ToneBadge>
+                              : d.status === 'posted'
+                                ? <ToneBadge tone="ok">Posted</ToneBadge>
+                                : <ToneBadge tone="muted">Draft</ToneBadge>}
+                        </td>
+                        <td className="gv-num">{docFigure(d)}</td>
+                        <td>{sessionLabel(d.counter_session_id)}</td>
+                        <td>
+                          {deletingId === d.id ? (
+                            <InlineDeleteConfirm
+                              impact={`Delete this draft — ${docFigure(d)}. Nothing has posted, so no balances change.`}
+                              reason={deleteReason}
+                              onReasonChange={setDeleteReason}
+                              onConfirm={() => void doDelete(d.id)}
+                              onCancel={() => setDeletingId(null)}
+                              busy={busy}
+                              reasonLabel="Delete reason"
+                            />
+                          ) : (
+                            <ActionStack>
+                              <ActionButton color={ACTION_COLORS.details} onClick={() => void toggleDetails(d)}>
+                                <IconEye />
+                                {detailsId === d.id ? 'Close' : 'Details'}
+                              </ActionButton>
+                              {!showDeleted && d.status === 'draft' && !d.is_return && (
+                                <>
+                                  <ActionButton color={ACTION_COLORS.edit} onClick={() => openEdit(d)}>
+                                    <IconPencil />
+                                    Edit
+                                  </ActionButton>
+                                  <ActionButton color={ACTION_COLORS.positive} disabled={busy} onClick={() => { setPostConfirm(d); setView(null); setReturnFor(null); }}>
+                                    <IconCheck />
+                                    Post
+                                  </ActionButton>
+                                  <ActionButton color={ACTION_COLORS.delete} onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
+                                    <IconTrash />
+                                    Delete
+                                  </ActionButton>
+                                </>
+                              )}
+                              {!showDeleted && d.status === 'posted' && !d.is_return && (
+                                <ActionButton color={ACTION_COLORS.modify} onClick={() => void openReturn(d)}>
+                                  <IconRestore />
+                                  Return
+                                </ActionButton>
+                              )}
+                              {showDeleted && (
+                                <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => void restore(d.id)}>
+                                  <IconRestore />
+                                  Restore
+                                </ActionButton>
+                              )}
+                            </ActionStack>
+                          )}
+                        </td>
+                      </tr>
+                      {detailsId === d.id && (
+                        <DetailsRow colSpan={6}>
+                          {showDeleted ? (
+                            <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+                              <span><span className="gv-muted">Category: </span>{d.expense_type_name ?? '—'}</span>
+                              <span><span className="gv-muted">Branch: </span>{branchName(d.branch_id)}</span>
+                              <span><span className="gv-muted">Date: </span>{fmtDate(d.doc_date)}</span>
+                              {d.delete_reason && <span><span className="gv-muted">Delete reason: </span>{d.delete_reason}</span>}
+                            </div>
+                          ) : view && view.id === d.id ? (
+                            <>
+<p className="gv-muted" style={{ margin: '0.35rem 0' }}>
+            Branch: <strong style={{ color: 'var(--gv-ink)' }}>{branchName(view.branch_id)}</strong> ·{' '}
+            Type: <strong style={{ color: 'var(--gv-ink)' }}>{view.expense_type_name ?? '—'}</strong> ·{' '}
+            {view.status === 'posted'
+              ? <>Company document no. {view.company_doc_no ?? '—'} · Branch serial {view.branch_serial_no ?? '—'}</>
+              : 'Draft — numbers are assigned on posting.'}
+            {view.is_return && <> · Return of the original document</>}
+          </p>
+          <div className="gv-table-wrap">
+            <table className="gv-table">
+              <thead><tr><th>Item</th><th className="gv-num">Value</th></tr></thead>
+              <tbody>
+                {kind === 'cash' ? (
+                  <>
+                    <tr><td>Cash paid out</td><td className="gv-num">Rs {fmtRs(view.amount)}</td></tr>
+                    <tr><td>Gold paid out</td><td className="gv-num">{fmtGold(view.gold_weight)} g</td></tr>
+                  </>
+                ) : (
+                  <>
+                    <tr><td>Gold paid out</td><td className="gv-num">{fmtGold(view.gold_weight)} g</td></tr>
+                    <tr><td>Gold rate</td><td className="gv-num">Rs {fmtRs(view.gold_rate ?? '0')} / g</td></tr>
+                    <tr><td>Amount equivalent</td><td className="gv-num">Rs {fmtRs(view.amount_equivalent ?? '0')}</td></tr>
+                  </>
+                )}
+                <tr><td>Counter</td><td>{sessionLabel(view.counter_session_id)}</td></tr>
+              </tbody>
+            </table>
+          </div>
+          {view.description && <p style={{ margin: '0.5rem 0 0' }}>Description: {view.description}</p>}
+                            </>
+                          ) : (
+                            <p className="gv-muted" style={{ margin: 0 }}>Loading…</p>
+                          )}
+                        </DetailsRow>
+                      )}
+                    </Fragment>
                   ))}
                 </tbody>
               </table>
             </div>
-          )}
-        </>
-      )}
-
-      {/* ---------- deleted view ---------- */}
-      {showDeleted && (
-        <>
-          {deletedDocs === null && <p className="gv-muted">Loading…</p>}
-          {deletedDocs !== null && deletedDocs.length === 0 && <p className="gv-muted">No deleted {kind} expenses.</p>}
-          {deletedDocs !== null && deletedDocs.length > 0 && (
-            <div className="gv-table-wrap">
-              <RecordPagerBar pager={deletedPager} noun="documents" />
-              <table className="gv-table">
-                <thead><tr><th>Date</th><th>Type</th><th>Description</th><th className="gv-num">{kind === 'cash' ? 'Amount' : 'Gold / Equivalent'}</th><th>Delete reason</th><th></th></tr></thead>
-                <tbody>
-                  {deletedPager.pageRows.map((d) => (
-                    <tr key={d.id}>
-                      <td>{fmtDate(d.doc_date)}</td>
-                      <td>{d.expense_type_name ?? <span className="gv-muted">—</span>}</td>
-                      <td>{d.description ?? <span className="gv-muted">—</span>}</td>
-                      <td className="gv-num">{docFigure(d)}</td>
-                      <td className="gv-muted">{d.delete_reason ?? ''}</td>
-                      <td><button className="gv-btn-secondary" disabled={busy} onClick={() => restore(d.id)}>Restore</button></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </>
-      )}
+          </>
+        )}
 
       {/* ---------- post confirmation ---------- */}
       {postConfirm && (
@@ -738,93 +809,100 @@ export default function ExpensesPage() {
           </div>
         </div>
       )}
-
-      {/* ---------- view panel ---------- */}
-      {view && (
-        <div style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'start', flexWrap: 'wrap', gap: '0.5rem' }}>
-            <h4 style={{ margin: 0 }}>
-              {KIND_LABEL[kind]}{view.is_return ? ' — Return' : ''} · {fmtDate(view.doc_date)} · {view.status === 'posted' ? 'Posted' : 'Draft'}
-            </h4>
-            <button className="gv-btn-secondary" onClick={() => setView(null)}>Close</button>
-          </div>
-          <p className="gv-muted" style={{ margin: '0.35rem 0' }}>
-            Branch: <strong style={{ color: 'var(--gv-ink)' }}>{branchName(view.branch_id)}</strong> ·{' '}
-            Type: <strong style={{ color: 'var(--gv-ink)' }}>{view.expense_type_name ?? '—'}</strong> ·{' '}
-            {view.status === 'posted'
-              ? <>Company document no. {view.company_doc_no ?? '—'} · Branch serial {view.branch_serial_no ?? '—'}</>
-              : 'Draft — numbers are assigned on posting.'}
-            {view.is_return && <> · Return of the original document</>}
-          </p>
-          <div className="gv-table-wrap">
-            <table className="gv-table">
-              <thead><tr><th>Item</th><th className="gv-num">Value</th></tr></thead>
-              <tbody>
-                {kind === 'cash' ? (
-                  <>
-                    <tr><td>Cash paid out</td><td className="gv-num">Rs {fmtRs(view.amount)}</td></tr>
-                    <tr><td>Gold paid out</td><td className="gv-num">{fmtGold(view.gold_weight)} g</td></tr>
-                  </>
-                ) : (
-                  <>
-                    <tr><td>Gold paid out</td><td className="gv-num">{fmtGold(view.gold_weight)} g</td></tr>
-                    <tr><td>Gold rate</td><td className="gv-num">Rs {fmtRs(view.gold_rate ?? '0')} / g</td></tr>
-                    <tr><td>Amount equivalent</td><td className="gv-num">Rs {fmtRs(view.amount_equivalent ?? '0')}</td></tr>
-                  </>
-                )}
-                <tr><td>Counter</td><td>{sessionLabel(view.counter_session_id)}</td></tr>
-              </tbody>
-            </table>
-          </div>
-          {view.description && <p style={{ margin: '0.5rem 0 0' }}>Description: {view.description}</p>}
-          {view.status === 'draft' && !view.is_return && (
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
-              <button className="gv-btn-secondary" onClick={() => openEdit(view)}>Edit draft</button>
-              <button className="gv-btn-secondary" disabled={busy} onClick={() => { setPostConfirm(view); setView(null); }}>Post</button>
-            </div>
-          )}
-          {view.status === 'posted' && !view.is_return && (
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
-              <button className="gv-btn-secondary" onClick={() => openReturn(view)}>Create Return</button>
-            </div>
-          )}
-        </div>
-      )}
-
       {/* ---------- expense types manager ---------- */}
       <div className="gv-card" style={{ padding: '1.25rem', marginTop: '1.25rem' }}>
-        <h3 style={{ marginTop: 0 }}>Expense types</h3>
-        {types.length === 0 && <p className="gv-muted">No expense types yet.</p>}
-        {types.length > 0 && (
-          <div className="gv-table-wrap">
+        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
+          <h3 style={{ margin: 0 }}>{showDeletedTypes ? 'Deleted expense types' : 'Existing expense types'}</h3>
+          <span style={{ flex: 1 }} />
+          <ShowDeletedToggle
+            showDeleted={showDeletedTypes}
+            noun="types"
+            onToggle={() => { setShowDeletedTypes((value) => !value); setDetailsTypeId(null); setDeletingType(null); setRenamingType(null); }}
+          />
+        </div>
+        {shownTypes.length === 0 && <ListEmpty>{showDeletedTypes ? 'No deleted expense types.' : 'No expense types yet.'}</ListEmpty>}
+        {shownTypes.length > 0 && (
+          <>
             <RecordPagerBar pager={typesPager} noun="types" />
-          <table className="gv-table" style={{ marginBottom: '0.75rem' }}>
-            <tbody>
-              {typesPager.pageRows.map((t) => (
-                <tr key={t.id}>
-                  <td>
-                    {renamingType === t.id
-                      ? <input autoFocus value={renameTypeText} onChange={(e) => setRenameTypeText(e.target.value)} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />
-                      : t.name}
-                  </td>
-                  <td style={{ whiteSpace: 'nowrap' }}>
-                    {renamingType === t.id ? (
-                      <><button className="gv-btn-secondary" disabled={busy} onClick={() => renameType(t.id)}>Save</button>{' '}<button className="gv-btn-secondary" onClick={() => setRenamingType(null)}>Cancel</button></>
-                    ) : deletingType === t.id ? (
-                      <>
-                        <input autoFocus placeholder="Reason (required)" value={typeReason} onChange={(e) => setTypeReason(e.target.value)} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />{' '}
-                        <button className="gv-btn-secondary" disabled={busy} onClick={() => deleteType(t.id)}>Confirm delete</button>{' '}
-                        <button className="gv-btn-secondary" onClick={() => setDeletingType(null)}>Cancel</button>
-                      </>
-                    ) : (
-                      <><button className="gv-btn-secondary" onClick={() => { setRenamingType(t.id); setRenameTypeText(t.name); }}>Rename</button>{' '}<button className="gv-btn-secondary" onClick={() => { setDeletingType(t.id); setTypeReason(''); }}>Delete</button></>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          </div>
+            <div className="gv-table-wrap">
+              <table className="gv-table" style={{ width: '100%', marginBottom: '0.75rem' }}>
+                <thead>
+                  <tr><th>Type</th><th>Status</th><th>Action</th></tr>
+                </thead>
+                <tbody>
+                  {typesPager.pageRows.map((t) => (
+                    <Fragment key={t.id}>
+                      <tr>
+                        <td>
+                          {renamingType === t.id
+                            ? <input autoFocus value={renameTypeText} onChange={(e) => setRenameTypeText(e.target.value)} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />
+                            : <strong>{t.name}</strong>}
+                        </td>
+                        <td>{showDeletedTypes ? <DeletedBadge /> : <ToneBadge tone="ok">Active</ToneBadge>}</td>
+                        <td>
+                          {deletingType === t.id ? (
+                            <InlineDeleteConfirm
+                              impact={`Delete expense type "${t.name}".`}
+                              reason={typeReason}
+                              onReasonChange={setTypeReason}
+                              onConfirm={() => void deleteType(t.id)}
+                              onCancel={() => setDeletingType(null)}
+                              busy={busy}
+                              reasonLabel="Delete reason"
+                            />
+                          ) : renamingType === t.id ? (
+                            <ActionStack>
+                              <ActionButton color={ACTION_COLORS.confirm} disabled={busy} onClick={() => void renameType(t.id)}>
+                                <IconCheck />
+                                Save
+                              </ActionButton>
+                              <ActionButton color={ACTION_COLORS.cancel} onClick={() => setRenamingType(null)}>
+                                <IconX />
+                                Cancel
+                              </ActionButton>
+                            </ActionStack>
+                          ) : (
+                            <ActionStack>
+                              <ActionButton color={ACTION_COLORS.details} onClick={() => setDetailsTypeId(detailsTypeId === t.id ? null : t.id)}>
+                                <IconEye />
+                                {detailsTypeId === t.id ? 'Close' : 'Details'}
+                              </ActionButton>
+                              {!showDeletedTypes && (
+                                <>
+                                  <ActionButton color={ACTION_COLORS.edit} onClick={() => { setRenamingType(t.id); setRenameTypeText(t.name); }}>
+                                    <IconPencil />
+                                    Rename
+                                  </ActionButton>
+                                  <ActionButton color={ACTION_COLORS.delete} onClick={() => { setDeletingType(t.id); setTypeReason(''); }}>
+                                    <IconTrash />
+                                    Delete
+                                  </ActionButton>
+                                </>
+                              )}
+                              {showDeletedTypes && (
+                                <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => void restoreType(t.id)}>
+                                  <IconRestore />
+                                  Restore
+                                </ActionButton>
+                              )}
+                            </ActionStack>
+                          )}
+                        </td>
+                      </tr>
+                      {detailsTypeId === t.id && (
+                        <DetailsRow colSpan={3}>
+                          <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+                            <span><span className="gv-muted">Type: </span>{t.name}</span>
+                            {t.delete_reason && <span><span className="gv-muted">Delete reason: </span>{t.delete_reason}</span>}
+                          </div>
+                        </DetailsRow>
+                      )}
+                    </Fragment>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
         <form onSubmit={addType} style={{ display: 'flex', gap: '0.5rem', alignItems: 'end', flexWrap: 'wrap' }}>
           <div className="gv-field" style={{ flex: '1 1 14rem', marginBottom: 0 }}>
@@ -833,31 +911,6 @@ export default function ExpensesPage() {
           </div>
           <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? 'Adding…' : 'Add type'}</button>
         </form>
-        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', marginTop: '0.85rem', cursor: 'pointer' }}>
-          <input type="checkbox" checked={showDeletedTypes} onChange={(e) => setShowDeletedTypes(e.target.checked)} /> Show deleted
-        </label>
-        {showDeletedTypes && (
-          deletedTypes.length === 0
-            ? <p className="gv-muted" style={{ marginBottom: 0 }}>No deleted expense types.</p>
-            : (
-              <div className="gv-table-wrap">
-                <RecordPagerBar pager={deletedTypesPager} noun="types" />
-              <table className="gv-table" style={{ marginTop: '0.5rem' }}>
-                <tbody>
-                  {deletedTypesPager.pageRows.map((t) => (
-                    <tr key={t.id}>
-                      <td>{t.name}</td>
-                      <td className="gv-muted">{t.delete_reason ?? ''}</td>
-                      <td style={{ whiteSpace: 'nowrap' }}>
-                        <button className="gv-btn-secondary" disabled={busy} onClick={() => restoreType(t.id)}>Restore</button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              </div>
-            )
-        )}
       </div>
       </div>
     </div>

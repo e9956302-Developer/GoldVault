@@ -1,10 +1,15 @@
 'use client';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, type StripKey } from '@/components/shortcut-strip';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
+import {
+  ACTION_COLORS, ActionButton, ActionStack, DeletedBadge, DetailsRow, IconCheck, IconEye,
+  IconPencil, IconRestore, IconTrash, InlineDeleteConfirm, ListEmpty, ListLoading,
+  ShowDeletedToggle, ToneBadge, useEscapeClose,
+} from '@/components/record-actions';
 
 // Transfers (spec sections 9.3 + 9.5). Two entities on one page, each
 // with its own Create New / Existing tab pair (owner rule, 10 Dec 2026),
@@ -60,7 +65,6 @@ interface CTRow {
 interface EditLine { key: number; productId: string; qty: string; weight: string }
 
 const selectStyle: React.CSSProperties = { padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%', background: 'var(--gv-surface)' };
-const badgeStyle: React.CSSProperties = { display: 'inline-block', fontSize: '0.8rem', padding: '0.1rem 0.55rem', border: '1px solid var(--gv-line)', borderRadius: '999px' };
 const inputStyle: React.CSSProperties = { padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%', background: 'var(--gv-surface)' };
 
 function fmtDate(s: string | null | undefined): string {
@@ -112,6 +116,7 @@ export default function TransfersPage() {
   const [fNarration, setFNarration] = useState('');
   const [lines, setLines] = useState<EditLine[]>([newLine()]);
   const [view, setView] = useState<TransferDetail | null>(null);
+  const [detailsId, setDetailsId] = useState<string | null>(null);
   const [dispatchConfirm, setDispatchConfirm] = useState<TransferRow | null>(null);
   const [receiveFor, setReceiveFor] = useState<TransferDetail | null>(null);
   const [receiveLines, setReceiveLines] = useState<Record<string, { qty: string; weight: string }>>({});
@@ -138,6 +143,7 @@ export default function TransfersPage() {
   const [ctCorrectsId, setCtCorrectsId] = useState<string | null>(null);
   const [ctCorrectsNo, setCtCorrectsNo] = useState('');
   const [ctView, setCtView] = useState<CTRow | null>(null);
+  const [ctDetailsId, setCtDetailsId] = useState<string | null>(null);
   const [ctPostConfirm, setCtPostConfirm] = useState<CTRow | null>(null);
   const [ctDeletingId, setCtDeletingId] = useState<string | null>(null);
   const [ctDeleteReason, setCtDeleteReason] = useState('');
@@ -211,10 +217,10 @@ export default function TransfersPage() {
     d.gold_weight, d.cash_amount, d.status, d.corrects_document_id ? 'Transfer back' : '',
     d.narration ?? '', d.delete_reason ?? '',
   ].join(' '), []);
-  const docsPager = useRecordPager(docs ?? [], trText);
-  const deletedPager = useRecordPager(deletedDocs ?? [], trText);
-  const ctPager = useRecordPager(ctDocs ?? [], ctText);
-  const ctDeletedPager = useRecordPager(ctDeleted ?? [], ctText);
+  const shownDocs = showDeleted ? deletedDocs : docs;
+  const docsPager = useRecordPager(shownDocs ?? [], trText);
+  const shownCt = ctShowDeleted ? ctDeleted : ctDocs;
+  const ctPager = useRecordPager(shownCt ?? [], ctText);
 
   const receiveShortage = useMemo(() => {
     if (!receiveFor) return false;
@@ -245,7 +251,10 @@ export default function TransfersPage() {
       setTimeout(() => fromBranchRef.current?.focus(), 60);
     } catch (err: any) { fail(err.message); }
   }
-  async function openView(doc: TransferRow) {
+  async function toggleDetails(doc: TransferRow) {
+    if (detailsId === doc.id) { setDetailsId(null); return; }
+    setDetailsId(doc.id);
+    if (showDeleted) return;
     fail('');
     try {
       setView(await api<TransferDetail>(`/transfers/${doc.id}`));
@@ -482,6 +491,9 @@ export default function TransfersPage() {
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
   }
 
+  useEscapeClose(detailsId !== null || deletingId !== null, () => { setDetailsId(null); setDeletingId(null); });
+  useEscapeClose(ctDetailsId !== null || ctDeletingId !== null, () => { setCtDetailsId(null); setCtDeletingId(null); });
+
   // ---------- keyboard scheme (REQ-139, shared hook + strip) ----------
   const fromBranchRef = useRef<HTMLElement | null>(null);
   const toBranchRef = useRef<HTMLElement | null>(null);
@@ -644,108 +656,167 @@ export default function TransfersPage() {
       </div>
       <div style={{ display: trTab === 'existing' ? undefined : 'none' }}>
       <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
-        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
-          <option value="">All statuses</option>
-          <option value="draft">Draft</option>
-          <option value="in_transit">In transit</option>
-          <option value="received">Received</option>
-        </select>
-        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
-          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted
-        </label>
+        <h3 style={{ margin: 0 }}>{showDeleted ? 'Deleted inter-branch transfers' : 'Existing inter-branch transfers'}</h3>
+        <span style={{ flex: 1 }} />
+        {!showDeleted && (
+          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }} aria-label="Status filter">
+            <option value="">All statuses</option>
+            <option value="draft">Draft</option>
+            <option value="in_transit">In transit</option>
+            <option value="received">Received</option>
+          </select>
+        )}
+        <ShowDeletedToggle
+          showDeleted={showDeleted}
+          noun="transfers"
+          onToggle={() => { setShowDeleted((value) => !value); setDetailsId(null); setDeletingId(null); setDispatchConfirm(null); setReceiveFor(null); setReturnFor(null); }}
+        />
       </div>
 
-
-      {!showDeleted && (
-        <>
-          {docs === null && <p className="gv-muted">Loading…</p>}
-          {docs !== null && docs.length === 0 && <p className="gv-muted">No inter-branch transfers match this filter yet.</p>}
-          {docs !== null && docs.length > 0 && (
-            <>
-            <RecordPagerBar pager={docsPager} noun="transfers" />
-            <div style={{ overflowX: 'auto' }}>
-              <div className="gv-table-wrap">
-              <table className="gv-table">
-                <thead>
-                  <tr><th>Number</th><th>Date</th><th>From → To</th><th className="gv-num">Lines</th><th>Status</th><th></th></tr>
-                </thead>
-                <tbody>
-                  {docsPager.pageRows.map((d) => (
-                    <tr key={d.id}>
-                      <td>
-                        {d.status === 'draft'
-                          ? <span className="gv-muted">Draft</span>
-                          : <>{d.company_doc_no ?? '—'}<br /><span className="gv-muted">{d.branch_serial_no ?? ''}</span></>}
-                        {d.is_return && <><br /><span className="gv-muted" style={{ fontSize: '0.85rem' }}>Return (TRR)</span></>}
-                      </td>
-                      <td>{fmtDate(d.doc_date)}</td>
-                      <td>{d.from_branch_name} → {d.to_branch_name}</td>
-                      <td className="gv-num">{Number(d.line_count)}</td>
-                      <td><span style={badgeStyle}>{TR_STATUS[d.status] ?? d.status}</span></td>
-                      <td style={{ whiteSpace: 'nowrap' }}>
-                        <button className="gv-btn-secondary" onClick={() => openView(d)}>View</button>{' '}
-                        {d.status === 'draft' && !d.is_return && (
-                          <>
-                            <button className="gv-btn-secondary" onClick={() => openEdit(d)}>Edit</button>{' '}
-                            <button className="gv-btn-secondary" disabled={busy} onClick={() => { setDispatchConfirm(d); setView(null); setReceiveFor(null); setReturnFor(null); }}>Dispatch</button>{' '}
-                            {deletingId === d.id ? (
-                              <>
-                                <input autoFocus placeholder="Reason (required)" value={deleteReason} onChange={(e) => setDeleteReason(e.target.value)} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />{' '}
-                                <button className="gv-btn-secondary" disabled={busy} onClick={() => doDelete(d.id)}>Confirm delete</button>{' '}
-                                <button className="gv-btn-secondary" onClick={() => setDeletingId(null)}>Cancel</button>
-                              </>
-                            ) : (
-                              <button className="gv-btn-secondary" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>Delete</button>
-                            )}
-                          </>
-                        )}
-                        {d.status === 'in_transit' && !d.is_return && (
-                          <>
-                            <button className="gv-btn-secondary" onClick={() => openReceive(d)}>Receive</button>{' '}
-                            <button className="gv-btn-secondary" onClick={() => openReturn(d)}>Create Return</button>
-                          </>
-                        )}
-                        {d.status === 'received' && !d.is_return && (
-                          <button className="gv-btn-secondary" onClick={() => openReturn(d)}>Create Return</button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              </div>
-            </div>
-            </>
-          )}
-        </>
+      {shownDocs === null && <ListLoading />}
+      {shownDocs !== null && shownDocs.length === 0 && (
+        <ListEmpty>{showDeleted ? 'No deleted inter-branch transfers.' : 'No inter-branch transfers match this filter yet.'}</ListEmpty>
       )}
-
-      {showDeleted && (
+      {shownDocs !== null && shownDocs.length > 0 && (
         <>
-          {deletedDocs === null && <p className="gv-muted">Loading…</p>}
-          {deletedDocs !== null && deletedDocs.length === 0 && <p className="gv-muted">No deleted inter-branch transfers.</p>}
-          {deletedDocs !== null && deletedDocs.length > 0 && (
-            <>
-            <RecordPagerBar pager={deletedPager} noun="transfers" />
-            <div style={{ overflowX: 'auto' }}>
-              <div className="gv-table-wrap">
-              <table className="gv-table">
-                <thead><tr><th>Date</th><th>From → To</th><th>Delete reason</th><th></th></tr></thead>
-                <tbody>
-                  {deletedPager.pageRows.map((d) => (
-                    <tr key={d.id}>
-                      <td>{fmtDate(d.doc_date)}</td>
-                      <td>{d.from_branch_name} → {d.to_branch_name}</td>
-                      <td className="gv-muted">{d.delete_reason ?? ''}</td>
-                      <td><button className="gv-btn-secondary" disabled={busy} onClick={() => restore(d.id)}>Restore</button></td>
+          <RecordPagerBar pager={docsPager} noun="transfers" />
+          <div className="gv-table-wrap">
+            <table className="gv-table" style={{ width: '100%' }}>
+              <thead>
+                <tr><th>Document</th><th>From → To</th><th>Status</th><th className="gv-num">Lines</th><th>Action</th></tr>
+              </thead>
+              <tbody>
+                {docsPager.pageRows.map((d) => (
+                  <Fragment key={d.id}>
+                    <tr>
+                      <td>
+                        <strong>{d.company_doc_no ?? 'Draft'}</strong>
+                        <br />
+                        <span className="gv-muted">{[d.branch_serial_no, fmtDate(d.doc_date)].filter(Boolean).join(' · ')}</span>
+                        {d.is_return && <><br /><span className="gv-muted">Return (TRR)</span></>}
+                      </td>
+                      <td><strong>{d.from_branch_name}</strong> → <strong>{d.to_branch_name}</strong></td>
+                      <td>
+                        {showDeleted
+                          ? <DeletedBadge />
+                          : d.is_return
+                            ? <ToneBadge tone="muted">Return</ToneBadge>
+                            : <ToneBadge tone={d.status === 'received' ? 'ok' : 'muted'}>{TR_STATUS[d.status] ?? d.status}</ToneBadge>}
+                      </td>
+                      <td className="gv-num">{Number(d.line_count)}</td>
+                      <td>
+                        {deletingId === d.id ? (
+                          <InlineDeleteConfirm
+                            impact={`Delete this draft — ${Number(d.line_count)} line(s), ${d.from_branch_name} → ${d.to_branch_name}. Nothing has been dispatched, so no stock moves.`}
+                            reason={deleteReason}
+                            onReasonChange={setDeleteReason}
+                            onConfirm={() => void doDelete(d.id)}
+                            onCancel={() => setDeletingId(null)}
+                            busy={busy}
+                            reasonLabel="Delete reason"
+                          />
+                        ) : (
+                          <ActionStack>
+                            <ActionButton color={ACTION_COLORS.details} onClick={() => void toggleDetails(d)}>
+                              <IconEye />
+                              {detailsId === d.id ? 'Close' : 'Details'}
+                            </ActionButton>
+                            {!showDeleted && d.status === 'draft' && !d.is_return && (
+                              <>
+                                <ActionButton color={ACTION_COLORS.edit} onClick={() => void openEdit(d)}>
+                                  <IconPencil />
+                                  Edit
+                                </ActionButton>
+                                <ActionButton color={ACTION_COLORS.positive} disabled={busy} onClick={() => { setDispatchConfirm(d); setView(null); setReceiveFor(null); setReturnFor(null); }}>
+                                  <IconCheck />
+                                  Dispatch
+                                </ActionButton>
+                                <ActionButton color={ACTION_COLORS.delete} onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
+                                  <IconTrash />
+                                  Delete
+                                </ActionButton>
+                              </>
+                            )}
+                            {!showDeleted && d.status === 'in_transit' && !d.is_return && (
+                              <ActionButton color={ACTION_COLORS.positive} onClick={() => void openReceive(d)}>
+                                <IconCheck />
+                                Receive
+                              </ActionButton>
+                            )}
+                            {!showDeleted && (d.status === 'in_transit' || d.status === 'received') && !d.is_return && (
+                              <ActionButton color={ACTION_COLORS.modify} onClick={() => openReturn(d)}>
+                                <IconRestore />
+                                Return
+                              </ActionButton>
+                            )}
+                            {showDeleted && (
+                              <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => void restore(d.id)}>
+                                <IconRestore />
+                                Restore
+                              </ActionButton>
+                            )}
+                          </ActionStack>
+                        )}
+                      </td>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-              </div>
+                    {detailsId === d.id && (
+                      <DetailsRow colSpan={5}>
+                        {showDeleted ? (
+                          <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+                            <span><span className="gv-muted">From → To: </span>{d.from_branch_name} → {d.to_branch_name}</span>
+                            <span><span className="gv-muted">Date: </span>{fmtDate(d.doc_date)}</span>
+                            <span><span className="gv-muted">Lines: </span>{Number(d.line_count)}</span>
+                            {d.delete_reason && <span><span className="gv-muted">Delete reason: </span>{d.delete_reason}</span>}
+                          </div>
+                        ) : view && view.id === d.id ? (
+                          <>
+<p className="gv-muted" style={{ margin: '0.35rem 0' }}>
+            {view.status === 'draft'
+              ? 'Draft — numbers are assigned on dispatch.'
+              : <>Company document no. {view.company_doc_no ?? '—'} · Branch serial {view.branch_serial_no ?? '—'}</>}
+            {view.is_return && <> · Return of the original transfer</>}
+          </p>
+          <div style={{ overflowX: 'auto' }}>
+            <div className="gv-table-wrap">
+            <table className="gv-table">
+              <thead>
+                <tr><th>Product</th><th className="gv-num">Qty sent</th><th className="gv-num">Weight sent (g)</th><th className="gv-num">Qty received</th><th className="gv-num">Weight received (g)</th></tr>
+              </thead>
+              <tbody>
+                {view.lines.map((l) => (
+                  <tr key={l.id}>
+                    <td>{l.product_name}{l.product_sku ? ` (${l.product_sku})` : ''}</td>
+                    <td className="gv-num">{fmtQty(l.qty)}</td>
+                    <td className="gv-num">{fmtGold(l.weight)}</td>
+                    <td className="gv-num">{l.received_qty === null ? '—' : fmtQty(l.received_qty)}</td>
+                    <td className="gv-num">{l.received_weight === null ? '—' : fmtGold(l.received_weight)}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td><strong>Total</strong></td>
+                  <td className="gv-num"><strong>{fmtQty(view.totals.qty)}</strong></td>
+                  <td className="gv-num"><strong>{fmtGold(view.totals.weight)}</strong></td>
+                  <td className="gv-num"><strong>{fmtQty(view.totals.received_qty)}</strong></td>
+                  <td className="gv-num"><strong>{fmtGold(view.totals.received_weight)}</strong></td>
+                </tr>
+              </tfoot>
+            </table>
             </div>
-            </>
-          )}
+          </div>
+          {view.narration && <p style={{ margin: '0.5rem 0 0' }}>Narration: {view.narration}</p>}
+                          </>
+                        ) : (
+                          <p className="gv-muted" style={{ margin: 0 }}>Loading…</p>
+                        )}
+                      </DetailsRow>
+                    )}
+                  </Fragment>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </>
       )}
 
@@ -792,7 +863,7 @@ export default function TransfersPage() {
                       <td><input inputMode="decimal" value={r.qty} onChange={(e) => setReceiveLines((s) => ({ ...s, [l.id]: { ...r, qty: e.target.value } }))} style={inputStyle} /></td>
                       <td className="gv-num">{fmtGold(l.weight)}</td>
                       <td><input inputMode="decimal" value={r.weight} onChange={(e) => setReceiveLines((s) => ({ ...s, [l.id]: { ...r, weight: e.target.value } }))} style={inputStyle} /></td>
-                      <td>{short && <span style={{ ...badgeStyle, color: 'var(--gv-danger)', borderColor: 'var(--gv-danger)' }}>Shortage</span>}</td>
+                      <td>{short && <ToneBadge tone="danger">Shortage</ToneBadge>}</td>
                     </tr>
                   );
                 })}
@@ -839,72 +910,6 @@ export default function TransfersPage() {
             <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doReturn}>{busy ? 'Posting return…' : 'Confirm — post the Return'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setReturnFor(null)}>Cancel</button>
           </div>
-        </div>
-      )}
-
-      {/* view panel */}
-      {view && (
-        <div style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'start', flexWrap: 'wrap', gap: '0.5rem' }}>
-            <h4 style={{ margin: 0 }}>
-              Transfer {view.from_branch_name} → {view.to_branch_name} · {fmtDate(view.doc_date)} · {TR_STATUS[view.status] ?? view.status}
-              {view.is_return ? ' · Return (TRR)' : ''}
-            </h4>
-            <button className="gv-btn-secondary" onClick={() => setView(null)}>Close</button>
-          </div>
-          <p className="gv-muted" style={{ margin: '0.35rem 0' }}>
-            {view.status === 'draft'
-              ? 'Draft — numbers are assigned on dispatch.'
-              : <>Company document no. {view.company_doc_no ?? '—'} · Branch serial {view.branch_serial_no ?? '—'}</>}
-            {view.is_return && <> · Return of the original transfer</>}
-          </p>
-          <div style={{ overflowX: 'auto' }}>
-            <div className="gv-table-wrap">
-            <table className="gv-table">
-              <thead>
-                <tr><th>Product</th><th className="gv-num">Qty sent</th><th className="gv-num">Weight sent (g)</th><th className="gv-num">Qty received</th><th className="gv-num">Weight received (g)</th></tr>
-              </thead>
-              <tbody>
-                {view.lines.map((l) => (
-                  <tr key={l.id}>
-                    <td>{l.product_name}{l.product_sku ? ` (${l.product_sku})` : ''}</td>
-                    <td className="gv-num">{fmtQty(l.qty)}</td>
-                    <td className="gv-num">{fmtGold(l.weight)}</td>
-                    <td className="gv-num">{l.received_qty === null ? '—' : fmtQty(l.received_qty)}</td>
-                    <td className="gv-num">{l.received_weight === null ? '—' : fmtGold(l.received_weight)}</td>
-                  </tr>
-                ))}
-              </tbody>
-              <tfoot>
-                <tr>
-                  <td><strong>Total</strong></td>
-                  <td className="gv-num"><strong>{fmtQty(view.totals.qty)}</strong></td>
-                  <td className="gv-num"><strong>{fmtGold(view.totals.weight)}</strong></td>
-                  <td className="gv-num"><strong>{fmtQty(view.totals.received_qty)}</strong></td>
-                  <td className="gv-num"><strong>{fmtGold(view.totals.received_weight)}</strong></td>
-                </tr>
-              </tfoot>
-            </table>
-            </div>
-          </div>
-          {view.narration && <p style={{ margin: '0.5rem 0 0' }}>Narration: {view.narration}</p>}
-          {view.status === 'draft' && !view.is_return && (
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
-              <button className="gv-btn-secondary" onClick={() => openEdit(view)}>Edit draft</button>
-              <button className="gv-btn-secondary" disabled={busy} onClick={() => { setDispatchConfirm(view); setView(null); }}>Dispatch</button>
-            </div>
-          )}
-          {view.status === 'in_transit' && !view.is_return && (
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
-              <button className="gv-btn-secondary" onClick={() => openReceive(view)}>Receive</button>
-              <button className="gv-btn-secondary" onClick={() => openReturn(view)}>Create Return</button>
-            </div>
-          )}
-          {view.status === 'received' && !view.is_return && (
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
-              <button className="gv-btn-secondary" onClick={() => openReturn(view)}>Create Return</button>
-            </div>
-          )}
         </div>
       )}
 
@@ -997,104 +1002,136 @@ export default function TransfersPage() {
       </div>
       <div style={{ display: ctTab === 'existing' ? undefined : 'none' }}>
       <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
-        <select value={ctStatusFilter} onChange={(e) => setCtStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
-          <option value="">All statuses</option>
-          <option value="draft">Draft</option>
-          <option value="posted">Posted</option>
-        </select>
-        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
-          <input type="checkbox" checked={ctShowDeleted} onChange={(e) => setCtShowDeleted(e.target.checked)} /> Show deleted
-        </label>
+        <h3 style={{ margin: 0 }}>{ctShowDeleted ? 'Deleted counter transfers' : 'Existing counter transfers'}</h3>
+        <span style={{ flex: 1 }} />
+        {!ctShowDeleted && (
+          <select value={ctStatusFilter} onChange={(e) => setCtStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }} aria-label="Status filter">
+            <option value="">All statuses</option>
+            <option value="draft">Draft</option>
+            <option value="posted">Posted</option>
+          </select>
+        )}
+        <ShowDeletedToggle
+          showDeleted={ctShowDeleted}
+          noun="transfers"
+          onToggle={() => { setCtShowDeleted((value) => !value); setCtDetailsId(null); setCtDeletingId(null); setCtPostConfirm(null); }}
+        />
       </div>
 
-
-      {!ctShowDeleted && (
-        <>
-          {ctDocs === null && <p className="gv-muted">Loading…</p>}
-          {ctDocs !== null && ctDocs.length === 0 && <p className="gv-muted">No counter transfers match this filter yet.</p>}
-          {ctDocs !== null && ctDocs.length > 0 && (
-            <>
-            <RecordPagerBar pager={ctPager} noun="transfers" />
-            <div style={{ overflowX: 'auto' }}>
-              <div className="gv-table-wrap">
-              <table className="gv-table">
-                <thead>
-                  <tr><th>Number</th><th>Date</th><th>From → To counter</th><th className="gv-num">Gold (g)</th><th className="gv-num">Cash (Rs)</th><th>Status</th><th></th></tr>
-                </thead>
-                <tbody>
-                  {ctPager.pageRows.map((d) => (
-                    <tr key={d.id}>
-                      <td>
-                        {d.status === 'posted'
-                          ? <>{d.company_doc_no ?? '—'}<br /><span className="gv-muted">{d.branch_serial_no ?? ''}</span></>
-                          : <span className="gv-muted">Draft</span>}
-                        {d.corrects_document_id && <><br /><span className="gv-muted" style={{ fontSize: '0.85rem' }}>Transfer back (corrects an earlier transfer)</span></>}
-                      </td>
-                      <td>{fmtDate(d.doc_date)}</td>
-                      <td>{d.from_counter_name} → {d.to_counter_name}</td>
-                      <td className="gv-num">{fmtGold(d.gold_weight)}</td>
-                      <td className="gv-num">{fmtRs(d.cash_amount)}</td>
-                      <td><span style={badgeStyle}>{d.status === 'posted' ? 'Posted' : 'Draft'}</span></td>
-                      <td style={{ whiteSpace: 'nowrap' }}>
-                        <button className="gv-btn-secondary" onClick={() => { setCtView(d); setCtPostConfirm(null); }}>View</button>{' '}
-                        {d.status === 'draft' && (
-                          <>
-                            <button className="gv-btn-secondary" onClick={() => openCtEdit(d)}>Edit</button>{' '}
-                            <button className="gv-btn-secondary" disabled={busy} onClick={() => { setCtPostConfirm(d); setCtView(null); }}>Post</button>{' '}
-                            {ctDeletingId === d.id ? (
-                              <>
-                                <input autoFocus placeholder="Reason (required)" value={ctDeleteReason} onChange={(e) => setCtDeleteReason(e.target.value)} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />{' '}
-                                <button className="gv-btn-secondary" disabled={busy} onClick={() => doCtDelete(d.id)}>Confirm delete</button>{' '}
-                                <button className="gv-btn-secondary" onClick={() => setCtDeletingId(null)}>Cancel</button>
-                              </>
-                            ) : (
-                              <button className="gv-btn-secondary" onClick={() => { setCtDeletingId(d.id); setCtDeleteReason(''); }}>Delete</button>
-                            )}
-                          </>
-                        )}
-                        {d.status === 'posted' && (
-                          <button className="gv-btn-secondary" onClick={() => openTransferBack(d)}>Transfer back</button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              </div>
-            </div>
-            </>
-          )}
-        </>
+      {shownCt === null && <ListLoading />}
+      {shownCt !== null && shownCt.length === 0 && (
+        <ListEmpty>{ctShowDeleted ? 'No deleted counter transfers.' : 'No counter transfers match this filter yet.'}</ListEmpty>
       )}
-
-      {ctShowDeleted && (
+      {shownCt !== null && shownCt.length > 0 && (
         <>
-          {ctDeleted === null && <p className="gv-muted">Loading…</p>}
-          {ctDeleted !== null && ctDeleted.length === 0 && <p className="gv-muted">No deleted counter transfers.</p>}
-          {ctDeleted !== null && ctDeleted.length > 0 && (
-            <>
-            <RecordPagerBar pager={ctDeletedPager} noun="transfers" />
-            <div style={{ overflowX: 'auto' }}>
-              <div className="gv-table-wrap">
-              <table className="gv-table">
-                <thead><tr><th>Date</th><th>From → To counter</th><th className="gv-num">Gold (g)</th><th className="gv-num">Cash (Rs)</th><th>Delete reason</th><th></th></tr></thead>
-                <tbody>
-                  {ctDeletedPager.pageRows.map((d) => (
-                    <tr key={d.id}>
-                      <td>{fmtDate(d.doc_date)}</td>
-                      <td>{d.from_counter_name} → {d.to_counter_name}</td>
+          <RecordPagerBar pager={ctPager} noun="transfers" />
+          <div className="gv-table-wrap">
+            <table className="gv-table" style={{ width: '100%' }}>
+              <thead>
+                <tr><th>Document</th><th>From → To counter</th><th>Status</th><th className="gv-num">Gold (g)</th><th className="gv-num">Cash (Rs)</th><th>Action</th></tr>
+              </thead>
+              <tbody>
+                {ctPager.pageRows.map((d) => (
+                  <Fragment key={d.id}>
+                    <tr>
+                      <td>
+                        <strong>{d.company_doc_no ?? 'Draft'}</strong>
+                        <br />
+                        <span className="gv-muted">{[d.branch_serial_no, fmtDate(d.doc_date)].filter(Boolean).join(' · ')}</span>
+                        {d.corrects_document_id && <><br /><span className="gv-muted">Transfer back (corrects an earlier transfer)</span></>}
+                      </td>
+                      <td><strong>{d.from_counter_name}</strong> → <strong>{d.to_counter_name}</strong></td>
+                      <td>
+                        {ctShowDeleted
+                          ? <DeletedBadge />
+                          : d.status === 'posted'
+                            ? <ToneBadge tone="ok">Posted</ToneBadge>
+                            : <ToneBadge tone="muted">Draft</ToneBadge>}
+                      </td>
                       <td className="gv-num">{fmtGold(d.gold_weight)}</td>
                       <td className="gv-num">{fmtRs(d.cash_amount)}</td>
-                      <td className="gv-muted">{d.delete_reason ?? ''}</td>
-                      <td><button className="gv-btn-secondary" disabled={busy} onClick={() => restoreCt(d.id)}>Restore</button></td>
+                      <td>
+                        {ctDeletingId === d.id ? (
+                          <InlineDeleteConfirm
+                            impact={`Delete this draft — gold ${fmtGold(d.gold_weight)} g, cash Rs ${fmtRs(d.cash_amount)}, ${d.from_counter_name} → ${d.to_counter_name}. Nothing has posted, so no counter balances change.`}
+                            reason={ctDeleteReason}
+                            onReasonChange={setCtDeleteReason}
+                            onConfirm={() => void doCtDelete(d.id)}
+                            onCancel={() => setCtDeletingId(null)}
+                            busy={busy}
+                            reasonLabel="Delete reason"
+                          />
+                        ) : (
+                          <ActionStack>
+                            <ActionButton color={ACTION_COLORS.details} onClick={() => { if (ctDetailsId === d.id) { setCtDetailsId(null); } else { setCtDetailsId(d.id); setCtView(d); setCtPostConfirm(null); } }}>
+                              <IconEye />
+                              {ctDetailsId === d.id ? 'Close' : 'Details'}
+                            </ActionButton>
+                            {!ctShowDeleted && d.status === 'draft' && (
+                              <>
+                                <ActionButton color={ACTION_COLORS.edit} onClick={() => openCtEdit(d)}>
+                                  <IconPencil />
+                                  Edit
+                                </ActionButton>
+                                <ActionButton color={ACTION_COLORS.positive} disabled={busy} onClick={() => { setCtPostConfirm(d); setCtView(null); }}>
+                                  <IconCheck />
+                                  Post
+                                </ActionButton>
+                                <ActionButton color={ACTION_COLORS.delete} onClick={() => { setCtDeletingId(d.id); setCtDeleteReason(''); }}>
+                                  <IconTrash />
+                                  Delete
+                                </ActionButton>
+                              </>
+                            )}
+                            {!ctShowDeleted && d.status === 'posted' && (
+                              <ActionButton color={ACTION_COLORS.modify} onClick={() => openTransferBack(d)}>
+                                <IconRestore />
+                                Transfer back
+                              </ActionButton>
+                            )}
+                            {ctShowDeleted && (
+                              <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => void restoreCt(d.id)}>
+                                <IconRestore />
+                                Restore
+                              </ActionButton>
+                            )}
+                          </ActionStack>
+                        )}
+                      </td>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-              </div>
-            </div>
-            </>
-          )}
+                    {ctDetailsId === d.id && (
+                      <DetailsRow colSpan={6}>
+                        {ctShowDeleted ? (
+                          <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+                            <span><span className="gv-muted">From → To counter: </span>{d.from_counter_name} → {d.to_counter_name}</span>
+                            <span><span className="gv-muted">Date: </span>{fmtDate(d.doc_date)}</span>
+                            <span><span className="gv-muted">Gold: </span>{fmtGold(d.gold_weight)} g</span>
+                            <span><span className="gv-muted">Cash: </span>Rs {fmtRs(d.cash_amount)}</span>
+                            {d.delete_reason && <span><span className="gv-muted">Delete reason: </span>{d.delete_reason}</span>}
+                          </div>
+                        ) : ctView && ctView.id === d.id ? (
+                          <>
+<p className="gv-muted" style={{ margin: '0.35rem 0' }}>
+            {ctView.status === 'posted'
+              ? <>Company document no. {ctView.company_doc_no ?? '—'} · Branch serial {ctView.branch_serial_no ?? '—'}</>
+              : 'Draft — numbers are assigned on posting.'}
+            {ctView.corrects_document_id && <> · This transfer corrects an earlier counter transfer (transfer back)</>}
+          </p>
+          <p style={{ margin: '0.5rem 0 0' }}>
+            Gold: <strong>{fmtGold(ctView.gold_weight)} g</strong> · Cash: <strong>Rs {fmtRs(ctView.cash_amount)}</strong>
+          </p>
+          {ctView.narration && <p style={{ margin: '0.5rem 0 0' }}>Narration: {ctView.narration}</p>}
+                          </>
+                        ) : (
+                          <p className="gv-muted" style={{ margin: 0 }}>Loading…</p>
+                        )}
+                      </DetailsRow>
+                    )}
+                  </Fragment>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </>
       )}
 
@@ -1113,39 +1150,6 @@ export default function TransfersPage() {
             <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doCtPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setCtPostConfirm(null)}>Cancel</button>
           </div>
-        </div>
-      )}
-
-      {/* counter view panel */}
-      {ctView && (
-        <div style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'start', flexWrap: 'wrap', gap: '0.5rem' }}>
-            <h4 style={{ margin: 0 }}>
-              Counter transfer {ctView.from_counter_name} → {ctView.to_counter_name} · {fmtDate(ctView.doc_date)} · {ctView.status === 'posted' ? 'Posted' : 'Draft'}
-            </h4>
-            <button className="gv-btn-secondary" onClick={() => setCtView(null)}>Close</button>
-          </div>
-          <p className="gv-muted" style={{ margin: '0.35rem 0' }}>
-            {ctView.status === 'posted'
-              ? <>Company document no. {ctView.company_doc_no ?? '—'} · Branch serial {ctView.branch_serial_no ?? '—'}</>
-              : 'Draft — numbers are assigned on posting.'}
-            {ctView.corrects_document_id && <> · This transfer corrects an earlier counter transfer (transfer back)</>}
-          </p>
-          <p style={{ margin: '0.5rem 0 0' }}>
-            Gold: <strong>{fmtGold(ctView.gold_weight)} g</strong> · Cash: <strong>Rs {fmtRs(ctView.cash_amount)}</strong>
-          </p>
-          {ctView.narration && <p style={{ margin: '0.5rem 0 0' }}>Narration: {ctView.narration}</p>}
-          {ctView.status === 'draft' && (
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
-              <button className="gv-btn-secondary" onClick={() => openCtEdit(ctView)}>Edit draft</button>
-              <button className="gv-btn-secondary" disabled={busy} onClick={() => { setCtPostConfirm(ctView); setCtView(null); }}>Post</button>
-            </div>
-          )}
-          {ctView.status === 'posted' && (
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
-              <button className="gv-btn-secondary" onClick={() => openTransferBack(ctView)}>Transfer back</button>
-            </div>
-          )}
         </div>
       )}
       </div>

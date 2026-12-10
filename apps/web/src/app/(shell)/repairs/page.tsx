@@ -1,11 +1,15 @@
 'use client';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { AttachmentsSection, uploadAttachment } from '@/components/attachments';
 import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
 import { formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, type StripKey } from '@/components/shortcut-strip';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
+import {
+  ACTION_COLORS, ActionButton, ActionStack, DeletedBadge, DetailsRow, IconCheck, IconEye,
+  IconRestore, ListEmpty, ListLoading, ShowDeletedToggle, ToneBadge, useEscapeClose,
+} from '@/components/record-actions';
 
 // Repair Jobs (spec section 9.7) + Return (section 5A) — RP / RPR.
 // A customer's own item taken in for repair. There is NO draft state: the
@@ -56,7 +60,6 @@ interface RepairDetail extends RepairRow {
 }
 
 const selectStyle: React.CSSProperties = { padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%', background: 'var(--gv-surface)' };
-const badgeStyle: React.CSSProperties = { display: 'inline-block', fontSize: '0.8rem', padding: '0.1rem 0.55rem', border: '1px solid var(--gv-line)', borderRadius: '999px' };
 
 function fmtDate(s: string | null | undefined): string {
   if (!s) return '—';
@@ -118,6 +121,7 @@ export default function RepairsPage() {
 
   // view / action state
   const [view, setView] = useState<RepairDetail | null>(null);
+  const [detailsId, setDetailsId] = useState<string | null>(null);
   const [deliverFor, setDeliverFor] = useState<RepairRow | null>(null);
   const [dFinalCharges, setDFinalCharges] = useState('');
   const [dPaidAmount, setDPaidAmount] = useState('');
@@ -171,14 +175,17 @@ export default function RepairsPage() {
     j.item_description, j.problem ?? '', fmtDate(j.promised_date), STATUS_LABEL[j.status] ?? j.status,
     j.is_return ? 'Return' : '', j.is_overdue ? 'Overdue' : '', j.delete_reason ?? '',
   ].join(' '), []);
-  const jobsPager = useRecordPager(jobs ?? [], jobText);
-  const deletedPager = useRecordPager(deletedJobs ?? [], jobText);
+  const shownJobs = showDeleted ? deletedJobs : jobs;
+  const jobsPager = useRecordPager(shownJobs ?? [], jobText);
 
   const refreshView = useCallback(async (id: string) => {
     try { setView(await api<RepairDetail>(`/repairs/${id}`)); } catch (err: any) { fail(err.message); }
   }, [fail]);
 
-  async function openView(job: RepairRow) {
+  async function toggleDetails(job: RepairRow) {
+    if (detailsId === job.id) { setDetailsId(null); return; }
+    setDetailsId(job.id);
+    if (showDeleted) return;
     fail('');
     try {
       setView(await api<RepairDetail>(`/repairs/${job.id}`));
@@ -324,6 +331,8 @@ export default function RepairsPage() {
     finally { setBusy(false); }
   }
 
+  useEscapeClose(detailsId !== null, () => setDetailsId(null));
+
   // REQ-139 shortcuts: active only while the Create tab shows the intake
   // form (deliver/return panels keep their existing behaviour — F10 still
   // focuses the deliver "Paid now" field via the shell's data-hotkey scheme).
@@ -434,109 +443,196 @@ export default function RepairsPage() {
       {/* ================= EXISTING TAB ================= */}
       <div style={{ display: tab === 'existing' ? undefined : 'none' }}>
       <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
-        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
-          <option value="">All statuses</option>
-          <option value="received">Received</option>
-          <option value="in_workshop">In workshop</option>
-          <option value="ready">Ready</option>
-          <option value="delivered">Delivered</option>
-          <option value="cancelled">Cancelled</option>
-        </select>
-        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
-          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted
-        </label>
+        <h3 style={{ margin: 0 }}>{showDeleted ? 'Deleted repair jobs' : 'Existing repair jobs'}</h3>
+        <span style={{ flex: 1 }} />
+        {!showDeleted && (
+          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }} aria-label="Status filter">
+            <option value="">All statuses</option>
+            <option value="received">Received</option>
+            <option value="in_workshop">In workshop</option>
+            <option value="ready">Ready</option>
+            <option value="delivered">Delivered</option>
+            <option value="cancelled">Cancelled</option>
+          </select>
+        )}
+        <ShowDeletedToggle
+          showDeleted={showDeleted}
+          noun="jobs"
+          onToggle={() => { setShowDeleted((value) => !value); setDetailsId(null); setDeliverFor(null); setReturnFor(null); }}
+        />
       </div>
 
-      {/* ---------- job list ---------- */}
-      {!showDeleted && (
+      {shownJobs === null && <ListLoading />}
+      {shownJobs !== null && shownJobs.length === 0 && (
+        <ListEmpty>{showDeleted ? 'No deleted repair jobs.' : 'No repair jobs match this filter yet — take the first one in from the Create New Repair Job tab.'}</ListEmpty>
+      )}
+      {shownJobs !== null && shownJobs.length > 0 && (
         <>
-          {jobs === null && <p className="gv-muted">Loading…</p>}
-          {jobs !== null && jobs.length === 0 && <p className="gv-muted">No repair jobs match this filter yet — take the first one in from the Create New Repair Job tab.</p>}
-          {jobs !== null && jobs.length > 0 && (
-            <>
-            <RecordPagerBar pager={jobsPager} noun="jobs" />
-            <div style={{ overflowX: 'auto' }}>
-              <div className="gv-table-wrap">
-              <table className="gv-table">
-                <thead>
-                  <tr><th>Job no.</th><th>Date</th><th>Customer</th><th>Item</th><th>Promised</th><th>Status</th><th></th></tr>
-                </thead>
-                <tbody>
-                  {jobsPager.pageRows.map((j) => (
-                    <tr key={j.id} style={j.is_overdue ? { background: 'var(--gv-bg)' } : undefined}>
+          <RecordPagerBar pager={jobsPager} noun="jobs" />
+          <div className="gv-table-wrap">
+            <table className="gv-table" style={{ width: '100%' }}>
+              <thead>
+                <tr><th>Document</th><th>Customer</th><th>Status</th><th>Promised</th><th className="gv-num">Charges (Rs)</th><th>Action</th></tr>
+              </thead>
+              <tbody>
+                {jobsPager.pageRows.map((j) => (
+                  <Fragment key={j.id}>
+                    <tr style={j.is_overdue && !showDeleted ? { background: 'var(--gv-bg)' } : undefined}>
                       <td>
-                        {j.company_doc_no ?? '—'}<br /><span className="gv-muted">{j.branch_serial_no ?? ''}</span>
-                        {j.is_return && <><br /><span className="gv-muted" style={{ fontSize: '0.85rem' }}>Return (RPR)</span></>}
+                        <strong>{j.company_doc_no ?? '—'}</strong>
+                        <br />
+                        <span className="gv-muted">{[j.branch_serial_no, fmtDate(j.doc_date)].filter(Boolean).join(' · ')}</span>
+                        {j.is_return && <><br /><span className="gv-muted">Return (RPR)</span></>}
                       </td>
-                      <td>{fmtDate(j.doc_date)}</td>
-                      <td>{j.customer_name}</td>
-                      <td>{j.item_description}</td>
+                      <td>
+                        <strong>{j.customer_name}</strong>
+                        <br />
+                        <span className="gv-muted">{j.item_description}</span>
+                      </td>
+                      <td>
+                        {showDeleted
+                          ? <DeletedBadge />
+                          : j.is_return
+                            ? <ToneBadge tone="muted">Return</ToneBadge>
+                            : <ToneBadge tone={j.status === 'delivered' ? 'ok' : j.status === 'cancelled' ? 'danger' : 'muted'}>{STATUS_LABEL[j.status] ?? j.status}</ToneBadge>}
+                      </td>
                       <td>
                         {fmtDate(j.promised_date)}
-                        {j.is_overdue && <> <span style={{ ...badgeStyle, color: 'var(--gv-danger)', borderColor: 'var(--gv-danger)' }}>Overdue</span></>}
+                        {j.is_overdue && !showDeleted && <><br /><ToneBadge tone="danger">Overdue</ToneBadge></>}
                       </td>
-                      <td><span style={badgeStyle}>{STATUS_LABEL[j.status] ?? j.status}</span></td>
-                      <td style={{ whiteSpace: 'nowrap' }}>
-                        <button className="gv-btn-secondary" onClick={() => openView(j)}>View</button>{' '}
-                        {!j.is_return && j.status === 'received' && (
-                          <button className="gv-btn-secondary" disabled={busy} onClick={() => doStatus(j, 'in_workshop')}>Start work</button>
-                        )}
-                        {!j.is_return && j.status === 'in_workshop' && (
-                          <button className="gv-btn-secondary" disabled={busy} onClick={() => doStatus(j, 'ready')}>Mark ready</button>
-                        )}
-                        {!j.is_return && j.status === 'ready' && (
-                          <>
-                            <button className="gv-btn-secondary" disabled={busy} onClick={() => openDeliver(j)}>Deliver</button>{' '}
-                            <button className="gv-btn-secondary" disabled={busy} onClick={() => doStatus(j, 'in_workshop')}>Back to workshop</button>
-                          </>
-                        )}
-                        {canReturn(j) && (
-                          <> <button className="gv-btn-secondary" onClick={() => openReturn(j)}>Cancel job (Return)</button></>
-                        )}
+                      <td className="gv-num">
+                        {fmtRs(j.final_charges ?? j.estimated_charges)}
+                        <br />
+                        <span className="gv-muted">{j.final_charges !== null ? 'Final' : 'Estimated'}</span>
+                      </td>
+                      <td>
+                        <ActionStack>
+                          <ActionButton color={ACTION_COLORS.details} onClick={() => void toggleDetails(j)}>
+                            <IconEye />
+                            {detailsId === j.id ? 'Close' : 'Details'}
+                          </ActionButton>
+                          {!showDeleted && !j.is_return && j.status === 'received' && (
+                            <ActionButton color={ACTION_COLORS.positive} disabled={busy} onClick={() => void doStatus(j, 'in_workshop')}>
+                              <IconCheck />
+                              Start work
+                            </ActionButton>
+                          )}
+                          {!showDeleted && !j.is_return && j.status === 'in_workshop' && (
+                            <ActionButton color={ACTION_COLORS.positive} disabled={busy} onClick={() => void doStatus(j, 'ready')}>
+                              <IconCheck />
+                              Mark ready
+                            </ActionButton>
+                          )}
+                          {!showDeleted && !j.is_return && j.status === 'ready' && (
+                            <>
+                              <ActionButton color={ACTION_COLORS.positive} disabled={busy} onClick={() => openDeliver(j)}>
+                                <IconCheck />
+                                Deliver
+                              </ActionButton>
+                              <ActionButton color={ACTION_COLORS.neutral} disabled={busy} onClick={() => void doStatus(j, 'in_workshop')}>
+                                <IconRestore />
+                                Back to workshop
+                              </ActionButton>
+                            </>
+                          )}
+                          {!showDeleted && canReturn(j) && (
+                            <ActionButton color={ACTION_COLORS.modify} onClick={() => openReturn(j)}>
+                              <IconRestore />
+                              Cancel job (Return)
+                            </ActionButton>
+                          )}
+                        </ActionStack>
                       </td>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-              </div>
+                    {detailsId === j.id && (
+                      <DetailsRow colSpan={6}>
+                        {showDeleted ? (
+                          <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+                            <span><span className="gv-muted">Customer: </span>{j.customer_name}</span>
+                            <span><span className="gv-muted">Item: </span>{j.item_description}</span>
+                            <span><span className="gv-muted">Date: </span>{fmtDate(j.doc_date)}</span>
+                            {j.delete_reason && <span><span className="gv-muted">Delete reason: </span>{j.delete_reason}</span>}
+                          </div>
+                        ) : view && view.id === j.id ? (
+                          <>
+<p className="gv-muted" style={{ margin: '0.35rem 0' }}>
+            Company job no. {view.company_doc_no ?? '—'} · Branch serial {view.branch_serial_no ?? '—'} ·{' '}
+            Customer: <strong style={{ color: 'var(--gv-ink)' }}>{view.customer_name}</strong> · Taken in {fmtDate(view.doc_date)}
+            {view.is_overdue && <> · <strong style={{ color: 'var(--gv-danger)' }}>Overdue</strong></>}
+          </p>
+          <div style={{ overflowX: 'auto' }}>
+            <div className="gv-table-wrap">
+            <table className="gv-table">
+              <tbody>
+                <tr><td style={{ width: '30%' }}>Item</td><td>{view.item_description}</td></tr>
+                <tr><td>Problem / work needed</td><td>{view.problem ?? '—'}</td></tr>
+                <tr><td>Weight at intake</td><td>{fmtGold(view.gross_weight_intake)} g</td></tr>
+                <tr><td>Estimated charges</td><td>Rs {fmtRs(view.estimated_charges)}</td></tr>
+                <tr><td>Promised date</td><td>{fmtDate(view.promised_date)}</td></tr>
+                {view.intake_photo_ref && <tr><td>Intake photo reference</td><td>{view.intake_photo_ref}</td></tr>}
+                {view.workshop_job_id && <tr><td>Linked workshop job</td><td>{view.workshop_job_id}</td></tr>}
+                {view.status === 'delivered' || view.final_charges !== null ? (
+                  <>
+                    <tr><td>Final charges</td><td>Rs {fmtRs(view.final_charges ?? '0')}</td></tr>
+                    <tr><td>Paid at delivery</td><td>Rs {fmtRs(view.paid_amount ?? '0')}</td></tr>
+                    <tr><td>Posted to customer balance</td><td>Rs {fmtRs(view.posted_amount_delta ?? '0')}</td></tr>
+                    <tr><td>Weight at delivery</td><td>{view.delivery_weight === null ? '—' : `${fmtGold(view.delivery_weight)} g`}</td></tr>
+                    <tr><td>Weight difference</td><td>{view.weight_difference === null ? '—' : `${fmtGold(view.weight_difference)} g`}</td></tr>
+                    <tr><td>Delivered at</td><td>{fmtDateTime(view.delivered_at)}</td></tr>
+                  </>
+                ) : null}
+                {view.narration && <tr><td>Narration</td><td>{view.narration}</td></tr>}
+              </tbody>
+            </table>
             </div>
+          </div>
+
+          <AttachmentsSection entityTable="repair_jobs" entityId={view.id} uploadKind="photo" heading="Photos" />
+
+          {view.original && (
+            <p style={{ margin: '0.75rem 0 0' }}>
+              This is the Return of job <strong>{view.original.company_doc_no ?? ''}</strong> ({fmtDate(view.original.doc_date)}).
+            </p>
+          )}
+          {view.returns.length > 0 && (
+            <>
+              <h5 style={{ marginBottom: '0.5rem' }}>Linked Return</h5>
+              <div style={{ overflowX: 'auto' }}>
+                <div className="gv-table-wrap">
+                <table className="gv-table">
+                  <thead><tr><th>Return no.</th><th>Date</th><th>Status</th><th>Narration</th></tr></thead>
+                  <tbody>
+                    {view.returns.map((r) => (
+                      <tr key={r.id}>
+                        <td>{r.company_doc_no ?? '—'}<br /><span className="gv-muted">{r.branch_serial_no ?? ''}</span></td>
+                        <td>{fmtDate(r.doc_date)}</td>
+                        <td>{STATUS_LABEL[r.status] ?? r.status}</td>
+                        <td className="gv-muted">{r.narration ?? ''}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                </div>
+              </div>
             </>
           )}
+                          </>
+                        ) : (
+                          <p className="gv-muted" style={{ margin: 0 }}>Loading…</p>
+                        )}
+                      </DetailsRow>
+                    )}
+                  </Fragment>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </>
       )}
-
-      {/* ---------- deleted view (read-only: repairs have no delete/restore routes) ---------- */}
       {showDeleted && (
-        <>
-          {deletedJobs === null && <p className="gv-muted">Loading…</p>}
-          {deletedJobs !== null && deletedJobs.length === 0 && <p className="gv-muted">No deleted repair jobs.</p>}
-          {deletedJobs !== null && deletedJobs.length > 0 && (
-            <>
-            <RecordPagerBar pager={deletedPager} noun="jobs" />
-            <div style={{ overflowX: 'auto' }}>
-              <div className="gv-table-wrap">
-              <table className="gv-table">
-                <thead><tr><th>Job no.</th><th>Date</th><th>Customer</th><th>Item</th><th>Delete reason</th></tr></thead>
-                <tbody>
-                  {deletedPager.pageRows.map((j) => (
-                    <tr key={j.id}>
-                      <td>{j.company_doc_no ?? '—'}</td>
-                      <td>{fmtDate(j.doc_date)}</td>
-                      <td>{j.customer_name}</td>
-                      <td>{j.item_description}</td>
-                      <td className="gv-muted">{j.delete_reason ?? ''}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              </div>
-            </div>
-            </>
-          )}
-          <p className="gv-muted" style={{ fontSize: '0.85rem' }}>
-            Repair jobs cannot be deleted or restored from this screen — a job is cancelled with its Return (RPR).
-          </p>
-        </>
+        <p className="gv-muted" style={{ fontSize: '0.85rem' }}>
+          Repair jobs cannot be deleted or restored from this screen — a job is cancelled with its Return (RPR).
+        </p>
       )}
 
       {/* ---------- deliver panel ---------- */}
@@ -645,100 +741,6 @@ export default function RepairsPage() {
             <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doReturn}>{busy ? 'Posting return…' : 'Confirm — cancel the job'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setReturnFor(null)}>Cancel</button>
           </div>
-        </div>
-      )}
-
-      {/* ---------- view panel ---------- */}
-      {view && (
-        <div style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'start', flexWrap: 'wrap', gap: '0.5rem' }}>
-            <h4 style={{ margin: 0 }}>
-              Repair job {view.company_doc_no ?? ''} — {view.item_description} · {STATUS_LABEL[view.status] ?? view.status}
-              {view.is_return ? ' · Return (RPR)' : ''}
-            </h4>
-            <button className="gv-btn-secondary" onClick={() => setView(null)}>Close</button>
-          </div>
-          <p className="gv-muted" style={{ margin: '0.35rem 0' }}>
-            Company job no. {view.company_doc_no ?? '—'} · Branch serial {view.branch_serial_no ?? '—'} ·{' '}
-            Customer: <strong style={{ color: 'var(--gv-ink)' }}>{view.customer_name}</strong> · Taken in {fmtDate(view.doc_date)}
-            {view.is_overdue && <> · <strong style={{ color: 'var(--gv-danger)' }}>Overdue</strong></>}
-          </p>
-          <div style={{ overflowX: 'auto' }}>
-            <div className="gv-table-wrap">
-            <table className="gv-table">
-              <tbody>
-                <tr><td style={{ width: '30%' }}>Item</td><td>{view.item_description}</td></tr>
-                <tr><td>Problem / work needed</td><td>{view.problem ?? '—'}</td></tr>
-                <tr><td>Weight at intake</td><td>{fmtGold(view.gross_weight_intake)} g</td></tr>
-                <tr><td>Estimated charges</td><td>Rs {fmtRs(view.estimated_charges)}</td></tr>
-                <tr><td>Promised date</td><td>{fmtDate(view.promised_date)}</td></tr>
-                {view.intake_photo_ref && <tr><td>Intake photo reference</td><td>{view.intake_photo_ref}</td></tr>}
-                {view.workshop_job_id && <tr><td>Linked workshop job</td><td>{view.workshop_job_id}</td></tr>}
-                {view.status === 'delivered' || view.final_charges !== null ? (
-                  <>
-                    <tr><td>Final charges</td><td>Rs {fmtRs(view.final_charges ?? '0')}</td></tr>
-                    <tr><td>Paid at delivery</td><td>Rs {fmtRs(view.paid_amount ?? '0')}</td></tr>
-                    <tr><td>Posted to customer balance</td><td>Rs {fmtRs(view.posted_amount_delta ?? '0')}</td></tr>
-                    <tr><td>Weight at delivery</td><td>{view.delivery_weight === null ? '—' : `${fmtGold(view.delivery_weight)} g`}</td></tr>
-                    <tr><td>Weight difference</td><td>{view.weight_difference === null ? '—' : `${fmtGold(view.weight_difference)} g`}</td></tr>
-                    <tr><td>Delivered at</td><td>{fmtDateTime(view.delivered_at)}</td></tr>
-                  </>
-                ) : null}
-                {view.narration && <tr><td>Narration</td><td>{view.narration}</td></tr>}
-              </tbody>
-            </table>
-            </div>
-          </div>
-
-          <AttachmentsSection entityTable="repair_jobs" entityId={view.id} uploadKind="photo" heading="Photos" />
-
-          {view.original && (
-            <p style={{ margin: '0.75rem 0 0' }}>
-              This is the Return of job <strong>{view.original.company_doc_no ?? ''}</strong> ({fmtDate(view.original.doc_date)}).
-            </p>
-          )}
-          {view.returns.length > 0 && (
-            <>
-              <h5 style={{ marginBottom: '0.5rem' }}>Linked Return</h5>
-              <div style={{ overflowX: 'auto' }}>
-                <div className="gv-table-wrap">
-                <table className="gv-table">
-                  <thead><tr><th>Return no.</th><th>Date</th><th>Status</th><th>Narration</th></tr></thead>
-                  <tbody>
-                    {view.returns.map((r) => (
-                      <tr key={r.id}>
-                        <td>{r.company_doc_no ?? '—'}<br /><span className="gv-muted">{r.branch_serial_no ?? ''}</span></td>
-                        <td>{fmtDate(r.doc_date)}</td>
-                        <td>{STATUS_LABEL[r.status] ?? r.status}</td>
-                        <td className="gv-muted">{r.narration ?? ''}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                </div>
-              </div>
-            </>
-          )}
-
-          {!view.is_return && (
-            <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.75rem', flexWrap: 'wrap' }}>
-              {view.status === 'received' && (
-                <button className="gv-btn-secondary" disabled={busy} onClick={() => doStatus(view, 'in_workshop')}>Start work</button>
-              )}
-              {view.status === 'in_workshop' && (
-                <button className="gv-btn-secondary" disabled={busy} onClick={() => doStatus(view, 'ready')}>Mark ready</button>
-              )}
-              {view.status === 'ready' && (
-                <>
-                  <button className="gv-btn-secondary" disabled={busy} onClick={() => openDeliver(view)}>Deliver</button>
-                  <button className="gv-btn-secondary" disabled={busy} onClick={() => doStatus(view, 'in_workshop')}>Back to workshop</button>
-                </>
-              )}
-              {canReturn(view) && (
-                <button className="gv-btn-secondary" onClick={() => openReturn(view)}>Cancel job (Return)</button>
-              )}
-            </div>
-          )}
         </div>
       )}
       </div>

@@ -1,10 +1,15 @@
 'use client';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, type StripKey } from '@/components/shortcut-strip';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
+import {
+  ACTION_COLORS, ActionButton, ActionStack, DeletedBadge, DetailsRow, IconCheck, IconEye,
+  IconPencil, IconRestore, IconTrash, InlineDeleteConfirm, ListEmpty, ListLoading,
+  ShowDeletedToggle, ToneBadge, useEscapeClose,
+} from '@/components/record-actions';
 
 // Melting & Refining (spec section 9.6) + Return (section 5A) — ML / MLR.
 // The workshop pattern applied to a refiner party: issuing a job takes the
@@ -67,7 +72,6 @@ interface JobDetail extends JobRow {
 interface EditLine { key: number; productId: string; qty: string; grossWeight: string; purity: string }
 
 const selectStyle: React.CSSProperties = { padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%', background: 'var(--gv-surface)' };
-const badgeStyle: React.CSSProperties = { display: 'inline-block', fontSize: '0.8rem', padding: '0.1rem 0.55rem', border: '1px solid var(--gv-line)', borderRadius: '999px' };
 const inputStyle: React.CSSProperties = { padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%', background: 'var(--gv-surface)' };
 
 function fmtDate(s: string | null | undefined): string {
@@ -147,6 +151,7 @@ export default function MeltingPage() {
 
   // view / action state
   const [view, setView] = useState<JobDetail | null>(null);
+  const [detailsId, setDetailsId] = useState<string | null>(null);
   const [issueConfirm, setIssueConfirm] = useState<JobRow | null>(null);
   const [returnFor, setReturnFor] = useState<JobRow | null>(null);
   const [returnDate, setReturnDate] = useState(today());
@@ -214,8 +219,8 @@ export default function MeltingPage() {
     j.close_decision ? (DECISION_LABEL[j.close_decision] ?? j.close_decision) : '',
     j.is_return ? 'Return' : '', j.narration ?? '', j.delete_reason ?? '',
   ].join(' '), []);
-  const jobsPager = useRecordPager(jobs ?? [], jobText);
-  const deletedPager = useRecordPager(deletedJobs ?? [], jobText);
+  const shownJobs = showDeleted ? deletedJobs : jobs;
+  const jobsPager = useRecordPager(shownJobs ?? [], jobText);
 
   const linePreviews = useMemo(() => lines.map((l) => purePreview(l.grossWeight, l.purity)), [lines]);
   const formTotals = useMemo(() => ({
@@ -247,7 +252,10 @@ export default function MeltingPage() {
       setTab('create');
     } catch (err: any) { fail(err.message); }
   }
-  async function openView(job: JobRow) {
+  async function toggleDetails(job: JobRow) {
+    if (detailsId === job.id) { setDetailsId(null); return; }
+    setDetailsId(job.id);
+    if (showDeleted) return;
     fail('');
     try {
       const d = await api<JobDetail>(`/melting/${job.id}`);
@@ -423,6 +431,8 @@ export default function MeltingPage() {
 
   const viewIsOpen = view && (view.status === 'open' || view.status === 'partially_received');
   const viewLoss = view ? Number(view.current_loss) : 0;
+
+  useEscapeClose(detailsId !== null || deletingId !== null, () => { setDetailsId(null); setDeletingId(null); });
 
   // ---------- keyboard scheme (REQ-139, shared hook + strip) ----------
   const branchRef = useRef<HTMLElement | null>(null);
@@ -610,180 +620,130 @@ export default function MeltingPage() {
       {/* ================= EXISTING TAB ================= */}
       <div style={{ display: tab === 'existing' ? undefined : 'none' }}>
       <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
-        <select value={branchFilter} onChange={(e) => setBranchFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
-          <option value="">All branches</option>
-          {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
-        </select>
-        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }}>
-          <option value="">All statuses</option>
-          <option value="draft">Draft</option>
-          <option value="open">Open (issued)</option>
-          <option value="partially_received">Partially received</option>
-          <option value="closed">Closed</option>
-        </select>
-        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
-          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted
-        </label>
+        <h3 style={{ margin: 0 }}>{showDeleted ? 'Deleted melting jobs' : 'Existing melting jobs'}</h3>
+        <span style={{ flex: 1 }} />
         {!showDeleted && (
-          <button className="gv-btn" style={{ width: 'auto', marginLeft: 'auto' }} onClick={openCreate}>New melting job</button>
+          <>
+            <select value={branchFilter} onChange={(e) => setBranchFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }} aria-label="Branch filter">
+              <option value="">All branches</option>
+              {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
+            </select>
+            <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }} aria-label="Status filter">
+              <option value="">All statuses</option>
+              <option value="draft">Draft</option>
+              <option value="open">Open (issued)</option>
+              <option value="partially_received">Partially received</option>
+              <option value="closed">Closed</option>
+            </select>
+          </>
+        )}
+        <ShowDeletedToggle
+          showDeleted={showDeleted}
+          noun="jobs"
+          onToggle={() => { setShowDeleted((value) => !value); setDetailsId(null); setDeletingId(null); setIssueConfirm(null); setReturnFor(null); }}
+        />
+        {!showDeleted && (
+          <button className="gv-btn" style={{ width: 'auto' }} onClick={openCreate}>New melting job</button>
         )}
       </div>
 
-      {/* ---------- job list ---------- */}
-      {!showDeleted && (
+      {shownJobs === null && <ListLoading />}
+      {shownJobs !== null && shownJobs.length === 0 && (
+        <ListEmpty>{showDeleted ? 'No deleted melting jobs.' : 'No melting jobs match these filters yet — create the first one in the Create tab.'}</ListEmpty>
+      )}
+      {shownJobs !== null && shownJobs.length > 0 && (
         <>
-          {jobs === null && <p className="gv-muted">Loading…</p>}
-          {jobs !== null && jobs.length === 0 && <p className="gv-muted">No melting jobs match these filters yet — create the first one in the Create tab.</p>}
-          {jobs !== null && jobs.length > 0 && (
-            <>
-            <RecordPagerBar pager={jobsPager} noun="jobs" />
-            <div style={{ overflowX: 'auto' }}>
-              <div className="gv-table-wrap">
-              <table className="gv-table">
-                <thead>
-                  <tr><th>Number</th><th>Date</th><th>Refiner</th><th className="gv-num">Issued pure (g)</th><th className="gv-num">Returned (g)</th><th className="gv-num">Loss now (g)</th><th>Status</th><th></th></tr>
-                </thead>
-                <tbody>
-                  {jobsPager.pageRows.map((j) => (
-                    <tr key={j.id}>
+          <RecordPagerBar pager={jobsPager} noun="jobs" />
+          <div className="gv-table-wrap">
+            <table className="gv-table" style={{ width: '100%' }}>
+              <thead>
+                <tr><th>Document</th><th>Refiner</th><th>Status</th><th className="gv-num">Issued pure (g)</th><th className="gv-num">Returned (g)</th><th className="gv-num">Loss now (g)</th><th>Action</th></tr>
+              </thead>
+              <tbody>
+                {jobsPager.pageRows.map((j) => (
+                  <Fragment key={j.id}>
+                    <tr>
                       <td>
-                        {j.status === 'draft'
-                          ? <span className="gv-muted">Draft</span>
-                          : <>{j.company_doc_no ?? '—'}<br /><span className="gv-muted">{j.branch_serial_no ?? ''}</span></>}
-                        {j.is_return && <><br /><span className="gv-muted" style={{ fontSize: '0.85rem' }}>Return (MLR)</span></>}
+                        <strong>{j.company_doc_no ?? 'Draft'}</strong>
+                        <br />
+                        <span className="gv-muted">{[j.branch_serial_no, fmtDate(j.doc_date)].filter(Boolean).join(' · ')}</span>
+                        {j.is_return && <><br /><span className="gv-muted">Return (MLR)</span></>}
                       </td>
-                      <td>{fmtDate(j.doc_date)}</td>
-                      <td>{j.refiner_name}</td>
+                      <td><strong>{j.refiner_name}</strong></td>
+                      <td>
+                        {showDeleted
+                          ? <DeletedBadge />
+                          : j.is_return
+                            ? <ToneBadge tone="muted">Return</ToneBadge>
+                            : <ToneBadge tone={j.status === 'closed' ? 'ok' : 'muted'}>{STATUS_LABEL[j.status] ?? j.status}</ToneBadge>}
+                        {!showDeleted && j.status === 'closed' && j.close_decision && (
+                          <><br /><span className="gv-muted">{DECISION_LABEL[j.close_decision] ?? j.close_decision}</span></>
+                        )}
+                      </td>
                       <td className="gv-num">{fmtGold4(j.total_issued_pure)}</td>
                       <td className="gv-num">{fmtGold4(j.returned_pure)}</td>
                       <td className="gv-num">{j.status === 'draft' ? '—' : fmtGold4(j.current_loss)}</td>
                       <td>
-                        <span style={badgeStyle}>{STATUS_LABEL[j.status] ?? j.status}</span>
-                        {j.status === 'closed' && j.close_decision && (
-                          <><br /><span className="gv-muted" style={{ fontSize: '0.85rem' }}>{DECISION_LABEL[j.close_decision] ?? j.close_decision}</span></>
-                        )}
-                      </td>
-                      <td style={{ whiteSpace: 'nowrap' }}>
-                        <button className="gv-btn-secondary" onClick={() => openView(j)}>View</button>{' '}
-                        {j.status === 'draft' && !j.is_return && (
-                          <>
-                            <button className="gv-btn-secondary" onClick={() => openEdit(j)}>Edit</button>{' '}
-                            <button className="gv-btn-secondary" disabled={busy} onClick={() => { setIssueConfirm(j); setReturnFor(null); }}>Issue</button>{' '}
-                            {deletingId === j.id ? (
+                        {deletingId === j.id ? (
+                          <InlineDeleteConfirm
+                            impact={`Delete this draft — issued pure ${fmtGold4(j.total_issued_pure)} g to ${j.refiner_name}. Nothing has been issued, so no stock or balances change.`}
+                            reason={deleteReason}
+                            onReasonChange={setDeleteReason}
+                            onConfirm={() => void doDelete(j.id)}
+                            onCancel={() => setDeletingId(null)}
+                            busy={busy}
+                            reasonLabel="Delete reason"
+                          />
+                        ) : (
+                          <ActionStack>
+                            <ActionButton color={ACTION_COLORS.details} onClick={() => void toggleDetails(j)}>
+                              <IconEye />
+                              {detailsId === j.id ? 'Close' : 'Details'}
+                            </ActionButton>
+                            {!showDeleted && j.status === 'draft' && !j.is_return && (
                               <>
-                                <input autoFocus placeholder="Reason (required)" value={deleteReason} onChange={(e) => setDeleteReason(e.target.value)} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />{' '}
-                                <button className="gv-btn-secondary" disabled={busy} onClick={() => doDelete(j.id)}>Confirm delete</button>{' '}
-                                <button className="gv-btn-secondary" onClick={() => setDeletingId(null)}>Cancel</button>
+                                <ActionButton color={ACTION_COLORS.edit} onClick={() => void openEdit(j)}>
+                                  <IconPencil />
+                                  Edit
+                                </ActionButton>
+                                <ActionButton color={ACTION_COLORS.positive} disabled={busy} onClick={() => { setIssueConfirm(j); setReturnFor(null); }}>
+                                  <IconCheck />
+                                  Issue
+                                </ActionButton>
+                                <ActionButton color={ACTION_COLORS.delete} onClick={() => { setDeletingId(j.id); setDeleteReason(''); }}>
+                                  <IconTrash />
+                                  Delete
+                                </ActionButton>
                               </>
-                            ) : (
-                              <button className="gv-btn-secondary" onClick={() => { setDeletingId(j.id); setDeleteReason(''); }}>Delete</button>
                             )}
-                          </>
-                        )}
-                        {(j.status === 'open' || j.status === 'partially_received') && !j.is_return && (
-                          <button className="gv-btn-secondary" onClick={() => openReturn(j)}>Create Return</button>
+                            {!showDeleted && (j.status === 'open' || j.status === 'partially_received') && !j.is_return && (
+                              <ActionButton color={ACTION_COLORS.modify} onClick={() => openReturn(j)}>
+                                <IconRestore />
+                                Return
+                              </ActionButton>
+                            )}
+                            {showDeleted && (
+                              <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => void restore(j.id)}>
+                                <IconRestore />
+                                Restore
+                              </ActionButton>
+                            )}
+                          </ActionStack>
                         )}
                       </td>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-              </div>
-            </div>
-            </>
-          )}
-        </>
-      )}
-
-      {/* ---------- deleted view ---------- */}
-      {showDeleted && (
-        <>
-          {deletedJobs === null && <p className="gv-muted">Loading…</p>}
-          {deletedJobs !== null && deletedJobs.length === 0 && <p className="gv-muted">No deleted melting jobs.</p>}
-          {deletedJobs !== null && deletedJobs.length > 0 && (
-            <>
-            <RecordPagerBar pager={deletedPager} noun="jobs" />
-            <div style={{ overflowX: 'auto' }}>
-              <div className="gv-table-wrap">
-              <table className="gv-table">
-                <thead><tr><th>Date</th><th>Refiner</th><th className="gv-num">Issued pure (g)</th><th>Delete reason</th><th></th></tr></thead>
-                <tbody>
-                  {deletedPager.pageRows.map((j) => (
-                    <tr key={j.id}>
-                      <td>{fmtDate(j.doc_date)}</td>
-                      <td>{j.refiner_name}</td>
-                      <td className="gv-num">{fmtGold4(j.total_issued_pure)}</td>
-                      <td className="gv-muted">{j.delete_reason ?? ''}</td>
-                      <td><button className="gv-btn-secondary" disabled={busy} onClick={() => restore(j.id)}>Restore</button></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              </div>
-            </div>
-            </>
-          )}
-        </>
-      )}
-
-      {/* ---------- issue confirmation ---------- */}
-      {issueConfirm && (
-        <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
-          <h4 style={{ marginTop: 0 }}>Issue this job to {issueConfirm.refiner_name}?</h4>
-          <p style={{ margin: '0.25rem 0' }}>
-            Date: <strong>{fmtDate(issueConfirm.doc_date)}</strong> · Gross issued: <strong>{fmtGold(issueConfirm.total_gross_weight)} g</strong> ·{' '}
-            Pure content: <strong>{fmtGold4(issueConfirm.total_issued_pure)} g</strong>
-          </p>
-          <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
-            Issuing cannot be undone — the job then runs through receipts and a closing decision.
-          </p>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
-            <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doIssue}>{busy ? 'Issuing…' : 'Confirm issue'}</button>
-            <button className="gv-btn-secondary" disabled={busy} onClick={() => setIssueConfirm(null)}>Cancel</button>
-          </div>
-        </div>
-      )}
-
-      {/* ---------- return panel ---------- */}
-      {returnFor && (
-        <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
-          <h4 style={{ marginTop: 0 }}>Create the Return for {returnFor.company_doc_no ?? 'this job'}?</h4>
-          <p style={{ margin: '0.25rem 0' }}>
-            The Return (MLR) <strong>fully reverses</strong> the issue — issued pure content:{' '}
-            {fmtGold4(returnFor.total_issued_pure)} g. The original job is closed as returned.
-          </p>
-          <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
-            A Return is only possible while the job has <strong>no receipts</strong> — after a receipt, the job
-            must be closed with a loss decision instead.
-          </p>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem', marginTop: '0.5rem' }}>
-            <div className="gv-field">
-              <label>Return date</label>
-              <input type="date" value={returnDate} onChange={(e) => setReturnDate(e.target.value)} />
-            </div>
-            <div className="gv-field">
-              <label>Narration</label>
-              <input value={returnNarration} onChange={(e) => setReturnNarration(e.target.value)} placeholder={`Blank = "Return of ${returnFor.company_doc_no ?? ''}"`} />
-            </div>
-          </div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
-            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doReturn}>{busy ? 'Posting return…' : 'Confirm — post the Return'}</button>
-            <button className="gv-btn-secondary" disabled={busy} onClick={() => setReturnFor(null)}>Cancel</button>
-          </div>
-        </div>
-      )}
-
-      {/* ---------- view panel ---------- */}
-      {view && (
-        <div style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'start', flexWrap: 'wrap', gap: '0.5rem' }}>
-            <h4 style={{ margin: 0 }}>
-              Melting job — {view.refiner_name} · {fmtDate(view.doc_date)} · {STATUS_LABEL[view.status] ?? view.status}
-              {view.is_return ? ' · Return (MLR)' : ''}
-            </h4>
-            <button className="gv-btn-secondary" onClick={() => setView(null)}>Close</button>
-          </div>
-          <p className="gv-muted" style={{ margin: '0.35rem 0' }}>
+                    {detailsId === j.id && (
+                      <DetailsRow colSpan={7}>
+                        {showDeleted ? (
+                          <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+                            <span><span className="gv-muted">Refiner: </span>{j.refiner_name}</span>
+                            <span><span className="gv-muted">Date: </span>{fmtDate(j.doc_date)}</span>
+                            <span><span className="gv-muted">Issued pure: </span>{fmtGold4(j.total_issued_pure)} g</span>
+                            {j.delete_reason && <span><span className="gv-muted">Delete reason: </span>{j.delete_reason}</span>}
+                          </div>
+                        ) : view && view.id === j.id ? (
+                          <>
+<p className="gv-muted" style={{ margin: '0.35rem 0' }}>
             {view.status === 'draft'
               ? 'Draft — numbers are assigned when the job is issued.'
               : <>Company document no. {view.company_doc_no ?? '—'} · Branch serial {view.branch_serial_no ?? '—'}</>}
@@ -976,13 +936,64 @@ export default function MeltingPage() {
               )}
             </div>
           )}
+                          </>
+                        ) : (
+                          <p className="gv-muted" style={{ margin: 0 }}>Loading…</p>
+                        )}
+                      </DetailsRow>
+                    )}
+                  </Fragment>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
 
-          {view.status === 'draft' && !view.is_return && (
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
-              <button className="gv-btn-secondary" onClick={() => openEdit(view)}>Edit draft</button>
-              <button className="gv-btn-secondary" disabled={busy} onClick={() => { setIssueConfirm(view); setView(null); }}>Issue</button>
+      {/* ---------- issue confirmation ---------- */}
+      {issueConfirm && (
+        <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
+          <h4 style={{ marginTop: 0 }}>Issue this job to {issueConfirm.refiner_name}?</h4>
+          <p style={{ margin: '0.25rem 0' }}>
+            Date: <strong>{fmtDate(issueConfirm.doc_date)}</strong> · Gross issued: <strong>{fmtGold(issueConfirm.total_gross_weight)} g</strong> ·{' '}
+            Pure content: <strong>{fmtGold4(issueConfirm.total_issued_pure)} g</strong>
+          </p>
+          <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
+            Issuing cannot be undone — the job then runs through receipts and a closing decision.
+          </p>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
+            <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doIssue}>{busy ? 'Issuing…' : 'Confirm issue'}</button>
+            <button className="gv-btn-secondary" disabled={busy} onClick={() => setIssueConfirm(null)}>Cancel</button>
+          </div>
+        </div>
+      )}
+
+      {/* ---------- return panel ---------- */}
+      {returnFor && (
+        <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
+          <h4 style={{ marginTop: 0 }}>Create the Return for {returnFor.company_doc_no ?? 'this job'}?</h4>
+          <p style={{ margin: '0.25rem 0' }}>
+            The Return (MLR) <strong>fully reverses</strong> the issue — issued pure content:{' '}
+            {fmtGold4(returnFor.total_issued_pure)} g. The original job is closed as returned.
+          </p>
+          <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
+            A Return is only possible while the job has <strong>no receipts</strong> — after a receipt, the job
+            must be closed with a loss decision instead.
+          </p>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem', marginTop: '0.5rem' }}>
+            <div className="gv-field">
+              <label>Return date</label>
+              <input type="date" value={returnDate} onChange={(e) => setReturnDate(e.target.value)} />
             </div>
-          )}
+            <div className="gv-field">
+              <label>Narration</label>
+              <input value={returnNarration} onChange={(e) => setReturnNarration(e.target.value)} placeholder={`Blank = "Return of ${returnFor.company_doc_no ?? ''}"`} />
+            </div>
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
+            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doReturn}>{busy ? 'Posting return…' : 'Confirm — post the Return'}</button>
+            <button className="gv-btn-secondary" disabled={busy} onClick={() => setReturnFor(null)}>Cancel</button>
+          </div>
         </div>
       )}
       </div>

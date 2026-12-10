@@ -1,9 +1,13 @@
 'use client';
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { useCompanyPages, sectionVisible } from '@/components/use-company-pages';
+import {
+  ACTION_COLORS, ActionButton, ActionStack, DetailsRow, IconCheck, IconEye, IconPencil,
+  ListEmpty, ListLoading, ToneBadge, useEscapeClose,
+} from '@/components/record-actions';
 
 // CRM — Reminders & Messages (spec 9.9). Everything is generated from data
 // the system already holds. Until the company connects its own WhatsApp/SMS
@@ -85,6 +89,7 @@ export default function CrmPage() {
   const [tplBusy, setTplBusy] = useState(false);
   const [tplTab, setTplTab] = useState<RecordTabKey>('existing');
   const [tplEditing, setTplEditing] = useState(false);
+  const [tplDetailsId, setTplDetailsId] = useState<string | null>(null);
 
   // Follow-ups
   const [days, setDays] = useState('30');
@@ -118,6 +123,7 @@ export default function CrmPage() {
 
   // Message log
   const [log, setLog] = useState<LogRow[] | null>(null);
+  const [logDetailsId, setLogDetailsId] = useState<string | null>(null);
 
   const toggleTemplate = async (t: Template) => {
     setTplBusy(true);
@@ -267,6 +273,8 @@ export default function CrmPage() {
     m.recipient, m.channel, kindLabel(m.template_kind), m.status, m.body,
   ].join(' '));
 
+  useEscapeClose(tplDetailsId !== null || logDetailsId !== null, () => { setTplDetailsId(null); setLogDetailsId(null); });
+
   return (
     <div>
       <h1 style={{ marginTop: 0 }}>CRM — reminders &amp; messages</h1>
@@ -322,27 +330,58 @@ export default function CrmPage() {
 
         {tplTab === 'existing' && (
         <>
-        {!templates && <p className="gv-muted">Loading templates…</p>}
-        {templates && templates.length === 0 && <p className="gv-muted">No templates yet.</p>}
+        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
+          <h3 style={{ margin: 0 }}>Existing message templates</h3>
+        </div>
+        {!templates && <ListLoading />}
+        {templates && templates.length === 0 && <ListEmpty>No templates yet.</ListEmpty>}
         {templates && templates.length > 0 && (
           <>
           <RecordPagerBar pager={tplPager} noun="templates" />
           <div className="gv-table-wrap">
-          <table className="gv-table" style={{ marginTop: '1rem' }}>
-            <thead><tr><th>Type</th><th>Text</th><th>Saved</th><th></th></tr></thead>
+          <table className="gv-table" style={{ width: '100%' }}>
+            <thead><tr><th>Type</th><th>Status</th><th>Text</th><th>Action</th></tr></thead>
             <tbody>
               {tplPager.pageRows.map((t) => {
                 const inUse = inUseIds.has(t.id);
                 return (
-                  <tr key={t.id}>
-                    <td>{kindLabel(t.kind)}{inUse && <> <span style={{ border: '1px solid var(--gv-accent)', color: 'var(--gv-accent)', borderRadius: '999px', padding: '0.05rem 0.5rem', fontSize: '0.8rem' }}>In use</span></>}{!t.is_active && <> <span className="gv-muted" style={{ border: '1px solid var(--gv-border)', borderRadius: '999px', padding: '0.05rem 0.5rem', fontSize: '0.8rem' }}>Off</span></>}</td>
-                    <td style={{ whiteSpace: 'pre-wrap', maxWidth: '30rem' }}>{t.body}</td>
-                    <td className="gv-muted">{new Date(t.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}</td>
-                    <td style={{ whiteSpace: 'nowrap' }}>
-                      <button className="gv-btn-secondary" type="button" onClick={() => { setTplKind(t.kind); setTplBody(t.body); setTplEditing(true); setTplTab('create'); }}>Edit as new version</button>{' '}
-                      <button className="gv-btn-secondary" type="button" disabled={tplBusy} onClick={() => toggleTemplate(t)}>{t.is_active ? 'Switch off' : 'Switch on'}</button>
-                    </td>
-                  </tr>
+                  <Fragment key={t.id}>
+                    <tr>
+                      <td>
+                        <strong>{kindLabel(t.kind)}</strong>
+                        <br />
+                        <span className="gv-muted">Saved {new Date(t.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}</span>
+                      </td>
+                      <td>{inUse ? <ToneBadge tone="ok">In use</ToneBadge> : t.is_active ? <ToneBadge tone="muted">Active</ToneBadge> : <ToneBadge tone="muted">Off</ToneBadge>}</td>
+                      <td style={{ whiteSpace: 'pre-wrap', maxWidth: '30rem' }}>{t.body}</td>
+                      <td>
+                        <ActionStack>
+                          <ActionButton color={ACTION_COLORS.details} onClick={() => setTplDetailsId(tplDetailsId === t.id ? null : t.id)}>
+                            <IconEye />
+                            {tplDetailsId === t.id ? 'Close' : 'Details'}
+                          </ActionButton>
+                          <ActionButton color={ACTION_COLORS.edit} onClick={() => { setTplKind(t.kind); setTplBody(t.body); setTplEditing(true); setTplTab('create'); }}>
+                            <IconPencil />
+                            Edit as new version
+                          </ActionButton>
+                          <ActionButton color={t.is_active ? ACTION_COLORS.modify : ACTION_COLORS.positive} disabled={tplBusy} onClick={() => void toggleTemplate(t)}>
+                            <IconCheck />
+                            {t.is_active ? 'Switch off' : 'Switch on'}
+                          </ActionButton>
+                        </ActionStack>
+                      </td>
+                    </tr>
+                    {tplDetailsId === t.id && (
+                      <DetailsRow colSpan={4}>
+                        <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+                          <span><span className="gv-muted">Type: </span>{kindLabel(t.kind)}</span>
+                          <span><span className="gv-muted">Saved: </span>{new Date(t.created_at).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
+                          <span><span className="gv-muted">State: </span>{inUse ? 'In use' : t.is_active ? 'Active' : 'Off'}</span>
+                        </div>
+                        <p style={{ whiteSpace: 'pre-wrap', margin: '0.5rem 0 0' }}>{t.body}</p>
+                      </DetailsRow>
+                    )}
+                  </Fragment>
                 );
               })}
             </tbody>
@@ -366,32 +405,31 @@ export default function CrmPage() {
           </div>
           <button className="gv-btn-secondary" onClick={() => { setFollowups(null); loadFollowups(days); }}>Refresh list</button>
         </div>
-        {!followups && <p className="gv-muted">Loading…</p>}
-        {followups && followups.length === 0 && <p className="gv-muted">Nobody to follow up.</p>}
+        {!followups && <ListLoading />}
+        {followups && followups.length === 0 && <ListEmpty>Nobody to follow up.</ListEmpty>}
         {followups && followups.length > 0 && (
           <>
           <RecordPagerBar pager={fuPager} noun="parties" />
-          <div style={{ overflowX: 'auto' }}>
-            <div className="gv-table-wrap">
-            <table className="gv-table">
-              <thead><tr><th>Party</th><th>Mobile</th><th className="gv-num">Gold (g)</th><th className="gv-num">Cash (Rs)</th><th>Last movement</th><th>Send reminder</th></tr></thead>
+          <div className="gv-table-wrap">
+            <table className="gv-table" style={{ width: '100%' }}>
+              <thead><tr><th>Party</th><th className="gv-num">Gold (g)</th><th className="gv-num">Cash (Rs)</th><th>Last movement</th><th>Action</th></tr></thead>
               <tbody>
                 {fuPager.pageRows.map((f) => (
                   <tr key={f.id}>
-                    <td>{f.name}</td>
-                    <td>{f.mobile ?? '—'}</td>
+                    <td><strong>{f.name}</strong>{f.mobile ? <><br /><span className="gv-muted">{f.mobile}</span></> : null}</td>
                     <td className="gv-num">{Number(f.gold_balance).toFixed(3)}</td>
                     <td className="gv-num">{fmtRs(f.amount_balance)}</td>
                     <td>{fmtDate(f.last_movement)}</td>
                     <td>
-                      <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
-                        <select style={{ ...selectStyle, width: 'auto' }} value={fuChannel[f.id] ?? 'whatsapp'}
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', minWidth: 'min(12rem, 70vw)' }}>
+                        <select style={selectStyle} value={fuChannel[f.id] ?? 'whatsapp'} aria-label="Channel"
                           onChange={(e) => setFuChannel((m) => ({ ...m, [f.id]: e.target.value }))}>
                           {CHANNELS.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
                         </select>
-                        <button className="gv-btn-secondary" disabled={fuBusyId === f.id} onClick={() => sendFollowup(f)}>
+                        <ActionButton color={ACTION_COLORS.positive} disabled={fuBusyId === f.id} onClick={() => void sendFollowup(f)}>
+                          <IconCheck />
                           {fuBusyId === f.id ? 'Sending…' : 'Send reminder'}
-                        </button>
+                        </ActionButton>
                       </div>
                       {fuSent[f.id] && <SentBox result={fuSent[f.id]} />}
                     </td>
@@ -399,7 +437,6 @@ export default function CrmPage() {
                 ))}
               </tbody>
             </table>
-            </div>
           </div>
           </>
         )}
@@ -417,32 +454,32 @@ export default function CrmPage() {
           </div>
           <button className="gv-btn-secondary" onClick={() => { setOccasions(null); loadOccasions(occDate); }}>Show occasions</button>
         </div>
-        {!occasions && <p className="gv-muted">Loading…</p>}
-        {occasions && occasions.length === 0 && <p className="gv-muted">No birthdays or anniversaries on {fmtDate(occDate)}.</p>}
+        {!occasions && <ListLoading />}
+        {occasions && occasions.length === 0 && <ListEmpty>No birthdays or anniversaries on {fmtDate(occDate)}.</ListEmpty>}
         {occasions && occasions.length > 0 && (
           <>
           <RecordPagerBar pager={occPager} noun="occasions" />
           <div className="gv-table-wrap">
-          <table className="gv-table">
-            <thead><tr><th>Party</th><th>Occasion</th><th>Mobile</th><th>Send greeting</th></tr></thead>
+          <table className="gv-table" style={{ width: '100%' }}>
+            <thead><tr><th>Party</th><th>Occasion</th><th>Action</th></tr></thead>
             <tbody>
               {occPager.pageRows.map((o) => {
                 const rowKey = `${o.id}-${o.occasion}-${occasions.indexOf(o)}`;
                 return (
                   <tr key={rowKey}>
-                    <td>{o.name}</td>
-                    <td>{o.occasion === 'birthday' ? 'Birthday' : 'Anniversary'}</td>
-                    <td>{o.mobile ?? '—'}</td>
+                    <td><strong>{o.name}</strong>{o.mobile ? <><br /><span className="gv-muted">{o.mobile}</span></> : null}</td>
+                    <td><ToneBadge tone="ok">{o.occasion === 'birthday' ? 'Birthday' : 'Anniversary'}</ToneBadge></td>
                     <td>
-                      <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
-                        <select style={{ ...selectStyle, width: 'auto' }} value={occChannel[rowKey] ?? 'whatsapp'}
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', minWidth: 'min(12rem, 70vw)' }}>
+                        <select style={selectStyle} value={occChannel[rowKey] ?? 'whatsapp'} aria-label="Channel"
                           onChange={(e) => setOccChannel((m) => ({ ...m, [rowKey]: e.target.value }))}>
                           {CHANNELS.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
                         </select>
-                        <button className="gv-btn-secondary" disabled={occBusyId === rowKey}
-                          onClick={() => sendOccasion(o, rowKey)}>
+                        <ActionButton color={ACTION_COLORS.positive} disabled={occBusyId === rowKey}
+                          onClick={() => void sendOccasion(o, rowKey)}>
+                          <IconCheck />
                           {occBusyId === rowKey ? 'Sending…' : 'Send greeting'}
-                        </button>
+                        </ActionButton>
                       </div>
                       {occSent[rowKey] && <SentBox result={occSent[rowKey]} />}
                     </td>
@@ -461,30 +498,34 @@ export default function CrmPage() {
       {sectionVisible(pages, 'crm_reminders.ready_for_collection') && (<>
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
         <h3 style={{ marginTop: 0 }}>Ready for collection — repairs</h3>
-        {!repairs && <p className="gv-muted">Loading…</p>}
-        {repairs && repairs.length === 0 && <p className="gv-muted">No repair jobs are waiting at “ready” right now.</p>}
+        {!repairs && <ListLoading />}
+        {repairs && repairs.length === 0 && <ListEmpty>No repair jobs are waiting at “ready” right now.</ListEmpty>}
         {repairs && repairs.length > 0 && (
           <>
           <RecordPagerBar pager={rpPager} noun="repair jobs" />
           <div className="gv-table-wrap">
-          <table className="gv-table">
-            <thead><tr><th>Job no.</th><th>Customer</th><th>Item</th><th>Promised</th><th>Tell the customer</th></tr></thead>
+          <table className="gv-table" style={{ width: '100%' }}>
+            <thead><tr><th>Job</th><th>Status</th><th>Promised</th><th>Action</th></tr></thead>
             <tbody>
               {rpPager.pageRows.map((r) => (
                 <tr key={r.id}>
-                  <td>{r.company_doc_no ?? '—'}</td>
-                  <td>{r.customer_name}</td>
-                  <td>{r.item_description}</td>
+                  <td>
+                    <strong>{r.company_doc_no ?? '—'}</strong>
+                    <br />
+                    <span className="gv-muted">{r.customer_name} · {r.item_description}</span>
+                  </td>
+                  <td><ToneBadge tone="ok">Ready</ToneBadge></td>
                   <td>{fmtDate(r.promised_date)}</td>
                   <td>
-                    <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
-                      <select style={{ ...selectStyle, width: 'auto' }} value={rpChannel[r.id] ?? 'whatsapp'}
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem', minWidth: 'min(12rem, 70vw)' }}>
+                      <select style={selectStyle} value={rpChannel[r.id] ?? 'whatsapp'} aria-label="Channel"
                         onChange={(e) => setRpChannel((m) => ({ ...m, [r.id]: e.target.value }))}>
                         {CHANNELS.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
                       </select>
-                      <button className="gv-btn-secondary" disabled={rpBusyId === r.id} onClick={() => sendReady(r)}>
+                      <ActionButton color={ACTION_COLORS.positive} disabled={rpBusyId === r.id} onClick={() => void sendReady(r)}>
+                        <IconCheck />
                         {rpBusyId === r.id ? 'Sending…' : 'Send “ready” message'}
-                      </button>
+                      </ActionButton>
                     </div>
                     {rpSent[r.id] && <SentBox result={rpSent[r.id]} />}
                   </td>
@@ -558,29 +599,52 @@ export default function CrmPage() {
       {sectionVisible(pages, 'crm_reminders.message_log') && (<>
       <div className="gv-card" style={{ padding: '1rem' }}>
         <h3 style={{ marginTop: 0 }}>Message log</h3>
-        {!log && <p className="gv-muted">Loading…</p>}
-        {log && log.length === 0 && <p className="gv-muted">No messages yet.</p>}
+        {!log && <ListLoading />}
+        {log && log.length === 0 && <ListEmpty>No messages yet.</ListEmpty>}
         {log && log.length > 0 && (
           <>
           <RecordPagerBar pager={logPager} noun="messages" />
-          <div style={{ overflowX: 'auto' }}>
-            <div className="gv-table-wrap">
-            <table className="gv-table">
-              <thead><tr><th>When</th><th>To</th><th>Channel</th><th>Type</th><th>Status</th><th>Message</th></tr></thead>
+          <div className="gv-table-wrap">
+            <table className="gv-table" style={{ width: '100%' }}>
+              <thead><tr><th>Recipient</th><th>Status</th><th>Channel</th><th>Type</th><th>Message</th><th>Action</th></tr></thead>
               <tbody>
                 {logPager.pageRows.map((m) => (
-                  <tr key={m.id}>
-                    <td className="gv-muted">{new Date(m.created_at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</td>
-                    <td>{m.recipient}</td>
-                    <td>{m.channel}</td>
-                    <td>{kindLabel(m.template_kind)}</td>
-                    <td>{m.status === 'queued' ? 'Queued' : m.status}</td>
-                    <td style={{ whiteSpace: 'pre-wrap', maxWidth: '26rem' }}>{m.body}</td>
-                  </tr>
+                  <Fragment key={m.id}>
+                    <tr>
+                      <td>
+                        <strong>{m.recipient}</strong>
+                        <br />
+                        <span className="gv-muted">{new Date(m.created_at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>
+                      </td>
+                      <td><ToneBadge tone={m.status === 'queued' ? 'muted' : m.status === 'failed' ? 'danger' : 'ok'}>{m.status === 'queued' ? 'Queued' : m.status}</ToneBadge></td>
+                      <td>{m.channel}</td>
+                      <td>{kindLabel(m.template_kind)}</td>
+                      <td style={{ whiteSpace: 'pre-wrap', maxWidth: '26rem' }}>{m.body}</td>
+                      <td>
+                        <ActionStack>
+                          <ActionButton color={ACTION_COLORS.details} onClick={() => setLogDetailsId(logDetailsId === m.id ? null : m.id)}>
+                            <IconEye />
+                            {logDetailsId === m.id ? 'Close' : 'Details'}
+                          </ActionButton>
+                        </ActionStack>
+                      </td>
+                    </tr>
+                    {logDetailsId === m.id && (
+                      <DetailsRow colSpan={6}>
+                        <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+                          <span><span className="gv-muted">To: </span>{m.recipient}</span>
+                          <span><span className="gv-muted">Channel: </span>{m.channel}</span>
+                          <span><span className="gv-muted">Type: </span>{kindLabel(m.template_kind)}</span>
+                          <span><span className="gv-muted">Status: </span>{m.status === 'queued' ? 'Queued' : m.status}</span>
+                          <span><span className="gv-muted">When: </span>{new Date(m.created_at).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
+                        </div>
+                        <p style={{ whiteSpace: 'pre-wrap', margin: '0.5rem 0 0' }}>{m.body}</p>
+                      </DetailsRow>
+                    )}
+                  </Fragment>
                 ))}
               </tbody>
             </table>
-            </div>
           </div>
           </>
         )}

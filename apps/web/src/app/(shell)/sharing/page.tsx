@@ -1,8 +1,12 @@
 'use client';
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api, getToken } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
+import {
+  ACTION_COLORS, ActionButton, ActionStack, DetailsRow, IconCheck, IconEye, IconRestore,
+  IconTrash, ListEmpty, ListLoading, ToneBadge, useEscapeClose,
+} from '@/components/record-actions';
 
 // Design Library — product picture sharing (spec 9.10). A design card is a
 // product plus its photos and design details (wastage, impurity, labour) —
@@ -27,7 +31,7 @@ interface Card {
 }
 interface Product { id: string; name: string; sku: string | null }
 
-function CardPhoto({ productId, hasPhoto }: { productId: string; hasPhoto: boolean }) {
+function CardPhoto({ productId, hasPhoto, thumb = false }: { productId: string; hasPhoto: boolean; thumb?: boolean }) {
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -49,8 +53,9 @@ function CardPhoto({ productId, hasPhoto }: { productId: string; hasPhoto: boole
   }, [productId, hasPhoto]);
 
   const box: React.CSSProperties = {
-    width: '100%', height: '9rem', objectFit: 'cover', borderRadius: 'var(--gv-radius)',
-    border: '1px solid var(--gv-line)', background: 'var(--gv-bg)',
+    width: thumb ? '4rem' : '100%', height: thumb ? '4rem' : '9rem', objectFit: 'cover',
+    borderRadius: 'var(--gv-radius)', border: '1px solid var(--gv-line)', background: 'var(--gv-bg)',
+    flex: '0 0 auto',
   };
   if (!hasPhoto) {
     return <div style={{ ...box, display: 'flex', alignItems: 'center', justifyContent: 'center' }} className="gv-muted">No photo</div>;
@@ -87,6 +92,7 @@ export default function SharingPage() {
   const [cards, setCards] = useState<Card[] | null>(null);
   const [categoryFilter, setCategoryFilter] = useState('');
   const [busyCardId, setBusyCardId] = useState<string | null>(null);
+  const [detailsId, setDetailsId] = useState<string | null>(null);
 
   const loadSettings = useCallback(async () => {
     try { setSettings(await api<Settings>('/sharing/settings')); } catch (err: any) { setError(err.message); }
@@ -177,40 +183,90 @@ export default function SharingPage() {
   ].join(' ');
   const ownPager = useRecordPager(ownCards, cardText);
   const crossPager = useRecordPager(crossCards, cardText);
+  useEscapeClose(detailsId !== null, () => setDetailsId(null));
   const categories = Array.from(new Set((cards ?? []).map((c) => c.category).filter(Boolean) as string[])).sort();
 
-  function cardGrid(list: Card[], own: boolean) {
+  function cardTable(list: Card[], own: boolean) {
     return (
-      <div className="gv-grid">
-        {list.map((c) => (
-          <div key={c.id} className="gv-card gv-module">
-            <CardPhoto productId={c.id} hasPhoto={!!c.photo_attachment_id} />
-            <h3 style={{ marginTop: '0.6rem' }}>{c.name}</h3>
-            <p className="gv-muted" style={{ margin: '0 0 0.35rem' }}>
-              {c.category ?? 'Uncategorised'}{own ? '' : <> · by {c.source_company_name}</>}
-            </p>
-            <p style={{ margin: '0 0 0.6rem', fontSize: '0.9rem' }}>
-              Wastage {c.waste ?? '—'} · Impurity {c.impurity ?? '—'} · Labour/g {c.per_gram_lab ?? '—'}
-            </p>
-            {own ? (
-              <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
-                <button className="gv-btn-secondary" disabled={busyCardId === c.id} onClick={() => cardFlag(c, 'within', false)}>
-                  Stop sharing in company
-                </button>
-                <button className="gv-btn-secondary" disabled={busyCardId === c.id} onClick={() => cardFlag(c, 'cross', true)}>
-                  Share across companies
-                </button>
-                <button className="gv-btn-secondary" disabled={busyCardId === c.id} onClick={() => cardFlag(c, 'cross', false)}>
-                  Stop cross-company
-                </button>
-              </div>
-            ) : (
-              <button className="gv-btn-secondary" disabled={busyCardId === c.id} onClick={() => importCard(c)}>
-                {busyCardId === c.id ? 'Importing…' : 'Import to my catalogue'}
-              </button>
-            )}
-          </div>
-        ))}
+      <div className="gv-table-wrap">
+        <table className="gv-table" style={{ width: '100%' }}>
+          <thead>
+            <tr><th>Design</th><th>Status</th><th>Category</th><th className="gv-num">Wastage</th><th className="gv-num">Impurity</th><th className="gv-num">Labour /g</th><th>Action</th></tr>
+          </thead>
+          <tbody>
+            {list.map((c) => (
+              <Fragment key={c.id}>
+                <tr>
+                  <td>
+                    <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                      <CardPhoto productId={c.id} hasPhoto={!!c.photo_attachment_id} thumb />
+                      <span>
+                        <strong>{c.name}</strong>
+                        <br />
+                        <span className="gv-muted">{own ? 'Your company' : `by ${c.source_company_name}`}</span>
+                      </span>
+                    </div>
+                  </td>
+                  <td>
+                    <ToneBadge tone="ok">{own ? 'Shared by you' : 'Shared with you'}</ToneBadge>
+                    {c.share_watermark && <><br /><span className="gv-muted">Watermarked</span></>}
+                  </td>
+                  <td>{c.category ?? 'Uncategorised'}</td>
+                  <td className="gv-num">{c.waste ?? '—'}</td>
+                  <td className="gv-num">{c.impurity ?? '—'}</td>
+                  <td className="gv-num">{c.per_gram_lab ?? '—'}</td>
+                  <td>
+                    <ActionStack>
+                      <ActionButton color={ACTION_COLORS.details} onClick={() => setDetailsId(detailsId === c.id ? null : c.id)}>
+                        <IconEye />
+                        {detailsId === c.id ? 'Close' : 'Details'}
+                      </ActionButton>
+                      {own ? (
+                        <>
+                          <ActionButton color={ACTION_COLORS.positive} disabled={busyCardId === c.id} onClick={() => void cardFlag(c, 'cross', true)}>
+                            <IconCheck />
+                            Share across companies
+                          </ActionButton>
+                          <ActionButton color={ACTION_COLORS.modify} disabled={busyCardId === c.id} onClick={() => void cardFlag(c, 'cross', false)}>
+                            <IconTrash />
+                            Stop cross-company
+                          </ActionButton>
+                          <ActionButton color={ACTION_COLORS.delete} disabled={busyCardId === c.id} onClick={() => void cardFlag(c, 'within', false)}>
+                            <IconTrash />
+                            Stop sharing in company
+                          </ActionButton>
+                        </>
+                      ) : (
+                        <ActionButton color={ACTION_COLORS.positive} disabled={busyCardId === c.id} onClick={() => void importCard(c)}>
+                          <IconRestore />
+                          {busyCardId === c.id ? 'Importing…' : 'Import to my catalogue'}
+                        </ActionButton>
+                      )}
+                    </ActionStack>
+                  </td>
+                </tr>
+                {detailsId === c.id && (
+                  <DetailsRow colSpan={7}>
+                    <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', alignItems: 'start' }}>
+                      <div style={{ flex: '0 1 16rem', minWidth: 'min(16rem, 100%)' }}>
+                        <CardPhoto productId={c.id} hasPhoto={!!c.photo_attachment_id} />
+                      </div>
+                      <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap', flex: '1 1 16rem' }}>
+                        <span><span className="gv-muted">Design: </span>{c.name}</span>
+                        <span><span className="gv-muted">Source: </span>{own ? 'Your company' : c.source_company_name}</span>
+                        <span><span className="gv-muted">Category: </span>{c.category ?? 'Uncategorised'}</span>
+                        <span><span className="gv-muted">Wastage: </span>{c.waste ?? '—'}</span>
+                        <span><span className="gv-muted">Impurity: </span>{c.impurity ?? '—'}</span>
+                        <span><span className="gv-muted">Labour /g: </span>{c.per_gram_lab ?? '—'}</span>
+                        {c.share_watermark && <span><span className="gv-muted">Watermark: </span>On</span>}
+                      </div>
+                    </div>
+                  </DetailsRow>
+                )}
+              </Fragment>
+            ))}
+          </tbody>
+        </table>
       </div>
     );
   }
@@ -292,7 +348,9 @@ export default function SharingPage() {
       {/* ---------- Library ---------- */}
       {tab === 'existing' && (
       <>
-      <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'end', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
+      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
+        <h3 style={{ margin: 0 }}>Existing designs</h3>
+        <span style={{ flex: 1 }} />
         <div className="gv-field" style={{ marginBottom: 0, width: '14rem' }}>
           <label>Category</label>
           <select style={selectStyle} value={categoryFilter} onChange={(e) => { setCategoryFilter(e.target.value); setCards(null); loadLibrary(e.target.value); }}>
@@ -303,25 +361,25 @@ export default function SharingPage() {
       </div>
 
       <h2>Your company&apos;s shared designs</h2>
-      {!cards && <p className="gv-muted">Loading the library…</p>}
+      {!cards && <ListLoading />}
       {cards && ownCards.length === 0 && (
-        <p className="gv-muted">No designs shared yet.</p>
+        <ListEmpty>No designs shared yet.</ListEmpty>
       )}
       {cards && ownCards.length > 0 && (
         <>
           <RecordPagerBar pager={ownPager} noun="designs" />
-          {cardGrid(ownPager.pageRows, true)}
+          {cardTable(ownPager.pageRows, true)}
         </>
       )}
 
       <h2 style={{ marginTop: '2rem' }}>Designs from other companies</h2>
       {cards && crossCards.length === 0 && (
-        <p className="gv-muted">Nothing here yet.</p>
+        <ListEmpty>Nothing here yet.</ListEmpty>
       )}
       {cards && crossCards.length > 0 && (
         <>
           <RecordPagerBar pager={crossPager} noun="designs" />
-          {cardGrid(crossPager.pageRows, false)}
+          {cardTable(crossPager.pageRows, false)}
         </>
       )}
       </>
