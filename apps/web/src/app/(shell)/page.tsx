@@ -644,20 +644,18 @@ function ShotPanel({ label, rows }: { label: string; rows: [string, string][] })
   );
 }
 
-// Module carousel (11 Dec 2026): the Screens section shows the six
+// Module carousel (11 Dec 2026): the Inside GoldVault section shows the six
 // module groups as drawn cards travelling left to right in a seamless
 // loop (duplicated track, duplicate hidden from assistive technology),
 // with arrow buttons, mouse drag and touch swipe for manual movement.
 // One JS-driven track offset reconciles auto motion, stepping and
 // dragging without jumps: the offset is always wrapped modulo one set
 // width into [-setWidth, 0), so the duplicate set makes every wrap
-// invisible. Manual control always wins: hover, focus inside, drag or
-// touch-hold pause auto movement immediately; it resumes about four
-// seconds after the last interaction. Under prefers-reduced-motion
-// there is no automatic movement and no in-picture animation; arrows
-// and drag still step the track. Bullets are copied word-for-word from
-// the Modules section below; figures in the drawn pictures are sample
-// figures, labelled as such.
+// invisible. Manual control always wins: hover and focus inside pause
+// auto movement and resume immediately on mouse-leave / focus-out;
+// drag, touch-hold and arrow steps resume after a short idle delay.
+// Under prefers-reduced-motion there is no automatic movement and no
+// in-picture animation; arrows and drag still step the track.
 const MODULE_CARDS: { title: string; bullets: string[] }[] = [
   { title: 'Counter & Sales', bullets: ['Tag sales — a tag never sells twice', 'Multiple counters per branch', 'Old Gold Purchase'] },
   { title: 'Gold Work', bullets: ['Gold/Cash Receive & Payment', 'Gold Cast and Gold Cast Jewellery', 'Jewellery Orders, Melting & Refining'] },
@@ -762,6 +760,7 @@ function ModuleCarousel() {
   const offsetRef = useRef(0);
   const stepRef = useRef(0);
   const hoverRef = useRef(false);
+  const focusRef = useRef(false);
   const dragRef = useRef<{ pointerId: number; startX: number; startOffset: number; moved: boolean } | null>(null);
   const resumeAtRef = useRef(0);
   const tweenRef = useRef<{ from: number; to: number; start: number; duration: number } | null>(null);
@@ -809,7 +808,7 @@ function ModuleCarousel() {
             resumeAtRef.current = now + 4000;
           }
         } else if (
-          !reducedRef.current && !hoverRef.current && !dragRef.current && now >= resumeAtRef.current
+          !reducedRef.current && !hoverRef.current && !focusRef.current && !dragRef.current && now >= resumeAtRef.current
         ) {
           // Left to right: the offset grows; one full set in ~52s.
           offsetRef.current += (setWidth / 52000) * dt;
@@ -899,13 +898,20 @@ function ModuleCarousel() {
       onMouseLeave={() => {
         if (hoverRef.current) {
           hoverRef.current = false;
-          resumeAtRef.current = performance.now() + 4000;
+          // Hover pause ends the moment the pointer leaves: resume now,
+          // with no idle delay (arrow/drag keep their idle resume).
+          resumeAtRef.current = performance.now();
         }
       }}
-      onFocus={() => { resumeAtRef.current = performance.now() + 4000; }}
+      onFocus={() => { focusRef.current = true; }}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          focusRef.current = false;
+          resumeAtRef.current = performance.now();
+        }
+      }}
     >
       <div className="gv-lp-carousel-controls">
-        <span className="gv-badge gv-badge-gold">Sample figures</span>
         <span className="gv-lp-carousel-arrows">
           <button type="button" className="gv-lp-carousel-btn" aria-label="Previous modules" onClick={() => stepBy(-1)}>
             <Icon d={['M15 5l-7 7 7 7']} size="1.1rem" />
@@ -933,7 +939,7 @@ function ModuleCarousel() {
 }
 
 const NAV_LINKS: [string, string][] = [
-  ['Modules', '#modules'],
+  ['Inside GoldVault', '#screens'],
   ['Rates', '#rates'],
   ['Plans', '#plans'],
   ['Security', '#security'],
@@ -1098,9 +1104,6 @@ export default function LandingPage() {
             <Reveal className="gv-lp-hero-visual">
               <Parallax translateY={[`${0.75 * pxPerRem}px`, `${-0.75 * pxPerRem}px`]} disabled={parallaxOff} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
               <div className="gv-card" style={{ padding: '0.75rem' }}>
-                <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '0.5rem' }}>
-                  <span className="gv-badge gv-badge-gold">Sample figures</span>
-                </div>
                 <ShotPanel
                   label="GoldVault dashboard showing a branch's modules and today's position"
                   rows={[
@@ -1114,7 +1117,6 @@ export default function LandingPage() {
               <div className="gv-card" aria-label="Sample party position">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
                   <h2 style={{ margin: 0, fontSize: '1rem' }}>Party position</h2>
-                  <span className="gv-badge gv-badge-gold">Sample figures</span>
                 </div>
                 <table className="gv-table" style={{ marginTop: '0.75rem' }}>
                   <tbody>
@@ -1216,32 +1218,9 @@ export default function LandingPage() {
             </div>
           </section>
 
-          {/* Module 4 — Screens: animated module carousel (11 Dec 2026) */}
-          <Section id="screens" title="Inside GoldVault" eyebrow="Screens">
+          {/* Module 4 — Inside GoldVault: animated module carousel (11 Dec 2026) */}
+          <Section id="screens" title="Inside GoldVault">
             <ModuleCarousel />
-          </Section>
-
-          {/* Module 5 — Modules */}
-          <Section id="modules" title="Modules">
-            <div className="gv-lp-index">
-              {([
-                ['Counter & Sales', ['Tag sales — a tag never sells twice', 'Multiple counters per branch', 'Old Gold Purchase']],
-                ['Gold Work', ['Gold/Cash Receive & Payment', 'Gold Cast and Gold Cast Jewellery', 'Jewellery Orders, Melting & Refining']],
-                ['Workshop & Repairs', ['Karigar job cards, partial returns', 'Wastage settled by authorised decision', 'Repair jobs with intake photo']],
-                ['Parties & Stock', ['One Party — customer, supplier, refiner', 'Dual gold + cash balances', 'Tagged stock and branch transfers']],
-                ['People', ['Employees and attendance', 'Advances and bonuses', 'Monthly payroll']],
-                ['Business', ['Reports and party ledgers', 'Photos, print templates, CRM reminders', 'Design-card sharing between shops']],
-              ] as [string, string[]][]).map(([title, items]) => (
-                <div key={title} className="gv-lp-index-row">
-                  <h3 style={{ margin: 0 }}>{title}</h3>
-                  <ul>
-                    {(items as string[]).map((item) => (
-                      <li key={item}>{item}</li>
-                    ))}
-                  </ul>
-                </div>
-              ))}
-            </div>
           </Section>
 
           {/* Module 6 — How it works */}
@@ -1326,7 +1305,7 @@ export default function LandingPage() {
         <div style={{ ...wrap, paddingTop: '1.25rem', paddingBottom: '1.25rem', display: 'flex', gap: '1.25rem', flexWrap: 'wrap', alignItems: 'center' }}>
           <span style={{ fontWeight: 600, color: 'var(--gv-ink)' }}>GoldVault</span>
           <a href="#top">Back to top</a>
-          <a href="#modules">Modules</a>
+          <a href="#screens">Modules</a>
           <a href="#plans">Plans</a>
           <a href="#trial">Free trial</a>
           <a href={ctaHref}>Login</a>

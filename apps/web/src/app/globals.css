@@ -734,7 +734,7 @@ html[data-landing-mode="night"] .gv-lp-mode-icon-moon { display: flex; }
    motion. */
 .gv-lp-carousel { min-width: 0; }
 .gv-lp-carousel-controls {
-  display: flex; justify-content: space-between; align-items: center;
+  display: flex; justify-content: flex-end; align-items: center;
   gap: 0.75rem; margin-bottom: 0.75rem;
 }
 .gv-lp-carousel-arrows { display: inline-flex; gap: 0.5rem; }
