@@ -691,32 +691,32 @@ export default function AdminPlansPage() {
                   );
                 };
                 return (
-                  <div key={box.name} className={`gv-mod-tile${boxState === true ? ' is-full' : boxState === 'mixed' ? ' is-partial' : ''}`}>
-                    <div className="gv-mod-tile-head">
-                      <div className="gv-mod-tile-title">
-                        <span className="gv-mod-tile-name">{box.name}</span>
-                        <span className="gv-mod-count">{boxOn} of {boxKeys.length} pages</span>
-                      </div>
+                  <div key={box.name} className={`gv-mod-tile gv-band${boxState === true ? ' is-full' : boxState === 'mixed' ? ' is-partial' : ''}`}>
+                    <div className="gv-band-side">
+                      <div className="gv-band-name">{box.name}</div>
+                      <div className="gv-band-count">{boxOn} of {boxKeys.length} pages</div>
                       <ModuleAccessSwitch label={box.name} checked={boxState} onToggle={() => flipKeys(boxKeys, boxState === true)} />
                     </div>
-                    <div className="gv-chip-grid">
-                      {box.entries.map((entry) => {
-                        if (entry.kind === 'page') return chip(entry.pageKey, pageLabel(entry.pageKey, entry.label));
-                        const blockOn = entry.pageKeys.filter((key) => selectedPages.includes(key)).length;
-                        const blockState: ModuleSwitchState = blockOn === 0 ? false : blockOn === entry.pageKeys.length ? true : 'mixed';
-                        return (
-                          <Fragment key={entry.name}>
-                            <div className="gv-mod-tile-mod gv-chip-block-head">
-                              <span>
-                                <span className="gv-mod-tile-modname" style={{ cursor: 'pointer' }} onClick={() => flipKeys(entry.pageKeys, blockState === true)}>{entry.name}</span>{' '}
-                                <span className="gv-mod-count">{blockOn} of {entry.pageKeys.length}</span>
-                              </span>
-                              <ModuleAccessSwitch label={entry.name} checked={blockState} onToggle={() => flipKeys(entry.pageKeys, blockState === true)} />
-                            </div>
-                            {entry.pageKeys.map((pageKey) => chip(pageKey, pageLabel(pageKey)))}
-                          </Fragment>
-                        );
-                      })}
+                    <div className="gv-band-main">
+                      <div className="gv-chip-grid">
+                        {box.entries.map((entry) => {
+                          if (entry.kind === 'page') return chip(entry.pageKey, pageLabel(entry.pageKey, entry.label));
+                          const blockOn = entry.pageKeys.filter((key) => selectedPages.includes(key)).length;
+                          const blockState: ModuleSwitchState = blockOn === 0 ? false : blockOn === entry.pageKeys.length ? true : 'mixed';
+                          return (
+                            <Fragment key={entry.name}>
+                              <div className="gv-mod-tile-mod gv-chip-block-head">
+                                <span>
+                                  <span className="gv-mod-tile-modname" style={{ cursor: 'pointer' }} onClick={() => flipKeys(entry.pageKeys, blockState === true)}>{entry.name}</span>{' '}
+                                  <span className="gv-mod-count">{blockOn} of {entry.pageKeys.length}</span>
+                                </span>
+                                <ModuleAccessSwitch label={entry.name} checked={blockState} onToggle={() => flipKeys(entry.pageKeys, blockState === true)} />
+                              </div>
+                              {entry.pageKeys.map((pageKey) => chip(pageKey, pageLabel(pageKey)))}
+                            </Fragment>
+                          );
+                        })}
+                      </div>
                     </div>
                   </div>
                 );
@@ -926,32 +926,32 @@ export default function AdminPlansPage() {
                                     );
                                   };
                                   return (
-                                    <div key={box.name} className={`gv-mod-tile${boxState === true ? ' is-full' : boxState === 'mixed' ? ' is-partial' : ''}`}>
-                                      <div className="gv-mod-tile-head">
-                                        <div className="gv-mod-tile-title">
-                                          <span className="gv-mod-tile-name">{box.name}</span>
-                                          <span className="gv-mod-count">{boxOn} of {boxKeys.length} pages</span>
-                                        </div>
+                                    <div key={box.name} className={`gv-mod-tile gv-band${boxState === true ? ' is-full' : boxState === 'mixed' ? ' is-partial' : ''}`}>
+                                      <div className="gv-band-side">
+                                        <div className="gv-band-name">{box.name}</div>
+                                        <div className="gv-band-count">{boxOn} of {boxKeys.length} pages</div>
                                         <ModuleAccessSwitch label={box.name} checked={boxState} disabled />
                                       </div>
-                                      <div className="gv-chip-grid">
-                                        {box.entries.map((entry) => {
-                                          if (entry.kind === 'page') return chip(entry.pageKey, pageLabel(entry.pageKey, entry.label));
-                                          const blockOn = entry.pageKeys.filter((key) => ticked.has(key)).length;
-                                          const blockState: ModuleSwitchState = blockOn === 0 ? false : blockOn === entry.pageKeys.length ? true : 'mixed';
-                                          return (
-                                            <Fragment key={entry.name}>
-                                              <div className="gv-mod-tile-mod gv-chip-block-head">
-                                                <span>
-                                                  <span className="gv-mod-tile-modname">{entry.name}</span>{' '}
-                                                  <span className="gv-mod-count">{blockOn} of {entry.pageKeys.length}</span>
-                                                </span>
-                                                <ModuleAccessSwitch label={entry.name} checked={blockState} disabled />
-                                              </div>
-                                              {entry.pageKeys.map((pageKey) => chip(pageKey, pageLabel(pageKey)))}
-                                            </Fragment>
-                                          );
-                                        })}
+                                      <div className="gv-band-main">
+                                        <div className="gv-chip-grid">
+                                          {box.entries.map((entry) => {
+                                            if (entry.kind === 'page') return chip(entry.pageKey, pageLabel(entry.pageKey, entry.label));
+                                            const blockOn = entry.pageKeys.filter((key) => ticked.has(key)).length;
+                                            const blockState: ModuleSwitchState = blockOn === 0 ? false : blockOn === entry.pageKeys.length ? true : 'mixed';
+                                            return (
+                                              <Fragment key={entry.name}>
+                                                <div className="gv-mod-tile-mod gv-chip-block-head">
+                                                  <span>
+                                                    <span className="gv-mod-tile-modname">{entry.name}</span>{' '}
+                                                    <span className="gv-mod-count">{blockOn} of {entry.pageKeys.length}</span>
+                                                  </span>
+                                                  <ModuleAccessSwitch label={entry.name} checked={blockState} disabled />
+                                                </div>
+                                                {entry.pageKeys.map((pageKey) => chip(pageKey, pageLabel(pageKey)))}
+                                              </Fragment>
+                                            );
+                                          })}
+                                        </div>
                                       </div>
                                     </div>
                                   );
