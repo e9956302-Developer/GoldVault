@@ -726,6 +726,136 @@ html[data-landing-mode="night"] .gv-lp-mode-icon-moon { display: flex; }
   font-size: 0.85rem; color: var(--gv-muted);
 }
 
+/* Module carousel (Screens section, 11 Dec 2026): six drawn module
+   cards travelling left to right in a seamless duplicated-track loop.
+   Overflow is clipped inside the section only (Rule 12); edge fade
+   masks soften entry/exit. Pictures are drawn divs in landing tokens
+   with one transform/opacity loop each, disabled under reduced
+   motion. */
+.gv-lp-carousel { min-width: 0; }
+.gv-lp-carousel-controls {
+  display: flex; justify-content: space-between; align-items: center;
+  gap: 0.75rem; margin-bottom: 0.75rem;
+}
+.gv-lp-carousel-arrows { display: inline-flex; gap: 0.5rem; }
+.gv-lp-carousel-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 2.75rem; height: 2.75rem; border-radius: 50%;
+  background: var(--gv-surface); color: var(--gv-ink);
+  border: 1px solid var(--gv-line); cursor: pointer;
+  transition: background 150ms ease, border-color 150ms ease;
+}
+.gv-lp-carousel-btn:hover { background: var(--gv-surface-2); border-color: var(--gv-accent); }
+.gv-lp-carousel-btn:focus-visible { outline: 2px solid var(--gv-accent); outline-offset: 2px; }
+.gv-lp-carousel-viewport {
+  overflow: hidden; min-width: 0; cursor: grab; touch-action: pan-y;
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 3rem, #000 calc(100% - 3rem), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 3rem, #000 calc(100% - 3rem), transparent);
+}
+.gv-lp-carousel-viewport:active { cursor: grabbing; }
+.gv-lp-carousel-track { display: flex; gap: 1rem; width: max-content; will-change: transform; }
+.gv-lp-carousel-set { display: flex; gap: 1rem; }
+.gv-lp-module-card {
+  flex: 0 0 auto; width: min(22.5rem, 85vw); box-sizing: border-box;
+  padding: 0.75rem; display: flex; flex-direction: column; gap: 0.5rem;
+  user-select: none; -webkit-user-select: none;
+}
+.gv-lp-module-card h3 { margin: 0.25rem 0.25rem 0; }
+.gv-lp-module-card ul { margin: 0 0.25rem 0.25rem; padding-left: 1.1rem; display: grid; gap: 0.25rem; }
+.gv-lp-pic {
+  background: var(--gv-surface-2); border-radius: 0.25rem;
+  min-height: 9.5rem; padding: 0.75rem; overflow: hidden;
+  display: flex; flex-direction: column; gap: 0.5rem; justify-content: center;
+}
+.gv-lp-pic-row {
+  background: var(--gv-surface); border: 1px solid var(--gv-line); border-radius: 0.25rem;
+  padding: 0.45rem 0.6rem; display: flex; justify-content: space-between;
+  gap: 0.75rem; align-items: baseline; font-size: 0.92rem;
+}
+.gv-lp-pic-row b { font-family: var(--gv-font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; font-weight: 600; }
+.gv-lp-barcode {
+  position: relative; display: flex; align-items: stretch; justify-content: space-between; gap: 0.14rem;
+  height: 2.4rem; padding: 0.35rem 0.6rem; overflow: hidden;
+  background: var(--gv-surface); border: 1px solid var(--gv-line); border-radius: 0.25rem;
+}
+.gv-lp-barcode i { background: var(--gv-ink); display: block; }
+.gv-lp-scanline {
+  position: absolute; left: 0; right: 0; top: 0; height: 0.14rem;
+  background: var(--gv-accent); opacity: 0.9;
+  animation: gv-lp-scan 3.2s ease-in-out infinite;
+}
+@keyframes gv-lp-scan {
+  0% { transform: translateY(0); opacity: 0; }
+  15% { opacity: 0.9; }
+  85% { opacity: 0.9; }
+  100% { transform: translateY(2.4rem); opacity: 0; }
+}
+.gv-lp-pic-balance-figs { display: inline-flex; gap: 0.4rem; align-items: baseline; font-family: var(--gv-font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.gv-lp-pic-updated { color: var(--gv-accent-strong); animation: gv-lp-pulse 3.2s ease-in-out infinite; }
+@keyframes gv-lp-pulse { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
+.gv-lp-progress {
+  height: 0.6rem; border-radius: 999px; overflow: hidden;
+  background: var(--gv-surface); border: 1px solid var(--gv-line);
+}
+.gv-lp-progress-fill {
+  display: block; height: 100%; width: 100%; background: var(--gv-accent);
+  transform-origin: left center; animation: gv-lp-fill 4s ease-in-out infinite;
+}
+@keyframes gv-lp-fill {
+  0% { transform: scaleX(0.15); }
+  70% { transform: scaleX(0.7); }
+  85% { transform: scaleX(0.7); opacity: 1; }
+  100% { transform: scaleX(0.15); opacity: 0.6; }
+}
+.gv-lp-pic-dual { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; }
+.gv-lp-pic-dual > div {
+  background: var(--gv-surface); border: 1px solid var(--gv-line); border-radius: 0.25rem;
+  padding: 0.45rem 0.6rem; display: flex; flex-direction: column; gap: 0.15rem; font-size: 0.92rem;
+}
+.gv-lp-pic-dual b { font-family: var(--gv-font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; font-weight: 600; }
+.gv-lp-pic-chips { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+.gv-lp-pic-chip {
+  display: inline-flex; align-items: center; gap: 0.4rem;
+  background: var(--gv-accent-soft); color: var(--gv-accent-strong);
+  border: 1px solid var(--gv-accent); border-radius: 999px;
+  padding: 0.2rem 0.65rem; font-size: 0.85rem; font-weight: 600;
+}
+.gv-lp-pic-chip-dot {
+  width: 0.45rem; height: 0.45rem; border-radius: 50%;
+  background: var(--gv-accent); display: block;
+  animation: gv-lp-pulse 3.2s ease-in-out infinite;
+}
+.gv-lp-week { display: flex; gap: 0.5rem; justify-content: space-between; padding: 0 0.25rem; }
+.gv-lp-day { display: flex; flex-direction: column; align-items: center; gap: 0.3rem; font-size: 0.8rem; color: var(--gv-muted); }
+.gv-lp-day-dot {
+  width: 1.15rem; height: 1.15rem; border-radius: 50%; display: block;
+  border: 1px solid var(--gv-line); background: var(--gv-surface);
+}
+.gv-lp-day-present { background: var(--gv-accent); border-color: var(--gv-accent); animation: gv-lp-pulse 2.8s ease-in-out infinite; }
+.gv-lp-bars {
+  display: flex; align-items: flex-end; gap: 0.75rem; height: 4.5rem;
+  padding: 0.6rem 0.75rem 0; background: var(--gv-surface);
+  border: 1px solid var(--gv-line); border-radius: 0.25rem;
+}
+.gv-lp-bar {
+  flex: 1 1 0; background: var(--gv-accent); border-radius: 0.2rem 0.2rem 0 0;
+  transform-origin: bottom center; animation: gv-lp-rise 4s ease-in-out infinite;
+}
+@keyframes gv-lp-rise {
+  0% { transform: scaleY(0.35); }
+  55% { transform: scaleY(1); }
+  80% { transform: scaleY(1); }
+  100% { transform: scaleY(0.35); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gv-lp-carousel .gv-lp-scanline,
+  .gv-lp-carousel .gv-lp-pic-updated,
+  .gv-lp-carousel .gv-lp-progress-fill,
+  .gv-lp-carousel .gv-lp-pic-chip-dot,
+  .gv-lp-carousel .gv-lp-day-present,
+  .gv-lp-carousel .gv-lp-bar { animation: none; }
+}
+
 /* Modules index (2.5): numbered hairline rows — the numerals are CSS
    counters, so the document text is untouched. */
 .gv-lp-index { counter-reset: gv-index; border-top: 1px solid var(--gv-line); }

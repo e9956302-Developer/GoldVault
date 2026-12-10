@@ -644,6 +644,294 @@ function ShotPanel({ label, rows }: { label: string; rows: [string, string][] })
   );
 }
 
+// Module carousel (11 Dec 2026): the Screens section shows the six
+// module groups as drawn cards travelling left to right in a seamless
+// loop (duplicated track, duplicate hidden from assistive technology),
+// with arrow buttons, mouse drag and touch swipe for manual movement.
+// One JS-driven track offset reconciles auto motion, stepping and
+// dragging without jumps: the offset is always wrapped modulo one set
+// width into [-setWidth, 0), so the duplicate set makes every wrap
+// invisible. Manual control always wins: hover, focus inside, drag or
+// touch-hold pause auto movement immediately; it resumes about four
+// seconds after the last interaction. Under prefers-reduced-motion
+// there is no automatic movement and no in-picture animation; arrows
+// and drag still step the track. Bullets are copied word-for-word from
+// the Modules section below; figures in the drawn pictures are sample
+// figures, labelled as such.
+const MODULE_CARDS: { title: string; bullets: string[] }[] = [
+  { title: 'Counter & Sales', bullets: ['Tag sales — a tag never sells twice', 'Multiple counters per branch', 'Old Gold Purchase'] },
+  { title: 'Gold Work', bullets: ['Gold/Cash Receive & Payment', 'Gold Cast and Gold Cast Jewellery', 'Jewellery Orders, Melting & Refining'] },
+  { title: 'Workshop & Repairs', bullets: ['Karigar job cards, partial returns', 'Wastage settled by authorised decision', 'Repair jobs with intake photo'] },
+  { title: 'Parties & Stock', bullets: ['One Party — customer, supplier, refiner', 'Dual gold + cash balances', 'Tagged stock and branch transfers'] },
+  { title: 'People', bullets: ['Employees and attendance', 'Advances and bonuses', 'Monthly payroll'] },
+  { title: 'Business', bullets: ['Reports and party ledgers', 'Photos, print templates, CRM reminders', 'Design-card sharing between shops'] },
+];
+
+function ModulePicture({ index }: { index: number }) {
+  if (index === 0) {
+    // Jewellery tag card with barcode and travelling scan line.
+    return (
+      <div className="gv-lp-pic" aria-hidden="true">
+        <div className="gv-lp-pic-row"><span>Tag GV-1042</span><b>22K</b></div>
+        <div className="gv-lp-pic-row"><span>Net weight</span><b>4.250 g</b></div>
+        <div className="gv-lp-pic-row"><span>Price</span><b>Rs 148,200</b></div>
+        <div className="gv-lp-barcode">
+          {[3, 1, 2, 1, 4, 1, 2, 3, 1, 2, 1, 4, 2, 1, 3, 1, 2, 1].map((w, i) => (
+            <i key={i} style={{ width: `${w * 0.09}rem` }} />
+          ))}
+          <span className="gv-lp-scanline" />
+        </div>
+      </div>
+    );
+  }
+  if (index === 1) {
+    // Gold cast entry panel with Previous -> Updated balance line.
+    return (
+      <div className="gv-lp-pic" aria-hidden="true">
+        <div className="gv-lp-pic-row"><span>Product</span><b>Cast bar 24K</b></div>
+        <div className="gv-lp-pic-row"><span>Cast weight</span><b>50.000 g</b></div>
+        <div className="gv-lp-pic-row"><span>Net weight</span><b>49.375 g</b></div>
+        <div className="gv-lp-pic-row gv-lp-pic-balance">
+          <span>Gold balance</span>
+          <span className="gv-lp-pic-balance-figs"><span>128.450 g</span><span aria-hidden="true">→</span><b className="gv-lp-pic-updated">177.825 g</b></span>
+        </div>
+      </div>
+    );
+  }
+  if (index === 2) {
+    // Karigar job card with returned-portion progress bar.
+    return (
+      <div className="gv-lp-pic" aria-hidden="true">
+        <div className="gv-lp-pic-row"><span>Karigar</span><b>Workshop job 118</b></div>
+        <div className="gv-lp-pic-row"><span>Issued</span><b>25.000 g</b></div>
+        <div className="gv-lp-pic-row"><span>Returned</span><b>17.500 g</b></div>
+        <div className="gv-lp-progress"><span className="gv-lp-progress-fill" /></div>
+      </div>
+    );
+  }
+  if (index === 3) {
+    // Party card with dual balances and tagged-stock chips.
+    return (
+      <div className="gv-lp-pic" aria-hidden="true">
+        <div className="gv-lp-pic-row"><span>Party</span><b>Customer · Supplier</b></div>
+        <div className="gv-lp-pic-dual">
+          <div><span>Gold balance</span><b>128.450 g</b></div>
+          <div><span>Cash balance</span><b>Rs 245,000</b></div>
+        </div>
+        <div className="gv-lp-pic-chips">
+          <span className="gv-lp-pic-chip"><i className="gv-lp-pic-chip-dot" />Tag GV-1042</span>
+          <span className="gv-lp-pic-chip"><i className="gv-lp-pic-chip-dot" />Tag GV-1043</span>
+        </div>
+      </div>
+    );
+  }
+  if (index === 4) {
+    // Attendance week dots above a payroll row.
+    return (
+      <div className="gv-lp-pic" aria-hidden="true">
+        <div className="gv-lp-pic-row"><span>Attendance this week</span><b>6 of 7</b></div>
+        <div className="gv-lp-week">
+          {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d, i) => (
+            <span key={i} className="gv-lp-day">
+              <i className={i < 6 ? 'gv-lp-day-dot gv-lp-day-present' : 'gv-lp-day-dot'} style={{ animationDelay: `${i * 0.35}s` }} />
+              {d}
+            </span>
+          ))}
+        </div>
+        <div className="gv-lp-pic-row"><span>Payroll — net salary</span><b>Rs 85,000</b></div>
+      </div>
+    );
+  }
+  // Report panel: three bars and two ledger lines.
+  return (
+    <div className="gv-lp-pic" aria-hidden="true">
+      <div className="gv-lp-bars">
+        <span className="gv-lp-bar" style={{ height: '45%', animationDelay: '0s' }} />
+        <span className="gv-lp-bar" style={{ height: '75%', animationDelay: '0.25s' }} />
+        <span className="gv-lp-bar" style={{ height: '100%', animationDelay: '0.5s' }} />
+      </div>
+      <div className="gv-lp-pic-row"><span>Sales today</span><b>Rs 86,500</b></div>
+      <div className="gv-lp-pic-row"><span>Net position</span><b>Rs 82,300</b></div>
+    </div>
+  );
+}
+
+function ModuleCarousel() {
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const trackRef = useRef<HTMLDivElement>(null);
+  const offsetRef = useRef(0);
+  const stepRef = useRef(0);
+  const hoverRef = useRef(false);
+  const dragRef = useRef<{ pointerId: number; startX: number; startOffset: number; moved: boolean } | null>(null);
+  const resumeAtRef = useRef(0);
+  const tweenRef = useRef<{ from: number; to: number; start: number; duration: number } | null>(null);
+  const reducedRef = useRef(false);
+
+  useEffect(() => {
+    const viewport = viewportRef.current;
+    const track = trackRef.current;
+    if (!viewport || !track) return;
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    reducedRef.current = mq.matches;
+    const onMq = () => { reducedRef.current = mq.matches; };
+    mq.addEventListener('change', onMq);
+
+    const measure = () => {
+      const first = track.querySelector<HTMLElement>('.gv-lp-module-card');
+      if (!first) return;
+      const gap = parseFloat(getComputedStyle(track).columnGap) || 16;
+      stepRef.current = first.offsetWidth + gap;
+      // Keep the current position, wrapped into the canonical range.
+      const setWidth = stepRef.current * MODULE_CARDS.length;
+      if (setWidth > 0) {
+        offsetRef.current = -setWidth + (((offsetRef.current % setWidth) + setWidth) % setWidth);
+      }
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(viewport);
+
+    let raf = 0;
+    let last = performance.now();
+    const frame = (now: number) => {
+      const dt = Math.min(100, now - last);
+      last = now;
+      const step = stepRef.current;
+      const setWidth = step * MODULE_CARDS.length;
+      if (setWidth > 0) {
+        const tween = tweenRef.current;
+        if (tween) {
+          const t = Math.min(1, (now - tween.start) / tween.duration);
+          const eased = 1 - Math.pow(1 - t, 3);
+          offsetRef.current = tween.from + (tween.to - tween.from) * eased;
+          if (t >= 1) {
+            tweenRef.current = null;
+            resumeAtRef.current = now + 4000;
+          }
+        } else if (
+          !reducedRef.current && !hoverRef.current && !dragRef.current && now >= resumeAtRef.current
+        ) {
+          // Left to right: the offset grows; one full set in ~52s.
+          offsetRef.current += (setWidth / 52000) * dt;
+        }
+        // The applied transform is always wrapped into [-setWidth, 0);
+        // the stored offset may run past either end during a step or
+        // drag, and the duplicate set makes the wrap invisible.
+        const applied = -setWidth + (((offsetRef.current % setWidth) + setWidth) % setWidth);
+        track.style.transform = `translateX(${applied}px)`;
+      }
+      raf = requestAnimationFrame(frame);
+    };
+    raf = requestAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+      mq.removeEventListener('change', onMq);
+    };
+  }, []);
+
+  const stepBy = (direction: 1 | -1) => {
+    const step = stepRef.current;
+    if (!step) return;
+    // Next advances one card (track moves left); Previous returns one.
+    tweenRef.current = {
+      from: offsetRef.current,
+      to: offsetRef.current - direction * step,
+      start: performance.now(),
+      duration: 500,
+    };
+    resumeAtRef.current = performance.now() + 4500;
+  };
+
+  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    tweenRef.current = null;
+    dragRef.current = { pointerId: e.pointerId, startX: e.clientX, startOffset: offsetRef.current, moved: false };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    const dx = e.clientX - drag.startX;
+    if (Math.abs(dx) > 3) drag.moved = true;
+    offsetRef.current = drag.startOffset + dx;
+    const setWidth = stepRef.current * MODULE_CARDS.length;
+    if (trackRef.current && setWidth > 0) {
+      const applied = -setWidth + (((offsetRef.current % setWidth) + setWidth) % setWidth);
+      trackRef.current.style.transform = `translateX(${applied}px)`;
+    }
+  };
+  const endDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    dragRef.current = null;
+    const step = stepRef.current;
+    if (step > 0) {
+      // Snap to the nearest card boundary.
+      const target = Math.round(offsetRef.current / step) * step;
+      tweenRef.current = { from: offsetRef.current, to: target, start: performance.now(), duration: 400 };
+    }
+    resumeAtRef.current = performance.now() + 4400;
+  };
+
+  const renderSet = (duplicate: boolean) => (
+    <div className="gv-lp-carousel-set" aria-hidden={duplicate || undefined}>
+      {MODULE_CARDS.map((card, i) => (
+        <article key={card.title} className="gv-card gv-lp-module-card">
+          <ModulePicture index={i} />
+          <h3>{card.title}</h3>
+          <ul>
+            {card.bullets.map((b) => (
+              <li key={b}>{b}</li>
+            ))}
+          </ul>
+        </article>
+      ))}
+    </div>
+  );
+
+  return (
+    <div
+      className="gv-lp-carousel"
+      role="region"
+      aria-label="GoldVault modules"
+      onMouseEnter={() => { hoverRef.current = true; }}
+      onMouseLeave={() => {
+        if (hoverRef.current) {
+          hoverRef.current = false;
+          resumeAtRef.current = performance.now() + 4000;
+        }
+      }}
+      onFocus={() => { resumeAtRef.current = performance.now() + 4000; }}
+    >
+      <div className="gv-lp-carousel-controls">
+        <span className="gv-badge gv-badge-gold">Sample figures</span>
+        <span className="gv-lp-carousel-arrows">
+          <button type="button" className="gv-lp-carousel-btn" aria-label="Previous modules" onClick={() => stepBy(-1)}>
+            <Icon d={['M15 5l-7 7 7 7']} size="1.1rem" />
+          </button>
+          <button type="button" className="gv-lp-carousel-btn" aria-label="Next modules" onClick={() => stepBy(1)}>
+            <Icon d={['M9 5l7 7-7 7']} size="1.1rem" />
+          </button>
+        </span>
+      </div>
+      <div
+        ref={viewportRef}
+        className="gv-lp-carousel-viewport"
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={endDrag}
+        onPointerCancel={endDrag}
+      >
+        <div ref={trackRef} className="gv-lp-carousel-track">
+          {renderSet(false)}
+          {renderSet(true)}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 const NAV_LINKS: [string, string][] = [
   ['Modules', '#modules'],
   ['Rates', '#rates'],
@@ -928,34 +1216,9 @@ export default function LandingPage() {
             </div>
           </section>
 
-          {/* Module 4 — Screenshots (fallback sample panels — see delivery report) */}
+          {/* Module 4 — Screens: animated module carousel (11 Dec 2026) */}
           <Section id="screens" title="Inside GoldVault" eyebrow="Screens">
-            <div className="gv-grid gv-lp-gallery">
-              {[
-                {
-                  label: 'GoldVault sales counter with a tagged item sale in progress',
-                  caption: 'Sales counter with tag scanning',
-                  rows: [['Tag GV-1042 — sold', 'Rs 132,750'], ['Counter 1 — open', 'Rs 86,500'], ['Gold rate today', 'Rs 33,410 / g']] as [string, string][],
-                },
-                {
-                  label: 'GoldVault party ledger showing gold and cash balances together',
-                  caption: 'Party ledger — gold and cash together',
-                  rows: [['Gold balance', '128.450 g'], ['Cash balance', 'Rs 245,000'], ['Last entry', 'Gold received']] as [string, string][],
-                },
-                {
-                  label: "GoldVault reports view showing today's branch position",
-                  caption: "Branch dashboard and today's position",
-                  rows: [['Sales today', 'Rs 86,500'], ['Expenses today', 'Rs 4,200'], ['Net position', 'Rs 82,300']] as [string, string][],
-                },
-              ].map((shot) => (
-                <div key={shot.caption} className="gv-card" style={{ padding: '0.75rem', height: '100%' }}>
-                  <Parallax translateY={[`${0.5 * pxPerRem}px`, `${-0.5 * pxPerRem}px`]} disabled={parallaxOff}>
-                    <ShotPanel label={shot.label} rows={shot.rows} />
-                  </Parallax>
-                  <p className="gv-lp-caption" style={{ margin: '0.5rem 0.25rem 0', fontWeight: 600 }}>{shot.caption}</p>
-                </div>
-              ))}
-            </div>
+            <ModuleCarousel />
           </Section>
 
           {/* Module 5 — Modules */}
