@@ -1,10 +1,15 @@
 'use client';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { focusField, formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
+import {
+  ACTION_COLORS, ActionButton, ActionStack, DeletedBadge, DetailsRow, IconCheck, IconEye, IconPencil,
+  IconRestore, IconTrash, IconX, InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle,
+  StatusSwitch, ToneBadge, useEscapeClose,
+} from '@/components/record-actions';
 
 interface Branch {
   id: string;
@@ -14,6 +19,8 @@ interface Branch {
   is_active: boolean;
   deleted_at?: string | null;
   delete_reason?: string | null;
+  counter_count?: number;
+  staff_count?: number;
 }
 
 interface RateEntry {
@@ -46,6 +53,8 @@ export default function CompanyBranchesPage() {
   const [form, setForm] = useState({ name: '', code: '' });
   const [editingId, setEditingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [detailsId, setDetailsId] = useState<string | null>(null);
+  useEscapeClose(detailsId !== null, () => setDetailsId(null));
   const [deleteReason, setDeleteReason] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -234,24 +243,50 @@ export default function CompanyBranchesPage() {
 
       {tab === 'existing' && (
       <>
-      <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer', marginBottom: '0.75rem' }}>
-        <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted
-      </label>
-      {!rows && <p className="gv-muted">Loading…</p>}
-      {rows && rows.length === 0 && <p className="gv-muted">No branches found.</p>}
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.75rem', flexWrap: 'wrap' }}>
+        <h3>{showDeleted ? 'Deleted branches' : 'Existing branches'}</h3>
+        <span style={{ flex: 1 }} />
+        <ShowDeletedToggle
+          showDeleted={showDeleted}
+          noun="branches"
+          onToggle={() => {
+            setShowDeleted((value) => !value);
+            setDeletingId(null);
+            setDeleteReason('');
+            setRateFormBranch(null);
+            setDetailsId(null);
+          }}
+        />
+      </div>
+      {!rows && <ListLoading />}
+      {rows && rows.length === 0 && <ListEmpty>{showDeleted ? 'No deleted branches.' : 'No branches found.'}</ListEmpty>}
       {rows && rows.length > 0 && (
         <>
         <RecordPagerBar pager={pager} noun="branches" />
         <div className="gv-table-wrap">
-        <table className="gv-table">
-          <thead><tr><th>Name</th><th>Code</th><th>Opened</th><th>Status</th><th>Gold rate (Rs / g)</th><th></th></tr></thead>
+        <table className="gv-table" style={{ width: '100%' }}>
+          <thead><tr><th>Branch</th><th>Status</th><th>Opened</th><th>Gold rate (Rs / g)</th><th className="gv-num">Counters</th><th className="gv-num">Staff</th><th>Action</th></tr></thead>
           <tbody>
             {pager.pageRows.map((b) => (
-              <tr key={b.id}>
-                <td>{b.name}</td>
-                <td>{b.code}</td>
-                <td>{b.is_opened ? 'Opened' : 'Not opened yet'}</td>
-                <td>{showDeleted ? 'Deleted' : b.is_active ? 'Active' : 'Inactive'}</td>
+              <Fragment key={b.id}>
+              <tr>
+                <td>
+                  <strong>{b.name}</strong>
+                  <div className="gv-muted">{b.code}</div>
+                </td>
+                <td style={{ whiteSpace: 'nowrap' }}>
+                  {showDeleted ? <DeletedBadge /> : (
+                    <StatusSwitch
+                      checked={b.is_active}
+                      ariaLabel={`${b.name} active`}
+                      disabled={busy}
+                      onToggle={() => void toggle(b)}
+                    />
+                  )}
+                </td>
+                <td style={{ whiteSpace: 'nowrap' }}>
+                  {b.is_opened ? <ToneBadge tone="ok">Opened</ToneBadge> : <ToneBadge tone="muted">Not opened</ToneBadge>}
+                </td>
                 <td style={{ fontVariantNumeric: 'tabular-nums' }}>
                   {!canViewRate ? '—' : currentRates[b.id] ? (
                     <>
@@ -262,39 +297,89 @@ export default function CompanyBranchesPage() {
                     </>
                   ) : <span className="gv-muted">Not set</span>}
                 </td>
+                <td className="gv-num">{b.counter_count ?? '—'}</td>
+                <td className="gv-num">{b.staff_count ?? '—'}</td>
                 <td style={{ whiteSpace: 'nowrap' }}>
-                  {showDeleted ? (
-                    <>
-                      <span className="gv-muted">{b.delete_reason ?? ''}</span>{' '}
-                      <button className="gv-btn-secondary" disabled={busy} onClick={() => restore(b.id)}>Restore</button>
-                    </>
+                  {deletingId === b.id ? (
+                    <InlineDeleteConfirm
+                      impact={`Deleting ${b.name} (${b.code}) removes it from the branch list. Its ${b.counter_count ?? 0} counter(s) and ${b.staff_count ?? 0} staff assignment(s) stay on record and return if the branch is restored.`}
+                      reason={deleteReason}
+                      onReasonChange={setDeleteReason}
+                      onConfirm={() => void doDelete(b.id)}
+                      onCancel={() => { setDeletingId(null); setDeleteReason(''); }}
+                      busy={busy}
+                      reasonLabel={`Reason for deleting ${b.name}`}
+                    />
+                  ) : rateFormBranch === b.id ? (
+                    <div style={{ minWidth: 'min(14rem, 70vw)', whiteSpace: 'normal' }}>
+                      <input autoFocus inputMode="decimal" aria-label={`New gold rate for ${b.name}, rupees per gram`} placeholder="Rs per gram" value={rateInput} onChange={(e) => setRateInput(e.target.value)} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%', marginBottom: '0.45rem' }} />
+                      <ActionStack>
+                        <ActionButton color={ACTION_COLORS.confirm} disabled={busy} onClick={() => void saveRate(b.id)}>
+                          <IconCheck />
+                          {busy ? 'Saving…' : 'Save rate'}
+                        </ActionButton>
+                        <ActionButton color={ACTION_COLORS.cancel} onClick={() => setRateFormBranch(null)}>
+                          <IconX />
+                          Cancel
+                        </ActionButton>
+                      </ActionStack>
+                    </div>
                   ) : (
                     <>
-                      {canSetRate && (rateFormBranch === b.id ? (
-                        <>
-                          <input autoFocus inputMode="decimal" placeholder="Rs per gram" value={rateInput} onChange={(e) => setRateInput(e.target.value)} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '8rem' }} />{' '}
-                          <button className="gv-btn-secondary" disabled={busy} onClick={() => void saveRate(b.id)}>Save rate</button>{' '}
-                          <button className="gv-btn-secondary" onClick={() => setRateFormBranch(null)}>Cancel</button>{' '}
-                        </>
+                      <ActionButton color={ACTION_COLORS.details} onClick={() => setDetailsId(detailsId === b.id ? null : b.id)}>
+                        <IconEye />
+                        {detailsId === b.id ? 'Close' : 'Details'}
+                      </ActionButton>
+                      {!showDeleted && (
+                        <ActionButton color={ACTION_COLORS.edit} onClick={() => { setEditingId(b.id); setForm({ name: b.name, code: b.code }); setTab('create'); }}>
+                          <IconPencil />
+                          Edit
+                        </ActionButton>
+                      )}
+                      {!showDeleted && canSetRate && (
+                        <ActionButton color={ACTION_COLORS.modify} onClick={() => { setRateFormBranch(b.id); setRateInput(''); }}>
+                          <IconPencil />
+                          Update rate
+                        </ActionButton>
+                      )}
+                      {canViewRate && (
+                        <ActionButton color={ACTION_COLORS.neutral} onClick={() => openHistory(b)}>
+                          <IconEye />
+                          Rate history
+                        </ActionButton>
+                      )}
+                      {showDeleted ? (
+                        <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => void restore(b.id)}>
+                          <IconRestore />
+                          Restore
+                        </ActionButton>
                       ) : (
-                        <button className="gv-btn-secondary" onClick={() => { setRateFormBranch(b.id); setRateInput(''); }}>Update rate</button>
-                      ))}{' '}
-                      {canViewRate && <><button className="gv-btn-secondary" onClick={() => openHistory(b)}>Rate history</button>{' '}</>}
-                      <button className="gv-btn-secondary" onClick={() => { setEditingId(b.id); setForm({ name: b.name, code: b.code }); setTab('create'); }}>Edit</button>{' '}
-                      <button className="gv-btn-secondary" disabled={busy} onClick={() => toggle(b)}>{b.is_active ? 'Deactivate' : 'Activate'}</button>{' '}
-                      {deletingId === b.id ? (
-                        <>
-                          <input autoFocus placeholder="Reason (required)" value={deleteReason} onChange={(e) => setDeleteReason(e.target.value)} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />{' '}
-                          <button className="gv-btn-secondary" disabled={busy} onClick={() => doDelete(b.id)}>Confirm delete</button>{' '}
-                          <button className="gv-btn-secondary" onClick={() => setDeletingId(null)}>Cancel</button>
-                        </>
-                      ) : (
-                        <button className="gv-btn-secondary" onClick={() => { setDeletingId(b.id); setDeleteReason(''); }}>Delete</button>
+                        <ActionButton color={ACTION_COLORS.delete} onClick={() => { setDeletingId(b.id); setDeleteReason(''); }}>
+                          <IconTrash />
+                          Delete
+                        </ActionButton>
                       )}
                     </>
                   )}
                 </td>
               </tr>
+              {detailsId === b.id && (
+                <DetailsRow colSpan={7}>
+                  <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+                    <span><span className="gv-muted">Branch: </span>{b.name}</span>
+                    <span><span className="gv-muted">Code: </span>{b.code}</span>
+                    <span><span className="gv-muted">Status: </span>{showDeleted ? 'Deleted' : b.is_active ? 'Active' : 'Inactive'}</span>
+                    <span><span className="gv-muted">Opened: </span>{b.is_opened ? 'Opened' : 'Not opened yet'}</span>
+                    <span><span className="gv-muted">Counters: </span>{b.counter_count ?? '—'}</span>
+                    <span><span className="gv-muted">Staff: </span>{b.staff_count ?? '—'}</span>
+                    {canViewRate && (
+                      <span><span className="gv-muted">Current gold rate: </span>{currentRates[b.id] ? `Rs ${fmtRs(currentRates[b.id]!.rate)} / g since ${fmtSetAt(currentRates[b.id]!.effective_at)}` : 'Not set'}</span>
+                    )}
+                    {showDeleted && b.delete_reason && <span><span className="gv-muted">Delete reason: </span>{b.delete_reason}</span>}
+                  </div>
+                </DetailsRow>
+              )}
+              </Fragment>
             ))}
           </tbody>
         </table>

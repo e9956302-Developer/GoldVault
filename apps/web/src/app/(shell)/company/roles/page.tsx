@@ -1,8 +1,12 @@
 'use client';
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
+import {
+  ACTION_COLORS, ActionButton, ActionStack, DetailsRow, IconCheck, IconEye, IconPencil, IconRestore,
+  IconTrash, IconX, InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle, useEscapeClose,
+} from '@/components/record-actions';
 
 interface Role { id: string; name: string; rights: string[]; employee_count: number; deleted_at?: string | null; delete_reason?: string | null }
 interface ModuleRow { module_key: string; display_name: string; granted_to_company: boolean }
@@ -16,7 +20,7 @@ const SUFFIXES = ['use', 'manage'] as const;
 // any offending key. '*' belongs to the Owner role only.
 export default function CompanyRolesPage() {
   const [roles, setRoles] = useState<Role[] | null>(null);
-  const [deletedRoles, setDeletedRoles] = useState<Role[]>([]);
+  const [deletedRoles, setDeletedRoles] = useState<Role[] | null>(null);
   const [showDeleted, setShowDeleted] = useState(false);
   const [modules, setModules] = useState<ModuleRow[]>([]);
   const [newName, setNewName] = useState('');
@@ -31,6 +35,8 @@ export default function CompanyRolesPage() {
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<RecordTabKey>('existing');
+  const [detailsId, setDetailsId] = useState<string | null>(null);
+  useEscapeClose(detailsId !== null, () => setDetailsId(null));
 
   const load = useCallback(async () => {
     try {
@@ -113,10 +119,21 @@ export default function CompanyRolesPage() {
   const moduleKeys = new Set(modules.map((m) => m.module_key));
   const otherRights = rights.filter((r) => r !== '*' && !moduleKeys.has(r.split('.')[0]));
 
-  const pager = useRecordPager(roles ?? [], (r) => [
-    r.name, String(r.employee_count), r.rights.join(' '),
+  const shownRoles = showDeleted ? deletedRoles : roles;
+  const pager = useRecordPager(shownRoles ?? [], (r) => [
+    r.name, String(r.employee_count), r.rights.join(' '), r.delete_reason ?? '',
   ].join(' '));
-  const pager2 = useRecordPager(deletedRoles, (r) => `${r.name} ${r.delete_reason ?? ''}`);
+  const modulesCovered = (r: Role) =>
+    new Set(r.rights.filter((k) => k !== '*').map((k) => k.split('.')[0])).size;
+  const groupedRights = (r: Role): [string, string[]][] => {
+    const byModule = new Map<string, string[]>();
+    for (const key of r.rights) {
+      const mod = key.split('.')[0];
+      const label = modules.find((m) => m.module_key === mod)?.display_name ?? mod;
+      byModule.set(label, [...(byModule.get(label) ?? []), key]);
+    }
+    return [...byModule.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+  };
 
   return (
     <div>
@@ -185,79 +202,124 @@ export default function CompanyRolesPage() {
 
       {tab === 'existing' && (
         <>
-          {!roles && <p className="gv-muted">Loading…</p>}
-          {roles && roles.length === 0 && <p className="gv-muted">No roles yet.</p>}
-          {roles && roles.length > 0 && (
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.75rem', flexWrap: 'wrap' }}>
+            <h3>{showDeleted ? 'Deleted roles' : 'Existing roles'}</h3>
+            <span style={{ flex: 1 }} />
+            <ShowDeletedToggle
+              showDeleted={showDeleted}
+              noun="roles"
+              onToggle={() => {
+                setShowDeleted((value) => !value);
+                setDeletingId(null);
+                setDeleteReason('');
+                setRenamingId(null);
+                setDetailsId(null);
+              }}
+            />
+          </div>
+          {!shownRoles && <ListLoading />}
+          {shownRoles && shownRoles.length === 0 && <ListEmpty>{showDeleted ? 'No deleted roles.' : 'No roles yet.'}</ListEmpty>}
+          {shownRoles && shownRoles.length > 0 && (
             <>
             <RecordPagerBar pager={pager} noun="roles" />
             <div className="gv-table-wrap">
-            <table className="gv-table">
-              <thead><tr><th>Role</th><th className="gv-num">Staff</th><th>Permissions</th><th></th></tr></thead>
+            <table className="gv-table" style={{ width: '100%' }}>
+              <thead><tr><th>Role</th><th className="gv-num">Members</th><th>Modules</th><th>Action</th></tr></thead>
               <tbody>
                 {pager.pageRows.map((r) => (
-                  <tr key={r.id}>
+                  <Fragment key={r.id}>
+                  <tr>
                     <td>
                       {renamingId === r.id
-                        ? <input autoFocus value={renameText} onChange={(e) => setRenameText(e.target.value)} style={inputStyle} />
-                        : r.name}
+                        ? <input autoFocus aria-label={`New name for ${r.name}`} value={renameText} onChange={(e) => setRenameText(e.target.value)} style={inputStyle} />
+                        : <strong>{r.name}</strong>}
+                      <div className="gv-muted">{r.rights.includes('*') ? 'All rights (*)' : r.rights.length === 0 ? 'No rights' : `${r.rights.length} right${r.rights.length === 1 ? '' : 's'}`}</div>
                     </td>
                     <td className="gv-num">{r.employee_count}</td>
-                    <td>{r.rights.includes('*') ? 'All rights (*)' : r.rights.length === 0 ? '—' : `${r.rights.length} right${r.rights.length === 1 ? '' : 's'}`}</td>
+                    <td>{r.rights.includes('*') ? 'All' : `${modulesCovered(r)} of ${modules.length}`}</td>
                     <td style={{ whiteSpace: 'nowrap' }}>
-                      <button className="gv-btn-secondary" onClick={() => openRights(r)}>Permissions</button>{' '}
-                      {renamingId === r.id ? (
-                        <>
-                          <button className="gv-btn-secondary" disabled={busy} onClick={() => rename(r.id)}>Save</button>{' '}
-                          <button className="gv-btn-secondary" onClick={() => setRenamingId(null)}>Cancel</button>
-                        </>
-                      ) : (
-                        <button className="gv-btn-secondary" onClick={() => { setRenamingId(r.id); setRenameText(r.name); }}>Rename</button>
-                      )}{' '}
                       {deletingId === r.id ? (
-                        <>
-                          <input autoFocus placeholder="Reason (required)" value={deleteReason} onChange={(e) => setDeleteReason(e.target.value)} style={inputStyle} />{' '}
-                          <button className="gv-btn-secondary" disabled={busy} onClick={() => doDelete(r.id)}>Confirm delete</button>{' '}
-                          <button className="gv-btn-secondary" onClick={() => setDeletingId(null)}>Cancel</button>
-                        </>
+                        <InlineDeleteConfirm
+                          impact={r.employee_count > 0
+                            ? `${r.name} is held by ${r.employee_count} staff member(s); the server refuses deletion until no staff member holds it.`
+                            : `Deleting ${r.name} removes it from the role list. Its ${r.rights.length} right(s) stay on record and return if the role is restored.`}
+                          reason={deleteReason}
+                          onReasonChange={setDeleteReason}
+                          onConfirm={() => void doDelete(r.id)}
+                          onCancel={() => { setDeletingId(null); setDeleteReason(''); }}
+                          busy={busy}
+                          reasonLabel={`Reason for deleting ${r.name}`}
+                        />
+                      ) : renamingId === r.id ? (
+                        <ActionStack>
+                          <ActionButton color={ACTION_COLORS.confirm} disabled={busy} onClick={() => void rename(r.id)}>
+                            <IconCheck />
+                            {busy ? 'Saving…' : 'Save name'}
+                          </ActionButton>
+                          <ActionButton color={ACTION_COLORS.cancel} onClick={() => setRenamingId(null)}>
+                            <IconX />
+                            Cancel
+                          </ActionButton>
+                        </ActionStack>
                       ) : (
-                        <button className="gv-btn-secondary" onClick={() => { setDeletingId(r.id); setDeleteReason(''); }}>Delete</button>
+                        <>
+                          <ActionButton color={ACTION_COLORS.details} onClick={() => setDetailsId(detailsId === r.id ? null : r.id)}>
+                            <IconEye />
+                            {detailsId === r.id ? 'Close' : 'Details'}
+                          </ActionButton>
+                          {!showDeleted && (
+                            <>
+                              <ActionButton color={ACTION_COLORS.edit} onClick={() => { setRenamingId(r.id); setRenameText(r.name); }}>
+                                <IconPencil />
+                                Rename
+                              </ActionButton>
+                              <ActionButton color={ACTION_COLORS.modify} onClick={() => void openRights(r)}>
+                                <IconPencil />
+                                Permissions
+                              </ActionButton>
+                              <ActionButton color={ACTION_COLORS.delete} onClick={() => { setDeletingId(r.id); setDeleteReason(''); }}>
+                                <IconTrash />
+                                Delete
+                              </ActionButton>
+                            </>
+                          )}
+                          {showDeleted && (
+                            <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => void restore(r.id)}>
+                              <IconRestore />
+                              Restore
+                            </ActionButton>
+                          )}
+                        </>
                       )}
                     </td>
                   </tr>
+                  {detailsId === r.id && (
+                    <DetailsRow colSpan={4}>
+                      <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap', marginBottom: '0.5rem' }}>
+                        <span><span className="gv-muted">Role: </span>{r.name}</span>
+                        <span><span className="gv-muted">Members: </span>{r.employee_count}</span>
+                        <span><span className="gv-muted">Rights: </span>{r.rights.includes('*') ? 'All rights (*)' : r.rights.length}</span>
+                        {showDeleted && r.delete_reason && <span><span className="gv-muted">Delete reason: </span>{r.delete_reason}</span>}
+                      </div>
+                      {r.rights.includes('*') ? (
+                        <span className="gv-muted">Every module and right in the company package.</span>
+                      ) : r.rights.length === 0 ? (
+                        <span className="gv-muted">No rights granted.</span>
+                      ) : (
+                        <div style={{ display: 'flex', gap: '0.35rem 1.25rem', flexWrap: 'wrap' }}>
+                          {groupedRights(r).map(([label, keys]) => (
+                            <span key={label}><span className="gv-muted">{label}: </span>{keys.join(', ')}</span>
+                          ))}
+                        </div>
+                      )}
+                    </DetailsRow>
+                  )}
+                  </Fragment>
                 ))}
               </tbody>
             </table>
             </div>
             </>
-          )}
-          <p className="gv-muted">A role can only be deleted once no staff member holds it.</p>
-          <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
-            <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted
-          </label>
-          {showDeleted && (
-            deletedRoles.length === 0
-              ? <p className="gv-muted">No deleted roles.</p>
-              : (
-                <>
-                <RecordPagerBar pager={pager2} noun="deleted roles" />
-                <div className="gv-table-wrap">
-                <table className="gv-table" style={{ marginTop: '0.5rem' }}>
-                  <thead><tr><th>Role</th><th>Reason</th><th></th></tr></thead>
-                  <tbody>
-                    {pager2.pageRows.map((r) => (
-                      <tr key={r.id}>
-                        <td>{r.name}</td>
-                        <td className="gv-muted">{r.delete_reason ?? ''}</td>
-                        <td style={{ whiteSpace: 'nowrap' }}>
-                          <button className="gv-btn-secondary" disabled={busy} onClick={() => restore(r.id)}>Restore</button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                </div>
-                </>
-              )
           )}
         </>
       )}

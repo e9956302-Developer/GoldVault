@@ -1,10 +1,15 @@
 'use client';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { focusField, formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
+import {
+  ACTION_COLORS, ActionButton, ActionStack, DeletedBadge, DetailsRow, IconCheck, IconEye, IconPencil,
+  IconRestore, IconTrash, IconX, InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle,
+  StatusSwitch, ToneBadge, useEscapeClose,
+} from '@/components/record-actions';
 
 interface StaffBranch { id: string; name: string; is_primary?: boolean }
 interface StaffRole { id: string; name: string }
@@ -16,6 +21,8 @@ interface Staff {
   is_active: boolean;
   roles: StaffRole[];
   branches: StaffBranch[];
+  totp_enrolled?: boolean;
+  last_login_at?: string | null;
   delete_reason?: string | null;
 }
 interface Role { id: string; name: string }
@@ -45,6 +52,9 @@ export default function CompanyStaffPage() {
   const [resetTotpId, setResetTotpId] = useState<string | null>(null);
   const [resetPassword, setResetPassword] = useState('');
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [detailsId, setDetailsId] = useState<string | null>(null);
+  const [detailsOverrides, setDetailsOverrides] = useState<Override[] | null>(null);
+  useEscapeClose(detailsId !== null, () => setDetailsId(null));
   const [deleteReason, setDeleteReason] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -175,6 +185,23 @@ export default function CompanyStaffPage() {
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
+  async function toggleActive(s: Staff) {
+    setBusy(true); setError(''); setNotice('');
+    try {
+      await api(`/company/staff/${s.id}`, { method: 'PATCH', body: JSON.stringify({ isActive: !s.is_active }) });
+      setNotice(`${s.full_name} is now ${!s.is_active ? 'active' : 'inactive'}.`);
+      load(showDeleted);
+    } catch (err: any) { setError(err.message); } finally { setBusy(false); }
+  }
+
+  async function toggleDetails(s: Staff) {
+    if (detailsId === s.id) { setDetailsId(null); return; }
+    setDetailsId(s.id);
+    setDetailsOverrides(null);
+    try { setDetailsOverrides(await api<Override[]>(`/company/staff/${s.id}/rights`)); }
+    catch { setDetailsOverrides([]); }
+  }
+
   // REQ-139 shortcuts: the create / edit form lives on the Create tab,
   // so F2 saves it only while that tab is showing — and never while the
   // inline password-reset or delete-reason prompt is open on the
@@ -301,65 +328,150 @@ export default function CompanyStaffPage() {
 
       {tab === 'existing' && (
       <>
-      <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer', marginBottom: '0.75rem' }}>
-        <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted
-      </label>
-      {!rows && <p className="gv-muted">Loading…</p>}
-      {rows && rows.length === 0 && <p className="gv-muted">No staff accounts found.</p>}
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.75rem', flexWrap: 'wrap' }}>
+        <h3>{showDeleted ? 'Deleted employees' : 'Existing employees'}</h3>
+        <span style={{ flex: 1 }} />
+        <ShowDeletedToggle
+          showDeleted={showDeleted}
+          noun="employees"
+          onToggle={() => {
+            setShowDeleted((value) => !value);
+            setDeletingId(null);
+            setDeleteReason('');
+            setResetId(null);
+            setResetTotpId(null);
+            setDetailsId(null);
+          }}
+        />
+      </div>
+      {!rows && <ListLoading />}
+      {rows && rows.length === 0 && <ListEmpty>{showDeleted ? 'No deleted employees.' : 'No staff accounts found.'}</ListEmpty>}
       {rows && rows.length > 0 && (
         <>
         <RecordPagerBar pager={pager} noun="staff accounts" />
         <div className="gv-table-wrap">
-        <table className="gv-table">
-          <thead><tr><th>Name</th><th>Login email</th><th>Roles</th><th>Home branch</th><th>Status</th><th></th></tr></thead>
+        <table className="gv-table" style={{ width: '100%' }}>
+          <thead><tr><th>Employee</th><th>Status</th><th>Branch</th><th>Role</th><th>Authenticator</th><th>Action</th></tr></thead>
           <tbody>
             {pager.pageRows.map((s) => (
-              <tr key={s.id}>
-                <td>{s.full_name}</td>
-                <td>{s.login_email ?? '—'}</td>
-                <td>{s.roles.map((r) => r.name).join(', ') || '—'}</td>
-                <td>{branchName(s.home_branch_id)}</td>
-                <td>{showDeleted ? 'Deleted' : s.is_active ? 'Active' : 'Inactive'}</td>
+              <Fragment key={s.id}>
+              <tr>
+                <td>
+                  <strong>{s.full_name}</strong>
+                  <div className="gv-muted">{s.login_email ?? '—'}</div>
+                </td>
                 <td style={{ whiteSpace: 'nowrap' }}>
-                  {showDeleted ? (
-                    <>
-                      <span className="gv-muted">{s.delete_reason ?? ''}</span>{' '}
-                      <button className="gv-btn-secondary" disabled={busy} onClick={() => restore(s.id)}>Restore</button>
-                    </>
+                  {showDeleted ? <DeletedBadge /> : (
+                    <StatusSwitch
+                      checked={s.is_active}
+                      ariaLabel={`${s.full_name} active`}
+                      disabled={busy}
+                      onToggle={() => void toggleActive(s)}
+                    />
+                  )}
+                </td>
+                <td>{branchName(s.home_branch_id)}</td>
+                <td>{s.roles.map((r) => r.name).join(', ') || '—'}</td>
+                <td style={{ whiteSpace: 'nowrap' }}>
+                  {s.totp_enrolled ? <ToneBadge tone="ok">Enrolled</ToneBadge> : <ToneBadge tone="muted">Not enrolled</ToneBadge>}
+                </td>
+                <td style={{ whiteSpace: 'nowrap' }}>
+                  {deletingId === s.id ? (
+                    <InlineDeleteConfirm
+                      impact={`Deleting ${s.full_name} removes the account from the staff list and blocks sign-in. Roles and branch assignments stay on record and return if the account is restored.`}
+                      reason={deleteReason}
+                      onReasonChange={setDeleteReason}
+                      onConfirm={() => void doDelete(s.id)}
+                      onCancel={() => { setDeletingId(null); setDeleteReason(''); }}
+                      busy={busy}
+                      reasonLabel={`Reason for deleting ${s.full_name}`}
+                    />
+                  ) : resetId === s.id ? (
+                    <div style={{ minWidth: 'min(14rem, 70vw)', whiteSpace: 'normal' }}>
+                      <input autoFocus type="password" aria-label={`New password for ${s.full_name}`} placeholder="New password (min 8)" value={resetPassword} onChange={(e) => setResetPassword(e.target.value)} style={{ ...inputStyle, width: '100%', marginBottom: '0.45rem' }} />
+                      <ActionStack>
+                        <ActionButton color={ACTION_COLORS.confirm} disabled={busy} onClick={() => void doReset(s.id)}>
+                          <IconCheck />
+                          {busy ? 'Saving…' : 'Save password'}
+                        </ActionButton>
+                        <ActionButton color={ACTION_COLORS.cancel} onClick={() => setResetId(null)}>
+                          <IconX />
+                          Cancel
+                        </ActionButton>
+                      </ActionStack>
+                    </div>
+                  ) : resetTotpId === s.id ? (
+                    <div style={{ minWidth: 'min(14rem, 70vw)', whiteSpace: 'normal' }}>
+                      <p style={{ margin: '0 0 0.45rem', color: 'var(--gv-danger)' }}>
+                        Reset the authenticator for {s.full_name}? Live sessions are revoked and a new authenticator is enrolled at the next sign-in.
+                      </p>
+                      <ActionStack>
+                        <ActionButton color={ACTION_COLORS.confirm} disabled={busy} onClick={() => void doResetTotp(s.id)}>
+                          <IconCheck />
+                          {busy ? 'Resetting…' : 'Confirm reset'}
+                        </ActionButton>
+                        <ActionButton color={ACTION_COLORS.cancel} onClick={() => setResetTotpId(null)}>
+                          <IconX />
+                          Cancel
+                        </ActionButton>
+                      </ActionStack>
+                    </div>
                   ) : (
                     <>
-                      <button className="gv-btn-secondary" onClick={() => startEdit(s)}>Edit</button>{' '}
-                      {resetId === s.id ? (
+                      <ActionButton color={ACTION_COLORS.details} onClick={() => void toggleDetails(s)}>
+                        <IconEye />
+                        {detailsId === s.id ? 'Close' : 'Details'}
+                      </ActionButton>
+                      {!showDeleted && (
                         <>
-                          <input autoFocus type="password" placeholder="New password (min 8)" value={resetPassword} onChange={(e) => setResetPassword(e.target.value)} style={inputStyle} />{' '}
-                          <button className="gv-btn-secondary" disabled={busy} onClick={() => doReset(s.id)}>Save password</button>{' '}
-                          <button className="gv-btn-secondary" onClick={() => setResetId(null)}>Cancel</button>
+                          <ActionButton color={ACTION_COLORS.edit} onClick={() => void startEdit(s)}>
+                            <IconPencil />
+                            Edit
+                          </ActionButton>
+                          <ActionButton color={ACTION_COLORS.modify} onClick={() => { setResetId(s.id); setResetPassword(''); }}>
+                            <IconPencil />
+                            Reset password
+                          </ActionButton>
+                          <ActionButton color={ACTION_COLORS.modify} onClick={() => setResetTotpId(s.id)}>
+                            <IconPencil />
+                            Reset authenticator
+                          </ActionButton>
+                          <ActionButton color={ACTION_COLORS.delete} onClick={() => { setDeletingId(s.id); setDeleteReason(''); }}>
+                            <IconTrash />
+                            Delete
+                          </ActionButton>
                         </>
-                      ) : (
-                        <button className="gv-btn-secondary" onClick={() => { setResetId(s.id); setResetPassword(''); }}>Reset password</button>
-                      )}{' '}
-                      {resetTotpId === s.id ? (
-                        <>
-                          <span>Reset the authenticator for {s.full_name}? </span>
-                          <button className="gv-btn-secondary" disabled={busy} onClick={() => doResetTotp(s.id)}>Confirm reset</button>{' '}
-                          <button className="gv-btn-secondary" onClick={() => setResetTotpId(null)}>Cancel</button>
-                        </>
-                      ) : (
-                        <button className="gv-btn-secondary" onClick={() => setResetTotpId(s.id)}>Reset authenticator</button>
-                      )}{' '}
-                      {deletingId === s.id ? (
-                        <>
-                          <input autoFocus placeholder="Reason (required)" value={deleteReason} onChange={(e) => setDeleteReason(e.target.value)} style={inputStyle} />{' '}
-                          <button className="gv-btn-secondary" disabled={busy} onClick={() => doDelete(s.id)}>Confirm delete</button>{' '}
-                          <button className="gv-btn-secondary" onClick={() => setDeletingId(null)}>Cancel</button>
-                        </>
-                      ) : (
-                        <button className="gv-btn-secondary" onClick={() => { setDeletingId(s.id); setDeleteReason(''); }}>Delete</button>
+                      )}
+                      {showDeleted && (
+                        <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => void restore(s.id)}>
+                          <IconRestore />
+                          Restore
+                        </ActionButton>
                       )}
                     </>
                   )}
                 </td>
               </tr>
+              {detailsId === s.id && (
+                <DetailsRow colSpan={6}>
+                  <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+                    <span><span className="gv-muted">Employee: </span>{s.full_name}</span>
+                    <span><span className="gv-muted">Login email: </span>{s.login_email ?? '—'}</span>
+                    <span><span className="gv-muted">Status: </span>{showDeleted ? 'Deleted' : s.is_active ? 'Active' : 'Inactive'}</span>
+                    <span><span className="gv-muted">Home branch: </span>{branchName(s.home_branch_id)}</span>
+                    <span><span className="gv-muted">Branches: </span>{s.branches.map((b) => b.name).join(', ') || '—'}</span>
+                    <span><span className="gv-muted">Roles: </span>{s.roles.map((r) => r.name).join(', ') || '—'}</span>
+                    <span><span className="gv-muted">Authenticator: </span>{s.totp_enrolled ? 'Enrolled' : 'Not enrolled'}</span>
+                    <span><span className="gv-muted">Last sign-in: </span>{s.last_login_at ? new Date(s.last_login_at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : 'Never'}</span>
+                    <span>
+                      <span className="gv-muted">Rights overrides: </span>
+                      {detailsOverrides === null ? 'Loading…' : detailsOverrides.length === 0 ? 'None' : detailsOverrides.map((o) => `${o.effect} ${o.right_key}`).join(', ')}
+                    </span>
+                    {showDeleted && s.delete_reason && <span><span className="gv-muted">Delete reason: </span>{s.delete_reason}</span>}
+                  </div>
+                </DetailsRow>
+              )}
+              </Fragment>
             ))}
           </tbody>
         </table>

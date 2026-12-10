@@ -110,7 +110,12 @@ export class CompanyAdminService {
   async listBranches(user: AuthedUser, deleted = false) {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
-        `SELECT id, name, code, is_opened, is_active, deleted_at, delete_reason
+        `SELECT id, name, code, is_opened, is_active, deleted_at, delete_reason,
+                (SELECT COUNT(*)::int FROM cash_counters cc
+                  WHERE cc.branch_id = branches.id AND cc.deleted_at IS NULL) AS counter_count,
+                (SELECT COUNT(*)::int FROM employee_branches eb
+                   JOIN employees e ON e.id = eb.employee_id AND e.deleted_at IS NULL
+                  WHERE eb.branch_id = branches.id) AS staff_count
            FROM branches
           WHERE (CASE WHEN $1 THEN deleted_at IS NOT NULL ELSE deleted_at IS NULL END)
           ORDER BY code`,
@@ -213,6 +218,7 @@ export class CompanyAdminService {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT e.id, e.full_name, e.login_email, e.branch_id AS home_branch_id, e.is_active,
+                (e.totp_secret IS NOT NULL) AS totp_enrolled, e.last_login_at,
                 e.pay_method, e.employee_code,
                 e.created_at, e.deleted_at, e.delete_reason,
                 COALESCE((SELECT jsonb_agg(jsonb_build_object('id', r.id, 'name', r.name))
