@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
 import { IsDateString, IsInt, IsOptional, IsString, Min, MinLength } from 'class-validator';
 import { SubscriptionsOpsService } from './subscriptions-ops.service';
+import { BranchPlanService } from './branch-plan.service';
 import { CurrentUser } from '../auth/decorators';
 import { AuthedUser } from '../auth/auth.types';
 
@@ -12,10 +13,16 @@ class ExtendDto {
 class ReasonDto {
   @IsString() @MinLength(1) reason: string;
 }
+class AssignPlanDto {
+  @IsString() @MinLength(1) planId: string;
+}
+class RenewPlanDto {
+  @IsOptional() @IsString() planId?: string;
+}
 
 @Controller()
 export class SubscriptionsOpsController {
-  constructor(private readonly ops: SubscriptionsOpsService) {}
+  constructor(private readonly ops: SubscriptionsOpsService, private readonly branchPlan: BranchPlanService) {}
 
   @Get('admin/companies/:id/subscriptions')
   companySubscriptions(@CurrentUser() user: AuthedUser, @Param('id') id: string) {
@@ -40,6 +47,33 @@ export class SubscriptionsOpsController {
   @Post('admin/branch-subscriptions/:id/cancel')
   cancel(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: ReasonDto) {
     return this.ops.cancel(user, id, dto);
+  }
+
+  // Per-branch packages (Batch 1): SaaS Admin assigns/changes/renews a
+  // branch's package; preview feeds the Batch 2 price/credit confirm.
+  @Post('admin/branches/:id/assign-plan')
+  assignBranchPlan(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: AssignPlanDto) {
+    return this.branchPlan.assignBranchPlan(user, id, dto.planId);
+  }
+
+  @Post('admin/branches/:id/renew')
+  renewBranch(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: RenewPlanDto) {
+    return this.branchPlan.renewBranch(user, id, dto.planId);
+  }
+
+  @Get('admin/branches/:id/plan-preview')
+  planPreview(
+    @CurrentUser() user: AuthedUser,
+    @Param('id') id: string,
+    @Query('planId') planId: string,
+    @Query('mode') mode?: string,
+  ) {
+    return this.branchPlan.planPreview(user, id, planId, mode === 'renew' ? 'renew' : 'assign');
+  }
+
+  @Post('admin/companies/:id/assign-plan-all')
+  assignPlanAll(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: AssignPlanDto) {
+    return this.branchPlan.assignPlanAll(user, id, dto.planId);
   }
 
   @Get('company/subscription')

@@ -95,12 +95,22 @@ export class CountersService {
     requireRight(user, 'counters.manage');
     vText(dto.name, 'Counter name', { required: true, max: 80 });
     return this.db.withTenant(user.companyId, async (client) => {
-      // Plan cap (REQ-147): counters per branch from the subscription
-      // snapshot; NULL/absent = unlimited (Enterprise, legacy companies).
-      const sub = await client.query(
-        'SELECT snapshot FROM company_subscriptions WHERE company_id = $1 ORDER BY created_at DESC LIMIT 1',
-        [user.companyId],
+      // Plan cap (REQ-147; per-branch Batch 1): counters per branch from
+      // THAT branch's subscription snapshot (Basic 1 / Medium 2 /
+      // Enterprise 10); a branch without a subscription falls back to
+      // the company snapshot as before. NULL/absent = unlimited (legacy
+      // companies). Counters already above a downgraded cap keep
+      // working — only creating new ones blocks.
+      let sub = await client.query(
+        'SELECT snapshot FROM branch_subscriptions WHERE branch_id = $1 AND deleted_at IS NULL',
+        [dto.branchId],
       );
+      if (!sub.rows[0]) {
+        sub = await client.query(
+          'SELECT snapshot FROM company_subscriptions WHERE company_id = $1 ORDER BY created_at DESC LIMIT 1',
+          [user.companyId],
+        );
+      }
       const snap = (sub.rows[0]?.snapshot ?? {}) as Record<string, any>;
       const limitRaw = snap.counter_limit ?? snap.counterLimit ?? null;
       const limit = limitRaw === null || limitRaw === undefined ? null : Number(limitRaw);

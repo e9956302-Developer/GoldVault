@@ -6,6 +6,7 @@ import { AuthService } from '../auth/auth.service';
 import { AuthedUser } from '../auth/auth.types';
 import { allPagesForModules, pagesForModule } from './page-registry';
 import { NotificationsService, NotificationRow } from '../notifications/notifications.service';
+import { snapshotModules, snapshotPages } from '../subscriptions/branch-plan-terms';
 
 /**
  * The ONE module registry (spec sections 9/16, build rule 7).
@@ -25,12 +26,30 @@ export class ModulesService {
     if (!user.isPlatform) throw new ForbiddenException('SaaS admin only');
   }
 
-  /** Registry with this company's grants and the caller's rights. Each
-   *  module also carries its pages (page registry) with the company's
-   *  page-level grant state: a company with NO company_pages rows at all
-   *  is legacy/grandfathered and holds every page of its granted modules. */
+  /** Registry with the caller's package grants and rights. Per-branch
+   *  packages (Batch 1): branch staff resolve modules/pages from their
+   *  HOME BRANCH subscription snapshot; no-home-branch accounts
+   *  (owner/company admin) resolve from the company union
+   *  (company_modules/company_pages, synced on every assign/change).
+   *  Legacy snapshots without module/page lists fall back to the union;
+   *  a company with NO company_pages rows at all is legacy/grandfathered
+   *  and holds every page of its granted modules. */
   async myModules(user: AuthedUser) {
     return this.db.withTenant(user.companyId, async (client) => {
+      let branchModuleSet: Set<string> | null = null;
+      let branchPageSet: Set<string> | null = null;
+      if (user.branchId) {
+        const sub = await client.query(
+          'SELECT snapshot FROM branch_subscriptions WHERE branch_id = $1 AND deleted_at IS NULL',
+          [user.branchId],
+        );
+        if (sub.rows[0]) {
+          const modules = snapshotModules(sub.rows[0].snapshot);
+          if (modules !== null) branchModuleSet = new Set(modules);
+          const pages = snapshotPages(sub.rows[0].snapshot);
+          if (pages !== null) branchPageSet = new Set(pages);
+        }
+      }
       const res = await client.query(
         `SELECT r.module_key, r.display_name, r.sort_order,
                 (cm.module_key IS NOT NULL) AS granted_to_company
@@ -43,18 +62,22 @@ export class ModulesService {
         'SELECT page_key FROM company_pages WHERE company_id = $1',
         [user.companyId],
       );
-      const grantedPages = new Set(pageRes.rows.map((r) => r.page_key));
+      const grantedPages = branchPageSet ?? new Set(pageRes.rows.map((r) => r.page_key));
       const pageGated = grantedPages.size > 0;
-      return res.rows.map((row) => ({
-        ...row,
-        usable_by_me:
-          row.granted_to_company &&
-          (user.rights.includes('*') || user.rights.includes(`${row.module_key}.use`)),
-        pages: pagesForModule(row.module_key).map((page) => ({
-          ...page,
-          granted_to_company: pageGated ? grantedPages.has(page.page_key) : row.granted_to_company,
-        })),
-      }));
+      return res.rows.map((row) => {
+        const granted = branchModuleSet ? branchModuleSet.has(row.module_key) : row.granted_to_company;
+        return {
+          ...row,
+          granted_to_company: granted,
+          usable_by_me:
+            granted &&
+            (user.rights.includes('*') || user.rights.includes(`${row.module_key}.use`)),
+          pages: pagesForModule(row.module_key).map((page) => ({
+            ...page,
+            granted_to_company: pageGated ? grantedPages.has(page.page_key) : granted,
+          })),
+        };
+      });
     });
   }
 
@@ -195,6 +218,9 @@ export class ModulesService {
         const plan = planRes.rows[0];
         if (!plan) throw new NotFoundException('Plan not found');
         if (!plan.is_active) throw new BadRequestException('Plan is not active');
+        // Per-branch packages: the onboarding plan is the first branch's
+        // package AND the company default new branches auto-subscribe to.
+        await client.query('UPDATE companies SET default_plan_id = $2 WHERE id = $1', [companyId, plan.id]);
         const pm = await client.query('SELECT module_key FROM plan_modules WHERE plan_id = $1 ORDER BY module_key', [plan.id]);
         const moduleKeys: string[] = pm.rows.map((r: any) => r.module_key);
         for (const key of moduleKeys) {

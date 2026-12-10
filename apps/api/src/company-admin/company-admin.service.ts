@@ -6,6 +6,7 @@ import { AuthService } from '../auth/auth.service';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
 import { NotificationsService, NotificationRow } from '../notifications/notifications.service';
+import { BranchPlanService } from '../subscriptions/branch-plan.service';
 
 const MANAGE = 'company_admin.manage';
 
@@ -33,6 +34,7 @@ export class CompanyAdminService {
     private readonly audit: AuditService,
     private readonly auth: AuthService,
     private readonly notifications: NotificationsService,
+    private readonly branchPlan: BranchPlanService,
   ) {}
 
   private ctx(user: AuthedUser, entityTable: string) {
@@ -42,26 +44,40 @@ export class CompanyAdminService {
     };
   }
 
-  /** Branch/employee limits from the latest subscription snapshot (spec 16).
-   *  No subscription recorded yet -> no limit enforced (null). */
-  private async planLimits(client: any, companyId: string): Promise<{ branchLimit: number | null; employeeLimit: number | null }> {
-    const res = await client.query(
-      'SELECT snapshot, branch_limit_override FROM company_subscriptions WHERE company_id = $1 ORDER BY created_at DESC LIMIT 1',
-      [companyId],
-    );
-    if (!res.rows[0]) return { branchLimit: null, employeeLimit: null };
-    const s = (res.rows[0].snapshot ?? {}) as Record<string, any>;
-    const pick = (...keys: string[]): number | null => {
-      for (const k of keys) {
+  /**
+   * Staff limit for a new employee (per-branch packages, Batch 1): the
+   * HOME BRANCH plan's employee_limit, counted over that branch's staff
+   * (owner excluded). No home branch, or a branch without a subscription,
+   * falls back to the legacy company-wide snapshot + count. There is NO
+   * branch cap: branch_limit/override no longer gate branch creation.
+   * No subscription recorded yet -> no limit enforced (null).
+   */
+  private async staffLimit(
+    client: any,
+    companyId: string,
+    homeBranchId: string | null,
+  ): Promise<{ limit: number | null; branchScoped: boolean }> {
+    const pick = (snap: any): number | null => {
+      const s = (snap ?? {}) as Record<string, any>;
+      for (const k of ['employee_limit', 'employeeLimit', 'max_employees', 'maxEmployees']) {
         const v = s[k];
         if (v !== undefined && v !== null && !Number.isNaN(Number(v))) return Number(v);
       }
       return null;
     };
-    return {
-      branchLimit: res.rows[0].branch_limit_override ?? pick('branch_limit', 'branchLimit', 'max_branches', 'maxBranches'),
-      employeeLimit: pick('employee_limit', 'employeeLimit', 'max_employees', 'maxEmployees'),
-    };
+    if (homeBranchId) {
+      const bs = await client.query(
+        'SELECT snapshot FROM branch_subscriptions WHERE branch_id = $1 AND deleted_at IS NULL',
+        [homeBranchId],
+      );
+      if (bs.rows[0]) return { limit: pick(bs.rows[0].snapshot), branchScoped: true };
+    }
+    const res = await client.query(
+      'SELECT snapshot FROM company_subscriptions WHERE company_id = $1 ORDER BY created_at DESC LIMIT 1',
+      [companyId],
+    );
+    if (!res.rows[0]) return { limit: null, branchScoped: false };
+    return { limit: pick(res.rows[0].snapshot), branchScoped: false };
   }
 
   /**
@@ -129,14 +145,13 @@ export class CompanyAdminService {
 
   async createBranch(user: AuthedUser, dto: { name: string; code: string }) {
     requireRight(user, MANAGE);
-    return this.db.withTenant(user.companyId, async (client) => {
-      const { branchLimit } = await this.planLimits(client, user.companyId);
-      if (branchLimit !== null) {
-        const count = await client.query('SELECT COUNT(*)::int AS n FROM branches WHERE deleted_at IS NULL');
-        if (count.rows[0].n >= branchLimit) {
-          throw new ConflictException(`Branch limit reached: the company's plan allows ${branchLimit} branch(es). Upgrade the plan or ask the SaaS admin for a branch-limit override.`);
-        }
-      }
+    let noteRows: NotificationRow[] = [];
+    const result = await this.db.withTenant(user.companyId, async (client) => {
+      // Per-branch packages: NO branch cap — a company may add unlimited
+      // branches; each new branch auto-subscribes to the company default
+      // plan at that plan's full price (invoice raised, work not blocked
+      // awaiting payment). Grandfathered companies (no default plan)
+      // create the branch without a subscription, as before.
       let res: any;
       try {
         res = await client.query(
@@ -152,8 +167,24 @@ export class CompanyAdminService {
         await this.audit.log(client, { ...this.ctx(user, 'print_templates'), branchId: res.rows[0].id, entityId: res.rows[0].id, action: 'create', newValue: 'Sample print templates seeded by system' });
       }
       await this.audit.log(client, { ...this.ctx(user, 'branches'), entityId: res.rows[0].id, action: 'create', newValue: dto.name });
-      return { id: res.rows[0].id };
+      const subscribed = await this.branchPlan.assignDefaultPlanForNewBranch(
+        client, user, user.companyId, res.rows[0].id,
+      );
+      if (subscribed) noteRows = subscribed.noteRows;
+      return {
+        id: res.rows[0].id,
+        subscription: subscribed
+          ? {
+              planName: (subscribed.result.branchSubscription.snapshot as any)?.plan_name ?? null,
+              invoiceNo: subscribed.result.invoice?.invoiceNo ?? null,
+              total: subscribed.result.total,
+              periodEnd: subscribed.result.periodEnd,
+            }
+          : null,
+      };
     });
+    await this.notifications.emit(noteRows);
+    return result;
   }
 
   async updateBranch(user: AuthedUser, id: string, dto: { name?: string; code?: string }) {
@@ -254,23 +285,29 @@ export class CompanyAdminService {
     const passwordHash = await this.auth.hashPassword(dto.password);
     let noteRows: NotificationRow[] = [];
     const result = await this.db.withTenant(user.companyId, async (client) => {
-      const { employeeLimit } = await this.planLimits(client, user.companyId);
-      if (employeeLimit !== null) {
-        const count = await client.query(
-          `SELECT COUNT(*)::int AS n FROM employees e WHERE e.deleted_at IS NULL
-             AND NOT EXISTS (SELECT 1 FROM employee_roles er JOIN roles r ON r.id = er.role_id
-                              WHERE er.employee_id = e.id AND r.name = 'Owner' AND r.deleted_at IS NULL)`,
-        );
-        if (count.rows[0].n >= employeeLimit) {
-          throw new ConflictException(`Employee limit reached: the company's plan allows ${employeeLimit} employee(s).`);
-        }
-      }
       const roleIds = [...new Set(dto.roleIds ?? [])];
       const branchIds = [...new Set(dto.branchIds ?? [])];
       await this.assertRolesOwned(client, user.companyId, roleIds);
       await this.assertBranchesOwned(client, user.companyId, branchIds);
       const homeBranchId = dto.homeBranchId ?? branchIds[0] ?? null;
       if (homeBranchId) await this.assertBranchesOwned(client, user.companyId, [homeBranchId]);
+      const { limit: employeeLimit, branchScoped } = await this.staffLimit(client, user.companyId, homeBranchId);
+      if (employeeLimit !== null) {
+        const count = await client.query(
+          `SELECT COUNT(*)::int AS n FROM employees e WHERE e.deleted_at IS NULL
+             AND ($1::uuid IS NULL OR e.branch_id = $1)
+             AND NOT EXISTS (SELECT 1 FROM employee_roles er JOIN roles r ON r.id = er.role_id
+                              WHERE er.employee_id = e.id AND r.name = 'Owner' AND r.deleted_at IS NULL)`,
+          [branchScoped ? homeBranchId : null],
+        );
+        if (count.rows[0].n >= employeeLimit) {
+          throw new ConflictException(
+            branchScoped
+              ? `Employee limit reached: this branch's plan allows ${employeeLimit} employee(s).`
+              : `Employee limit reached: the company's plan allows ${employeeLimit} employee(s).`,
+          );
+        }
+      }
       const res = await client.query(
         `INSERT INTO employees (company_id, branch_id, full_name, login_email, password_hash)
          VALUES ($1,$2,$3,$4,$5) RETURNING id`,

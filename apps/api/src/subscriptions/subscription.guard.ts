@@ -1,10 +1,11 @@
 import { CanActivate, ExecutionContext, ForbiddenException, Injectable } from '@nestjs/common';
 import { DbService } from '../db/db.service';
 import { deriveBranchStatus, BranchSubRow } from './subscription-status';
+import { snapshotModules } from './branch-plan-terms';
 
 /**
- * REQ-148: operational route -> module key. When a subscribed company does
- * not hold the module in company_modules, the API refuses with
+ * REQ-148: operational route -> module key. When the employee's home
+ * branch package does not hold the module, the API refuses with
  * MODULE_NOT_IN_PLAN (the menu hiding alone is not enforcement). Ordered:
  * longer prefixes first. /api/attachments is deliberately absent — it is on
  * the renewal allowlist for payment evidence; record attachments stay
@@ -97,27 +98,50 @@ export class SubscriptionGuard implements CanActivate {
       [user.employeeId],
     );
     const branchId = emps[0]?.branch_id;
-    if (!branchId) return true;
-    const subs = await this.db.platformQuery<BranchSubRow & { id: string }>(
-      `SELECT id, status, trial_ends_on::text, current_period_end::text, grace_ends_on::text, snapshot
-         FROM branch_subscriptions WHERE branch_id = $1 AND deleted_at IS NULL`,
-      [branchId],
-    );
+    const subs = branchId
+      ? await this.db.platformQuery<BranchSubRow & { id: string; snapshot: Record<string, unknown> | null }>(
+          `SELECT id, status, trial_ends_on::text, current_period_end::text, grace_ends_on::text, snapshot
+             FROM branch_subscriptions WHERE branch_id = $1 AND deleted_at IS NULL`,
+          [branchId],
+        )
+      : [];
     const sub = subs[0];
-    if (!sub) return true; // grandfathered: no subscription record, no gate
+    if (branchId && !sub) return true; // grandfathered branch: no subscription record, no gate
 
-    // REQ-148 module gate: a subscribed company's API access follows its
-    // granted modules (company_modules), so a plan change (e.g. Basic
-    // Option 1 <-> Option 2) changes reachability from the change, even
-    // where role rights were assigned earlier.
+    // REQ-148 module gate, per branch (Batch 1): branch staff follow
+    // their HOME BRANCH snapshot's modules, so two branches on different
+    // packages have different reachability and a plan change applies
+    // from the change, even where role rights were assigned earlier.
+    // No-home-branch accounts (owner/company admin) follow the company
+    // union (company_modules, kept in sync on every assign/change).
+    // A legacy snapshot without a module list falls back to the union
+    // exactly as before. A company with no live branch subscription and
+    // no grants at all is grandfathered and never module-gated.
     if (!allowlisted) {
       const hit = ROUTE_MODULES.find(([p]) => path === p || path.startsWith(`${p}/`));
       if (hit) {
-        const grants = await this.db.platformQuery(
-          'SELECT 1 FROM company_modules WHERE company_id = $1 AND module_key = $2',
-          [user.companyId, hit[1]],
-        );
-        if (!grants.length) {
+        const branchModules = sub ? snapshotModules(sub.snapshot) : null;
+        let granted: boolean;
+        if (branchModules !== null) {
+          granted = branchModules.includes(hit[1]);
+        } else {
+          const grants = await this.db.platformQuery<{ module_key: string }>(
+            'SELECT module_key FROM company_modules WHERE company_id = $1',
+            [user.companyId],
+          );
+          if (grants.length > 0) {
+            granted = grants.some((g) => g.module_key === hit[1]);
+          } else if (sub) {
+            granted = false; // subscribed branch, empty union: nothing granted
+          } else {
+            const live = await this.db.platformQuery(
+              'SELECT 1 FROM branch_subscriptions WHERE company_id = $1 AND deleted_at IS NULL LIMIT 1',
+              [user.companyId],
+            );
+            granted = live.length === 0; // grandfathered company: no gate
+          }
+        }
+        if (!granted) {
           throw new ForbiddenException({
             code: 'MODULE_NOT_IN_PLAN',
             message: 'This feature is not part of your current package.',
@@ -126,6 +150,7 @@ export class SubscriptionGuard implements CanActivate {
       }
     }
 
+    if (!sub) return true; // no home branch: no expiry gate (union only)
     const derived = deriveBranchStatus(sub, today);
     if (derived !== sub.status && derived !== 'suspended' && derived !== 'cancelled') {
       // Opportunistic write-back of the evaluated state (never blocks the request).
