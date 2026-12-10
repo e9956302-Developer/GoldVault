@@ -263,6 +263,14 @@ export class AdminLifecycleService {
         entityTable: 'companies',
         entityId: companyId,
       });
+      // Batch 2: the company's own admins are told too (same transaction).
+      noteRows.push(...await this.notifications.notify(client, 'subscription_suspended', {
+        title: 'Subscription suspended',
+        body: `${cur.rows[0].name} · ${reason}`,
+        companyId,
+        entityTable: 'companies',
+        entityId: companyId,
+      }));
       return { ok: true, status: 'blocked' };
     });
     await this.notifications.emit(noteRows);
@@ -318,6 +326,13 @@ export class AdminLifecycleService {
         entityTable: 'companies',
         entityId: companyId,
       });
+      noteRows.push(...await this.notifications.notify(client, 'subscription_cancelled', {
+        title: 'Subscription cancelled',
+        body: `${cur.rows[0].name} · ${reason}`,
+        companyId,
+        entityTable: 'companies',
+        entityId: companyId,
+      }));
       return { ok: true, status: 'blocked', subscriptionsCancelled: cs.rowCount + bs.rowCount };
     });
     await this.notifications.emit(noteRows);
@@ -398,6 +413,13 @@ export class AdminLifecycleService {
         entityTable: 'companies',
         entityId: companyId,
       });
+      noteRows.push(...await this.notifications.notify(client, 'subscription_reactivated', {
+        title: 'Subscription reactivated',
+        body: cur.rows[0].name,
+        companyId,
+        entityTable: 'companies',
+        entityId: companyId,
+      }));
       return { ok: true, status: 'active' };
     });
     await this.notifications.emit(noteRows);

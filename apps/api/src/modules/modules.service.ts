@@ -5,6 +5,7 @@ import { seedBranchSampleTemplates } from '../printing/sample-templates';
 import { AuthService } from '../auth/auth.service';
 import { AuthedUser } from '../auth/auth.types';
 import { allPagesForModules, pagesForModule } from './page-registry';
+import { NotificationsService, NotificationRow } from '../notifications/notifications.service';
 
 /**
  * The ONE module registry (spec sections 9/16, build rule 7).
@@ -17,6 +18,7 @@ export class ModulesService {
     private readonly db: DbService,
     private readonly audit: AuditService,
     private readonly auth: AuthService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   private requirePlatform(user: AuthedUser) {
@@ -129,7 +131,8 @@ export class ModulesService {
       );
     }
     const passwordHash = await this.auth.hashPassword(dto.adminPassword);
-    return this.db.withTransaction(async (client) => {
+    let noteRows: NotificationRow[] = [];
+    const result = await this.db.withTransaction(async (client) => {
       const comp = await client.query('INSERT INTO companies (name) VALUES ($1) RETURNING id', [dto.name]);
       const companyId: string = comp.rows[0].id;
       const br = await client.query(
@@ -246,11 +249,28 @@ export class ModulesService {
             [`invoice:${start_year}`],
           );
           invoiceNo = `INV-${start_year}-${String(counter.rows[0].next_value).padStart(6, '0')}`;
-          await client.query(
+          const inv = await client.query(
             `INSERT INTO subscription_invoices (company_id, company_subscription_id, branch_subscription_id, invoice_no, plan_name, duration_months, amount, period_from, period_to, due_date, status)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'unpaid')`,
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'unpaid') RETURNING id`,
             [companyId, companySubscriptionId, branchSubscriptionId, invoiceNo, plan.name, plan.duration_months, plan.price, starts_on, expires_on, trial_ends_on ?? starts_on],
           );
+          // Notification centre Batch 2: the company's admins (the new
+          // Owner, created above in this same transaction) are told the
+          // invoice was issued. This is the ONLY invoice-creation site in
+          // the API (company creation / trial conversion both land here).
+          const dueRaw = trial_ends_on ?? starts_on;
+          const due = dueRaw instanceof Date ? dueRaw.toISOString().slice(0, 10) : String(dueRaw).slice(0, 10);
+          const amount = Number(plan.price).toLocaleString('en-PK', {
+            minimumFractionDigits: 2, maximumFractionDigits: 2,
+          });
+          noteRows = await this.notifications.notify(client, 'subscription_invoice_issued', {
+            title: 'Invoice issued',
+            body: `Rs ${amount} · invoice ${invoiceNo} · due ${due}`,
+            companyId,
+            branchId,
+            entityTable: 'subscription_invoices',
+            entityId: inv.rows[0].id,
+          });
         }
         await this.audit.log(client, {
           companyId, employeeId: user.employeeId, entityTable: 'company_subscriptions', entityId: companySubscriptionId,
@@ -263,6 +283,8 @@ export class ModulesService {
       }
       return result;
     });
+    await this.notifications.emit(noteRows);
+    return result;
   }
 
   /** Registry with one company's grant state — the admin portal's editor data. */

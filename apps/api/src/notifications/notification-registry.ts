@@ -65,6 +65,7 @@ export const NOTIFICATION_TYPES: NotificationType[] = [
   T('subscription_expired', 'Subscription expired', 'company_admins', 'urgent', '/company/subscription'),
   T('subscription_suspended', 'Subscription suspended', 'company_admins', 'urgent', '/company/subscription'),
   T('subscription_reactivated', 'Subscription reactivated', 'company_admins', 'info', '/company/subscription'),
+  T('subscription_cancelled', 'Subscription cancelled', 'company_admins', 'urgent', '/company/subscription'),
   T('trial_ending', 'Trial ending', 'company_admins', 'attention', '/company/subscription'),
   T('branch_gold_rate_stale', 'Branch gold rate stale', 'company_admins', 'attention', '/company/branches'),
   T('counter_session_left_open', 'Counter session left open', 'company_admins', 'attention', '/counters'),

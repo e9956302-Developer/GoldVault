@@ -5,6 +5,7 @@ import { seedBranchSampleTemplates } from '../printing/sample-templates';
 import { AuthService } from '../auth/auth.service';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
+import { NotificationsService, NotificationRow } from '../notifications/notifications.service';
 
 const MANAGE = 'company_admin.manage';
 
@@ -31,6 +32,7 @@ export class CompanyAdminService {
     private readonly db: DbService,
     private readonly audit: AuditService,
     private readonly auth: AuthService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   private ctx(user: AuthedUser, entityTable: string) {
@@ -250,7 +252,8 @@ export class CompanyAdminService {
     const taken = await this.db.platformQuery('SELECT id FROM employees WHERE login_email = $1 AND deleted_at IS NULL', [email]);
     if (taken[0]) throw new ConflictException('This login email is already used by another account');
     const passwordHash = await this.auth.hashPassword(dto.password);
-    return this.db.withTenant(user.companyId, async (client) => {
+    let noteRows: NotificationRow[] = [];
+    const result = await this.db.withTenant(user.companyId, async (client) => {
       const { employeeLimit } = await this.planLimits(client, user.companyId);
       if (employeeLimit !== null) {
         const count = await client.query(
@@ -284,8 +287,20 @@ export class CompanyAdminService {
         );
       }
       await this.audit.log(client, { ...this.ctx(user, 'employees'), entityId: id, action: 'create', newValue: dto.name });
+      // Notification centre Batch 2: company admins (actor excluded).
+      noteRows = await this.notifications.notify(client, 'employee_created', {
+        title: 'Employee created',
+        body: `${dto.name.trim()} · ${email}`,
+        companyId: user.companyId,
+        branchId: homeBranchId,
+        entityTable: 'employees',
+        entityId: id,
+        excludeEmployeeId: user.employeeId,
+      });
       return { id };
     });
+    await this.notifications.emit(noteRows);
+    return result;
   }
 
   async updateStaff(user: AuthedUser, id: string, dto: { name?: string; homeBranchId?: string | null; isActive?: boolean }) {
@@ -326,16 +341,30 @@ export class CompanyAdminService {
    *  next sign-in. Audited; the secret itself is never logged. */
   async resetStaffTotp(user: AuthedUser, id: string) {
     requireRight(user, MANAGE);
-    return this.db.withTenant(user.companyId, async (client) => {
+    let noteRows: NotificationRow[] = [];
+    const result = await this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
-        'UPDATE employees SET totp_secret = NULL WHERE id = $1 AND deleted_at IS NULL RETURNING id', [id]);
+        'UPDATE employees SET totp_secret = NULL WHERE id = $1 AND deleted_at IS NULL RETURNING id, full_name, login_email, branch_id', [id]);
       if (!res.rows[0]) throw new NotFoundException('Staff member not found');
       await client.query('DELETE FROM totp_recovery_codes WHERE employee_id = $1 AND used_at IS NULL', [id]);
       const revoked = await client.query(
         'UPDATE sessions SET revoked_at = now() WHERE employee_id = $1 AND revoked_at IS NULL RETURNING id', [id]);
       await this.audit.log(client, { ...this.ctx(user, 'employees'), entityId: id, action: 'reset_totp', newValue: `${revoked.rowCount ?? 0} session(s) revoked` });
+      // Notification centre Batch 2: security-relevant — company admins
+      // (actor excluded) are told whose authenticator was reset.
+      noteRows = await this.notifications.notify(client, 'employee_authenticator_reset', {
+        title: 'Authenticator reset',
+        body: `${res.rows[0].full_name} · ${res.rows[0].login_email}`,
+        companyId: user.companyId,
+        branchId: res.rows[0].branch_id,
+        entityTable: 'employees',
+        entityId: id,
+        excludeEmployeeId: user.employeeId,
+      });
       return { ok: true, sessionsRevoked: revoked.rowCount ?? 0 };
     });
+    await this.notifications.emit(noteRows);
+    return result;
   }
 
   /** Part 2: the company's deletion/editing logs (audit log), filterable by

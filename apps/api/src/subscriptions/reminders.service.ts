@@ -63,6 +63,7 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
       this.log.warn(`reminder run failed: ${(err as Error).message}`);
     }
     await this.runSaasAdminChecks();
+    await this.runCompanyAdminChecks();
   }
 
   /**
@@ -144,6 +145,129 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
       await this.notifications.emit(noteRows);
     } catch (err) {
       this.log.warn(`saas admin notification checks failed: ${(err as Error).message}`);
+    }
+  }
+
+  /**
+   * Company Admin catalogue periodic warnings (notification centre
+   * Batch 2): trial ending, stale branch gold rate, counter session left
+   * open, CRM follow-ups due. Guarded like runSaasAdminChecks — failures
+   * are logged, never crash the hourly run. Every warning carries a
+   * dedupe key so the hourly run notifies once per period per recipient.
+   * Audience (company Owner-role admins) resolves in NotificationsService.
+   *
+   * Chosen thresholds: trial ending = trial_ends_on within the next
+   * 3 days (today included); gold rate stale = latest register entry
+   * effective more than 24h ago, once per branch per day (branches with
+   * NO rate entry ever are skipped — no rate was ever set to go stale);
+   * counter session left open = still open and opened before today
+   * (server date), once per session ever; CRM due = the CRM page's
+   * default balance follow-up worklist (balance unchanged 30+ days),
+   * counted per company, once per company per day.
+   */
+  async runCompanyAdminChecks(): Promise<void> {
+    try {
+      const today = new Date().toISOString().slice(0, 10);
+      const noteRows: NotificationRow[] = [];
+
+      const trials = await this.db.platformQuery<any>(
+        `SELECT bs.id, bs.company_id, bs.branch_id,
+                bs.trial_ends_on::text AS trial_ends_on, b.name AS branch_name
+           FROM branch_subscriptions bs
+           JOIN branches b ON b.id = bs.branch_id AND b.deleted_at IS NULL
+           JOIN companies c ON c.id = bs.company_id AND c.deleted_at IS NULL
+          WHERE bs.deleted_at IS NULL AND bs.status = 'trialing'
+            AND bs.trial_ends_on IS NOT NULL
+            AND bs.trial_ends_on >= CURRENT_DATE
+            AND bs.trial_ends_on <= CURRENT_DATE + 3`,
+      );
+      for (const row of trials) {
+        const ends = String(row.trial_ends_on).slice(0, 10);
+        noteRows.push(...await this.notifications.notify(null, 'trial_ending', {
+          title: 'Trial ending',
+          body: `${row.branch_name} · trial ends ${ends}`,
+          companyId: row.company_id,
+          branchId: row.branch_id,
+          entityTable: 'branch_subscriptions',
+          entityId: row.id,
+          dedupeKey: `trial_ending:${row.id}:${ends}`,
+        }));
+      }
+
+      const staleRates = await this.db.platformQuery<any>(
+        `SELECT b.id AS branch_id, b.company_id, b.name AS branch_name,
+                latest.effective_at::text AS effective_at
+           FROM branches b
+           JOIN companies c ON c.id = b.company_id AND c.deleted_at IS NULL
+           JOIN LATERAL (
+             SELECT r.effective_at FROM branch_gold_rates r
+              WHERE r.branch_id = b.id AND r.effective_at <= now()
+              ORDER BY r.effective_at DESC, r.created_at DESC LIMIT 1
+           ) latest ON true
+          WHERE b.deleted_at IS NULL
+            AND latest.effective_at < now() - interval '24 hours'`,
+      );
+      for (const row of staleRates) {
+        noteRows.push(...await this.notifications.notify(null, 'branch_gold_rate_stale', {
+          title: 'Branch gold rate stale',
+          body: `${row.branch_name} · rate unchanged since ${String(row.effective_at).slice(0, 16)}`,
+          companyId: row.company_id,
+          branchId: row.branch_id,
+          entityTable: 'branches',
+          entityId: row.branch_id,
+          dedupeKey: `branch_gold_rate_stale:${row.branch_id}:${today}`,
+        }));
+      }
+
+      const openSessions = await this.db.platformQuery<any>(
+        `SELECT s.id, s.company_id, s.branch_id, s.opened_at::text AS opened_at,
+                cc.name AS counter_name, b.name AS branch_name
+           FROM counter_sessions s
+           JOIN cash_counters cc ON cc.id = s.counter_id AND cc.deleted_at IS NULL
+           JOIN branches b ON b.id = s.branch_id AND b.deleted_at IS NULL
+           JOIN companies c ON c.id = s.company_id AND c.deleted_at IS NULL
+          WHERE s.closed_at IS NULL AND s.opened_at < CURRENT_DATE`,
+      );
+      for (const row of openSessions) {
+        noteRows.push(...await this.notifications.notify(null, 'counter_session_left_open', {
+          title: 'Counter session left open',
+          body: `${row.counter_name} · ${row.branch_name} · open since ${String(row.opened_at).slice(0, 16)}`,
+          companyId: row.company_id,
+          branchId: row.branch_id,
+          entityTable: 'counter_sessions',
+          entityId: row.id,
+          dedupeKey: `counter_session_left_open:${row.id}`,
+        }));
+      }
+
+      // Same shape as CrmService.followups (30-day default), counted per
+      // company across all branches.
+      const crmDue = await this.db.platformQuery<any>(
+        `SELECT p.company_id, COUNT(*)::int AS due_count
+           FROM parties p
+           JOIN party_balances bal ON bal.party_id = p.id
+           JOIN companies c ON c.id = p.company_id AND c.deleted_at IS NULL
+          WHERE p.deleted_at IS NULL
+            AND (bal.gold_balance <> 0 OR bal.amount_balance <> 0)
+            AND COALESCE((SELECT MAX(doc_date) FROM party_ledger_entries e WHERE e.party_id = p.id),
+                         CURRENT_DATE) <= CURRENT_DATE - 30
+          GROUP BY p.company_id`,
+      );
+      for (const row of crmDue) {
+        if (!row.due_count) continue;
+        noteRows.push(...await this.notifications.notify(null, 'crm_reminders_due', {
+          title: 'CRM reminders due',
+          body: `${row.due_count} follow-up(s) due today`,
+          companyId: row.company_id,
+          entityTable: 'companies',
+          entityId: row.company_id,
+          dedupeKey: `crm_reminders_due:${row.company_id}:${today}`,
+        }));
+      }
+
+      await this.notifications.emit(noteRows);
+    } catch (err) {
+      this.log.warn(`company admin notification checks failed: ${(err as Error).message}`);
     }
   }
 
