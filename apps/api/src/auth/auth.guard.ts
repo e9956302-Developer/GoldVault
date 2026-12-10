@@ -4,6 +4,7 @@ import { JwtService } from '@nestjs/jwt';
 import { DbService } from '../db/db.service';
 import { IS_PUBLIC_KEY } from './decorators';
 import { AuthedUser } from './auth.types';
+import { snapshotModules, snapshotPages } from '../subscriptions/branch-plan-terms';
 
 const TOTP_ALLOWED_PATHS = ['/api/auth/me', '/api/auth/logout', '/api/auth/totp/enroll', '/api/auth/totp/confirm', '/api/auth/totp/recovery-codes'];
 
@@ -96,17 +97,39 @@ export class AuthGuard implements CanActivate {
       'SELECT page_key FROM company_pages WHERE company_id = $1',
       [payload.companyId],
     );
+    // Per-branch packages (Batches 1+3): branch staff resolve modules /
+    // pages from their HOME BRANCH snapshot — this drives /auth/me (menu
+    // + typed-URL route guard) and requireRight alike. Owner-role
+    // accounts keep the union of all branch packages (their home branch
+    // is just the first branch). Legacy snapshots without lists and
+    // grandfathered branches keep the company union exactly as before.
+    let modules = moduleRows.map((r) => r.module_key);
+    let pages = pageRows.map((r) => r.page_key);
+    const branchId = empRows[0]?.branch_id ?? null;
+    const roleNames = roleRows.map((r) => r.name);
+    if (branchId && !roleNames.includes('Owner')) {
+      const subRows = await this.db.platformQuery<{ snapshot: unknown }>(
+        'SELECT snapshot FROM branch_subscriptions WHERE branch_id = $1 AND deleted_at IS NULL',
+        [branchId],
+      );
+      if (subRows[0]) {
+        const branchModules = snapshotModules(subRows[0].snapshot);
+        if (branchModules !== null) modules = branchModules;
+        const branchPages = snapshotPages(subRows[0].snapshot);
+        if (branchPages !== null) pages = branchPages;
+      }
+    }
     const user: AuthedUser = {
       employeeId: payload.sub,
       companyId: payload.companyId,
-      branchId: empRows[0]?.branch_id ?? null,
+      branchId,
       sessionId: payload.sid,
       deviceId: payload.deviceId ?? null,
       isPlatform: roleRows.some((r) => r.company_id === null),
-      roles: roleRows.map((r) => r.name),
+      roles: roleNames,
       rights: effectiveRights,
-      modules: moduleRows.map((r) => r.module_key),
-      pages: pageRows.map((r) => r.page_key),
+      modules,
+      pages,
       totpPending: !!payload.totpPending,
     };
     req.user = user;

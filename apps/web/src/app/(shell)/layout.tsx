@@ -66,6 +66,12 @@ interface Profile {
   branches: { id: string; name: string; code: string; is_opened: boolean }[];
   device: { id: string; label: string | null } | null;
   canSetTheme?: boolean;
+  homeBranch?: { id: string; name: string; code: string } | null;
+  defaultPlan?: { id: string; name: string; duration_months: number; price: string } | null;
+  subscriptionAlert?: {
+    branchId: string; branchName: string; status: string; periodEnd: string;
+    graceEndsOn: string; trialEndsOn: string | null; daysRemaining: number; branchesAffected: number;
+  } | null;
 }
 interface Me { employeeId: string; roles: string[]; totpPending: boolean; rights?: string[]; modules?: string[] }
 
@@ -549,6 +555,37 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
               </div>
             </div>
           )}
+          {profile.subscriptionAlert && pathname !== '/company/subscription' && (() => {
+            const a = profile.subscriptionAlert;
+            const text =
+              a.status === 'expired'
+                ? `${a.branchName} subscription expired — grace ended ${a.graceEndsOn}.`
+                : a.status === 'grace'
+                  ? `${a.branchName} subscription is in its grace period until ${a.graceEndsOn}.`
+                  : a.status === 'suspended'
+                    ? `${a.branchName} subscription is suspended.`
+                    : a.status === 'trialing'
+                      ? `${a.branchName} trial ends ${a.trialEndsOn ?? a.periodEnd} — ${Math.max(a.daysRemaining, 0)} day(s) remaining.`
+                      : `${a.branchName} subscription ends ${a.periodEnd} — ${Math.max(a.daysRemaining, 0)} day(s) remaining.`;
+            const canRenew = hasFam('company_admin');
+            return (
+              <div className="gv-main" style={{ paddingBottom: 0 }}>
+                <div
+                  role="alert"
+                  className="gv-card"
+                  style={{
+                    padding: '0.7rem 1rem', display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'center',
+                    borderColor: a.status === 'expired' || a.status === 'suspended' ? 'var(--gv-danger)' : 'var(--gv-accent)',
+                  }}
+                >
+                  <strong>{text}</strong>
+                  {a.branchesAffected > 1 && <span className="gv-muted">{a.branchesAffected} branches need attention.</span>}
+                  <span style={{ flex: 1 }} />
+                  {canRenew && <a href="/company/subscription">Subscription</a>}
+                </div>
+              </div>
+            );
+          })()}
           <main className="gv-main">
             {routeDenied ? (
               <div className="gv-card" style={{ padding: '1rem' }}>

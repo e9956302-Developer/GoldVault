@@ -21,6 +21,20 @@ interface Branch {
   delete_reason?: string | null;
   counter_count?: number;
   staff_count?: number;
+  plan_name?: string | null;
+  subscription_status?: string | null;
+  trial_ends_on?: string | null;
+  current_period_end?: string | null;
+  grace_ends_on?: string | null;
+}
+
+function subStatusLabel(st: string): string {
+  return st.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+}
+function subStatusTone(st: string): 'ok' | 'muted' | 'danger' {
+  if (st === 'active') return 'ok';
+  if (st === 'expired' || st === 'suspended' || st === 'cancelled') return 'danger';
+  return 'muted';
 }
 
 interface RateEntry {
@@ -63,6 +77,7 @@ export default function CompanyBranchesPage() {
   const [busy, setBusy] = useState(false);
   // branch gold rate register (REQ-136)
   const [rights, setRights] = useState<string[]>([]);
+  const [defaultPlan, setDefaultPlan] = useState<{ name: string; duration_months: number; price: string } | null>(null);
   const [currentRates, setCurrentRates] = useState<Record<string, RateEntry | null>>({});
   const [rateFormBranch, setRateFormBranch] = useState<string | null>(null);
   const [rateInput, setRateInput] = useState('');
@@ -81,6 +96,8 @@ export default function CompanyBranchesPage() {
       try {
         const me = await api<{ rights: string[] }>('/auth/me');
         setRights(me.rights ?? []);
+        const prof = await api<{ defaultPlan: { name: string; duration_months: number; price: string } | null }>('/company/profile');
+        setDefaultPlan(prof.defaultPlan ?? null);
       } catch { /* rate controls simply stay hidden */ }
     })();
   }, []);
@@ -142,8 +159,17 @@ export default function CompanyBranchesPage() {
         await api(`/company/branches/${editingId}`, { method: 'PATCH', body: JSON.stringify(form) });
         setNotice('Branch updated.');
       } else {
-        await api('/company/branches', { method: 'POST', body: JSON.stringify(form) });
-        setNotice('Branch created.');
+        const created = await api<{
+          id: string;
+          subscription: { planName: string | null; invoiceNo: string | null; total: number; periodEnd: string } | null;
+        }>('/company/branches', { method: 'POST', body: JSON.stringify(form) });
+        setNotice(
+          created.subscription
+            ? `Branch created on ${created.subscription.planName ?? 'the default plan'}` +
+              `${created.subscription.invoiceNo ? ` — invoice ${created.subscription.invoiceNo} for Rs ${fmtRs(created.subscription.total)}` : ''}` +
+              `, period ends ${created.subscription.periodEnd}.`
+            : 'Branch created.',
+        );
       }
       const wasEditing = Boolean(editingId);
       setForm({ name: '', code: '' }); setEditingId(null);
@@ -183,7 +209,7 @@ export default function CompanyBranchesPage() {
   function cancelEdit() { setEditingId(null); setForm({ name: '', code: '' }); setTab('existing'); }
 
   const pager = useRecordPager(rows ?? [], (b) => [
-    b.name, b.code, b.is_opened ? 'Opened' : 'Not opened',
+    b.name, b.code, b.plan_name ?? '', b.subscription_status ?? '', b.is_opened ? 'Opened' : 'Not opened',
     showDeleted ? 'Deleted' : b.is_active ? 'Active' : 'Inactive',
     currentRates[b.id]?.rate ?? '', b.delete_reason ?? '',
   ].join(' '));
@@ -237,6 +263,14 @@ export default function CompanyBranchesPage() {
             <label>Branch code (used in document numbers)</label>
             <input required value={form.code} onChange={(e) => setForm((f) => ({ ...f, code: e.target.value }))} placeholder="e.g. 02" />
           </div>
+          {!editingId && (
+            <div className="gv-field" style={{ marginBottom: 0 }}>
+              <label>Starts on</label>
+              <div style={{ padding: '0.55rem 0' }}>
+                {defaultPlan ? <strong>{defaultPlan.name} — Rs {fmtRs(defaultPlan.price)} / {defaultPlan.duration_months} month(s)</strong> : <span className="gv-muted">No default plan set</span>}
+              </div>
+            </div>
+          )}
           <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? 'Saving…' : editingId ? 'Save changes' : 'Add branch'}</button>
           {editingId && <button type="button" className="gv-btn-secondary" onClick={cancelEdit}>Cancel edit</button>}
         </form>
@@ -267,7 +301,7 @@ export default function CompanyBranchesPage() {
         <RecordPagerBar pager={pager} noun="branches" />
         <div className="gv-table-wrap">
         <table className="gv-table" style={{ width: '100%' }}>
-          <thead><tr><th>Branch</th><th>Status</th><th>Opened</th><th>Gold rate (Rs / g)</th><th className="gv-num">Counters</th><th className="gv-num">Staff</th><th>Action</th></tr></thead>
+          <thead><tr><th>Branch</th><th>Status</th><th>Opened</th><th>Plan</th><th>Gold rate (Rs / g)</th><th className="gv-num">Counters</th><th className="gv-num">Staff</th><th>Action</th></tr></thead>
           <tbody>
             {pager.pageRows.map((b) => (
               <Fragment key={b.id}>
@@ -288,6 +322,16 @@ export default function CompanyBranchesPage() {
                 </td>
                 <td style={{ whiteSpace: 'nowrap' }}>
                   {b.is_opened ? <ToneBadge tone="ok">Opened</ToneBadge> : <ToneBadge tone="muted">Not opened</ToneBadge>}
+                </td>
+                <td style={{ whiteSpace: 'nowrap' }}>
+                  {b.plan_name ? (
+                    <>
+                      {b.plan_name}
+                      {b.subscription_status && (
+                        <div><ToneBadge tone={subStatusTone(b.subscription_status)}>{subStatusLabel(b.subscription_status)}</ToneBadge></div>
+                      )}
+                    </>
+                  ) : <span className="gv-muted">No plan</span>}
                 </td>
                 <td style={{ fontVariantNumeric: 'tabular-nums' }}>
                   {!canViewRate ? '—' : currentRates[b.id] ? (
@@ -366,12 +410,15 @@ export default function CompanyBranchesPage() {
                 </td>
               </tr>
               {detailsId === b.id && (
-                <DetailsRow colSpan={7}>
+                <DetailsRow colSpan={8}>
                   <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
                     <span><span className="gv-muted">Branch: </span>{b.name}</span>
                     <span><span className="gv-muted">Code: </span>{b.code}</span>
                     <span><span className="gv-muted">Status: </span>{showDeleted ? 'Deleted' : b.is_active ? 'Active' : 'Inactive'}</span>
                     <span><span className="gv-muted">Opened: </span>{b.is_opened ? 'Opened' : 'Not opened yet'}</span>
+                    <span><span className="gv-muted">Plan: </span>{b.plan_name ?? 'No plan'}{b.subscription_status ? ` — ${subStatusLabel(b.subscription_status)}` : ''}</span>
+                    {b.current_period_end && <span><span className="gv-muted">Period ends: </span>{b.current_period_end}</span>}
+                    {b.trial_ends_on && <span><span className="gv-muted">Trial ends: </span>{b.trial_ends_on}</span>}
                     <span><span className="gv-muted">Counters: </span>{b.counter_count ?? '—'}</span>
                     <span><span className="gv-muted">Staff: </span>{b.staff_count ?? '—'}</span>
                     {canViewRate && (

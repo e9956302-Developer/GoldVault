@@ -33,6 +33,15 @@ export const RIGHT_MODULE: Record<string, string> = {
   sharing: 'sharing',
 };
 
+/** Per-branch packages (Batch 3): the company Owner account's home
+ *  branch is just the first branch, so package resolution for Owner-role
+ *  accounts uses the UNION of all branch packages (company_modules /
+ *  company_pages, kept in sync on every assign/change) and one branch
+ *  expiring never blocks the owner. Branch staff stay home-branch gated. */
+export function isOwner(user: AuthedUser): boolean {
+  return (user.roles ?? []).includes('Owner');
+}
+
 export function moduleForRight(right: string): string | null {
   const prefix = right.split('.')[0];
   return RIGHT_MODULE[prefix] ?? null;

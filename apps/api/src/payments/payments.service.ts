@@ -598,8 +598,11 @@ export class PaymentsService {
                 i.invoice_no, i.plan_name, i.duration_months, i.amount, i.adjustment,
                 i.adjustment_reason, i.period_from::text AS period_from, i.period_to::text AS period_to,
                 i.due_date::text AS due_date, i.status, i.paid_amount, i.created_at, i.updated_at,
-                (i.amount + i.adjustment - i.paid_amount) AS outstanding
+                (i.amount + i.adjustment - i.paid_amount) AS outstanding,
+                bs.branch_id, br.name AS branch_name, br.code AS branch_code
            FROM subscription_invoices i
+           LEFT JOIN branch_subscriptions bs ON bs.id = i.branch_subscription_id
+           LEFT JOIN branches br ON br.id = bs.branch_id
           WHERE i.company_id = $1 AND i.deleted_at IS NULL
           ORDER BY i.created_at DESC`,
         [user.companyId],

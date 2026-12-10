@@ -22,6 +22,7 @@ export class SubscriptionsOpsService {
   }
 
   private present(row: any) {
+    if (!row.id) return { ...row, derived_status: null, days_remaining: null };
     const derived = deriveBranchStatus(row as BranchSubRow, this.today());
     return { ...row, derived_status: derived, days_remaining: daysRemaining(row as BranchSubRow, this.today()) };
   }
@@ -120,10 +121,21 @@ export class SubscriptionsOpsService {
       `SELECT * FROM company_subscriptions WHERE company_id = $1 ORDER BY created_at DESC LIMIT 1`,
       [user.companyId],
     );
+    // Per-branch packages (Batch 3): EVERY branch, with its own plan —
+    // a branch with no subscription yet still lists (plan/status null).
     const branches = await this.db.platformQuery(
-      `SELECT bs.*, b.name AS branch_name, b.code AS branch_code
-         FROM branch_subscriptions bs JOIN branches b ON b.id = bs.branch_id
-        WHERE bs.company_id = $1 AND bs.deleted_at IS NULL ORDER BY b.name`,
+      `SELECT bs.*, b.id AS branch_id, b.name AS branch_name, b.code AS branch_code,
+              COALESCE(bs.snapshot->>'plan_name', p.name) AS plan_name
+         FROM branches b
+         LEFT JOIN branch_subscriptions bs ON bs.branch_id = b.id AND bs.deleted_at IS NULL
+         LEFT JOIN subscription_plans p ON p.id = bs.plan_id
+        WHERE b.company_id = $1 AND b.deleted_at IS NULL ORDER BY b.name`,
+      [user.companyId],
+    );
+    const def = await this.db.platformQuery(
+      `SELECT p.id, p.name, p.duration_months, p.price
+         FROM companies c JOIN subscription_plans p ON p.id = c.default_plan_id
+        WHERE c.id = $1`,
       [user.companyId],
     );
     const invoices = await this.db.platformQuery(
@@ -133,6 +145,7 @@ export class SubscriptionsOpsService {
     );
     return {
       subscription: cs[0] ?? null,
+      defaultPlan: def[0] ?? null,
       branches: branches.map((r) => this.present(r)),
       invoices,
     };

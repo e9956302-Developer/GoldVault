@@ -7,6 +7,8 @@ import { AuthedUser } from '../auth/auth.types';
 import { allPagesForModules, pagesForModule } from './page-registry';
 import { NotificationsService, NotificationRow } from '../notifications/notifications.service';
 import { snapshotModules, snapshotPages } from '../subscriptions/branch-plan-terms';
+import { isOwner } from '../auth/rights';
+import { deriveBranchStatus, daysRemaining, graceEndFor, BranchSubRow } from '../subscriptions/subscription-status';
 
 /**
  * The ONE module registry (spec sections 9/16, build rule 7).
@@ -38,7 +40,9 @@ export class ModulesService {
     return this.db.withTenant(user.companyId, async (client) => {
       let branchModuleSet: Set<string> | null = null;
       let branchPageSet: Set<string> | null = null;
-      if (user.branchId) {
+      // Owner accounts resolve the union of every branch package, not
+      // their (arbitrary first) home branch's snapshot (Batch 3).
+      if (user.branchId && !isOwner(user)) {
         const sub = await client.query(
           'SELECT snapshot FROM branch_subscriptions WHERE branch_id = $1 AND deleted_at IS NULL',
           [user.branchId],
@@ -545,7 +549,59 @@ export class ModulesService {
         device = dev.rows[0] ?? null;
       }
       const canSetTheme = await this.hasRight(client, user, 'company_admin.manage');
-      return { company: comp.rows[0] ?? null, branches: branches.rows, device, canSetTheme };
+      // Per-branch packages (Batch 3): the plan a new branch starts on,
+      // the caller's home branch, and the expiry/grace alert the shell
+      // banner shows (naming the branch). Branch staff see their home
+      // branch's state; the Owner sees the worst branch state.
+      const def = await client.query(
+        `SELECT p.id, p.name, p.duration_months, p.price
+           FROM companies c JOIN subscription_plans p ON p.id = c.default_plan_id
+          WHERE c.id = $1`,
+        [user.companyId],
+      );
+      const homeBranch = branches.rows.find((b: any) => b.id === user.branchId) ?? null;
+      const subs = await client.query(
+        `SELECT bs.status, bs.trial_ends_on::text AS trial_ends_on,
+                bs.current_period_end::text AS current_period_end,
+                bs.grace_ends_on::text AS grace_ends_on, bs.snapshot,
+                b.id AS branch_id, b.name AS branch_name
+           FROM branch_subscriptions bs JOIN branches b ON b.id = bs.branch_id
+          WHERE bs.company_id = $1 AND bs.deleted_at IS NULL AND b.deleted_at IS NULL`,
+        [user.companyId],
+      );
+      const today = new Date().toISOString().slice(0, 10);
+      const rank: Record<string, number> = { expired: 0, suspended: 1, grace: 2, cancelled: 3, trialing: 4, active: 5 };
+      const evaluated = subs.rows
+        .filter((r: any) => isOwner(user) || r.branch_id === user.branchId)
+        .map((r: any) => ({ row: r, derived: deriveBranchStatus(r as BranchSubRow, today) }))
+        .sort((x: any, y: any) => (rank[x.derived] ?? 9) - (rank[y.derived] ?? 9));
+      const worst = evaluated[0];
+      let subscriptionAlert: any = null;
+      if (worst) {
+        const days = daysRemaining(worst.row as BranchSubRow, today);
+        const alerting =
+          ['expired', 'grace', 'suspended'].includes(worst.derived) ||
+          ((worst.derived === 'active' || worst.derived === 'trialing') && days <= 7);
+        if (alerting) {
+          subscriptionAlert = {
+            branchId: worst.row.branch_id,
+            branchName: worst.row.branch_name,
+            status: worst.derived,
+            periodEnd: worst.row.current_period_end,
+            graceEndsOn: graceEndFor(worst.row as BranchSubRow),
+            trialEndsOn: worst.row.trial_ends_on,
+            daysRemaining: days,
+            branchesAffected: evaluated.filter((e: any) =>
+              ['expired', 'grace', 'suspended'].includes(e.derived) ||
+              ((e.derived === 'active' || e.derived === 'trialing') && daysRemaining(e.row as BranchSubRow, today) <= 7),
+            ).length,
+          };
+        }
+      }
+      return {
+        company: comp.rows[0] ?? null, branches: branches.rows, device, canSetTheme,
+        homeBranch, defaultPlan: def.rows[0] ?? null, subscriptionAlert,
+      };
     });
   }
 }

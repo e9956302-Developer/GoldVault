@@ -7,6 +7,7 @@ import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
 import { NotificationsService, NotificationRow } from '../notifications/notifications.service';
 import { BranchPlanService } from '../subscriptions/branch-plan.service';
+import { deriveBranchStatus, BranchSubRow } from '../subscriptions/subscription-status';
 
 const MANAGE = 'company_admin.manage';
 
@@ -128,18 +129,37 @@ export class CompanyAdminService {
   async listBranches(user: AuthedUser, deleted = false) {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
-        `SELECT id, name, code, is_opened, is_active, deleted_at, delete_reason,
+        `SELECT branches.id, branches.name, branches.code, branches.is_opened, branches.is_active,
+                branches.deleted_at, branches.delete_reason,
                 (SELECT COUNT(*)::int FROM cash_counters cc
                   WHERE cc.branch_id = branches.id AND cc.deleted_at IS NULL) AS counter_count,
                 (SELECT COUNT(*)::int FROM employee_branches eb
                    JOIN employees e ON e.id = eb.employee_id AND e.deleted_at IS NULL
-                  WHERE eb.branch_id = branches.id) AS staff_count
+                  WHERE eb.branch_id = branches.id) AS staff_count,
+                COALESCE(bs.snapshot->>'plan_name', p.name) AS plan_name,
+                bs.status AS subscription_status, bs.trial_ends_on::text AS trial_ends_on,
+                bs.current_period_end::text AS current_period_end,
+                bs.grace_ends_on::text AS grace_ends_on, bs.snapshot AS subscription_snapshot
            FROM branches
-          WHERE (CASE WHEN $1 THEN deleted_at IS NOT NULL ELSE deleted_at IS NULL END)
-          ORDER BY code`,
+           LEFT JOIN branch_subscriptions bs ON bs.branch_id = branches.id AND bs.deleted_at IS NULL
+           LEFT JOIN subscription_plans p ON p.id = bs.plan_id
+          WHERE (CASE WHEN $1 THEN branches.deleted_at IS NOT NULL ELSE branches.deleted_at IS NULL END)
+          ORDER BY branches.code`,
         [deleted],
       );
-      return res.rows;
+      const today = new Date().toISOString().slice(0, 10);
+      return res.rows.map((r: any) => {
+        const { subscription_snapshot, ...row } = r;
+        return {
+          ...row,
+          subscription_status: r.subscription_status
+            ? deriveBranchStatus(
+                { status: r.subscription_status, trial_ends_on: r.trial_ends_on, current_period_end: r.current_period_end, grace_ends_on: r.grace_ends_on, snapshot: subscription_snapshot } as BranchSubRow,
+                today,
+              )
+            : null,
+        };
+      });
     });
   }
 

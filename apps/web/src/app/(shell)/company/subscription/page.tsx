@@ -1,11 +1,16 @@
 'use client';
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { listAttachments, uploadAttachment } from '@/components/attachments';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import {
+  ACTION_COLORS, ActionButton, ActionStack, DetailsRow, IconCheck, IconEye, ListEmpty, ListLoading, useEscapeClose,
+} from '@/components/record-actions';
 
 interface BranchSub {
-  id: string;
+  id: string | null;
+  plan_name?: string | null;
+  snapshot?: Record<string, any> | null;
   branch_id: string;
   branch_name: string;
   branch_code: string;
@@ -33,6 +38,7 @@ interface CompanySubscription {
 
 interface SubscriptionView {
   subscription: CompanySubscription | null;
+  defaultPlan: { id: string; name: string; duration_months: number; price: string } | null;
   branches: BranchSub[];
 }
 
@@ -61,6 +67,9 @@ interface CompanyInvoice {
   status: string;
   paid_amount: string;
   outstanding: string;
+  branch_id?: string | null;
+  branch_name?: string | null;
+  branch_code?: string | null;
   payments: InvoicePayment[];
 }
 
@@ -225,6 +234,9 @@ export default function CompanySubscriptionPage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
+  const [branchFilter, setBranchFilter] = useState<string | null>(null);
+  const [detailsId, setDetailsId] = useState<string | null>(null);
+  useEscapeClose(detailsId !== null, () => setDetailsId(null));
   const [payingId, setPayingId] = useState<string | null>(null);
   const [payAmount, setPayAmount] = useState('');
   const [payMethod, setPayMethod] = useState('bank_transfer');
@@ -303,17 +315,26 @@ export default function CompanySubscriptionPage() {
     }
   }
 
-  const sub = view?.subscription ?? null;
-  const snapshot = (sub?.snapshot ?? {}) as Record<string, any>;
-  const planName: string = snapshot.plan_name ?? snapshot.name ?? '—';
   const payable = (inv: CompanyInvoice) => ['unpaid', 'part_paid', 'overdue'].includes(inv.status);
+  const branchInvoices = (branchId: string) => (invoices ?? []).filter((inv) => inv.branch_id === branchId);
+  const shownInvoices = branchFilter ? (invoices ?? []).filter((inv) => inv.branch_id === branchFilter) : (invoices ?? []);
+  const filterBranch = branchFilter ? view?.branches.find((b) => b.branch_id === branchFilter) : null;
+
+  function viewBranchInvoices(branchId: string, pay: boolean) {
+    setBranchFilter(branchId);
+    if (pay) {
+      const first = branchInvoices(branchId).find(payable);
+      if (first) { setPayingId(first.id); setPayAmount(String(Math.max(Number(first.outstanding), 0))); }
+    }
+    document.getElementById('gv-invoices')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
 
   const branchesPager = useRecordPager(view?.branches ?? [], (b) => [
-    b.branch_name, b.branch_code, statusLabel(b.derived_status ?? b.status),
+    b.branch_name, b.branch_code, b.plan_name ?? '', statusLabel(b.derived_status ?? b.status ?? ''),
     fmtDate(b.current_period_end), fmtDate(b.trial_ends_on), fmtDate(b.grace_ends_on),
   ].join(' '));
-  const invoicesPager = useRecordPager(invoices ?? [], (inv) => [
-    inv.invoice_no, inv.plan_name, statusLabel(inv.status), inv.amount, inv.paid_amount,
+  const invoicesPager = useRecordPager(shownInvoices, (inv) => [
+    inv.invoice_no, inv.plan_name, inv.branch_name ?? '', statusLabel(inv.status), inv.amount, inv.paid_amount,
     inv.outstanding, fmtDate(inv.period_from), fmtDate(inv.period_to), fmtDate(inv.due_date),
   ].join(' '));
 
@@ -325,67 +346,108 @@ export default function CompanySubscriptionPage() {
       {notice && <p style={{ color: 'var(--gv-accent)', margin: '0.5rem 0' }}>{notice}</p>}
 
       {viewError && <p className="gv-error">Could not load the subscription summary: {viewError}</p>}
-      {view && !sub && <p className="gv-muted">No subscription plan has been assigned to your company yet.</p>}
-      {sub && (
-        <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
+      {!view && !viewError && <ListLoading />}
+      {view && (
+        <>
           <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.75rem', flexWrap: 'wrap' }}>
-            <strong style={{ fontSize: '1.1rem' }}>{planName}</strong>
-            <Badge tone={statusTone(sub.status)}>{statusLabel(sub.status)}</Badge>
+            <h3>Branch subscriptions</h3>
+            <span style={{ flex: 1 }} />
             <span className="gv-muted">
-              {snapshot.duration_months ? `${snapshot.duration_months} month(s)` : ''}
-              {snapshot.price ? ` — ${fmtMoney(snapshot.price)}` : ''}
+              Default plan for new branches:{' '}
+              <strong style={{ color: 'var(--gv-ink)' }}>
+                {view.defaultPlan ? `${view.defaultPlan.name} — ${fmtMoney(view.defaultPlan.price)} / ${view.defaultPlan.duration_months} month(s)` : 'None set'}
+              </strong>
             </span>
           </div>
-          <div className="gv-muted" style={{ display: 'flex', gap: '0.75rem 1.25rem', flexWrap: 'wrap', marginTop: '0.5rem' }}>
-            <span>Started {fmtDate(sub.starts_on)}</span>
-            <span>Current term ends {fmtDate(sub.expires_on)}</span>
-            {snapshot.branch_limit !== undefined && <span>Branches: up to {sub.branch_limit_override ?? snapshot.branch_limit}</span>}
-            {snapshot.employee_limit !== undefined && snapshot.employee_limit !== null && <span>Employees: up to {snapshot.employee_limit}</span>}
-            {(sub.trial_days ?? snapshot.trial_days) ? <span>Trial: {sub.trial_days ?? snapshot.trial_days} day(s)</span> : null}
-            {(sub.grace_days ?? snapshot.grace_days) ? <span>Grace after expiry: {sub.grace_days ?? snapshot.grace_days} day(s)</span> : null}
-          </div>
-
+          {view.branches.length === 0 && <ListEmpty>No branches yet.</ListEmpty>}
           {view.branches.length > 0 && (
-            <div style={{ overflowX: 'auto', marginTop: '0.75rem' }}>
+            <>
               <RecordPagerBar pager={branchesPager} noun="branches" />
               <div className="gv-table-wrap">
-              <table className="gv-table" style={{ width: '100%' }}>
-                <thead>
-                  <tr>
-                    <th>Branch</th>
-                    <th>Status</th>
-                    <th>Period ends</th>
-                    <th>Days remaining</th>
-                    <th>Trial ends</th>
-                    <th>Grace ends</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {branchesPager.pageRows.map((b) => {
-                    const st = b.derived_status ?? b.status;
-                    return (
-                      <tr key={b.id}>
-                        <td>{b.branch_name} <span className="gv-muted">({b.branch_code})</span></td>
-                        <td><Badge tone={statusTone(st)}>{statusLabel(st)}</Badge></td>
-                        <td>{fmtDate(b.current_period_end)}</td>
-                        <td className="gv-num">{b.days_remaining === null || b.days_remaining === undefined ? '—' : b.days_remaining}</td>
-                        <td>{fmtDate(b.trial_ends_on)}</td>
-                        <td>{fmtDate(b.grace_ends_on)}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                <table className="gv-table" style={{ width: '100%' }}>
+                  <thead>
+                    <tr><th>Branch</th><th>Plan</th><th>Status</th><th>Period ends</th><th>Trial ends</th><th>Action</th></tr>
+                  </thead>
+                  <tbody>
+                    {branchesPager.pageRows.map((b) => {
+                      const st = b.derived_status ?? b.status;
+                      const open = branchInvoices(b.branch_id).filter(payable);
+                      const outstanding = open.reduce((sum, inv) => sum + Number(inv.outstanding), 0);
+                      return (
+                        <Fragment key={b.branch_id}>
+                          <tr>
+                            <td>
+                              <strong>{b.branch_name}</strong>
+                              <div className="gv-muted">{b.branch_code}</div>
+                            </td>
+                            <td>
+                              {b.plan_name ?? <span className="gv-muted">No plan</span>}
+                              {b.snapshot?.price !== undefined && b.snapshot?.price !== null && (
+                                <div className="gv-muted">{fmtMoney(b.snapshot.price)}{b.snapshot.duration_months ? ` / ${b.snapshot.duration_months} month(s)` : ''}</div>
+                              )}
+                            </td>
+                            <td>{st ? <Badge tone={statusTone(st)}>{statusLabel(st)}</Badge> : <span className="gv-muted">—</span>}</td>
+                            <td>
+                              {fmtDate(b.current_period_end)}
+                              {b.days_remaining !== null && b.days_remaining !== undefined && (
+                                <div className="gv-muted">{b.days_remaining} day(s) remaining</div>
+                              )}
+                            </td>
+                            <td>{fmtDate(b.trial_ends_on)}</td>
+                            <td>
+                              <ActionStack>
+                                <ActionButton color={ACTION_COLORS.details} onClick={() => setDetailsId(detailsId === b.branch_id ? null : b.branch_id)}>
+                                  <IconEye />
+                                  {detailsId === b.branch_id ? 'Close' : 'Details'}
+                                </ActionButton>
+                                <ActionButton color={ACTION_COLORS.neutral} onClick={() => viewBranchInvoices(b.branch_id, false)}>
+                                  <IconEye />
+                                  View invoices
+                                </ActionButton>
+                                {open.length > 0 && (
+                                  <ActionButton color={ACTION_COLORS.positive} onClick={() => viewBranchInvoices(b.branch_id, true)}>
+                                    <IconCheck />
+                                    Pay {fmtMoney(outstanding)}
+                                  </ActionButton>
+                                )}
+                              </ActionStack>
+                            </td>
+                          </tr>
+                          {detailsId === b.branch_id && (
+                            <DetailsRow key={`${b.branch_id}-details`} colSpan={6}>
+                              <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+                                <span><span className="gv-muted">Branch: </span>{b.branch_name} ({b.branch_code})</span>
+                                <span><span className="gv-muted">Plan: </span>{b.plan_name ?? 'No plan'}</span>
+                                <span><span className="gv-muted">Status: </span>{st ? statusLabel(st) : '—'}</span>
+                                <span><span className="gv-muted">Started: </span>{fmtDate(b.starts_on)}</span>
+                                <span><span className="gv-muted">Period: </span>{fmtDate(b.current_period_start)} → {fmtDate(b.current_period_end)}</span>
+                                <span><span className="gv-muted">Trial ends: </span>{fmtDate(b.trial_ends_on)}</span>
+                                <span><span className="gv-muted">Grace ends: </span>{fmtDate(b.grace_ends_on)}</span>
+                                <span><span className="gv-muted">Open invoices: </span>{open.length}{open.length > 0 ? ` — ${fmtMoney(outstanding)} outstanding` : ''}</span>
+                              </div>
+                            </DetailsRow>
+                          )}
+                        </Fragment>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
-            </div>
+            </>
           )}
-        </div>
+        </>
       )}
 
-      <h3>Invoices</h3>
-      {!invoices && <p className="gv-muted">Loading…</p>}
-      {invoices && invoices.length === 0 && <p className="gv-muted">No invoices yet.</p>}
-      {invoices && invoices.length > 0 && <RecordPagerBar pager={invoicesPager} noun="invoices" />}
+      <div id="gv-invoices" style={{ display: 'flex', alignItems: 'baseline', gap: '0.75rem', flexWrap: 'wrap' }}>
+        <h3>{filterBranch ? `Invoices — ${filterBranch.branch_name}` : 'Invoices'}</h3>
+        <span style={{ flex: 1 }} />
+        {branchFilter && (
+          <button type="button" className="gv-btn-secondary" onClick={() => setBranchFilter(null)}>Show all branches</button>
+        )}
+      </div>
+      {!invoices && <ListLoading />}
+      {invoices && shownInvoices.length === 0 && <ListEmpty>{branchFilter ? 'No invoices for this branch.' : 'No invoices yet.'}</ListEmpty>}
+      {invoices && shownInvoices.length > 0 && <RecordPagerBar pager={invoicesPager} noun="invoices" />}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
         {invoicesPager.pageRows.map((inv) => {
           const due = Number(inv.amount) + Number(inv.adjustment);
@@ -394,6 +456,7 @@ export default function CompanySubscriptionPage() {
               <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.75rem', flexWrap: 'wrap' }}>
                 <strong>{inv.invoice_no}</strong>
                 <span>{inv.plan_name}</span>
+                {inv.branch_name && <span className="gv-muted">{inv.branch_name}{inv.branch_code ? ` (${inv.branch_code})` : ''}</span>}
                 <Badge tone={statusTone(inv.status)}>{statusLabel(inv.status)}</Badge>
                 <span className="gv-muted">{fmtDate(inv.period_from)} → {fmtDate(inv.period_to)}</span>
                 <span style={{ flex: 1 }} />

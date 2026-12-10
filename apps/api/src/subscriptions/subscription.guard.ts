@@ -2,6 +2,7 @@ import { CanActivate, ExecutionContext, ForbiddenException, Injectable } from '@
 import { DbService } from '../db/db.service';
 import { deriveBranchStatus, BranchSubRow } from './subscription-status';
 import { snapshotModules } from './branch-plan-terms';
+import { isOwner } from '../auth/rights';
 
 /**
  * REQ-148: operational route -> module key. When the employee's home
@@ -120,7 +121,8 @@ export class SubscriptionGuard implements CanActivate {
     if (!allowlisted) {
       const hit = ROUTE_MODULES.find(([p]) => path === p || path.startsWith(`${p}/`));
       if (hit) {
-        const branchModules = sub ? snapshotModules(sub.snapshot) : null;
+        // Owner accounts follow the union of all branch packages.
+        const branchModules = sub && !isOwner(user) ? snapshotModules(sub.snapshot) : null;
         let granted: boolean;
         if (branchModules !== null) {
           granted = branchModules.includes(hit[1]);
@@ -131,6 +133,10 @@ export class SubscriptionGuard implements CanActivate {
           );
           if (grants.length > 0) {
             granted = grants.some((g) => g.module_key === hit[1]);
+          } else if (sub && isOwner(user) && snapshotModules(sub.snapshot) !== null) {
+            // Union not yet synced (legacy): owner falls back to the
+            // home-branch snapshot rather than losing every module.
+            granted = snapshotModules(sub.snapshot)!.includes(hit[1]);
           } else if (sub) {
             granted = false; // subscribed branch, empty union: nothing granted
           } else {
@@ -151,6 +157,9 @@ export class SubscriptionGuard implements CanActivate {
     }
 
     if (!sub) return true; // no home branch: no expiry gate (union only)
+    // One branch expiring never blocks the company Owner (renewal path
+    // and every other branch keep working); branch staff stay gated.
+    if (isOwner(user)) return true;
     const derived = deriveBranchStatus(sub, today);
     if (derived !== sub.status && derived !== 'suspended' && derived !== 'cancelled') {
       // Opportunistic write-back of the evaluated state (never blocks the request).
