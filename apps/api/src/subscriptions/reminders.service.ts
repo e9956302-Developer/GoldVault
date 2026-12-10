@@ -64,6 +64,7 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
     }
     await this.runSaasAdminChecks();
     await this.runCompanyAdminChecks();
+    await this.runEmployeeChecks();
   }
 
   /**
@@ -268,6 +269,49 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
       await this.notifications.emit(noteRows);
     } catch (err) {
       this.log.warn(`company admin notification checks failed: ${(err as Error).message}`);
+    }
+  }
+
+  /**
+   * Employee catalogue periodic check (notification centre Batch 3): CRM
+   * follow-ups due, per branch. Parties are a company-wide master with no
+   * branch (and the follow-up worklist has no branch scoping), so the due
+   * count is the company total from the Batch 2 query shape, delivered to
+   * each branch's crm.* staff once per branch per day.
+   */
+  async runEmployeeChecks(): Promise<void> {
+    try {
+      const today = new Date().toISOString().slice(0, 10);
+      const noteRows: NotificationRow[] = [];
+      const due = await this.db.platformQuery<any>(
+        `SELECT b.id AS branch_id, b.company_id, due.due_count
+           FROM branches b
+           JOIN companies c ON c.id = b.company_id AND c.deleted_at IS NULL
+           JOIN LATERAL (
+             SELECT COUNT(*)::int AS due_count
+               FROM parties p
+               JOIN party_balances bal ON bal.party_id = p.id
+              WHERE p.company_id = b.company_id AND p.deleted_at IS NULL
+                AND (bal.gold_balance <> 0 OR bal.amount_balance <> 0)
+                AND COALESCE((SELECT MAX(doc_date) FROM party_ledger_entries e WHERE e.party_id = p.id),
+                             CURRENT_DATE) <= CURRENT_DATE - 30
+           ) due ON due.due_count > 0
+          WHERE b.deleted_at IS NULL`,
+      );
+      for (const row of due) {
+        noteRows.push(...await this.notifications.notify(null, 'crm_reminder_due', {
+          title: 'CRM reminder due',
+          body: `${row.due_count} follow-up(s) due today`,
+          companyId: row.company_id,
+          branchId: row.branch_id,
+          entityTable: 'branches',
+          entityId: row.branch_id,
+          dedupeKey: `crm_reminder_due:${row.branch_id}:${today}`,
+        }));
+      }
+      await this.notifications.emit(noteRows);
+    } catch (err) {
+      this.log.warn(`employee notification checks failed: ${(err as Error).message}`);
     }
   }
 

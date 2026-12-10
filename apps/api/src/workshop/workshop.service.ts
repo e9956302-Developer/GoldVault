@@ -8,6 +8,7 @@ import { dAdd, dNeg, GOLD_SCALE } from '../posting/dec';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
 import { vDocDate, vNonNeg, vPositive, vPurity96 } from '../common/validate';
+import { NotificationsService, NotificationRow } from '../notifications/notifications.service';
 
 interface SettleInput {
   amount: string;
@@ -35,6 +36,7 @@ export class WorkshopService {
     private readonly audit: AuditService,
     private readonly numbering: NumberingService,
     private readonly posting: PostingService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   private ctx(user: AuthedUser, table: string) {
@@ -179,7 +181,8 @@ export class WorkshopService {
 
   async post(user: AuthedUser, id: string) {
     requireRight(user, 'workshop.post');
-    return this.db.withTenant(user.companyId, async (client) => {
+    let noteRows: NotificationRow[] = [];
+    const result = await this.db.withTenant(user.companyId, async (client) => {
       const docRes = await client.query('SELECT * FROM workshop_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [id]);
       const doc = docRes.rows[0];
       if (!doc) throw new NotFoundException('Document not found');
@@ -207,8 +210,24 @@ export class WorkshopService {
         ...this.ctx(user, 'workshop_documents'), branchId: doc.branch_id, entityId: id, action: 'post',
         documentNo: numbers.companyDocNo, newValue: `issued ${doc.total_issued} g to karigar`,
       });
+      // Employee karigar only; an outside-worker (party) karigar has no
+      // account to notify.
+      if (doc.karigar_employee_id) {
+        noteRows = await this.notifications.notify(client, 'workshop_job_assigned', {
+          title: 'Workshop job assigned',
+          body: `${numbers.companyDocNo} · ${doc.total_issued} g`,
+          companyId: user.companyId,
+          branchId: doc.branch_id,
+          entityTable: 'workshop_documents',
+          entityId: id,
+          recipientEmployeeId: doc.karigar_employee_id,
+          excludeEmployeeId: user.employeeId,
+        });
+      }
       return { id, ...numbers, status: 'open' };
     });
+    await this.notifications.emit(noteRows);
+    return result;
   }
 
   // ---------------- Returns (WR) ----------------
@@ -224,7 +243,8 @@ export class WorkshopService {
     if (!hasSettlement && linesTotal <= 0) {
       throw new BadRequestException('A return needs returned material or a loss settlement');
     }
-    return this.db.withTenant(user.companyId, async (client) => {
+    let noteRows: NotificationRow[] = [];
+    const result = await this.db.withTenant(user.companyId, async (client) => {
       const docRes = await client.query('SELECT * FROM workshop_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [jobId]);
       const doc = docRes.rows[0];
       if (!doc) throw new NotFoundException('Job not found');
@@ -286,8 +306,19 @@ export class WorkshopService {
         documentNo: numbers.companyDocNo,
         newValue: `returned ${returnedTotal} g${settle ? `; settled loss ${settle.amount} g (waive ${settle.waive} / gold ${settle.chargeGold} / cash ${settle.chargeCashWeight})` : ''}`,
       });
+      noteRows = await this.notifications.notify(client, 'workshop_material_returned', {
+        title: 'Workshop material returned',
+        body: `${doc.company_doc_no} · ${returnedTotal} g returned`,
+        companyId: user.companyId,
+        branchId: doc.branch_id,
+        entityTable: 'workshop_returns',
+        entityId: returnId,
+        excludeEmployeeId: user.employeeId,
+      });
       return { id: returnId, ...numbers, jobStatus: newStatus, figures: after };
     });
+    await this.notifications.emit(noteRows);
+    return result;
   }
 
   async close(user: AuthedUser, id: string, dto: { settle?: SettleInput }) {

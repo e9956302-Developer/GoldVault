@@ -3,6 +3,7 @@ import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthedUser } from '../auth/auth.types';
 import { hasRight, requireRight } from '../auth/rights';
+import { NotificationsService, NotificationRow } from '../notifications/notifications.service';
 
 /**
  * Branch gold rate register (REQ-136, spec decision 27): append-only,
@@ -18,6 +19,7 @@ export class GoldRatesService {
   constructor(
     private readonly db: DbService,
     private readonly audit: AuditService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   /** Resolve which branch a read/write targets. A branch account always
@@ -88,8 +90,9 @@ export class GoldRatesService {
       throw new BadRequestException('Gold rate must be greater than 0');
     }
     const source = dto.source === 'form' ? 'form' : 'manual';
-    return this.db.withTenant(user.companyId, async (client) => {
-      const b = await client.query('SELECT id FROM branches WHERE id = $1 AND deleted_at IS NULL', [branch]);
+    let noteRows: NotificationRow[] = [];
+    const result = await this.db.withTenant(user.companyId, async (client) => {
+      const b = await client.query('SELECT id, name FROM branches WHERE id = $1 AND deleted_at IS NULL', [branch]);
       if (!b.rows[0]) throw new BadRequestException('Branch not found');
       const res = await client.query(
         `INSERT INTO branch_gold_rates (company_id, branch_id, rate, effective_at, set_by, source)
@@ -103,7 +106,18 @@ export class GoldRatesService {
         entityTable: 'branch_gold_rates', entityId: res.rows[0].id, action: 'create',
         newValue: `rate ${rate} (${source})`,
       });
+      noteRows = await this.notifications.notify(client, 'branch_gold_rate_changed', {
+        title: 'Branch gold rate changed',
+        body: `${b.rows[0].name} · Rs ${rate}/g`,
+        companyId: user.companyId,
+        branchId: branch,
+        entityTable: 'branch_gold_rates',
+        entityId: res.rows[0].id,
+        excludeEmployeeId: user.employeeId,
+      });
       return { ...res.rows[0], set_by_name: undefined };
     });
+    await this.notifications.emit(noteRows);
+    return result;
   }
 }

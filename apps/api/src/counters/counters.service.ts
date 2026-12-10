@@ -4,6 +4,7 @@ import { AuditService } from '../audit/audit.service';
 import { AuthedUser } from '../auth/auth.types';
 import { hasRight, requireRight } from '../auth/rights';
 import { vNonNeg, vText } from '../common/validate';
+import { NotificationsService, NotificationRow } from '../notifications/notifications.service';
 
 /**
  * Cash counters (spec section 8). Sessions open with a counted opening and
@@ -23,6 +24,7 @@ export class CountersService {
   constructor(
     private readonly db: DbService,
     private readonly audit: AuditService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   async list(user: AuthedUser, deleted = false) {
@@ -176,9 +178,11 @@ export class CountersService {
     // REQ-125: opening position cannot be negative.
     dto.openingGold = vNonNeg(dto.openingGold, 'Opening gold');
     dto.openingCash = vNonNeg(dto.openingCash, 'Opening cash');
-    return this.db.withTenant(user.companyId, async (client) => {
+    let noteRows: NotificationRow[] = [];
+    const result = await this.db.withTenant(user.companyId, async (client) => {
       const access = await client.query(
-        `SELECT c.branch_id FROM cash_counters c
+        `SELECT c.branch_id, c.name AS counter_name, b.name AS branch_name FROM cash_counters c
+          JOIN branches b ON b.id = c.branch_id
           LEFT JOIN employee_counters ec ON ec.counter_id = c.id AND ec.employee_id = $2
           WHERE c.id = $1 AND c.deleted_at IS NULL AND (ec.employee_id IS NOT NULL OR $3)`,
         [counterId, user.employeeId, hasRight(user, '*')],
@@ -196,19 +200,31 @@ export class CountersService {
           entityId: res.rows[0].id, action: 'counter_open',
           newValue: `gold ${dto.openingGold} g, cash Rs ${dto.openingCash}`,
         });
+        noteRows = await this.notifications.notify(client, 'counter_session_opened', {
+          title: 'Counter session opened',
+          body: `${access.rows[0].counter_name} · ${access.rows[0].branch_name}`,
+          companyId: user.companyId,
+          branchId: access.rows[0].branch_id,
+          entityTable: 'counter_sessions',
+          entityId: res.rows[0].id,
+          excludeEmployeeId: user.employeeId,
+        });
         return { sessionId: res.rows[0].id };
       } catch (err: any) {
         if (err?.code === '23505') throw new ConflictException('This counter already has an open session');
         throw err;
       }
     });
+    await this.notifications.emit(noteRows);
+    return result;
   }
 
   async close(user: AuthedUser, sessionId: string, dto: { countedGold: string; countedCash: string; differenceNote?: string }) {
     // REQ-125: counted closing cannot be negative.
     dto.countedGold = vNonNeg(dto.countedGold, 'Counted gold');
     dto.countedCash = vNonNeg(dto.countedCash, 'Counted cash');
-    return this.db.withTenant(user.companyId, async (client) => {
+    let noteRows: NotificationRow[] = [];
+    const result = await this.db.withTenant(user.companyId, async (client) => {
       const ses = await client.query(
         'SELECT * FROM counter_sessions WHERE id = $1 FOR UPDATE',
         [sessionId],
@@ -250,8 +266,22 @@ export class CountersService {
         newValue: `counted gold ${dto.countedGold} g, cash Rs ${dto.countedCash}; difference gold ${dGold} g, cash Rs ${dCash}`,
         reason: dto.differenceNote ?? null,
       });
+      const names = await client.query(
+        `SELECT cc.name AS counter_name, b.name AS branch_name FROM cash_counters cc
+          JOIN branches b ON b.id = cc.branch_id WHERE cc.id = $1`, [s.counter_id]);
+      noteRows = await this.notifications.notify(client, 'counter_session_closed', {
+        title: 'Counter session closed',
+        body: `${names.rows[0]?.counter_name ?? 'Counter'} · ${names.rows[0]?.branch_name ?? ''}`,
+        companyId: user.companyId,
+        branchId: s.branch_id,
+        entityTable: 'counter_sessions',
+        entityId: sessionId,
+        excludeEmployeeId: user.employeeId,
+      });
       return { ok: true, difference: { gold: dGold, cash: dCash } };
     });
+    await this.notifications.emit(noteRows);
+    return result;
   }
 
   /** Manager verification of a closed session (right: counters.verify).

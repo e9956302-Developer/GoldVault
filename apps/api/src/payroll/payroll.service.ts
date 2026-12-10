@@ -9,6 +9,7 @@ import { dNeg, MONEY_SCALE } from '../posting/dec';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
 import { vNonNeg } from '../common/validate';
+import { NotificationsService, NotificationRow } from '../notifications/notifications.service';
 
 /**
  * Monthly Payroll (spec section 6.5). Prepare pulls the month's attendance
@@ -27,6 +28,7 @@ export class PayrollService {
     private readonly audit: AuditService,
     private readonly numbering: NumberingService,
     private readonly posting: PostingService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   private ctx(user: AuthedUser) {
@@ -165,7 +167,8 @@ export class PayrollService {
 
   async finalise(user: AuthedUser, id: string, dto: { counterSessionId: string }) {
     requireRight(user, 'hr_payroll.finalise');
-    return this.db.withTenant(user.companyId, async (client) => {
+    let noteRows: NotificationRow[] = [];
+    const result = await this.db.withTenant(user.companyId, async (client) => {
       const docRes = await client.query('SELECT * FROM payroll_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [id]);
       const doc = docRes.rows[0];
       if (!doc) throw new NotFoundException('Payroll not found');
@@ -200,8 +203,26 @@ export class PayrollService {
         ...this.ctx(user), branchId: doc.branch_id, entityId: id, action: 'post',
         documentNo: numbers.companyDocNo, newValue: `payroll finalised; total net ${doc.total_net} paid from counter`,
       });
+      // One notification per payslip line, to that employee (including the
+      // operator if they are in the run — it is their payslip too).
+      const lines = await client.query(
+        'SELECT employee_id, net_pay FROM payroll_lines WHERE payroll_id = $1', [id]);
+      const month = String(doc.month).slice(0, 7);
+      for (const line of lines.rows) {
+        noteRows.push(...await this.notifications.notify(client, 'payroll_finalised', {
+          title: 'Payroll finalised',
+          body: `${month} · net Rs ${line.net_pay}`,
+          companyId: user.companyId,
+          branchId: doc.branch_id,
+          entityTable: 'payroll_documents',
+          entityId: id,
+          recipientEmployeeId: line.employee_id,
+        }));
+      }
       return { id, ...numbers, totalNet: doc.total_net };
     });
+    await this.notifications.emit(noteRows);
+    return result;
   }
 
   async unfinalise(user: AuthedUser, id: string) {
