@@ -203,6 +203,12 @@ export default function ReportsPage() {
         }
       } catch (err: any) { fail(err); }
       try { setParties(await api<PartyOpt[]>('/parties?limit=200')); } catch (err: any) { fail(err); }
+      // Ledger deep link from the Parties page: /reports?party=<id>
+      const deepParty = new URLSearchParams(window.location.search).get('party');
+      if (deepParty) {
+        setLedgerParty(deepParty);
+        void loadLedger(deepParty);
+      }
     })();
   }, []);
 
@@ -262,10 +268,10 @@ export default function ReportsPage() {
   }
   useEffect(() => { loadTemplates(''); }, [loadTemplates]);
 
-  async function loadLedger() {
-    if (!ledgerParty) { setError('Choose a party first.'); return; }
+  async function loadLedger(partyId = ledgerParty) {
+    if (!partyId) { setError('Choose a party first.'); return; }
     setLedgerBusy(true);
-    try { setLedger(await api<LedgerResult>(`/reports/party-ledger/${ledgerParty}?from=${ledgerFrom}&to=${ledgerTo}`)); }
+    try { setLedger(await api<LedgerResult>(`/reports/party-ledger/${partyId}?from=${ledgerFrom}&to=${ledgerTo}`)); }
     catch (err: any) { fail(err); }
     finally { setLedgerBusy(false); }
   }
@@ -477,7 +483,7 @@ export default function ReportsPage() {
             <input type="date" value={ledgerTo} onChange={(e) => setLedgerTo(e.target.value)} />
           </div>
           <div>
-            <button type="button" className="gv-btn" style={{ width: 'auto' }} disabled={ledgerBusy} onClick={loadLedger}>
+            <button type="button" className="gv-btn" style={{ width: 'auto' }} disabled={ledgerBusy} onClick={() => void loadLedger()}>
               {ledgerBusy ? 'Loading…' : 'Show ledger'}
             </button>
           </div>

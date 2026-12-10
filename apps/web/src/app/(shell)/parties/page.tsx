@@ -1,10 +1,14 @@
 'use client';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { focusField, formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
+import {
+  ACTION_COLORS, ActionButton, DeletedBadge, DetailsRow, IconEye, IconPencil, IconRestore, IconTrash,
+  InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle, useEscapeClose,
+} from '@/components/record-actions';
 
 interface Party {
   id: string;
@@ -34,6 +38,8 @@ export default function PartiesPage() {
   const [opening, setOpening] = useState({ amount: '', gold: '', direction: 'party_owes' as 'party_owes' | 'we_owe' });
   const [editingId, setEditingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [detailsId, setDetailsId] = useState<string | null>(null);
+  useEscapeClose(detailsId !== null, () => setDetailsId(null));
   const [deleteReason, setDeleteReason] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -143,6 +149,14 @@ export default function PartiesPage() {
           : undefined,
   });
 
+  // Positive balance = the party owes the shop (opening direction
+  // party_owes posts positive); negative = the shop owes the party.
+  const balanceWord = (v: string) => {
+    const n = Number(v);
+    if (n > 0) return 'Owes us';
+    if (n < 0) return 'We owe';
+    return 'Settled';
+  };
   const roles = (p: Party) => [p.is_customer && 'Customer', p.is_vendor && 'Vendor', p.is_refiner && 'Refiner', p.is_bullion_dealer && 'Bullion dealer'].filter(Boolean).join(', ') || '—';
 
   return (
@@ -202,45 +216,103 @@ export default function PartiesPage() {
 
       {tab === 'existing' && (
       <>
-      <div style={{ display: 'flex', gap: '1rem', alignItems: 'end', flexWrap: 'wrap' }}>
-        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer', paddingBottom: '0.6rem' }}>
-          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted
-        </label>
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.75rem', flexWrap: 'wrap' }}>
+        <h3>{showDeleted ? 'Deleted parties' : 'Existing parties'}</h3>
+        <span style={{ flex: 1 }} />
+        <ShowDeletedToggle
+          showDeleted={showDeleted}
+          noun="parties"
+          onToggle={() => {
+            setShowDeleted((value) => !value);
+            setDeletingId(null);
+            setDeleteReason('');
+            setDetailsId(null);
+          }}
+        />
       </div>
-      {!rows && <p className="gv-muted">Loading…</p>}
-      {rows && rows.length === 0 && <p className="gv-muted">No parties found.</p>}
+      {!rows && <ListLoading />}
+      {rows && rows.length === 0 && <ListEmpty>{showDeleted ? 'No deleted parties.' : 'No parties found.'}</ListEmpty>}
       {rows && rows.length > 0 && (
         <>
         <RecordPagerBar pager={pager} noun="parties" />
         <div className="gv-table-wrap">
-        <table className="gv-table">
-          <thead><tr><th>Name</th><th>Mobile</th><th>Roles</th><th className="gv-num">Gold (g)</th><th className="gv-num">Cash (Rs)</th><th></th></tr></thead>
+        <table className="gv-table" style={{ width: '100%' }}>
+          <thead><tr><th>Party</th><th>Roles</th><th className="gv-num">Gold balance (g)</th><th className="gv-num">Amount balance (Rs)</th><th>Action</th></tr></thead>
           <tbody>
             {pager.pageRows.map((p) => (
-              <tr key={p.id}>
-                <td>{p.name}</td><td>{p.mobile ?? '—'}</td><td>{roles(p)}</td>
-                <td className="gv-num">{Number(p.gold_balance).toFixed(3)}</td>
-                <td className="gv-num">{Number(p.amount_balance).toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+              <Fragment key={p.id}>
+              <tr>
+                <td>
+                  <strong>{p.name}</strong>
+                  <div className="gv-muted">{[p.mobile, p.cnic].filter(Boolean).join(' · ') || '—'}</div>
+                </td>
+                <td>{showDeleted ? <DeletedBadge /> : roles(p)}</td>
+                <td className="gv-num">
+                  {Number(p.gold_balance).toFixed(3)}
+                  <div className="gv-muted" style={{ fontSize: '0.82rem' }}>{balanceWord(p.gold_balance)}</div>
+                </td>
+                <td className="gv-num">
+                  {Number(p.amount_balance).toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  <div className="gv-muted" style={{ fontSize: '0.82rem' }}>{balanceWord(p.amount_balance)}</div>
+                </td>
                 <td style={{ whiteSpace: 'nowrap' }}>
-                  {showDeleted ? (
-                    <>
-                      <span className="gv-muted">{p.delete_reason ?? ''}</span>{' '}
-                      <button className="gv-btn-secondary" disabled={busy} onClick={() => restore(p.id)}>Restore</button>
-                    </>
-                  ) : (<>
-                  <button className="gv-btn-secondary" onClick={() => edit(p)}>Edit</button>{' '}
                   {deletingId === p.id ? (
-                    <>
-                      <input autoFocus placeholder="Reason (required)" value={deleteReason} onChange={(e) => setDeleteReason(e.target.value)} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />{' '}
-                      <button className="gv-btn-secondary" disabled={busy} onClick={() => doDelete(p.id)}>Confirm delete</button>{' '}
-                      <button className="gv-btn-secondary" onClick={() => setDeletingId(null)}>Cancel</button>
-                    </>
+                    <InlineDeleteConfirm
+                      impact={`Deleting ${p.name} removes the party from pickers and lists. Balances on record: ${Number(p.gold_balance).toFixed(3)} g gold, Rs ${Number(p.amount_balance).toLocaleString('en-PK', { minimumFractionDigits: 2 })} — documents and balances stay and return if the party is restored.`}
+                      reason={deleteReason}
+                      onReasonChange={setDeleteReason}
+                      onConfirm={() => void doDelete(p.id)}
+                      onCancel={() => { setDeletingId(null); setDeleteReason(''); }}
+                      busy={busy}
+                      reasonLabel={`Reason for deleting ${p.name}`}
+                    />
                   ) : (
-                    <button className="gv-btn-secondary" onClick={() => { setDeletingId(p.id); setDeleteReason(''); }}>Delete</button>
+                    <>
+                      <ActionButton color={ACTION_COLORS.details} onClick={() => setDetailsId(detailsId === p.id ? null : p.id)}>
+                        <IconEye />
+                        {detailsId === p.id ? 'Close' : 'Details'}
+                      </ActionButton>
+                      {!showDeleted && (
+                        <>
+                          <ActionButton color={ACTION_COLORS.edit} onClick={() => edit(p)}>
+                            <IconPencil />
+                            Edit
+                          </ActionButton>
+                          <ActionButton color={ACTION_COLORS.neutral} onClick={() => { window.location.href = `/reports?party=${p.id}`; }}>
+                            <IconEye />
+                            Ledger
+                          </ActionButton>
+                          <ActionButton color={ACTION_COLORS.delete} onClick={() => { setDeletingId(p.id); setDeleteReason(''); }}>
+                            <IconTrash />
+                            Delete
+                          </ActionButton>
+                        </>
+                      )}
+                      {showDeleted && (
+                        <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => void restore(p.id)}>
+                          <IconRestore />
+                          Restore
+                        </ActionButton>
+                      )}
+                    </>
                   )}
-                  </>)}
                 </td>
               </tr>
+              {detailsId === p.id && (
+                <DetailsRow colSpan={5}>
+                  <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+                    <span><span className="gv-muted">Party: </span>{p.name}</span>
+                    <span><span className="gv-muted">Mobile: </span>{p.mobile ?? '—'}</span>
+                    <span><span className="gv-muted">CNIC: </span>{p.cnic ?? '—'}</span>
+                    <span><span className="gv-muted">Address: </span>{p.address ?? '—'}</span>
+                    <span><span className="gv-muted">Roles: </span>{roles(p)}</span>
+                    <span><span className="gv-muted">Gold balance: </span>{Number(p.gold_balance).toFixed(3)} g ({balanceWord(p.gold_balance).toLowerCase()})</span>
+                    <span><span className="gv-muted">Amount balance: </span>Rs {Number(p.amount_balance).toLocaleString('en-PK', { minimumFractionDigits: 2 })} ({balanceWord(p.amount_balance).toLowerCase()})</span>
+                    {showDeleted && p.delete_reason && <span><span className="gv-muted">Delete reason: </span>{p.delete_reason}</span>}
+                  </div>
+                </DetailsRow>
+              )}
+              </Fragment>
             ))}
           </tbody>
         </table>

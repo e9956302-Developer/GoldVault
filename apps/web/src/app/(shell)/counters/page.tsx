@@ -1,10 +1,15 @@
 'use client';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { focusField, formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
+import {
+  ACTION_COLORS, ActionButton, ActionStack, DeletedBadge, DetailsRow, IconCheck, IconEye, IconPencil,
+  IconRestore, IconTrash, IconX, InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle,
+  ToneBadge, useEscapeClose,
+} from '@/components/record-actions';
 
 interface Counter {
   id: string;
@@ -15,6 +20,10 @@ interface Counter {
   opened_at: string | null;
   opening_gold: string | null;
   opening_cash: string | null;
+  opened_by_name?: string | null;
+  gold_in_hand?: string | null;
+  cash_in_hand?: string | null;
+  delete_reason?: string | null;
 }
 interface Profile { branches: { id: string; name: string; code: string }[] }
 interface Session {
@@ -58,13 +67,18 @@ export default function CountersPage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [tab, setTab] = useState<RecordTabKey>('existing');
+  const [showDeleted, setShowDeleted] = useState(false);
+  const [detailsId, setDetailsId] = useState<string | null>(null);
+  const [panelId, setPanelId] = useState<string | null>(null);
+  useEscapeClose(detailsId !== null, () => setDetailsId(null));
+  useEscapeClose(panelId !== null, () => setPanelId(null));
   const [busy, setBusy] = useState(false);
   const nameRef = useRef<HTMLInputElement | null>(null);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (del = false) => {
     try {
       const [counters, profile, sessionRows] = await Promise.all([
-        api<Counter[]>('/counters'),
+        api<Counter[]>(`/counters${del ? '?deleted=1' : ''}`),
         api<Profile>('/company/profile'),
         api<Session[]>('/counters/sessions'),
       ]);
@@ -75,7 +89,7 @@ export default function CountersPage() {
     } catch (err: any) { setError(err.message); }
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load(showDeleted); }, [load, showDeleted]);
 
   async function create(e: React.FormEvent) {
     e.preventDefault();
@@ -83,7 +97,7 @@ export default function CountersPage() {
     setBusy(true); setError(''); setNotice('');
     try {
       await api('/counters', { method: 'POST', body: JSON.stringify({ branchId: newBranch, name: newName }) });
-      setNewName(''); setNotice('Counter created.'); load();
+      setNewName(''); setNotice('Counter created.'); load(showDeleted);
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
@@ -98,7 +112,7 @@ export default function CountersPage() {
     setBusy(true); setError(''); setNotice('');
     try {
       await api(`/counters/${c.id}/open`, { method: 'POST', body: JSON.stringify({ openingGold: f.gold || '0', openingCash: f.cash || '0' }) });
-      setNotice(`Session opened for ${c.name}.`); load();
+      setNotice(`Session opened for ${c.name}.`); setPanelId(null); load(showDeleted);
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
@@ -116,7 +130,7 @@ export default function CountersPage() {
         method: 'POST',
         body: JSON.stringify({ countedGold: f.gold || '0', countedCash: f.cash || '0', differenceNote: f.note || undefined }),
       });
-      setNotice(`Session closed for ${c.name}.`); load();
+      setNotice(`Session closed for ${c.name}.`); setPanelId(null); load(showDeleted);
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
@@ -125,7 +139,7 @@ export default function CountersPage() {
     setBusy(true); setError(''); setNotice('');
     try {
       await api(`/counters/${c.id}`, { method: 'PATCH', body: JSON.stringify({ name: renameText }) });
-      setRenamingId(null); setNotice('Counter renamed.'); load();
+      setRenamingId(null); setNotice('Counter renamed.'); load(showDeleted);
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
@@ -134,7 +148,7 @@ export default function CountersPage() {
     setBusy(true); setError(''); setNotice('');
     try {
       await api(`/counters/${c.id}`, { method: 'DELETE', body: JSON.stringify({ reason: delReason.trim() }) });
-      setDeletingId(null); setDelReason(''); setNotice('Counter deleted.'); load();
+      setDeletingId(null); setDelReason(''); setNotice('Counter deleted.'); load(showDeleted);
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
@@ -146,7 +160,7 @@ export default function CountersPage() {
         method: 'POST',
         body: JSON.stringify({ note: f.note.trim() || undefined }),
       });
-      setNotice(`Session verified for ${s.counter_name}.`); load();
+      setNotice(`Session verified for ${s.counter_name}.`); setPanelId(null); load(showDeleted);
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
@@ -159,7 +173,7 @@ export default function CountersPage() {
         method: 'POST',
         body: JSON.stringify({ reason: f.reason.trim() }),
       });
-      setNotice(`Verification rejected — session re-opened for ${s.counter_name}.`); load();
+      setNotice(`Verification rejected — session re-opened for ${s.counter_name}.`); setPanelId(null); load(showDeleted);
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
@@ -194,10 +208,20 @@ export default function CountersPage() {
     s.verified_by_name ?? '', s.state,
   ].join(' '));
   const stateBadge = (s: Session) => {
-    if (s.state === 'open') return <span className="gv-badge gv-badge-gold">Open</span>;
-    if (s.state === 'pending_verification') return <span className="gv-badge gv-badge-warn">Pending verification</span>;
-    return <span className="gv-badge gv-badge-ok">Verified</span>;
+    if (s.state === 'open') return <ToneBadge tone="ok">Open</ToneBadge>;
+    if (s.state === 'pending_verification') return <ToneBadge tone="muted">Pending verification</ToneBadge>;
+    return <ToneBadge tone="ok">Verified</ToneBadge>;
   };
+  const panelInput: React.CSSProperties = { padding: '0.5rem 0.6rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%' };
+
+  async function restore(id: string) {
+    setBusy(true); setError(''); setNotice('');
+    try {
+      await api(`/counters/${id}/restore`, { method: 'POST', body: '{}' });
+      setNotice('Counter restored.');
+      load(showDeleted);
+    } catch (err: any) { setError(err.message); } finally { setBusy(false); }
+  }
 
   return (
     <div>
@@ -233,111 +257,260 @@ export default function CountersPage() {
 
       {tab === 'existing' && (
       <>
-      {!rows && <p className="gv-muted">Loading…</p>}
-      {rows && rows.length === 0 && <p className="gv-muted">No counters yet.</p>}
-      {rows && rows.length > 0 && <RecordPagerBar pager={pager} noun="counters" />}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-        {pager.pageRows.map((c) => {
-          const of = openForm[c.id] ?? { gold: '0', cash: '0' };
-          const cf = closeForm[c.open_session_id ?? ''] ?? { gold: '', cash: '', note: '' };
-          return (
-            <div key={c.id} className="gv-card" style={{ padding: '1rem' }}>
-              <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'baseline', flexWrap: 'wrap' }}>
-                {renamingId === c.id ? (
-                  <>
-                    <input autoFocus value={renameText} onChange={(e) => setRenameText(e.target.value)} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />
-                    <button className="gv-btn-secondary" disabled={busy} onClick={() => rename(c)}>Save name</button>
-                    <button className="gv-btn-secondary" onClick={() => setRenamingId(null)}>Cancel</button>
-                  </>
-                ) : (
-                  <>
-                    <strong>{c.name}</strong>
-                    <button className="gv-btn-secondary" onClick={() => { setRenamingId(c.id); setRenameText(c.name); }}>Rename</button>
-                    {!c.open_session_id && (deletingId === c.id ? (
-                      <>
-                        <input autoFocus placeholder="Reason (required)" value={delReason} onChange={(e) => setDelReason(e.target.value)} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />
-                        <button className="gv-btn-secondary" disabled={busy} onClick={() => doDelete(c)}>Confirm delete</button>
-                        <button className="gv-btn-secondary" onClick={() => setDeletingId(null)}>Cancel</button>
-                      </>
-                    ) : (
-                      <button className="gv-btn-secondary" onClick={() => { setDeletingId(c.id); setDelReason(''); }}>Delete</button>
-                    ))}
-                  </>
-                )}
-                <span className="gv-muted">{branchName(c.branch_id)}</span>
-                {c.open_session_id
-                  ? <span>Open since {new Date(c.opened_at!).toLocaleString()} — opening: {Number(c.opening_gold).toFixed(3)} g / Rs {Number(c.opening_cash).toLocaleString('en-PK')}</span>
-                  : <span className="gv-muted">Closed</span>}
-              </div>
-              {!c.open_session_id && c.i_may_open && (
-                <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.6rem', flexWrap: 'wrap', alignItems: 'center' }}>
-                  <input inputMode="decimal" placeholder="Opening gold (g)" value={of.gold} onChange={(e) => setOpenForm((s) => ({ ...s, [c.id]: { ...of, gold: e.target.value } }))} style={{ padding: '0.5rem 0.6rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />
-                  <input inputMode="decimal" placeholder="Opening cash (Rs)" value={of.cash} onChange={(e) => setOpenForm((s) => ({ ...s, [c.id]: { ...of, cash: e.target.value } }))} style={{ padding: '0.5rem 0.6rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />
-                  <button className="gv-btn-secondary" disabled={busy} onClick={() => open(c)}>Open session</button>
-                </div>
-              )}
-              {!c.open_session_id && !c.i_may_open && <p className="gv-muted" style={{ margin: '0.5rem 0 0' }}>You are not assigned to this counter.</p>}
-              {c.open_session_id && (
-                <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.6rem', flexWrap: 'wrap', alignItems: 'center' }}>
-                  <input inputMode="decimal" placeholder="Counted gold (g)" value={cf.gold} onChange={(e) => setCloseForm((s) => ({ ...s, [c.open_session_id!]: { ...cf, gold: e.target.value } }))} style={{ padding: '0.5rem 0.6rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />
-                  <input inputMode="decimal" placeholder="Counted cash (Rs)" value={cf.cash} onChange={(e) => setCloseForm((s) => ({ ...s, [c.open_session_id!]: { ...cf, cash: e.target.value } }))} style={{ padding: '0.5rem 0.6rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />
-                  <input placeholder="Difference note (if any)" value={cf.note} onChange={(e) => setCloseForm((s) => ({ ...s, [c.open_session_id!]: { ...cf, note: e.target.value } }))} style={{ padding: '0.5rem 0.6rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', flex: '1 1 12rem' }} />
-                  <button className="gv-btn-secondary" disabled={busy} onClick={() => close(c)}>Close session</button>
-                </div>
-              )}
-            </div>
-          );
-        })}
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.75rem', flexWrap: 'wrap' }}>
+        <h3>{showDeleted ? 'Deleted counters' : 'Existing counters'}</h3>
+        <span style={{ flex: 1 }} />
+        <ShowDeletedToggle
+          showDeleted={showDeleted}
+          noun="counters"
+          onToggle={() => {
+            setShowDeleted((value) => !value);
+            setDeletingId(null);
+            setDelReason('');
+            setRenamingId(null);
+            setDetailsId(null);
+            setPanelId(null);
+          }}
+        />
       </div>
+      {!rows && <ListLoading />}
+      {rows && rows.length === 0 && <ListEmpty>{showDeleted ? 'No deleted counters.' : 'No counters yet.'}</ListEmpty>}
+      {rows && rows.length > 0 && (
+        <>
+        <RecordPagerBar pager={pager} noun="counters" />
+        <div className="gv-table-wrap">
+        <table className="gv-table" style={{ width: '100%' }}>
+          <thead><tr><th>Counter</th><th>Session</th><th className="gv-num">Gold in hand (g)</th><th className="gv-num">Cash in hand (Rs)</th><th>Action</th></tr></thead>
+          <tbody>
+            {pager.pageRows.map((c) => {
+              const of = openForm[c.id] ?? { gold: '0', cash: '0' };
+              const cf = closeForm[c.open_session_id ?? ''] ?? { gold: '', cash: '', note: '' };
+              return (
+              <Fragment key={c.id}>
+              <tr>
+                <td>
+                  {renamingId === c.id
+                    ? <input autoFocus aria-label={`New name for ${c.name}`} value={renameText} onChange={(e) => setRenameText(e.target.value)} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />
+                    : <strong>{c.name}</strong>}
+                  <div className="gv-muted">{branchName(c.branch_id)}</div>
+                </td>
+                <td style={{ whiteSpace: 'nowrap' }}>
+                  {showDeleted ? <DeletedBadge /> : c.open_session_id ? (
+                    <>
+                      <ToneBadge tone="ok">Open</ToneBadge>
+                      <div className="gv-muted" style={{ fontSize: '0.82rem' }}>
+                        since {new Date(c.opened_at!).toLocaleString()}{c.opened_by_name ? ` · ${c.opened_by_name}` : ''}
+                      </div>
+                    </>
+                  ) : <ToneBadge tone="muted">Closed</ToneBadge>}
+                </td>
+                <td className="gv-num">{c.gold_in_hand !== null && c.gold_in_hand !== undefined ? Number(c.gold_in_hand).toFixed(3) : '—'}</td>
+                <td className="gv-num">{c.cash_in_hand !== null && c.cash_in_hand !== undefined ? Number(c.cash_in_hand).toLocaleString('en-PK', { minimumFractionDigits: 2 }) : '—'}</td>
+                <td style={{ whiteSpace: 'nowrap' }}>
+                  {deletingId === c.id ? (
+                    <InlineDeleteConfirm
+                      impact={`Deleting ${c.name} removes it from the counter list. Session history stays on record and the counter returns if restored.`}
+                      reason={delReason}
+                      onReasonChange={setDelReason}
+                      onConfirm={() => void doDelete(c)}
+                      onCancel={() => { setDeletingId(null); setDelReason(''); }}
+                      busy={busy}
+                      reasonLabel={`Reason for deleting ${c.name}`}
+                    />
+                  ) : renamingId === c.id ? (
+                    <ActionStack>
+                      <ActionButton color={ACTION_COLORS.confirm} disabled={busy} onClick={() => void rename(c)}>
+                        <IconCheck />
+                        {busy ? 'Saving…' : 'Save name'}
+                      </ActionButton>
+                      <ActionButton color={ACTION_COLORS.cancel} onClick={() => setRenamingId(null)}>
+                        <IconX />
+                        Cancel
+                      </ActionButton>
+                    </ActionStack>
+                  ) : panelId === c.id && !c.open_session_id ? (
+                    <div style={{ minWidth: 'min(14rem, 70vw)', whiteSpace: 'normal' }}>
+                      <input autoFocus inputMode="decimal" aria-label="Opening gold in grams" placeholder="Opening gold (g)" value={of.gold} onChange={(e) => setOpenForm((s) => ({ ...s, [c.id]: { ...of, gold: e.target.value } }))} style={{ ...panelInput, marginBottom: '0.45rem' }} />
+                      <input inputMode="decimal" aria-label="Opening cash in rupees" placeholder="Opening cash (Rs)" value={of.cash} onChange={(e) => setOpenForm((s) => ({ ...s, [c.id]: { ...of, cash: e.target.value } }))} style={{ ...panelInput, marginBottom: '0.45rem' }} />
+                      <ActionStack>
+                        <ActionButton color={ACTION_COLORS.confirm} disabled={busy} onClick={() => void open(c)}>
+                          <IconCheck />
+                          {busy ? 'Opening…' : 'Open session'}
+                        </ActionButton>
+                        <ActionButton color={ACTION_COLORS.cancel} onClick={() => setPanelId(null)}>
+                          <IconX />
+                          Cancel
+                        </ActionButton>
+                      </ActionStack>
+                    </div>
+                  ) : panelId === c.id && c.open_session_id ? (
+                    <div style={{ minWidth: 'min(14rem, 70vw)', whiteSpace: 'normal' }}>
+                      <input autoFocus inputMode="decimal" aria-label="Counted gold in grams" placeholder="Counted gold (g)" value={cf.gold} onChange={(e) => setCloseForm((s) => ({ ...s, [c.open_session_id!]: { ...cf, gold: e.target.value } }))} style={{ ...panelInput, marginBottom: '0.45rem' }} />
+                      <input inputMode="decimal" aria-label="Counted cash in rupees" placeholder="Counted cash (Rs)" value={cf.cash} onChange={(e) => setCloseForm((s) => ({ ...s, [c.open_session_id!]: { ...cf, cash: e.target.value } }))} style={{ ...panelInput, marginBottom: '0.45rem' }} />
+                      <input aria-label="Difference note" placeholder="Difference note (if any)" value={cf.note} onChange={(e) => setCloseForm((s) => ({ ...s, [c.open_session_id!]: { ...cf, note: e.target.value } }))} style={{ ...panelInput, marginBottom: '0.45rem' }} />
+                      <ActionStack>
+                        <ActionButton color={ACTION_COLORS.confirm} disabled={busy} onClick={() => void close(c)}>
+                          <IconCheck />
+                          {busy ? 'Closing…' : 'Close session'}
+                        </ActionButton>
+                        <ActionButton color={ACTION_COLORS.cancel} onClick={() => setPanelId(null)}>
+                          <IconX />
+                          Cancel
+                        </ActionButton>
+                      </ActionStack>
+                    </div>
+                  ) : (
+                    <>
+                      <ActionButton color={ACTION_COLORS.details} onClick={() => setDetailsId(detailsId === c.id ? null : c.id)}>
+                        <IconEye />
+                        {detailsId === c.id ? 'Close' : 'Details'}
+                      </ActionButton>
+                      {!showDeleted && (
+                        <>
+                          <ActionButton color={ACTION_COLORS.edit} onClick={() => { setRenamingId(c.id); setRenameText(c.name); }}>
+                            <IconPencil />
+                            Rename
+                          </ActionButton>
+                          {!c.open_session_id && c.i_may_open && (
+                            <ActionButton color={ACTION_COLORS.positive} onClick={() => setPanelId(c.id)}>
+                              <IconCheck />
+                              Open session
+                            </ActionButton>
+                          )}
+                          {c.open_session_id && (
+                            <ActionButton color={ACTION_COLORS.modify} onClick={() => setPanelId(c.id)}>
+                              <IconX />
+                              Close session
+                            </ActionButton>
+                          )}
+                          {!c.open_session_id && (
+                            <ActionButton color={ACTION_COLORS.delete} onClick={() => { setDeletingId(c.id); setDelReason(''); }}>
+                              <IconTrash />
+                              Delete
+                            </ActionButton>
+                          )}
+                        </>
+                      )}
+                      {showDeleted && (
+                        <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => void restore(c.id)}>
+                          <IconRestore />
+                          Restore
+                        </ActionButton>
+                      )}
+                    </>
+                  )}
+                </td>
+              </tr>
+              {detailsId === c.id && (
+                <DetailsRow colSpan={5}>
+                  <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+                    <span><span className="gv-muted">Counter: </span>{c.name}</span>
+                    <span><span className="gv-muted">Branch: </span>{branchName(c.branch_id)}</span>
+                    <span><span className="gv-muted">Session: </span>{showDeleted ? 'Deleted' : c.open_session_id ? `Open since ${new Date(c.opened_at!).toLocaleString()}${c.opened_by_name ? ` by ${c.opened_by_name}` : ''}` : 'Closed'}</span>
+                    {c.open_session_id && (
+                      <>
+                        <span><span className="gv-muted">Opening: </span>{Number(c.opening_gold).toFixed(3)} g / Rs {Number(c.opening_cash).toLocaleString('en-PK')}</span>
+                        <span><span className="gv-muted">In hand: </span>{c.gold_in_hand !== null && c.gold_in_hand !== undefined ? Number(c.gold_in_hand).toFixed(3) : '—'} g / Rs {c.cash_in_hand !== null && c.cash_in_hand !== undefined ? Number(c.cash_in_hand).toLocaleString('en-PK', { minimumFractionDigits: 2 }) : '—'}</span>
+                      </>
+                    )}
+                    {!showDeleted && !c.open_session_id && !c.i_may_open && <span className="gv-muted">You are not assigned to this counter.</span>}
+                    {showDeleted && c.delete_reason && <span><span className="gv-muted">Delete reason: </span>{c.delete_reason}</span>}
+                  </div>
+                </DetailsRow>
+              )}
+              </Fragment>
+              );
+            })}
+          </tbody>
+        </table>
+        </div>
+        </>
+      )}
 
       <h2 style={{ margin: '1.5rem 0 0.75rem' }}>Sessions</h2>
-      {!sessions && <p className="gv-muted">Loading…</p>}
-      {sessions && sessions.length === 0 && <p className="gv-muted">No sessions yet.</p>}
-      {sessions && sessions.length > 0 && <RecordPagerBar pager={pager2} noun="sessions" />}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-        {pager2.pageRows.map((s) => {
-          const vf = verifyForm[s.id] ?? { note: '', reason: '' };
-          return (
-            <div key={s.id} className="gv-card" style={{ padding: '1rem' }}>
-              <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'baseline', flexWrap: 'wrap' }}>
-                <strong>{s.counter_name}</strong>
-                {stateBadge(s)}
-                <span className="gv-muted">{branchName(s.branch_id)}</span>
-                <span>
-                  Opened {new Date(s.opened_at).toLocaleString()}
-                  {s.opened_by_name ? ` by ${s.opened_by_name}` : ''} — opening: {Number(s.opening_gold).toFixed(3)} g / Rs {Number(s.opening_cash).toLocaleString('en-PK')}
-                </span>
-              </div>
-              {s.closed_at && (
-                <p style={{ margin: '0.5rem 0 0' }}>
-                  Closed {new Date(s.closed_at).toLocaleString()}
-                  {s.closed_by_name ? ` by ${s.closed_by_name}` : ''} — counted: {Number(s.counted_gold).toFixed(3)} g / Rs {Number(s.counted_cash).toLocaleString('en-PK')}
-                  {s.difference_note ? ` — ${s.difference_note}` : ''}
-                </p>
-              )}
-              {s.state === 'verified' && (
-                <p style={{ margin: '0.5rem 0 0' }}>
-                  Verified {new Date(s.verified_at!).toLocaleString()}
-                  {s.verified_by_name ? ` by ${s.verified_by_name}` : ''}
-                  {s.verify_note ? ` — ${s.verify_note}` : ''}
-                </p>
-              )}
-              {s.state === 'pending_verification' && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', marginTop: '0.6rem' }}>
-                  <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
-                    <input placeholder="Verify note (optional)" value={vf.note} onChange={(e) => setVerifyForm((st) => ({ ...st, [s.id]: { ...vf, note: e.target.value } }))} style={{ padding: '0.5rem 0.6rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', flex: '1 1 12rem' }} />
-                    <button className="gv-btn-secondary" disabled={busy} onClick={() => verify(s)}>Verify</button>
+      {!sessions && <ListLoading />}
+      {sessions && sessions.length === 0 && <ListEmpty>No sessions yet.</ListEmpty>}
+      {sessions && sessions.length > 0 && (
+        <>
+        <RecordPagerBar pager={pager2} noun="sessions" />
+        <div className="gv-table-wrap">
+        <table className="gv-table" style={{ width: '100%' }}>
+          <thead><tr><th>Session</th><th>Status</th><th>Opened</th><th className="gv-num">Opening</th><th className="gv-num">Counted</th><th>Action</th></tr></thead>
+          <tbody>
+            {pager2.pageRows.map((s) => {
+              const vf = verifyForm[s.id] ?? { note: '', reason: '' };
+              return (
+              <Fragment key={s.id}>
+              <tr>
+                <td>
+                  <strong>{s.counter_name}</strong>
+                  <div className="gv-muted">{branchName(s.branch_id)}</div>
+                </td>
+                <td style={{ whiteSpace: 'nowrap' }}>{stateBadge(s)}</td>
+                <td style={{ whiteSpace: 'nowrap' }}>
+                  {new Date(s.opened_at).toLocaleString()}
+                  {s.opened_by_name && <div className="gv-muted" style={{ fontSize: '0.82rem' }}>{s.opened_by_name}</div>}
+                </td>
+                <td className="gv-num">{Number(s.opening_gold).toFixed(3)} g<div className="gv-muted" style={{ fontSize: '0.82rem' }}>Rs {Number(s.opening_cash).toLocaleString('en-PK')}</div></td>
+                <td className="gv-num">
+                  {s.closed_at ? <>{Number(s.counted_gold).toFixed(3)} g<div className="gv-muted" style={{ fontSize: '0.82rem' }}>Rs {Number(s.counted_cash).toLocaleString('en-PK')}</div></> : '—'}
+                </td>
+                <td style={{ whiteSpace: 'nowrap' }}>
+                  {panelId === s.id && s.state === 'pending_verification' ? (
+                    <div style={{ minWidth: 'min(14rem, 70vw)', whiteSpace: 'normal' }}>
+                      <input autoFocus aria-label="Verify note" placeholder="Verify note (optional)" value={vf.note} onChange={(e) => setVerifyForm((st) => ({ ...st, [s.id]: { ...vf, note: e.target.value } }))} style={{ ...panelInput, marginBottom: '0.45rem' }} />
+                      <input aria-label="Reject reason" placeholder="Reject reason (required to reject)" value={vf.reason} onChange={(e) => setVerifyForm((st) => ({ ...st, [s.id]: { ...vf, reason: e.target.value } }))} style={{ ...panelInput, marginBottom: '0.45rem' }} />
+                      <ActionStack>
+                        <ActionButton color={ACTION_COLORS.positive} disabled={busy} onClick={() => void verify(s)}>
+                          <IconCheck />
+                          {busy ? 'Working…' : 'Verify'}
+                        </ActionButton>
+                        <ActionButton color={ACTION_COLORS.destructive} disabled={busy} onClick={() => void rejectVerification(s)}>
+                          <IconX />
+                          Reject — re-open session
+                        </ActionButton>
+                        <ActionButton color={ACTION_COLORS.cancel} onClick={() => setPanelId(null)}>
+                          <IconX />
+                          Cancel
+                        </ActionButton>
+                      </ActionStack>
+                    </div>
+                  ) : (
+                    <>
+                      <ActionButton color={ACTION_COLORS.details} onClick={() => setDetailsId(detailsId === s.id ? null : s.id)}>
+                        <IconEye />
+                        {detailsId === s.id ? 'Close' : 'Details'}
+                      </ActionButton>
+                      {s.state === 'pending_verification' && (
+                        <ActionButton color={ACTION_COLORS.positive} onClick={() => setPanelId(s.id)}>
+                          <IconCheck />
+                          Verify
+                        </ActionButton>
+                      )}
+                    </>
+                  )}
+                </td>
+              </tr>
+              {detailsId === s.id && (
+                <DetailsRow colSpan={6}>
+                  <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+                    <span><span className="gv-muted">Counter: </span>{s.counter_name}</span>
+                    <span><span className="gv-muted">Branch: </span>{branchName(s.branch_id)}</span>
+                    <span><span className="gv-muted">Opened: </span>{new Date(s.opened_at).toLocaleString()}{s.opened_by_name ? ` by ${s.opened_by_name}` : ''}</span>
+                    <span><span className="gv-muted">Opening: </span>{Number(s.opening_gold).toFixed(3)} g / Rs {Number(s.opening_cash).toLocaleString('en-PK')}</span>
+                    {s.closed_at && <span><span className="gv-muted">Closed: </span>{new Date(s.closed_at).toLocaleString()}{s.closed_by_name ? ` by ${s.closed_by_name}` : ''} — counted {Number(s.counted_gold).toFixed(3)} g / Rs {Number(s.counted_cash).toLocaleString('en-PK')}{s.difference_note ? ` — ${s.difference_note}` : ''}</span>}
+                    {s.state === 'verified' && <span><span className="gv-muted">Verified: </span>{new Date(s.verified_at!).toLocaleString()}{s.verified_by_name ? ` by ${s.verified_by_name}` : ''}{s.verify_note ? ` — ${s.verify_note}` : ''}</span>}
                   </div>
-                  <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
-                    <input placeholder="Reject reason (required)" value={vf.reason} onChange={(e) => setVerifyForm((st) => ({ ...st, [s.id]: { ...vf, reason: e.target.value } }))} style={{ padding: '0.5rem 0.6rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', flex: '1 1 12rem' }} />
-                    <button className="gv-btn-secondary" disabled={busy} onClick={() => rejectVerification(s)}>Reject — re-open session</button>
-                  </div>
-                </div>
+                </DetailsRow>
               )}
-            </div>
-          );
-        })}
-      </div>
+              </Fragment>
+              );
+            })}
+          </tbody>
+        </table>
+        </div>
+        </>
+      )}
       </>
       )}
     </div>

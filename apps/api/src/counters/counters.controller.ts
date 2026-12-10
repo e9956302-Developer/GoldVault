@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
 import { IsNumberString, IsOptional, IsString, MinLength } from 'class-validator';
 import { CountersService } from './counters.service';
 import { CurrentUser } from '../auth/decorators';
@@ -38,8 +38,12 @@ export class CountersController {
   constructor(private readonly counters: CountersService) {}
 
   @Get()
-  list(@CurrentUser() user: AuthedUser) {
-    return this.counters.list(user);
+  list(@CurrentUser() user: AuthedUser, @Query('deleted') deleted?: string) {
+    return this.counters.list(user, deleted === '1' || deleted === 'true');
+  }
+  @Post(':id/restore')
+  restore(@CurrentUser() user: AuthedUser, @Param('id') id: string) {
+    return this.counters.restore(user, id);
   }
   @Get('sessions')
   sessions(@CurrentUser() user: AuthedUser) {

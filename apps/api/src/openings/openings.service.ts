@@ -243,7 +243,9 @@ export class OpeningsService {
       const res = await client.query(
         `SELECT d.id, d.branch_id, d.company_doc_no, d.branch_serial_no, d.as_of_date, d.status, d.is_adjustment,
                 d.deleted_at, d.delete_reason,
-                (SELECT COUNT(*) FROM opening_balance_lines l WHERE l.document_id = d.id) AS line_count
+                (SELECT COUNT(*) FROM opening_balance_lines l WHERE l.document_id = d.id) AS line_count,
+                COALESCE((SELECT SUM(l.gold) FROM opening_balance_lines l WHERE l.document_id = d.id), 0) AS total_gold,
+                COALESCE((SELECT SUM(l.amount) FROM opening_balance_lines l WHERE l.document_id = d.id), 0) AS total_amount
            FROM opening_balance_documents d
           WHERE ($3::boolean AND d.deleted_at IS NOT NULL OR NOT $3::boolean AND d.deleted_at IS NULL)
             AND ($1::uuid IS NULL OR d.branch_id = $1) AND ($2::text IS NULL OR d.status = $2)
@@ -259,7 +261,9 @@ export class OpeningsService {
       const res = await client.query(
         `SELECT d.id, d.branch_id, d.company_doc_no, d.branch_serial_no, d.as_of_date, d.status, d.is_adjustment,
                 d.deleted_at, d.delete_reason,
-                (SELECT COUNT(*) FROM opening_stock_lines l WHERE l.document_id = d.id) AS line_count
+                (SELECT COUNT(*) FROM opening_stock_lines l WHERE l.document_id = d.id) AS line_count,
+                COALESCE((SELECT SUM(l.qty) FROM opening_stock_lines l WHERE l.document_id = d.id), 0) AS total_qty,
+                COALESCE((SELECT SUM(l.weight) FROM opening_stock_lines l WHERE l.document_id = d.id), 0) AS total_weight
            FROM opening_stock_documents d
           WHERE ($3::boolean AND d.deleted_at IS NOT NULL OR NOT $3::boolean AND d.deleted_at IS NULL)
             AND ($1::uuid IS NULL OR d.branch_id = $1) AND ($2::text IS NULL OR d.status = $2)

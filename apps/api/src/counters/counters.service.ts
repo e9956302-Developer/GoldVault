@@ -25,20 +25,44 @@ export class CountersService {
     private readonly audit: AuditService,
   ) {}
 
-  async list(user: AuthedUser) {
+  async list(user: AuthedUser, deleted = false) {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
-        `SELECT c.id, c.branch_id, c.name,
+        `SELECT c.id, c.branch_id, c.name, c.deleted_at, c.delete_reason,
                 (ec.employee_id IS NOT NULL OR $2) AS i_may_open,
-                os.id AS open_session_id, os.opened_at, os.opening_gold, os.opening_cash
+                os.id AS open_session_id, os.opened_at, os.opening_gold, os.opening_cash,
+                ob.full_name AS opened_by_name,
+                CASE WHEN os.id IS NULL THEN NULL ELSE
+                  os.opening_gold + COALESCE((SELECT SUM(gold_delta) FROM counter_movements m WHERE m.session_id = os.id), 0)
+                END AS gold_in_hand,
+                CASE WHEN os.id IS NULL THEN NULL ELSE
+                  os.opening_cash + COALESCE((SELECT SUM(amount_delta) FROM counter_movements m WHERE m.session_id = os.id), 0)
+                END AS cash_in_hand
            FROM cash_counters c
            LEFT JOIN employee_counters ec ON ec.counter_id = c.id AND ec.employee_id = $1
            LEFT JOIN counter_sessions os ON os.counter_id = c.id AND os.closed_at IS NULL
-          WHERE c.deleted_at IS NULL
+           LEFT JOIN employees ob ON ob.id = os.opened_by
+          WHERE (CASE WHEN $3 THEN c.deleted_at IS NOT NULL ELSE c.deleted_at IS NULL END)
           ORDER BY c.name`,
-        [user.employeeId, hasRight(user, '*')],
+        [user.employeeId, hasRight(user, '*'), deleted],
       );
       return res.rows;
+    });
+  }
+
+  async restore(user: AuthedUser, counterId: string) {
+    requireRight(user, 'counters.manage');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query(
+        'UPDATE cash_counters SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND deleted_at IS NOT NULL RETURNING id, branch_id',
+        [counterId],
+      );
+      if (!res.rows[0]) throw new NotFoundException('Deleted counter not found');
+      await this.audit.log(client, {
+        companyId: user.companyId, branchId: res.rows[0].branch_id, employeeId: user.employeeId, sessionId: user.sessionId,
+        deviceId: user.deviceId, entityTable: 'cash_counters', entityId: counterId, action: 'restore',
+      });
+      return { ok: true };
     });
   }
 

@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { AttachmentsSection } from '@/components/attachments';
 import { focusField, formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
@@ -7,6 +7,11 @@ import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { useCompanyPages, sectionVisible } from '@/components/use-company-pages';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
+import {
+  ACTION_COLORS, ActionButton, ActionStack, DeletedBadge, DetailsRow, IconCheck, IconEye, IconPencil,
+  IconRestore, IconTrash, IconX, InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle,
+  useEscapeClose,
+} from '@/components/record-actions';
 
 interface Product {
   id: string;
@@ -26,7 +31,7 @@ interface Product {
   stock_qty: string;
   stock_weight: string;
 }
-interface Category { id: string; name: string; product_count: number }
+interface Category { id: string; name: string; product_count: number; delete_reason?: string | null }
 
 const EMPTY = { name: '', sku: '', waste: '', impurity: '', div_factor: '', mul_factor: '', per_gram_lab: '', labour_jeweller: '', is_scrap: false, category_id: '' };
 const NUMS = ['waste', 'impurity', 'div_factor', 'mul_factor', 'per_gram_lab', 'labour_jeweller'] as const;
@@ -55,6 +60,12 @@ export default function ProductsPage() {
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [catTab, setCatTab] = useState<RecordTabKey>('existing');
+  const [showDeletedCats, setShowDeletedCats] = useState(false);
+  const [deletedCats, setDeletedCats] = useState<Category[] | null>(null);
+  const [catDetailsId, setCatDetailsId] = useState<string | null>(null);
+  const [prodDetailsId, setProdDetailsId] = useState<string | null>(null);
+  useEscapeClose(catDetailsId !== null, () => setCatDetailsId(null));
+  useEscapeClose(prodDetailsId !== null, () => setProdDetailsId(null));
   const [prodTab, setProdTab] = useState<RecordTabKey>('existing');
   const nameRef = useRef<HTMLInputElement | null>(null);
 
@@ -73,13 +84,21 @@ export default function ProductsPage() {
 
   useEffect(() => { load(catFilter, showDeleted); }, [load, catFilter, showDeleted]);
   useEffect(() => { loadCategories(); }, [loadCategories]);
+  useEffect(() => {
+    if (!showDeletedCats) return;
+    (async () => {
+      try { setDeletedCats(await api<Category[]>('/product-categories?deleted=1')); }
+      catch (err: any) { setError(err.message); }
+    })();
+  }, [showDeletedCats]);
 
   const pager = useRecordPager(rows ?? [], (p) => [
     p.name, p.sku ?? '', p.category_name ?? '',
     p.waste ?? '', p.impurity ?? '', p.per_gram_lab ?? '',
     p.stock_qty, p.stock_weight, p.is_scrap ? 'scrap' : '',
   ].join(' '));
-  const catPager = useRecordPager(categories, (c) => `${c.name} ${c.product_count}`);
+  const shownCats = showDeletedCats ? deletedCats : categories;
+  const catPager = useRecordPager(shownCats ?? [], (c) => `${c.name} ${c.product_count} ${c.delete_reason ?? ''}`);
 
   async function restore(id: string) {
     setBusy(true); setError(''); setNotice('');
@@ -187,6 +206,16 @@ export default function ProductsPage() {
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
+  async function restoreCategory(id: string) {
+    setBusy(true); setError(''); setNotice('');
+    try {
+      await api(`/product-categories/${id}/restore`, { method: 'POST', body: '{}' });
+      setNotice('Category restored. Products uncategorised at deletion stay uncategorised.');
+      setDeletedCats((rows) => (rows ?? []).filter((c) => c.id !== id));
+      loadCategories();
+    } catch (err: any) { setError(err.message); } finally { setBusy(false); }
+  }
+
   function cancelEdit() { setEditingId(null); setForm({ ...EMPTY }); setProdTab('existing'); }
 
   // REQ-139 shortcuts: F2 saves the product form, but only while its
@@ -243,35 +272,100 @@ export default function ProductsPage() {
       </div>
       )}
       {catTab === 'existing' && (<>
-        {categories.length === 0 && <p className="gv-muted">No categories yet.</p>}
-        {categories.length > 0 && (
+        <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.75rem', flexWrap: 'wrap' }}>
+          <h4 style={{ margin: '0.25rem 0' }}>{showDeletedCats ? 'Deleted categories' : 'Existing categories'}</h4>
+          <span style={{ flex: 1 }} />
+          <ShowDeletedToggle
+            showDeleted={showDeletedCats}
+            noun="categories"
+            onToggle={() => {
+              setShowDeletedCats((value) => !value);
+              setDeletingCat(null);
+              setCatReason('');
+              setRenamingCat(null);
+              setCatDetailsId(null);
+            }}
+          />
+        </div>
+        {shownCats === null && <ListLoading />}
+        {shownCats !== null && shownCats.length === 0 && <ListEmpty>{showDeletedCats ? 'No deleted categories.' : 'No categories yet.'}</ListEmpty>}
+        {shownCats !== null && shownCats.length > 0 && (
           <>
           <RecordPagerBar pager={catPager} noun="categories" />
           <div className="gv-table-wrap">
-          <table className="gv-table">
+          <table className="gv-table" style={{ width: '100%' }}>
+            <thead><tr><th>Category</th><th className="gv-num">Products</th><th>Action</th></tr></thead>
             <tbody>
               {catPager.pageRows.map((c) => (
-                <tr key={c.id}>
+                <Fragment key={c.id}>
+                <tr>
                   <td>
                     {renamingCat === c.id
-                      ? <input autoFocus value={renameText} onChange={(e) => setRenameText(e.target.value)} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />
-                      : c.name}
+                      ? <input autoFocus aria-label={`New name for ${c.name}`} value={renameText} onChange={(e) => setRenameText(e.target.value)} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />
+                      : <strong>{c.name}</strong>}
+                    {showDeletedCats && <div><DeletedBadge /></div>}
                   </td>
-                  <td className="gv-num">{c.product_count} product{c.product_count === 1 ? '' : 's'}</td>
+                  <td className="gv-num">{c.product_count}</td>
                   <td style={{ whiteSpace: 'nowrap' }}>
-                    {renamingCat === c.id ? (
-                      <><button className="gv-btn-secondary" disabled={busy} onClick={() => renameCategory(c.id)}>Save</button>{' '}<button className="gv-btn-secondary" onClick={() => setRenamingCat(null)}>Cancel</button></>
-                    ) : deletingCat === c.id ? (
-                      <>
-                        <input autoFocus placeholder="Reason (required)" value={catReason} onChange={(e) => setCatReason(e.target.value)} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />{' '}
-                        <button className="gv-btn-secondary" disabled={busy} onClick={() => deleteCategory(c.id)}>Confirm delete</button>{' '}
-                        <button className="gv-btn-secondary" onClick={() => setDeletingCat(null)}>Cancel</button>
-                      </>
+                    {deletingCat === c.id ? (
+                      <InlineDeleteConfirm
+                        impact={`Deleting ${c.name} makes its ${c.product_count} product(s) uncategorised. The products themselves are untouched; restoring the category does not re-link them.`}
+                        reason={catReason}
+                        onReasonChange={setCatReason}
+                        onConfirm={() => void deleteCategory(c.id)}
+                        onCancel={() => { setDeletingCat(null); setCatReason(''); }}
+                        busy={busy}
+                        reasonLabel={`Reason for deleting ${c.name}`}
+                      />
+                    ) : renamingCat === c.id ? (
+                      <ActionStack>
+                        <ActionButton color={ACTION_COLORS.confirm} disabled={busy} onClick={() => void renameCategory(c.id)}>
+                          <IconCheck />
+                          {busy ? 'Saving…' : 'Save name'}
+                        </ActionButton>
+                        <ActionButton color={ACTION_COLORS.cancel} onClick={() => setRenamingCat(null)}>
+                          <IconX />
+                          Cancel
+                        </ActionButton>
+                      </ActionStack>
                     ) : (
-                      <><button className="gv-btn-secondary" onClick={() => { setRenamingCat(c.id); setRenameText(c.name); }}>Rename</button>{' '}<button className="gv-btn-secondary" onClick={() => { setDeletingCat(c.id); setCatReason(''); }}>Delete</button></>
+                      <>
+                        <ActionButton color={ACTION_COLORS.details} onClick={() => setCatDetailsId(catDetailsId === c.id ? null : c.id)}>
+                          <IconEye />
+                          {catDetailsId === c.id ? 'Close' : 'Details'}
+                        </ActionButton>
+                        {!showDeletedCats && (
+                          <>
+                            <ActionButton color={ACTION_COLORS.edit} onClick={() => { setRenamingCat(c.id); setRenameText(c.name); }}>
+                              <IconPencil />
+                              Rename
+                            </ActionButton>
+                            <ActionButton color={ACTION_COLORS.delete} onClick={() => { setDeletingCat(c.id); setCatReason(''); }}>
+                              <IconTrash />
+                              Delete
+                            </ActionButton>
+                          </>
+                        )}
+                        {showDeletedCats && (
+                          <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => void restoreCategory(c.id)}>
+                            <IconRestore />
+                            Restore
+                          </ActionButton>
+                        )}
+                      </>
                     )}
                   </td>
                 </tr>
+                {catDetailsId === c.id && (
+                  <DetailsRow colSpan={3}>
+                    <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+                      <span><span className="gv-muted">Category: </span>{c.name}</span>
+                      <span><span className="gv-muted">Products: </span>{c.product_count}</span>
+                      {showDeletedCats && c.delete_reason && <span><span className="gv-muted">Delete reason: </span>{c.delete_reason}</span>}
+                    </div>
+                  </DetailsRow>
+                )}
+                </Fragment>
               ))}
             </tbody>
           </table>
@@ -279,7 +373,6 @@ export default function ProductsPage() {
           </>
         )}
       </>)}
-
       </>)}
       {sectionVisible(pages, 'products.products') && (<>
       {sectionVisible(pages, 'products.categories') && <h3 style={{ marginTop: '1.25rem' }}>Products</h3>}
@@ -324,7 +417,7 @@ export default function ProductsPage() {
       </div>
       )}
       {prodTab === 'existing' && (<>
-      <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
+      <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', alignItems: 'baseline' }}>
         <div className="gv-field" style={{ flex: '0 1 14rem' }}>
           <label>Filter by category</label>
           <select value={catFilter} onChange={(e) => setCatFilter(e.target.value)} style={selectStyle}>
@@ -332,48 +425,99 @@ export default function ProductsPage() {
             {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
         </div>
-        <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer', paddingBottom: '0.6rem' }}>
-          <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted
-        </label>
+        <span style={{ flex: 1 }} />
+        <ShowDeletedToggle
+          showDeleted={showDeleted}
+          noun="products"
+          onToggle={() => {
+            setShowDeleted((value) => !value);
+            setDeletingId(null);
+            setDeleteReason('');
+            setProdDetailsId(null);
+          }}
+        />
       </div>
-      {!rows && <p className="gv-muted">Loading…</p>}
-      {rows && rows.length === 0 && <p className="gv-muted">No products found.</p>}
+      {!rows && <ListLoading />}
+      {rows && rows.length === 0 && <ListEmpty>{showDeleted ? 'No deleted products.' : 'No products found.'}</ListEmpty>}
       {rows && rows.length > 0 && (
         <>
         <RecordPagerBar pager={pager} noun="products" />
         <div className="gv-table-wrap">
-        <table className="gv-table">
-          <thead><tr><th>Name</th><th>Category</th><th className="gv-num">Waste /10g</th><th className="gv-num">Purity</th><th className="gv-num">Labour /g</th><th className="gv-num">Stock qty</th><th className="gv-num">Stock wt (g)</th><th></th></tr></thead>
+        <table className="gv-table" style={{ width: '100%' }}>
+          <thead><tr><th>Product</th><th className="gv-num">Purity</th><th className="gv-num">Waste /10g</th><th className="gv-num">Labour /g</th><th className="gv-num">Stock</th><th>Action</th></tr></thead>
           <tbody>
             {pager.pageRows.map((p) => (
-              <tr key={p.id}>
-                <td>{p.name}{p.is_scrap ? ' (scrap)' : ''}</td>
-                <td>{p.category_name ?? '—'}</td>
-                <td className="gv-num">{num(p.waste, 4)}</td>
+              <Fragment key={p.id}>
+              <tr>
+                <td>
+                  <strong>{p.name}{p.is_scrap ? ' (scrap)' : ''}</strong>
+                  <div className="gv-muted">{[p.sku, p.category_name].filter(Boolean).join(' · ') || '—'}</div>
+                  {showDeleted && <div><DeletedBadge /></div>}
+                </td>
                 <td className="gv-num">{num(p.impurity, 4)}</td>
+                <td className="gv-num">{num(p.waste, 4)}</td>
                 <td className="gv-num">{num(p.per_gram_lab)}</td>
-                <td className="gv-num">{num(p.stock_qty, 3)}</td>
-                <td className="gv-num">{num(p.stock_weight, 3)}</td>
+                <td className="gv-num">
+                  {num(p.stock_qty, 3)}
+                  <div className="gv-muted" style={{ fontSize: '0.82rem' }}>{num(p.stock_weight, 3)} g</div>
+                </td>
                 <td style={{ whiteSpace: 'nowrap' }}>
-                  {showDeleted ? (
-                    <>
-                      <span className="gv-muted">{p.delete_reason ?? ''}</span>{' '}
-                      <button className="gv-btn-secondary" disabled={busy} onClick={() => restore(p.id)}>Restore</button>
-                    </>
-                  ) : (<>
-                  <button className="gv-btn-secondary" onClick={() => edit(p)}>Edit</button>{' '}
                   {deletingId === p.id ? (
-                    <>
-                      <input autoFocus placeholder="Reason (required)" value={deleteReason} onChange={(e) => setDeleteReason(e.target.value)} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />{' '}
-                      <button className="gv-btn-secondary" disabled={busy} onClick={() => doDelete(p.id)}>Confirm delete</button>{' '}
-                      <button className="gv-btn-secondary" onClick={() => setDeletingId(null)}>Cancel</button>
-                    </>
+                    <InlineDeleteConfirm
+                      impact={`Deleting ${p.name} removes it from product pickers. Stock on record: ${num(p.stock_qty, 3)} qty / ${num(p.stock_weight, 3)} g — stock and documents stay and return if the product is restored.`}
+                      reason={deleteReason}
+                      onReasonChange={setDeleteReason}
+                      onConfirm={() => void doDelete(p.id)}
+                      onCancel={() => { setDeletingId(null); setDeleteReason(''); }}
+                      busy={busy}
+                      reasonLabel={`Reason for deleting ${p.name}`}
+                    />
                   ) : (
-                    <button className="gv-btn-secondary" onClick={() => { setDeletingId(p.id); setDeleteReason(''); }}>Delete</button>
+                    <>
+                      <ActionButton color={ACTION_COLORS.details} onClick={() => setProdDetailsId(prodDetailsId === p.id ? null : p.id)}>
+                        <IconEye />
+                        {prodDetailsId === p.id ? 'Close' : 'Details'}
+                      </ActionButton>
+                      {!showDeleted && (
+                        <>
+                          <ActionButton color={ACTION_COLORS.edit} onClick={() => edit(p)}>
+                            <IconPencil />
+                            Edit
+                          </ActionButton>
+                          <ActionButton color={ACTION_COLORS.delete} onClick={() => { setDeletingId(p.id); setDeleteReason(''); }}>
+                            <IconTrash />
+                            Delete
+                          </ActionButton>
+                        </>
+                      )}
+                      {showDeleted && (
+                        <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => void restore(p.id)}>
+                          <IconRestore />
+                          Restore
+                        </ActionButton>
+                      )}
+                    </>
                   )}
-                  </>)}
                 </td>
               </tr>
+              {prodDetailsId === p.id && (
+                <DetailsRow colSpan={6}>
+                  <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+                    <span><span className="gv-muted">Product: </span>{p.name}{p.is_scrap ? ' (scrap)' : ''}</span>
+                    <span><span className="gv-muted">SKU: </span>{p.sku ?? '—'}</span>
+                    <span><span className="gv-muted">Category: </span>{p.category_name ?? '—'}</span>
+                    <span><span className="gv-muted">Wastage /10g: </span>{num(p.waste, 4)}</span>
+                    <span><span className="gv-muted">Purity factor: </span>{num(p.impurity, 4)}</span>
+                    <span><span className="gv-muted">Div factor: </span>{num(p.div_factor, 4)}</span>
+                    <span><span className="gv-muted">Mul factor: </span>{num(p.mul_factor, 4)}</span>
+                    <span><span className="gv-muted">Labour /g: </span>{num(p.per_gram_lab)}</span>
+                    <span><span className="gv-muted">Jeweller labour: </span>{num(p.labour_jeweller)}</span>
+                    <span><span className="gv-muted">Stock: </span>{num(p.stock_qty, 3)} qty / {num(p.stock_weight, 3)} g</span>
+                    {showDeleted && p.delete_reason && <span><span className="gv-muted">Delete reason: </span>{p.delete_reason}</span>}
+                  </div>
+                </DetailsRow>
+              )}
+              </Fragment>
             ))}
           </tbody>
         </table>

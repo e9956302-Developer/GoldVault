@@ -65,8 +65,12 @@ export class ProductCategoriesController {
   constructor(private readonly products: ProductsService) {}
 
   @Get()
-  list(@CurrentUser() user: AuthedUser) {
-    return this.products.listCategories(user);
+  list(@CurrentUser() user: AuthedUser, @Query('deleted') deleted?: string) {
+    return this.products.listCategories(user, deleted === '1' || deleted === 'true');
+  }
+  @Post(':id/restore')
+  restore(@CurrentUser() user: AuthedUser, @Param('id') id: string) {
+    return this.products.restoreCategory(user, id);
   }
   @Post()
   create(@CurrentUser() user: AuthedUser, @Body() dto: CategoryDto) {

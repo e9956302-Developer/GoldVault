@@ -171,17 +171,31 @@ export class ProductsService {
 
   // ---------- categories ----------
 
-  async listCategories(user: AuthedUser) {
+  async listCategories(user: AuthedUser, deleted = false) {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
-        `SELECT c.id, c.name, COUNT(p.id)::int AS product_count
+        `SELECT c.id, c.name, c.deleted_at, c.delete_reason, COUNT(p.id)::int AS product_count
            FROM product_categories c
            LEFT JOIN products p ON p.category_id = c.id AND p.deleted_at IS NULL
-          WHERE c.deleted_at IS NULL
+          WHERE (CASE WHEN $1 THEN c.deleted_at IS NOT NULL ELSE c.deleted_at IS NULL END)
           GROUP BY c.id
           ORDER BY c.name`,
+        [deleted],
       );
       return res.rows;
+    });
+  }
+
+  async restoreCategory(user: AuthedUser, id: string) {
+    requireRight(user, 'products.manage');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query(
+        'UPDATE product_categories SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND deleted_at IS NOT NULL RETURNING id',
+        [id],
+      );
+      if (!res.rows[0]) throw new NotFoundException('Deleted category not found');
+      await this.audit.log(client, { ...this.ctx(user, 'product_categories'), entityId: id, action: 'restore' });
+      return { ok: true };
     });
   }
 
