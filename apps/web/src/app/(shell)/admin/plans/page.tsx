@@ -53,11 +53,9 @@ const PLAN_BOXES: { name: string; entries: BoxEntry[] }[] = [
     entries: [
       { kind: 'page', pageKey: 'stock_conversion' },
       { kind: 'page', pageKey: 'inter_branch_transfer' },
-      {
-        kind: 'block',
-        name: 'Products & Tagged Stock',
-        pageKeys: ['products.categories', 'products.products', 'ready_made_sales.stock_items'],
-      },
+      { kind: 'page', pageKey: 'products.categories' },
+      { kind: 'page', pageKey: 'products.products' },
+      { kind: 'page', pageKey: 'ready_made_sales.stock_items' },
       { kind: 'page', pageKey: 'party_accounts' },
     ],
   },
