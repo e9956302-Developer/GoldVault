@@ -117,7 +117,6 @@ export default function AdminDashboardPage() {
   return (
     <div>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: '1rem', flexWrap: 'wrap' }}>
-        <h2 style={{ margin: 0 }}>SaaS Dashboard</h2>
         <span style={{ flex: 1 }} />
         {updatedAt && (
           <span className="gv-muted" style={{ fontSize: '0.85rem' }}>

@@ -64,7 +64,6 @@ export default function BrandingPage() {
 
   return (
     <div>
-      <h1 style={{ marginTop: 0 }}>Company profile &amp; branding</h1>
       {error && <p className="gv-error">{error}</p>}
       {!profile && !error && <p className="gv-muted">Loading…</p>}
 

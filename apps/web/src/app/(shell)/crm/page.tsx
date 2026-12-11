@@ -312,7 +312,6 @@ export default function CrmPage() {
 
   return (
     <div>
-      <h1 style={{ marginTop: 0 }}>CRM — reminders &amp; messages</h1>
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 

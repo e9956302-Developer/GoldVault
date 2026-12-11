@@ -61,7 +61,6 @@ export default function CompanyDashboardPage() {
 
   return (
     <div>
-      <h2 style={{ marginTop: 0 }}>Company Dashboard</h2>
       {error && <p className="gv-error">{error}</p>}
       <div className="gv-field" style={{ maxWidth: '20rem' }}>
         <label>Branch</label>

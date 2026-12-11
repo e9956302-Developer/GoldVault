@@ -399,7 +399,6 @@ export default function ReportsPage() {
 
   return (
     <div>
-      <h1 style={{ marginTop: 0 }}>Reports</h1>
       <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
         Positive balances mean the party owes the shop.
       </p>

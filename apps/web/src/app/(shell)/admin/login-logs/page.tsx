@@ -59,7 +59,6 @@ export default function LoginLogsPage() {
 
   return (
     <div>
-      <h2 style={{ marginTop: 0 }}>Login Logs</h2>
       {error && <p className="gv-error">{error}</p>}
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1rem' }}>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(11rem, 100%), 1fr))', gap: '0 1rem' }}>

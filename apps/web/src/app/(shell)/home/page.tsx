@@ -41,7 +41,6 @@ export default function HomePage() {
 
   return (
     <div>
-      <h1 style={{ marginTop: 0 }}>Modules</h1>
       {usable.length === 0 && granted.length === 0 && (
         <p className="gv-muted">No modules are enabled for your company yet. Your SaaS administrator enables them from the admin portal.</p>
       )}

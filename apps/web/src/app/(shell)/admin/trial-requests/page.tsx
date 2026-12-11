@@ -205,7 +205,6 @@ export default function TrialRequestsPage() {
 
   return (
     <div>
-      <h1 style={{ marginTop: 0 }}>Trial requests</h1>
       <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'center', marginBottom: '1rem' }}>
         <label>
           Status{' '}

@@ -126,7 +126,6 @@ export default function AdminAccountsPage() {
 
   return (
     <div>
-      <h2 style={{ marginTop: 0 }}>SaaS Admin Accounts</h2>
       {error && <p className="gv-error">{error}</p>}
       {notice && <p className="gv-notice">{notice}</p>}
 

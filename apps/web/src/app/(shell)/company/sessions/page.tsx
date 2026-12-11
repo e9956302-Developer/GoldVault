@@ -83,7 +83,6 @@ export default function SessionsPage() {
 
   return (
     <div>
-      <h2 style={{ marginTop: 0 }}>My sign-in sessions</h2>
       <p className="gv-muted">
         If you see a session you don&apos;t recognise, revoke it and change your password.
       </p>

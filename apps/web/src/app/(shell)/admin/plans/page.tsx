@@ -522,7 +522,6 @@ export default function AdminPlansPage() {
 
   return (
     <div>
-      <h1 style={{ marginTop: 0 }}>Subscription Plans</h1>
       <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
         Editing a plan affects future assignments only — existing subscriptions keep their snapshots.
       </p>

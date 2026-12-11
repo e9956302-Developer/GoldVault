@@ -116,7 +116,6 @@ export default function DeletedRecordsPage() {
 
   return (
     <div>
-      <h2 style={{ marginTop: 0 }}>Deleted Records</h2>
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 

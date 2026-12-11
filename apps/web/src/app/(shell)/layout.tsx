@@ -63,6 +63,15 @@ function NavIcon({ href }: { href: string }) {
   );
 }
 
+// Page name in the top panel (owner, 11 Dec 2026): the header shows
+// "App name · Page name", the name taken from the same route->label map
+// as the sidebar so menu, header and active highlight never disagree.
+// Routes with no menu entry get their name from this table; the header
+// name is never blank.
+const ROUTE_TITLES: Record<string, string> = {
+  '/notifications': 'Notifications',
+};
+
 interface Profile {
   company: { id: string; name: string; status: string; code?: string | null; software_name?: string | null; tagline?: string | null; theme_key?: string | null } | null;
   branches: { id: string; name: string; code: string; is_opened: boolean }[];
@@ -306,7 +315,7 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
             ['/admin/trial-requests', 'Trial Requests'],
             ['/admin/payments', 'Payments'],
             ['/admin/deleted', 'Deleted Records'],
-            ['/admin/accounts', 'Admin Accounts'],
+            ['/admin/accounts', 'SaaS Admin Accounts'],
             ['/admin/login-logs', 'Login Logs'],
           ] as [string, string][],
         }]
@@ -413,6 +422,17 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
   // listed at all times, no hover-to-open sections. Other accounts keep
   // the collapsed hover sections.
   const shownGroup = isAdmin ? (visibleGroups[0]?.title ?? '') : (openGroup === null ? activeGroup : openGroup);
+  const pageName =
+    visibleGroups.flatMap((g) => g.links).find(([href]) => href === activeHref)?.[1] ??
+    navGroups.flatMap((g) => g.links).find(([href]) => href === pageHref)?.[1] ??
+    ROUTE_TITLES[pathname] ??
+    (pathname.split('/').filter(Boolean).pop() ?? 'Dashboard')
+      .replace(/-/g, ' ')
+      .replace(/\b\w/g, (c) => c.toUpperCase());
+  const companyLine = profile.company
+    ? `${profile.company.name}${profile.company.code ? ` [${profile.company.code}]` : ''}`
+    : '';
+  const branchLine = !isAdmin && homeBranch ? homeBranch.name : '';
   return (
     <div>
       <header className="gv-header">
@@ -430,14 +450,11 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
           </svg>
         </button>
         <span className="gv-brand">{profile.company?.software_name || 'GoldVault'}</span>
-        <span className="gv-company">
-          {profile.company?.name}
-          {profile.company?.code ? ` [${profile.company.code}]` : ''}
-          {homeBranch ? ` — ${homeBranch.name}` : ''}
-        </span>
+        <span className="gv-header-sep" aria-hidden="true">·</span>
+        <h1 className="gv-page-name" title={pageName}>{pageName}</h1>
         <span className="spacer" />
         <NotificationBell />
-        <span className="gv-muted">{me.roles.join(', ')}</span>
+        <span className="gv-muted gv-header-roles">{me.roles.join(', ')}</span>
         <button className="gv-btn-secondary" onClick={signOut}>Sign out</button>
       </header>
       <div className="gv-shell">
@@ -464,6 +481,20 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
               </svg>
             </button>
           </div>
+          {companyLine && (
+            <div
+              className="gv-nav-company"
+              title={branchLine ? `${companyLine} — ${branchLine}` : companyLine}
+              onMouseEnter={(e) => { if (collapsed) setRailTip({ label: branchLine ? `${companyLine} — ${branchLine}` : companyLine, top: e.currentTarget.getBoundingClientRect().top + e.currentTarget.offsetHeight / 2 }); }}
+              onMouseLeave={() => setRailTip(null)}
+            >
+              <span className="gv-nav-company-initial" aria-hidden="true">{companyLine.charAt(0).toUpperCase()}</span>
+              <span className="gv-nav-company-text">
+                <span className="gv-nav-company-name">{companyLine}</span>
+                {branchLine && <span className="gv-nav-company-branch">{branchLine}</span>}
+              </span>
+            </div>
+          )}
           <div className="gv-nav-scroll" ref={navScrollRef}>
           {visibleGroups.map((g) => {
             const open = shownGroup === g.title;

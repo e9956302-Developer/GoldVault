@@ -846,7 +846,6 @@ export default function HrPage() {
 
   return (
     <div>
-      <h1 style={{ marginTop: 0 }}>HR &amp; Payroll</h1>
       {boundForm && <ShortcutStrip keys={hrKeys} />}
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}

@@ -218,7 +218,6 @@ export default function CompanyBranchesPage() {
 
   return (
     <div>
-      <h1 style={{ marginTop: 0 }}>Branches &amp; Outlets</h1>
       <ShortcutStrip keys={masterStripKeys()} />
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}

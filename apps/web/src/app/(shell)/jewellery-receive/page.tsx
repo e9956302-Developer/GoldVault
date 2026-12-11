@@ -805,9 +805,6 @@ export default function JewelleryReceivePage() {
 
   return (
     <div>
-      <div className="gv-gc-title-row">
-        <h1 style={{ margin: 0 }}>Jewellery Receive</h1>
-      </div>
       <RecordTabs
         createLabel="Create New Jewellery Receive"
         existingLabel={`Existing Jewellery Receive${docs ? ` (${docs.length})` : ''}`}

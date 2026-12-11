@@ -456,7 +456,6 @@ export default function AdminPaymentsPage() {
 
   return (
     <div>
-      <h1 style={{ marginTop: 0 }}>Subscription Payments</h1>
       <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
         The subscription period extends only when an invoice is paid in full.
       </p>

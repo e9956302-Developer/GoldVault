@@ -645,7 +645,6 @@ export default function WorkshopPage() {
 
   return (
     <div>
-      <h1 style={{ marginTop: 0 }}>Workshop</h1>
       {jobFormActive && <ShortcutStrip keys={entryStripKeys({ f8Label: editingId ? 'Karigar type' : 'Branch' })} />}
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}

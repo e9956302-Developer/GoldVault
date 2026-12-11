@@ -756,9 +756,6 @@ export default function JewelleryOrderPage() {
 
   return (
     <div>
-      <div className="gv-gc-title-row">
-        <h1 style={{ margin: 0 }}>Jewellery Order</h1>
-      </div>
       <RecordTabs
         createLabel="Create New Jewellery Order"
         existingLabel={`Existing Jewellery Orders${docs ? ` (${docs.length})` : ''}`}

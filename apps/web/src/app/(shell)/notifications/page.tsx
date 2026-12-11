@@ -125,7 +125,6 @@ export default function NotificationsPage() {
 
   return (
     <div>
-      <h2 style={{ marginTop: 0 }}>Notifications</h2>
       {error && <p className="gv-error">{error}</p>}
       {notice && <p className="gv-ok">{notice}</p>}
       <div className="gv-card" style={{ padding: '1rem' }}>

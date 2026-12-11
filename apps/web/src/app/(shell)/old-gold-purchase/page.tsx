@@ -723,9 +723,6 @@ export default function OldGoldPurchasePage() {
 
   return (
     <div>
-      <div className="gv-gc-title-row">
-        <h1 style={{ margin: 0 }}>Old Gold Purchase</h1>
-      </div>
       <RecordTabs
         createLabel="Create New Old Gold Purchase"
         existingLabel={`Existing Old Gold Purchases${docs ? ` (${docs.length})` : ''}`}

@@ -81,9 +81,22 @@ button, input, select, textarea { font-family: inherit; }
   background: var(--gv-surface); border-bottom: 1px solid var(--gv-line);
   padding: 0.6rem 1.25rem; position: sticky; top: 0; z-index: 20;
 }
-.gv-header .gv-brand { font-weight: 700; font-size: 1.15rem; color: var(--gv-accent-strong); letter-spacing: 0.01em; }
-.gv-header .gv-company { color: var(--gv-muted); }
+.gv-header .gv-brand { font-weight: 700; font-size: 1.15rem; color: var(--gv-accent-strong); letter-spacing: 0.01em; flex: none; white-space: nowrap; }
+/* Page name in the top panel (owner, 11 Dec 2026): app name · page
+   name; the page name is the page's single <h1>. Roles yield first on
+   narrow screens; the name truncates with ellipsis only at extremes. */
+.gv-header-sep { color: var(--gv-muted); flex: none; }
+.gv-page-name {
+  margin: 0; font-size: 1.05rem; font-weight: 600; color: var(--gv-ink);
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 .gv-header .spacer { flex: 1; }
+.gv-header-roles { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+@media (max-width: 48rem) {
+  .gv-header { gap: 0.6rem; }
+  .gv-header .gv-brand { font-size: 1rem; }
+  .gv-header-roles { display: none; }
+}
 .gv-shell { display: flex; align-items: stretch; min-height: calc(100vh - 3.2rem); }
 /* ——— Interactive sidebar (build-standards Rule 13, owner 10 Dec 2026):
    complete states, accordion groups (Company/Employee) with hover-open
@@ -107,6 +120,32 @@ button, input, select, textarea { font-family: inherit; }
   transition: flex-basis 220ms ease, width 220ms ease;
 }
 .gv-nav-drawer-head { display: none; }
+/* Company + branch at the top of the side menu (owner, 11 Dec 2026):
+   company name [code] first line, branch name below, above the menu
+   groups. Collapsed rail: company initial mark + tooltip. */
+.gv-nav-company {
+  flex: none; display: flex; align-items: center; gap: 0.55rem;
+  padding: 0.15rem 0.5rem 0.65rem; margin-bottom: 0.45rem;
+  border-bottom: 1px solid var(--gv-line); min-width: 0;
+}
+.gv-nav-company-initial {
+  display: none; align-items: center; justify-content: center; flex: none;
+  width: 2rem; height: 2rem; border-radius: 999px;
+  background: var(--gv-accent-soft); color: var(--gv-accent-strong);
+  font-weight: 700; font-size: 0.95rem;
+}
+.gv-nav-company-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
+.gv-nav-company-name {
+  font-weight: 700; font-size: 0.95rem; color: var(--gv-ink);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.gv-nav-company-branch {
+  font-size: 0.85rem; color: var(--gv-muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.gv-sidebar.is-rail .gv-nav-company { justify-content: center; padding-inline: 0; }
+.gv-sidebar.is-rail .gv-nav-company-initial { display: inline-flex; }
+.gv-sidebar.is-rail .gv-nav-company-text { display: none; }
 .gv-nav-scroll {
   flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden;
   display: flex; flex-direction: column; gap: 0.35rem;
@@ -209,6 +248,9 @@ button, input, select, textarea { font-family: inherit; }
   .gv-sidebar.is-rail .gv-nav-group + .gv-nav-group { border-top: 0; padding-top: 0; margin-top: 0; }
   .gv-sidebar.is-rail .gv-nav-link { justify-content: flex-start; padding: 0.38rem 0.6rem; }
   .gv-sidebar.is-rail .gv-nav-label { display: inline; }
+  .gv-sidebar.is-rail .gv-nav-company { justify-content: flex-start; padding-inline: 0.5rem; }
+  .gv-sidebar.is-rail .gv-nav-company-initial { display: none; }
+  .gv-sidebar.is-rail .gv-nav-company-text { display: flex; }
   .gv-sidebar-foot { display: none; }
   .gv-nav-drawer-head {
     display: flex; align-items: center; justify-content: space-between;

@@ -744,7 +744,6 @@ export default function GoldCastJewelleryPage() {
 
   return (
     <div>
-      <h1 style={{ marginTop: 0 }}>Gold Cast Jewellery</h1>
       <RecordTabs
         createLabel="Create New Gold Cast Jewellery"
         existingLabel={`Existing Gold Cast Jewellery${docs ? ` (${docs.length})` : ''}`}

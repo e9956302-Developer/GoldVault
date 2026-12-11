@@ -307,7 +307,6 @@ export default function ProductsPage() {
 
   return (
     <div>
-      <h1 style={{ marginTop: 0 }}>Products</h1>
       <ShortcutStrip keys={masterStripKeys()} />
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}

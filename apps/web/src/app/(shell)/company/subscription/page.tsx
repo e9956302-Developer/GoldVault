@@ -362,8 +362,6 @@ export default function CompanySubscriptionPage() {
 
   return (
     <div>
-      <h1 style={{ marginTop: 0 }}>My Subscription</h1>
-
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)', margin: '0.5rem 0' }}>{notice}</p>}
 

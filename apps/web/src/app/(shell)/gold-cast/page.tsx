@@ -740,7 +740,6 @@ export default function GoldCastPage() {
 
   return (
     <div>
-      <h1 style={{ margin: 0 }}>Gold Cast</h1>
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
       {noBranch && <p className="gv-error">Your account is not linked to a branch</p>}
