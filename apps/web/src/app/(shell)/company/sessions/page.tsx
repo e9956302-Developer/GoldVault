@@ -4,8 +4,8 @@ import { useRouter } from 'next/navigation';
 import { api, setToken } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import {
-  ActionButton, ConfirmAction, DetailsRow,
-  ListEmpty, ListLoading, ToneBadge, useEscapeClose,
+  ActionButton, ConfirmAction, DetailsDialog,
+  ListEmpty, ListLoading, ToneBadge,
 } from '@/components/record-actions';
 
 // Sessions screen (SB5b): every live sign-in for YOUR account, with the
@@ -39,7 +39,6 @@ export default function SessionsPage() {
   const [detailsId, setDetailsId] = useState<string | null>(null);
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  useEscapeClose(detailsId !== null, () => setDetailsId(null));
 
   const load = useCallback(async () => {
     try {
@@ -64,10 +63,23 @@ export default function SessionsPage() {
         return;
       }
       setRevokingId(null);
+      setDetailsId(null);
       setNotice('Session signed out.');
       await load();
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
+
+  // The record's action set (Details excluded), rendered identically
+  // in the table row and in the Details pop-up footer.
+  function sessionActions(r: SessionRow) {
+    return (
+      <ActionButton action="revoke" onClick={() => setRevokingId(r.id)}>
+        {r.current ? 'Sign out' : 'Revoke'}
+      </ActionButton>
+    );
+  }
+
+  const detailsSession = detailsId ? (rows ?? []).find((r) => r.id === detailsId) ?? null : null;
 
   return (
     <div>
@@ -101,27 +113,12 @@ export default function SessionsPage() {
                 <td style={{ whiteSpace: 'nowrap' }}>{fmt(r.created_at)}</td>
                 <td style={{ whiteSpace: 'nowrap' }}>{fmt(r.last_seen_at)}</td>
                 <td style={{ whiteSpace: 'nowrap' }}>
-                  <ActionButton action="details" onClick={() => setDetailsId(detailsId === r.id ? null : r.id)}>
-                    
-                    {detailsId === r.id ? 'Close' : 'Details'}
+                  <ActionButton action="details" onClick={() => setDetailsId(r.id)}>
+                    Details
                   </ActionButton>
-                  <ActionButton action="revoke" onClick={() => setRevokingId(r.id)}>
-                    
-                    {r.current ? 'Sign out' : 'Revoke'}
-                  </ActionButton>
+                  {sessionActions(r)}
                 </td>
               </tr>
-              {detailsId === r.id && (
-                <DetailsRow colSpan={5}>
-                  <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
-                    <span><span className="gv-muted">Device: </span>{r.device_label ?? 'Unnamed device'}{r.current ? ' (this device)' : ''}</span>
-                    <span><span className="gv-muted">IP address: </span>{r.ip_address ?? '—'}</span>
-                    <span><span className="gv-muted">Signed in: </span>{new Date(r.created_at).toLocaleString()}</span>
-                    <span><span className="gv-muted">Last active: </span>{r.last_seen_at ? new Date(r.last_seen_at).toLocaleString() : '—'}</span>
-                    <span><span className="gv-muted">Browser / system: </span>{r.user_agent ?? '—'}</span>
-                  </div>
-                </DetailsRow>
-              )}
               </Fragment>
             ))}
           </tbody>
@@ -130,6 +127,22 @@ export default function SessionsPage() {
         </>
       )}
 
+      {detailsSession && (
+        <DetailsDialog
+          title={detailsSession.device_label ?? 'Unnamed device'}
+          badge={detailsSession.current ? <ToneBadge tone="ok">This device</ToneBadge> : <ToneBadge tone="muted">Other device</ToneBadge>}
+          onClose={() => setDetailsId(null)}
+          actions={sessionActions(detailsSession)}
+        >
+                <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+                  <span><span className="gv-muted">Device: </span>{detailsSession.device_label ?? 'Unnamed device'}{detailsSession.current ? ' (this device)' : ''}</span>
+                  <span><span className="gv-muted">IP address: </span>{detailsSession.ip_address ?? '—'}</span>
+                  <span><span className="gv-muted">Signed in: </span>{new Date(detailsSession.created_at).toLocaleString()}</span>
+                  <span><span className="gv-muted">Last active: </span>{detailsSession.last_seen_at ? new Date(detailsSession.last_seen_at).toLocaleString() : '—'}</span>
+                  <span><span className="gv-muted">Browser / system: </span>{detailsSession.user_agent ?? '—'}</span>
+                </div>
+        </DetailsDialog>
+      )}
       {revokingId !== null && (() => {
         const r = rows?.find((x) => x.id === revokingId);
         if (!r) return null;

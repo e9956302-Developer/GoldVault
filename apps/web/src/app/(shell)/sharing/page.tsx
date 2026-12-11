@@ -1,11 +1,11 @@
 'use client';
-import { Fragment, useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { api, getToken } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ActionButton, ActionStack, ConfirmAction, DetailsRow,
-  ListEmpty, ListLoading, ToneBadge, useEscapeClose,
+  ActionButton, ActionStack, ConfirmAction, DetailsDialog,
+  ListEmpty, ListLoading, ToneBadge,
 } from '@/components/record-actions';
 
 // Design Library — product picture sharing (spec 9.10). A design card is a
@@ -182,6 +182,7 @@ export default function SharingPage() {
     setBusyCardId(card.id); setError(''); setNotice('');
     try {
       await api('/sharing/flag', { method: 'POST', body: JSON.stringify({ productId: card.id, scope, shared }) });
+      setDetailsId(null);
       setNotice(shared
         ? `“${card.name}” is now also flagged for cross-company sharing.`
         : `“${card.name}” is no longer shared${scope === 'within' ? ' within the company' : ' across companies'}.`);
@@ -193,6 +194,7 @@ export default function SharingPage() {
     setBusyCardId(card.id); setError(''); setNotice('');
     try {
       const res = await api<any>('/sharing/import', { method: 'POST', body: JSON.stringify({ productId: card.id }) });
+      setDetailsId(null);
       setNotice(`Imported “${card.name}” from ${res.source ?? card.source_company_name}.`);
     } catch (err: any) { setError(err.message); } finally { setBusyCardId(null); }
   }
@@ -204,8 +206,50 @@ export default function SharingPage() {
   ].join(' ');
   const ownPager = useRecordPager(ownCards, cardText);
   const crossPager = useRecordPager(crossCards, cardText);
-  useEscapeClose(detailsId !== null, () => setDetailsId(null));
   const categories = Array.from(new Set((cards ?? []).map((c) => c.category).filter(Boolean) as string[])).sort();
+
+  // The record's action set (Details excluded), rendered identically
+  // in the table row and in the Details pop-up footer.
+  function cardActions(c: Card, own: boolean) {
+    return own ? (
+      <>
+        <ActionButton action="share" disabled={busyCardId === c.id} onClick={() => setPendingConfirm({
+          title: 'Share across companies?',
+          impact: `“${c.name}”${c.category ? ` (${c.category})` : ''} will be flagged for cross-company sharing — other companies with a receive-in grant can see the design card (photo and design details, never prices or stock) while your cross-company switch and the operator's share-out grant are in force.`,
+          confirmLabel: 'Share across companies',
+          busyLabel: 'Working…',
+          run: () => void cardFlag(c, 'cross', true),
+        })}>
+          Share across companies
+        </ActionButton>
+        <ActionButton action="stopSharing" disabled={busyCardId === c.id} onClick={() => setPendingConfirm({
+          title: 'Stop cross-company sharing?',
+          impact: `“${c.name}”${c.category ? ` (${c.category})` : ''} will no longer be shared across companies. Sharing within your company is unchanged.`,
+          confirmLabel: 'Stop cross-company',
+          busyLabel: 'Working…',
+          run: () => void cardFlag(c, 'cross', false),
+        })}>
+          Stop cross-company
+        </ActionButton>
+        <ActionButton action="stopSharing" disabled={busyCardId === c.id} onClick={() => setPendingConfirm({
+          title: 'Stop sharing in company?',
+          impact: `“${c.name}”${c.category ? ` (${c.category})` : ''} will no longer be shared within your company and leaves the design library.`,
+          confirmLabel: 'Stop sharing in company',
+          busyLabel: 'Working…',
+          run: () => void cardFlag(c, 'within', false),
+        })}>
+          Stop sharing in company
+        </ActionButton>
+      </>
+    ) : (
+      <ActionButton action="importCatalogue" disabled={busyCardId === c.id} onClick={() => void importCard(c)}>
+        {busyCardId === c.id ? 'Importing…' : 'Import to my catalogue'}
+      </ActionButton>
+    );
+  }
+
+  const detailsCard = detailsId ? (cards ?? []).find((c) => c.id === detailsId) ?? null : null;
+  const detailsOwn = detailsCard ? !!(myCompanyId && detailsCard.company_id === myCompanyId) : false;
 
   function cardTable(list: Card[], own: boolean) {
     return (
@@ -216,8 +260,7 @@ export default function SharingPage() {
           </thead>
           <tbody>
             {list.map((c) => (
-              <Fragment key={c.id}>
-                <tr>
+                <tr key={c.id}>
                   <td>
                     <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
                       <CardPhoto productId={c.id} hasPhoto={!!c.photo_attachment_id} thumb />
@@ -238,71 +281,14 @@ export default function SharingPage() {
                   <td className="gv-num">{c.per_gram_lab ?? '—'}</td>
                   <td>
                     <ActionStack>
-                      <ActionButton action="details" onClick={() => setDetailsId(detailsId === c.id ? null : c.id)}>
-                        
-                        {detailsId === c.id ? 'Close' : 'Details'}
+                      <ActionButton action="details" onClick={() => setDetailsId(c.id)}>
+                        Details
                       </ActionButton>
-                      {own ? (
-                        <>
-                          <ActionButton action="share" disabled={busyCardId === c.id} onClick={() => setPendingConfirm({
-                            title: 'Share across companies?',
-                            impact: `“${c.name}”${c.category ? ` (${c.category})` : ''} will be flagged for cross-company sharing — other companies with a receive-in grant can see the design card (photo and design details, never prices or stock) while your cross-company switch and the operator's share-out grant are in force.`,
-                            confirmLabel: 'Share across companies',
-                            busyLabel: 'Working…',
-                            run: () => void cardFlag(c, 'cross', true),
-                          })}>
-                            
-                            Share across companies
-                          </ActionButton>
-                          <ActionButton action="stopSharing" disabled={busyCardId === c.id} onClick={() => setPendingConfirm({
-                            title: 'Stop cross-company sharing?',
-                            impact: `“${c.name}”${c.category ? ` (${c.category})` : ''} will no longer be shared across companies. Sharing within your company is unchanged.`,
-                            confirmLabel: 'Stop cross-company',
-                            busyLabel: 'Working…',
-                            run: () => void cardFlag(c, 'cross', false),
-                          })}>
-                            
-                            Stop cross-company
-                          </ActionButton>
-                          <ActionButton action="stopSharing" disabled={busyCardId === c.id} onClick={() => setPendingConfirm({
-                            title: 'Stop sharing in company?',
-                            impact: `“${c.name}”${c.category ? ` (${c.category})` : ''} will no longer be shared within your company and leaves the design library.`,
-                            confirmLabel: 'Stop sharing in company',
-                            busyLabel: 'Working…',
-                            run: () => void cardFlag(c, 'within', false),
-                          })}>
-                            
-                            Stop sharing in company
-                          </ActionButton>
-                        </>
-                      ) : (
-                        <ActionButton action="importCatalogue" disabled={busyCardId === c.id} onClick={() => void importCard(c)}>
-                          
-                          {busyCardId === c.id ? 'Importing…' : 'Import to my catalogue'}
-                        </ActionButton>
-                      )}
+                      {cardActions(c, own)}
                     </ActionStack>
                   </td>
                 </tr>
-                {detailsId === c.id && (
-                  <DetailsRow colSpan={7}>
-                    <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', alignItems: 'start' }}>
-                      <div style={{ flex: '0 1 16rem', minWidth: 'min(16rem, 100%)' }}>
-                        <CardPhoto productId={c.id} hasPhoto={!!c.photo_attachment_id} />
-                      </div>
-                      <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap', flex: '1 1 16rem' }}>
-                        <span><span className="gv-muted">Design: </span>{c.name}</span>
-                        <span><span className="gv-muted">Source: </span>{own ? 'Your company' : c.source_company_name}</span>
-                        <span><span className="gv-muted">Category: </span>{c.category ?? 'Uncategorised'}</span>
-                        <span><span className="gv-muted">Wastage: </span>{c.waste ?? '—'}</span>
-                        <span><span className="gv-muted">Impurity: </span>{c.impurity ?? '—'}</span>
-                        <span><span className="gv-muted">Labour /g: </span>{c.per_gram_lab ?? '—'}</span>
-                        {c.share_watermark && <span><span className="gv-muted">Watermark: </span>On</span>}
-                      </div>
-                    </div>
-                  </DetailsRow>
-                )}
-              </Fragment>
+
             ))}
           </tbody>
         </table>
@@ -422,6 +408,30 @@ export default function SharingPage() {
         </>
       )}
       </>
+      )}
+
+      {detailsCard && (
+        <DetailsDialog
+          title={detailsCard.name}
+          badge={<ToneBadge tone="ok">{detailsOwn ? 'Shared by you' : 'Shared with you'}</ToneBadge>}
+          onClose={() => setDetailsId(null)}
+          actions={cardActions(detailsCard, detailsOwn)}
+        >
+          <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', alignItems: 'start' }}>
+            <div style={{ flex: '0 1 16rem', minWidth: 'min(16rem, 100%)' }}>
+              <CardPhoto productId={detailsCard.id} hasPhoto={!!detailsCard.photo_attachment_id} />
+            </div>
+            <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap', flex: '1 1 16rem' }}>
+              <span><span className="gv-muted">Design: </span>{detailsCard.name}</span>
+              <span><span className="gv-muted">Source: </span>{detailsOwn ? 'Your company' : detailsCard.source_company_name}</span>
+              <span><span className="gv-muted">Category: </span>{detailsCard.category ?? 'Uncategorised'}</span>
+              <span><span className="gv-muted">Wastage: </span>{detailsCard.waste ?? '—'}</span>
+              <span><span className="gv-muted">Impurity: </span>{detailsCard.impurity ?? '—'}</span>
+              <span><span className="gv-muted">Labour /g: </span>{detailsCard.per_gram_lab ?? '—'}</span>
+              {detailsCard.share_watermark && <span><span className="gv-muted">Watermark: </span>On</span>}
+            </div>
+          </div>
+        </DetailsDialog>
       )}
 
       {pendingConfirm && (

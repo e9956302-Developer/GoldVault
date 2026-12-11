@@ -4,9 +4,9 @@ import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow,
+  ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsDialog,
   InlineDeleteConfirm, ListEmpty, ListLoading,
-  ShowDeletedToggle, StatusSwitch, ToneBadge, useEscapeClose,
+  ShowDeletedToggle, StatusSwitch, ToneBadge,
 } from '@/components/record-actions';
 import { useSuggestedCode } from '@/components/suggested-code';
 
@@ -345,6 +345,7 @@ export default function AdminBranchesPage() {
         setNotice(`Branch ${branch.name} (${branch.code}) restored — its subscription stays suspended until reactivated.`);
       }
       setAction(null);
+      if (branch) setDetailsId(null);
       await refresh();
     } catch (err: any) {
       setError(err.message);
@@ -389,6 +390,7 @@ export default function AdminBranchesPage() {
   }
 
   function openEdit(branch: AdminBranch) {
+    setDetailsId(null);
     setEditing(branch);
     setEditName(branch.name);
     setEditCode(branch.code);
@@ -421,7 +423,6 @@ export default function AdminBranchesPage() {
     }
   }
 
-  useEscapeClose(detailsId !== null && action === null, () => setDetailsId(null));
 
   const createPlan = plans.find((p) => p.id === createPlanId) ?? null;
   const createDefaultPlanId = defaultPlanIdFor(createCompanyId);
@@ -429,6 +430,54 @@ export default function AdminBranchesPage() {
     (b) => b.companyId === editing.companyId && b.id !== editing.id
       && b.code.trim().toUpperCase() === editCode.trim().toUpperCase(),
   );
+
+  // The record's action set (Details excluded), rendered identically
+  // in the table row and in the Details pop-up footer.
+  function branchActions(b: AdminBranch) {
+    return (
+      <>
+      {!showDeleted && (
+        <>
+          <ActionButton action="edit" disabled={busy} onClick={() => openEdit(b)}>
+        
+            Edit
+          </ActionButton>
+          <ActionButton action={b.subscription ? 'changePlan' : 'assignPlan'} disabled={busy} onClick={() => openAction('assign', b)}>
+            {b.subscription ? 'Change plan' : 'Assign plan'}
+          </ActionButton>
+          {b.subscription && (
+            <>
+              <ActionButton action="renew" disabled={busy} onClick={() => openAction('renew', b)}>Renew</ActionButton>
+              {b.subscription.status !== 'cancelled' && (
+                <ActionButton action="extend" disabled={busy} onClick={() => openAction('extend', b)}>Extend</ActionButton>
+              )}
+              {b.subscription.status === 'suspended'
+                ? <ActionButton action="reactivate" disabled={busy} onClick={() => openAction('reactivate', b)}>Reactivate</ActionButton>
+                : b.subscription.status !== 'cancelled' && (
+                  <ActionButton action="suspend" disabled={busy} onClick={() => openAction('suspend', b)}>Suspend</ActionButton>
+                )}
+              {b.subscription.status !== 'cancelled' && (
+                <ActionButton action="cancelSubscription" disabled={busy} onClick={() => openAction('cancel', b)}>Cancel subscription</ActionButton>
+              )}
+            </>
+          )}
+          <ActionButton action="delete" disabled={busy} onClick={() => openAction('delete', b)}>
+        
+            Delete branch
+          </ActionButton>
+        </>
+      )}
+      {showDeleted && (
+        <ActionButton action="restore" disabled={busy} onClick={() => openAction('restore', b)}>
+      
+          Restore
+        </ActionButton>
+      )}
+      </>
+    );
+  }
+
+  const detailsBranch = detailsId ? (shownBranches ?? []).find((b) => b.id === detailsId) ?? null : null;
 
   return (
     <div>
@@ -594,78 +643,13 @@ export default function AdminBranchesPage() {
                           <td className="gv-num">{b.counterCount}</td>
                           <td>
                             <ActionStack>
-                              <ActionButton action="details" onClick={() => setDetailsId(detailsId === b.id ? null : b.id)}>
-                                
-                                {detailsId === b.id ? 'Close' : 'Details'}
+                              <ActionButton action="details" onClick={() => setDetailsId(b.id)}>
+                                Details
                               </ActionButton>
-                              {!showDeleted && (
-                                <>
-                                  <ActionButton action="edit" disabled={busy} onClick={() => openEdit(b)}>
-                                    
-                                    Edit
-                                  </ActionButton>
-                                  <ActionButton action={b.subscription ? 'changePlan' : 'assignPlan'} disabled={busy} onClick={() => openAction('assign', b)}>
-                                    {b.subscription ? 'Change plan' : 'Assign plan'}
-                                  </ActionButton>
-                                  {b.subscription && (
-                                    <>
-                                      <ActionButton action="renew" disabled={busy} onClick={() => openAction('renew', b)}>Renew</ActionButton>
-                                      {b.subscription.status !== 'cancelled' && (
-                                        <ActionButton action="extend" disabled={busy} onClick={() => openAction('extend', b)}>Extend</ActionButton>
-                                      )}
-                                      {b.subscription.status === 'suspended'
-                                        ? <ActionButton action="reactivate" disabled={busy} onClick={() => openAction('reactivate', b)}>Reactivate</ActionButton>
-                                        : b.subscription.status !== 'cancelled' && (
-                                          <ActionButton action="suspend" disabled={busy} onClick={() => openAction('suspend', b)}>Suspend</ActionButton>
-                                        )}
-                                      {b.subscription.status !== 'cancelled' && (
-                                        <ActionButton action="cancelSubscription" disabled={busy} onClick={() => openAction('cancel', b)}>Cancel subscription</ActionButton>
-                                      )}
-                                    </>
-                                  )}
-                                  <ActionButton action="delete" disabled={busy} onClick={() => openAction('delete', b)}>
-                                    
-                                    Delete branch
-                                  </ActionButton>
-                                </>
-                              )}
-                              {showDeleted && (
-                                <ActionButton action="restore" disabled={busy} onClick={() => openAction('restore', b)}>
-                                  
-                                  Restore
-                                </ActionButton>
-                              )}
+                              {branchActions(b)}
                             </ActionStack>
                           </td>
                         </tr>
-                        {detailsId === b.id && (
-                          <DetailsRow colSpan={7}>
-                            <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
-                              <span><span className="gv-muted">Branch: </span>{b.name} ({b.code}){b.isFirstBranch ? ' · first branch' : ''}</span>
-                              <span><span className="gv-muted">Company: </span>{b.companyName}</span>
-                              <span><span className="gv-muted">Status: </span>{b.isActive ? 'Active' : 'Inactive'} · {b.isOpened ? 'Opened' : 'Not opened'}</span>
-                              <span><span className="gv-muted">Counters: </span>{b.counterCount}</span>
-                              <span><span className="gv-muted">Staff: </span>{b.staffCount}</span>
-                              <span>
-                                <span className="gv-muted">Gold rate: </span>
-                                {b.goldRate !== null ? `${fmtMoney(b.goldRate)} / gram, set ${fmtDate(b.goldRateSetAt)}` : 'not set'}
-                              </span>
-                              {b.subscription ? (
-                                <>
-                                  <span><span className="gv-muted">Plan: </span>{b.subscription.planName ?? 'Plan'} ({b.subscription.status})</span>
-                                  <span><span className="gv-muted">Period: </span>{fmtDate(b.subscription.periodStart)} → {fmtDate(b.subscription.periodEnd)}</span>
-                                  {b.subscription.trialEndsOn && <span><span className="gv-muted">Trial ends: </span>{fmtDate(b.subscription.trialEndsOn)}</span>}
-                                  {b.subscription.graceEndsOn && <span><span className="gv-muted">Grace ends: </span>{fmtDate(b.subscription.graceEndsOn)}</span>}
-                                </>
-                              ) : (
-                                <span><span className="gv-muted">Plan: </span>none</span>
-                              )}
-                              {showDeleted && b.deleteReason && (
-                                <span><span className="gv-muted">Delete reason: </span>{b.deleteReason}</span>
-                              )}
-                            </div>
-                          </DetailsRow>
-                        )}
                       </Fragment>
                     ))}
                   </tbody>
@@ -676,6 +660,44 @@ export default function AdminBranchesPage() {
         </>
       )}
 
+
+      {detailsBranch && (
+        <DetailsDialog
+          title={`${detailsBranch.name} (${detailsBranch.code})`}
+          badge={showDeleted
+            ? <DeletedBadge />
+            : detailsBranch.subscription
+              ? <ToneBadge tone={statusTone(detailsBranch.subscription.status)}>{detailsBranch.subscription.status}</ToneBadge>
+              : <ToneBadge tone="muted">none</ToneBadge>}
+          onClose={() => setDetailsId(null)}
+          actions={branchActions(detailsBranch)}
+        >
+                        <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+                          <span><span className="gv-muted">Branch: </span>{detailsBranch.name} ({detailsBranch.code}){detailsBranch.isFirstBranch ? ' · first branch' : ''}</span>
+                          <span><span className="gv-muted">Company: </span>{detailsBranch.companyName}</span>
+                          <span><span className="gv-muted">Status: </span>{detailsBranch.isActive ? 'Active' : 'Inactive'} · {detailsBranch.isOpened ? 'Opened' : 'Not opened'}</span>
+                          <span><span className="gv-muted">Counters: </span>{detailsBranch.counterCount}</span>
+                          <span><span className="gv-muted">Staff: </span>{detailsBranch.staffCount}</span>
+                          <span>
+                            <span className="gv-muted">Gold rate: </span>
+                            {detailsBranch.goldRate !== null ? `${fmtMoney(detailsBranch.goldRate)} / gram, set ${fmtDate(detailsBranch.goldRateSetAt)}` : 'not set'}
+                          </span>
+                          {detailsBranch.subscription ? (
+                            <>
+                              <span><span className="gv-muted">Plan: </span>{detailsBranch.subscription.planName ?? 'Plan'} ({detailsBranch.subscription.status})</span>
+                              <span><span className="gv-muted">Period: </span>{fmtDate(detailsBranch.subscription.periodStart)} → {fmtDate(detailsBranch.subscription.periodEnd)}</span>
+                              {detailsBranch.subscription.trialEndsOn && <span><span className="gv-muted">Trial ends: </span>{fmtDate(detailsBranch.subscription.trialEndsOn)}</span>}
+                              {detailsBranch.subscription.graceEndsOn && <span><span className="gv-muted">Grace ends: </span>{fmtDate(detailsBranch.subscription.graceEndsOn)}</span>}
+                            </>
+                          ) : (
+                            <span><span className="gv-muted">Plan: </span>none</span>
+                          )}
+                          {showDeleted && detailsBranch.deleteReason && (
+                            <span><span className="gv-muted">Delete reason: </span>{detailsBranch.deleteReason}</span>
+                          )}
+                        </div>
+        </DetailsDialog>
+      )}
       {action && action.kind === 'delete' && action.branch && (
         <InlineDeleteConfirm
           title="Delete branch"

@@ -4,9 +4,9 @@ import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ACTION_REGISTRY, ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow,
+  ACTION_REGISTRY, ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsDialog,
   InlineDeleteConfirm, ListEmpty, ListLoading,
-  ShowDeletedToggle, StatusSwitch, ToneBadge, useEscapeClose,
+  ShowDeletedToggle, StatusSwitch, ToneBadge,
 } from '@/components/record-actions';
 import { useSuggestedCode } from '@/components/suggested-code';
 
@@ -186,6 +186,7 @@ export default function AdminCompaniesPage() {
 
   // manage panel (company lifecycle: detail, branding, suspend, overrides)
   const [manageId, setManageId] = useState<string | null>(null);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [detail, setDetail] = useState<CompanyDetail | null>(null);
   const [brandForm, setBrandForm] = useState({ name: '', code: '', softwareName: '', tagline: '', receiptFooter: '' });
   const [suspendReason, setSuspendReason] = useState('');
@@ -287,7 +288,8 @@ export default function AdminCompaniesPage() {
   }
 
   async function openManage(companyId: string) {
-    if (manageId === companyId) { setManageId(null); setDetail(null); return; }
+    setDetailsOpen(true);
+    if (manageId === companyId && detail) return;
     setManageId(companyId);
     setDetail(null);
     setError('');
@@ -354,6 +356,7 @@ export default function AdminCompaniesPage() {
         body: JSON.stringify({ reason: suspendReason.trim() }),
       });
       setSuspendOpen(false);
+      setDetailsOpen(false);
       setNotice('Company suspended — its subscription is suspended and the action is recorded in the audit log.');
       await load();
       await refreshManage();
@@ -376,6 +379,7 @@ export default function AdminCompaniesPage() {
       });
       setCancelReason('');
       setCancelOpen(false);
+      setDetailsOpen(false);
       setNotice(`Company cancelled — ${res.subscriptionsCancelled} subscription(s) cancelled and the action is recorded in the audit log. Reactivating will not revive a cancelled subscription.`);
       await load();
       await refreshManage();
@@ -401,6 +405,7 @@ export default function AdminCompaniesPage() {
       setExtendDays('');
       setExtendReason('');
       setExtendOpen(false);
+      setDetailsOpen(false);
       setNotice(`Subscription extended by ${days} day(s) — ${res.branchSubscriptionsExtended} branch subscription(s) now end ${res.newPeriodEnd ?? '—'}.`);
       await load();
       await refreshManage();
@@ -419,6 +424,7 @@ export default function AdminCompaniesPage() {
     try {
       await api(`/admin/companies/${manageId}/reactivate`, { method: 'POST' });
       setReactivateOpen(false);
+      setDetailsOpen(false);
       setNotice('Company reactivated.');
       await load();
       await refreshManage();
@@ -469,6 +475,7 @@ export default function AdminCompaniesPage() {
   }
 
   async function openEdit(companyId: string) {
+    setDetailsOpen(false);
     setError('');
     try {
       applyDetail(await api<CompanyDetail>(`/admin/companies/${companyId}`));
@@ -497,6 +504,7 @@ export default function AdminCompaniesPage() {
       });
       setDeletingId(null);
       setDeleteReason('');
+      setDetailsOpen(false);
       if (manageId === company.id) { setManageId(null); setDetail(null); }
       setNotice(`Company “${company.name}” deleted. It can be restored from Show deleted.`);
       await load();
@@ -514,6 +522,7 @@ export default function AdminCompaniesPage() {
     try {
       await api(`/admin/companies/${company.id}/restore`, { method: 'POST', body: '{}' });
       setRestoreId(null);
+      setDetailsOpen(false);
       setNotice(`Company “${company.name}” restored.`);
       await load();
       await loadDeleted();
@@ -524,12 +533,37 @@ export default function AdminCompaniesPage() {
     }
   }
 
-  // Confirmatory actions open pop-up windows (rule 14) which handle
-  // their own Escape; only the Details expansion needs this hook.
-  useEscapeClose(manageId !== null, () => {
-    setManageId(null);
-    setDetail(null);
-  });
+
+  // The record's action set (Details excluded), rendered identically
+  // in the table row and in the Details pop-up footer.
+  function companyActions(c: Company) {
+    return (
+      <>
+    {!showDeleted && (
+      <>
+        <ActionButton action="edit" onClick={() => void openEdit(c.id)}>
+      
+          Edit
+        </ActionButton>
+        <ActionButton action="delete" onClick={() => { setDeletingId(c.id); setDeleteReason(''); }}>
+      
+          Delete
+        </ActionButton>
+      </>
+    )}
+    {showDeleted && (
+      <ActionButton action="restore" disabled={manageBusy} onClick={() => setRestoreId(c.id)}>
+    
+        Restore
+      </ActionButton>
+    )}
+      </>
+    );
+  }
+
+  const detailsCompany = detailsOpen && manageId
+    ? (shownCompanies ?? []).find((c) => c.id === manageId) ?? null
+    : null;
 
   const moduleName = (key: string) => registry.find((m) => m.module_key === key)?.display_name ?? key;
 
@@ -649,6 +683,7 @@ export default function AdminCompaniesPage() {
           noun="companies"
           onToggle={() => {
             setShowDeleted((value) => !value);
+            setDetailsOpen(false);
             setManageId(null);
             setDetail(null);
             setDeletingId(null);
@@ -719,26 +754,9 @@ export default function AdminCompaniesPage() {
                           <ActionStack>
                             <ActionButton action="details" onClick={() => void openManage(c.id)}>
                               
-                              {manageId === c.id ? 'Close' : 'Details'}
+                              Details
                             </ActionButton>
-                            {!showDeleted && (
-                              <>
-                                <ActionButton action="edit" onClick={() => void openEdit(c.id)}>
-                                  
-                                  Edit
-                                </ActionButton>
-                                <ActionButton action="delete" onClick={() => { setDeletingId(c.id); setDeleteReason(''); }}>
-                                  
-                                  Delete
-                                </ActionButton>
-                              </>
-                            )}
-                            {showDeleted && (
-                              <ActionButton action="restore" disabled={manageBusy} onClick={() => setRestoreId(c.id)}>
-                                
-                                Restore
-                              </ActionButton>
-                            )}
+                            {companyActions(c)}
                           </ActionStack>
                         )}
                         {reactivateId === c.id && (
@@ -765,274 +783,6 @@ export default function AdminCompaniesPage() {
                         )}
                       </td>
                     </tr>
-                    {manageId === c.id && (
-                      <DetailsRow colSpan={5}>
-                        {!detail && <p className="gv-muted" style={{ margin: 0 }}>Loading company detail…</p>}
-                        {detail && detail.company.id === c.id && (
-                          <>
-                            <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
-                              <span>
-                                <span className="gv-muted">Default plan: </span>
-                                {detail.company.default_plan_name ?? 'none yet'}
-                              </span>
-                              <span>
-                                <span className="gv-muted">Branches: </span>
-                                {detail.usage.branchCount}
-                              </span>
-                              <span>
-                                <span className="gv-muted">Employees: </span>
-                                {detail.usage.employeeCount}
-                                {detail.usage.employeeLimit !== null ? ` of ${detail.usage.employeeLimit}` : ' (no limit recorded)'}
-                              </span>
-                              {detail.company.code && (
-                                <span><span className="gv-muted">Company code: </span>{detail.company.code}</span>
-                              )}
-                              {showDeleted && c.delete_reason && (
-                                <span><span className="gv-muted">Delete reason: </span>{c.delete_reason}</span>
-                              )}
-                            </div>
-
-                            <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap', margin: '1rem 0 0.25rem' }}>
-                              <h4 style={{ margin: 0 }}>Branches &amp; their subscriptions</h4>
-                              <span style={{ flex: 1 }} />
-                              {!showDeleted && (
-                                <a
-                                  className="gv-action-btn"
-                                  href={`/admin/branches?company=${detail.company.id}`}
-                                  style={{
-                                    // @ts-expect-error CSS custom property
-                                    '--gv-action': ACTION_REGISTRY.open.color,
-                                    borderRadius: 'var(--gv-radius)', padding: '0.38rem 0.65rem', fontSize: '0.85rem',
-                                    lineHeight: 1.2, textDecoration: 'none', whiteSpace: 'nowrap', fontWeight: 600,
-                                  }}
-                                >
-                                  {ACTION_REGISTRY.open.icon} Open in Branches
-                                </a>
-                              )}
-                            </div>
-                            {detail.branches.length === 0 && <p className="gv-muted">No branches.</p>}
-                            {detail.branches.length > 0 && (
-                              <div className="gv-table-wrap">
-                                <table className="gv-table" style={{ width: '100%' }}>
-                                  <thead>
-                                    <tr><th>Branch</th><th>Plan</th><th>Status</th><th>Period end</th></tr>
-                                  </thead>
-                                  <tbody>
-                                    {detail.branches.map((b) => (
-                                      <tr key={b.id}>
-                                        <td>
-                                          <strong>{b.name}</strong>
-                                          <br />
-                                          <span className="gv-muted">{b.code}</span>
-                                        </td>
-                                        <td>{b.subscription ? (b.subscription.plan_name ?? 'Plan') : <span className="gv-muted">No plan</span>}</td>
-                                        <td>
-                                          {b.subscription
-                                            ? <ToneBadge tone={b.subscription.status === 'active' || b.subscription.status === 'trialing' ? 'ok' : b.subscription.status === 'cancelled' || b.subscription.status === 'suspended' ? 'danger' : 'muted'}>{b.subscription.status}</ToneBadge>
-                                            : <ToneBadge tone="muted">none</ToneBadge>}
-                                          <div className="gv-muted">
-                                            {b.is_active ? 'Active' : 'Inactive'} · {b.is_opened ? 'Opened' : 'Not opened'}
-                                          </div>
-                                        </td>
-                                        <td>{b.subscription ? fmtDate(b.subscription.current_period_end) : '—'}</td>
-                                      </tr>
-                                    ))}
-                                  </tbody>
-                                </table>
-                              </div>
-                            )}
-
-                            <h4 style={{ margin: '1rem 0 0.25rem' }}>Invoices &amp; payments</h4>
-                            {(!detail.invoices || detail.invoices.length === 0) && <p className="gv-muted">No invoices.</p>}
-                            {detail.invoices && detail.invoices.length > 0 && (
-                              <div className="gv-table-wrap">
-                                <table className="gv-table" style={{ width: '100%' }}>
-                                  <thead>
-                                    <tr><th>Invoice</th><th>Branch</th><th>Plan</th><th>Status</th><th className="gv-num">Amount</th><th className="gv-num">Outstanding</th><th>Due</th></tr>
-                                  </thead>
-                                  <tbody>
-                                    {detail.invoices.map((inv) => (
-                                      <tr key={inv.id}>
-                                        <td><strong>{inv.invoice_no}</strong></td>
-                                        <td>{inv.branch_name ?? <span className="gv-muted">Company-level</span>}</td>
-                                        <td>{inv.plan_name}</td>
-                                        <td><ToneBadge tone={inv.status === 'paid' ? 'ok' : inv.status === 'overdue' ? 'danger' : 'muted'}>{inv.status}</ToneBadge></td>
-                                        <td className="gv-num">{fmtMoney(Number(inv.amount) + Number(inv.adjustment))}</td>
-                                        <td className="gv-num">{fmtMoney(inv.outstanding)}</td>
-                                        <td>{fmtDate(inv.due_date)}</td>
-                                      </tr>
-                                    ))}
-                                  </tbody>
-                                </table>
-                              </div>
-                            )}
-
-                            <h4 style={{ margin: '1rem 0 0.25rem' }}>Admin (Owner) accounts</h4>
-                            {detail.owners.length === 0 && <p className="gv-muted">No Owner accounts.</p>}
-                            {detail.owners.length > 0 && (
-                              <div className="gv-table-wrap">
-                                <table className="gv-table" style={{ width: '100%' }}>
-                                  <thead>
-                                    <tr><th>Owner</th><th>Status</th><th>Action</th></tr>
-                                  </thead>
-                                  <tbody>
-                                    {detail.owners.map((o) => (
-                                      <tr key={o.id}>
-                                        <td>
-                                          <strong>{o.full_name}</strong>
-                                          <br />
-                                          <span className="gv-muted">{o.login_email ?? ''}</span>
-                                        </td>
-                                        <td>
-                                          {o.is_active
-                                            ? <ToneBadge tone="ok">Active</ToneBadge>
-                                            : <ToneBadge tone="muted">Inactive</ToneBadge>}
-                                        </td>
-                                        <td>
-                                          <OwnerReset companyId={detail.company.id} owner={o} />
-                                        </td>
-                                      </tr>
-                                    ))}
-                                  </tbody>
-                                </table>
-                              </div>
-                            )}
-
-                            <h4 style={{ margin: '1rem 0 0.25rem' }}>Plan access (all branches)</h4>
-                            {detail.modules.length > 0 ? (
-                              <>
-                                <p style={{ margin: '0.25rem 0' }}>{detail.modules.length} module(s) across branch plans</p>
-                                <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
-                                  {detail.modules.map((key: string) => (
-                                    <span key={key} style={{ border: '1px solid var(--gv-line)', borderRadius: '999px', padding: '0.1rem 0.55rem', fontSize: '0.85rem' }}>
-                                      {moduleName(key)}
-                                    </span>
-                                  ))}
-                                </div>
-                              </>
-                            ) : (
-                              <p className="gv-muted" style={{ margin: '0.25rem 0' }}>No plan assigned.</p>
-                            )}
-
-                            {!showDeleted && (
-                              <>
-                            <h4 style={{ margin: '1rem 0 0.25rem' }}>Suspend / reactivate</h4>
-                            {detail.company.status === 'blocked' ? (
-                              <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
-                                <span className="gv-error" style={{ margin: 0 }}>This company is suspended (blocked).</span>
-                                <button className="gv-btn" onClick={() => setReactivateOpen(true)} disabled={manageBusy} style={{ width: 'auto' }}>
-                                  Reactivate company
-                                </button>
-                                {reactivateOpen && (
-                                  <ConfirmAction
-                                    title="Reactivate company"
-                                    impact={`Reactivate ${detail.company.name} — operations resume for its ${detail.usage.branchCount} branch(es) and ${detail.usage.employeeCount} employee(s).`}
-                                    confirmLabel="Reactivate company"
-                                    busyLabel="Reactivating…"
-                                    busy={manageBusy}
-                                    onConfirm={() => void doReactivate()}
-                                    onCancel={() => setReactivateOpen(false)}
-                                  />
-                                )}
-                              </div>
-                            ) : (
-                              <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
-                                <button
-                                  className="gv-btn-secondary"
-                                  onClick={() => setSuspendOpen(true)}
-                                  disabled={manageBusy}
-                                  style={{ color: 'var(--gv-danger)', borderColor: 'var(--gv-danger)' }}
-                                >
-                                  Suspend company
-                                </button>
-                                {suspendOpen && (
-                                  <InlineDeleteConfirm
-                                    title="Suspend company"
-                                    impact={`Suspend ${detail.company.name} — operations are blocked for its ${detail.usage.branchCount} branch(es) and ${detail.usage.employeeCount} employee(s), data intact.`}
-                                    reason={suspendReason}
-                                    onReasonChange={setSuspendReason}
-                                    onConfirm={() => void doSuspend()}
-                                    onCancel={() => setSuspendOpen(false)}
-                                    busy={manageBusy}
-                                    confirmLabel="Suspend company"
-                                    busyLabel="Suspending…"
-                                    reasonLabel="Reason for suspending (required, recorded in the audit log)"
-                                    reasonPlaceholder="e.g. Payment overdue"
-                                  />
-                                )}
-                              </div>
-                            )}
-
-                            <h4 style={{ margin: '1rem 0 0.25rem' }}>Extend subscription</h4>
-                            <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
-                              <button className="gv-btn-secondary" onClick={() => setExtendOpen(true)} disabled={manageBusy}>
-                                Extend subscription
-                              </button>
-                              {extendOpen && (
-                                <ConfirmDialog title="Extend subscription" onCancel={() => setExtendOpen(false)}>
-                                  <p style={{ margin: '0 0 0.7rem' }}>
-                                    Extend {detail.company.name}&rsquo;s subscription
-                                    {detail.subscription
-                                      ? ` (${detail.subscription.snapshot?.plan_name ?? detail.subscription.snapshot?.name ?? 'Plan'}, ${detail.subscription.status}, currently ends ${fmtDate(detail.subscription.expires_on)})`
-                                      : ' (no subscription recorded)'}
-                                    {' '}across its {detail.usage.branchCount} branch(es).
-                                  </p>
-                                  <div className="gv-field">
-                                    <label>Days to add</label>
-                                    <input type="number" min={1} max={366} step={1} value={extendDays} onChange={(e) => setExtendDays(e.target.value)} placeholder="e.g. 30" />
-                                  </div>
-                                  <div className="gv-field">
-                                    <label>Reason (recorded in the audit log)</label>
-                                    <input value={extendReason} onChange={(e) => setExtendReason(e.target.value)} placeholder="e.g. Goodwill extension" />
-                                  </div>
-                                  <div style={{ display: 'flex', gap: '0.6rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-                                    <ActionButton action="cancel" onClick={() => setExtendOpen(false)}>
-                                      Cancel
-                                    </ActionButton>
-                                    <ActionButton
-                                      action="extend"
-                                      disabled={manageBusy || !Number.isInteger(Number(extendDays)) || Number(extendDays) < 1 || Number(extendDays) > 366}
-                                      onClick={() => void doExtend()}
-                                    >
-                                      {manageBusy ? 'Extending…' : 'Extend subscription'}
-                                    </ActionButton>
-                                  </div>
-                                </ConfirmDialog>
-                              )}
-                            </div>
-
-                            <h4 style={{ margin: '1rem 0 0.25rem' }}>Cancel company</h4>
-                            <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
-                              <button
-                                className="gv-btn-secondary"
-                                onClick={() => setCancelOpen(true)}
-                                disabled={manageBusy}
-                                style={{ color: 'var(--gv-danger)', borderColor: 'var(--gv-danger)' }}
-                              >
-                                Cancel company
-                              </button>
-                              {cancelOpen && (
-                                <InlineDeleteConfirm
-                                  title="Cancel company"
-                                  impact={`Cancel ${detail.company.name} — its ${detail.usage.branchCount} branch subscription(s) are cancelled. Reactivating will not revive a cancelled subscription.`}
-                                  reason={cancelReason}
-                                  onReasonChange={setCancelReason}
-                                  onConfirm={() => void doCancel()}
-                                  onCancel={() => setCancelOpen(false)}
-                                  busy={manageBusy}
-                                  confirmLabel="Cancel company"
-                                  busyLabel="Cancelling…"
-                                  reasonLabel="Reason for cancelling (required, recorded in the audit log)"
-                                  reasonPlaceholder="e.g. Customer closed the business"
-                                />
-                              )}
-                            </div>
-                              </>
-                            )}
-                          </>
-                        )}
-                      </DetailsRow>
-                    )}
                   </Fragment>
                 ))}
               </tbody>
@@ -1041,6 +791,285 @@ export default function AdminCompaniesPage() {
         </>
       )}
       </>
+      )}
+
+      {detailsCompany && (
+        <DetailsDialog
+          wide
+          title={detailsCompany.name}
+          badge={showDeleted
+            ? <DeletedBadge />
+            : <ToneBadge tone={detailsCompany.status === 'active' ? 'ok' : detailsCompany.status === 'blocked' ? 'danger' : 'muted'}>
+                {detailsCompany.status.charAt(0).toUpperCase() + detailsCompany.status.slice(1)}
+              </ToneBadge>}
+          onClose={() => setDetailsOpen(false)}
+          actions={companyActions(detailsCompany)}
+        >
+                    {!detail && <p className="gv-muted" style={{ margin: 0 }}>Loading company detail…</p>}
+                    {detail && detail.company.id === detailsCompany.id && (
+                      <>
+                        <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+                          <span>
+                            <span className="gv-muted">Default plan: </span>
+                            {detail.company.default_plan_name ?? 'none yet'}
+                          </span>
+                          <span>
+                            <span className="gv-muted">Branches: </span>
+                            {detail.usage.branchCount}
+                          </span>
+                          <span>
+                            <span className="gv-muted">Employees: </span>
+                            {detail.usage.employeeCount}
+                            {detail.usage.employeeLimit !== null ? ` of ${detail.usage.employeeLimit}` : ' (no limit recorded)'}
+                          </span>
+                          {detail.company.code && (
+                            <span><span className="gv-muted">Company code: </span>{detail.company.code}</span>
+                          )}
+                          {showDeleted && detailsCompany.delete_reason && (
+                            <span><span className="gv-muted">Delete reason: </span>{detailsCompany.delete_reason}</span>
+                          )}
+                        </div>
+
+                        <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap', margin: '1rem 0 0.25rem' }}>
+                          <h4 style={{ margin: 0 }}>Branches &amp; their subscriptions</h4>
+                          <span style={{ flex: 1 }} />
+                          {!showDeleted && (
+                            <a
+                              className="gv-action-btn"
+                              href={`/admin/branches?company=${detail.company.id}`}
+                              style={{
+                                // @ts-expect-error CSS custom property
+                                '--gv-action': ACTION_REGISTRY.open.color,
+                                borderRadius: 'var(--gv-radius)', padding: '0.38rem 0.65rem', fontSize: '0.85rem',
+                                lineHeight: 1.2, textDecoration: 'none', whiteSpace: 'nowrap', fontWeight: 600,
+                              }}
+                            >
+                              {ACTION_REGISTRY.open.icon} Open in Branches
+                            </a>
+                          )}
+                        </div>
+                        {detail.branches.length === 0 && <p className="gv-muted">No branches.</p>}
+                        {detail.branches.length > 0 && (
+                          <div className="gv-table-wrap">
+                            <table className="gv-table" style={{ width: '100%' }}>
+                              <thead>
+                                <tr><th>Branch</th><th>Plan</th><th>Status</th><th>Period end</th></tr>
+                              </thead>
+                              <tbody>
+                                {detail.branches.map((b) => (
+                                  <tr key={b.id}>
+                                    <td>
+                                      <strong>{b.name}</strong>
+                                      <br />
+                                      <span className="gv-muted">{b.code}</span>
+                                    </td>
+                                    <td>{b.subscription ? (b.subscription.plan_name ?? 'Plan') : <span className="gv-muted">No plan</span>}</td>
+                                    <td>
+                                      {b.subscription
+                                        ? <ToneBadge tone={b.subscription.status === 'active' || b.subscription.status === 'trialing' ? 'ok' : b.subscription.status === 'cancelled' || b.subscription.status === 'suspended' ? 'danger' : 'muted'}>{b.subscription.status}</ToneBadge>
+                                        : <ToneBadge tone="muted">none</ToneBadge>}
+                                      <div className="gv-muted">
+                                        {b.is_active ? 'Active' : 'Inactive'} · {b.is_opened ? 'Opened' : 'Not opened'}
+                                      </div>
+                                    </td>
+                                    <td>{b.subscription ? fmtDate(b.subscription.current_period_end) : '—'}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+
+                        <h4 style={{ margin: '1rem 0 0.25rem' }}>Invoices &amp; payments</h4>
+                        {(!detail.invoices || detail.invoices.length === 0) && <p className="gv-muted">No invoices.</p>}
+                        {detail.invoices && detail.invoices.length > 0 && (
+                          <div className="gv-table-wrap">
+                            <table className="gv-table" style={{ width: '100%' }}>
+                              <thead>
+                                <tr><th>Invoice</th><th>Branch</th><th>Plan</th><th>Status</th><th className="gv-num">Amount</th><th className="gv-num">Outstanding</th><th>Due</th></tr>
+                              </thead>
+                              <tbody>
+                                {detail.invoices.map((inv) => (
+                                  <tr key={inv.id}>
+                                    <td><strong>{inv.invoice_no}</strong></td>
+                                    <td>{inv.branch_name ?? <span className="gv-muted">Company-level</span>}</td>
+                                    <td>{inv.plan_name}</td>
+                                    <td><ToneBadge tone={inv.status === 'paid' ? 'ok' : inv.status === 'overdue' ? 'danger' : 'muted'}>{inv.status}</ToneBadge></td>
+                                    <td className="gv-num">{fmtMoney(Number(inv.amount) + Number(inv.adjustment))}</td>
+                                    <td className="gv-num">{fmtMoney(inv.outstanding)}</td>
+                                    <td>{fmtDate(inv.due_date)}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+
+                        <h4 style={{ margin: '1rem 0 0.25rem' }}>Admin (Owner) accounts</h4>
+                        {detail.owners.length === 0 && <p className="gv-muted">No Owner accounts.</p>}
+                        {detail.owners.length > 0 && (
+                          <div className="gv-table-wrap">
+                            <table className="gv-table" style={{ width: '100%' }}>
+                              <thead>
+                                <tr><th>Owner</th><th>Status</th><th>Action</th></tr>
+                              </thead>
+                              <tbody>
+                                {detail.owners.map((o) => (
+                                  <tr key={o.id}>
+                                    <td>
+                                      <strong>{o.full_name}</strong>
+                                      <br />
+                                      <span className="gv-muted">{o.login_email ?? ''}</span>
+                                    </td>
+                                    <td>
+                                      {o.is_active
+                                        ? <ToneBadge tone="ok">Active</ToneBadge>
+                                        : <ToneBadge tone="muted">Inactive</ToneBadge>}
+                                    </td>
+                                    <td>
+                                      <OwnerReset companyId={detail.company.id} owner={o} />
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+
+                        <h4 style={{ margin: '1rem 0 0.25rem' }}>Plan access (all branches)</h4>
+                        {detail.modules.length > 0 ? (
+                          <>
+                            <p style={{ margin: '0.25rem 0' }}>{detail.modules.length} module(s) across branch plans</p>
+                            <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
+                              {detail.modules.map((key: string) => (
+                                <span key={key} style={{ border: '1px solid var(--gv-line)', borderRadius: '999px', padding: '0.1rem 0.55rem', fontSize: '0.85rem' }}>
+                                  {moduleName(key)}
+                                </span>
+                              ))}
+                            </div>
+                          </>
+                        ) : (
+                          <p className="gv-muted" style={{ margin: '0.25rem 0' }}>No plan assigned.</p>
+                        )}
+
+                        {!showDeleted && (
+                          <>
+                        <h4 style={{ margin: '1rem 0 0.25rem' }}>Suspend / reactivate</h4>
+                        {detail.company.status === 'blocked' ? (
+                          <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                            <span className="gv-error" style={{ margin: 0 }}>This company is suspended (blocked).</span>
+                            <button className="gv-btn" onClick={() => setReactivateOpen(true)} disabled={manageBusy} style={{ width: 'auto' }}>
+                              Reactivate company
+                            </button>
+                            {reactivateOpen && (
+                              <ConfirmAction
+                                title="Reactivate company"
+                                impact={`Reactivate ${detail.company.name} — operations resume for its ${detail.usage.branchCount} branch(es) and ${detail.usage.employeeCount} employee(s).`}
+                                confirmLabel="Reactivate company"
+                                busyLabel="Reactivating…"
+                                busy={manageBusy}
+                                onConfirm={() => void doReactivate()}
+                                onCancel={() => setReactivateOpen(false)}
+                              />
+                            )}
+                          </div>
+                        ) : (
+                          <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                            <button
+                              className="gv-btn-secondary"
+                              onClick={() => setSuspendOpen(true)}
+                              disabled={manageBusy}
+                              style={{ color: 'var(--gv-danger)', borderColor: 'var(--gv-danger)' }}
+                            >
+                              Suspend company
+                            </button>
+                            {suspendOpen && (
+                              <InlineDeleteConfirm
+                                title="Suspend company"
+                                impact={`Suspend ${detail.company.name} — operations are blocked for its ${detail.usage.branchCount} branch(es) and ${detail.usage.employeeCount} employee(s), data intact.`}
+                                reason={suspendReason}
+                                onReasonChange={setSuspendReason}
+                                onConfirm={() => void doSuspend()}
+                                onCancel={() => setSuspendOpen(false)}
+                                busy={manageBusy}
+                                confirmLabel="Suspend company"
+                                busyLabel="Suspending…"
+                                reasonLabel="Reason for suspending (required, recorded in the audit log)"
+                                reasonPlaceholder="e.g. Payment overdue"
+                              />
+                            )}
+                          </div>
+                        )}
+
+                        <h4 style={{ margin: '1rem 0 0.25rem' }}>Extend subscription</h4>
+                        <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                          <button className="gv-btn-secondary" onClick={() => setExtendOpen(true)} disabled={manageBusy}>
+                            Extend subscription
+                          </button>
+                          {extendOpen && (
+                            <ConfirmDialog title="Extend subscription" onCancel={() => setExtendOpen(false)}>
+                              <p style={{ margin: '0 0 0.7rem' }}>
+                                Extend {detail.company.name}&rsquo;s subscription
+                                {detail.subscription
+                                  ? ` (${detail.subscription.snapshot?.plan_name ?? detail.subscription.snapshot?.name ?? 'Plan'}, ${detail.subscription.status}, currently ends ${fmtDate(detail.subscription.expires_on)})`
+                                  : ' (no subscription recorded)'}
+                                {' '}across its {detail.usage.branchCount} branch(es).
+                              </p>
+                              <div className="gv-field">
+                                <label>Days to add</label>
+                                <input type="number" min={1} max={366} step={1} value={extendDays} onChange={(e) => setExtendDays(e.target.value)} placeholder="e.g. 30" />
+                              </div>
+                              <div className="gv-field">
+                                <label>Reason (recorded in the audit log)</label>
+                                <input value={extendReason} onChange={(e) => setExtendReason(e.target.value)} placeholder="e.g. Goodwill extension" />
+                              </div>
+                              <div style={{ display: 'flex', gap: '0.6rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                                <ActionButton action="cancel" onClick={() => setExtendOpen(false)}>
+                                  Cancel
+                                </ActionButton>
+                                <ActionButton
+                                  action="extend"
+                                  disabled={manageBusy || !Number.isInteger(Number(extendDays)) || Number(extendDays) < 1 || Number(extendDays) > 366}
+                                  onClick={() => void doExtend()}
+                                >
+                                  {manageBusy ? 'Extending…' : 'Extend subscription'}
+                                </ActionButton>
+                              </div>
+                            </ConfirmDialog>
+                          )}
+                        </div>
+
+                        <h4 style={{ margin: '1rem 0 0.25rem' }}>Cancel company</h4>
+                        <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                          <button
+                            className="gv-btn-secondary"
+                            onClick={() => setCancelOpen(true)}
+                            disabled={manageBusy}
+                            style={{ color: 'var(--gv-danger)', borderColor: 'var(--gv-danger)' }}
+                          >
+                            Cancel company
+                          </button>
+                          {cancelOpen && (
+                            <InlineDeleteConfirm
+                              title="Cancel company"
+                              impact={`Cancel ${detail.company.name} — its ${detail.usage.branchCount} branch subscription(s) are cancelled. Reactivating will not revive a cancelled subscription.`}
+                              reason={cancelReason}
+                              onReasonChange={setCancelReason}
+                              onConfirm={() => void doCancel()}
+                              onCancel={() => setCancelOpen(false)}
+                              busy={manageBusy}
+                              confirmLabel="Cancel company"
+                              busyLabel="Cancelling…"
+                              reasonLabel="Reason for cancelling (required, recorded in the audit log)"
+                              reasonPlaceholder="e.g. Customer closed the business"
+                            />
+                          )}
+                        </div>
+                          </>
+                        )}
+                      </>
+                    )}
+        </DetailsDialog>
       )}
     </div>
   );

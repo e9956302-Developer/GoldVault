@@ -7,9 +7,9 @@ import { ShortcutStrip, type StripKey } from '@/components/shortcut-strip';
 import { useCompanyPages, sectionVisible } from '@/components/use-company-pages';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow,
+  ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsDialog,
   InlineDeleteConfirm, ListEmpty, ListLoading,
-  ShowDeletedToggle, ToneBadge, useEscapeClose,
+  ShowDeletedToggle, ToneBadge,
 } from '@/components/record-actions';
 
 // HR & Payroll (spec sections 6.1-6.5). Employee accounts themselves are
@@ -365,6 +365,7 @@ export default function HrPage() {
   useEffect(() => { if (advShowDeleted) loadAdvDeleted(); }, [advShowDeleted, loadAdvDeleted]);
 
   function openAdvEdit(d: AdvanceRow) {
+    setAdvDetailsId(null);
     setActiveForm('advance');
     setAdvEditingId(d.id); setAdvBranchId(d.branch_id); setAdvEmpId(d.employee_id);
     setAdvDate(String(d.doc_date).slice(0, 10)); setAdvAmount(String(d.amount));
@@ -408,7 +409,7 @@ export default function HrPage() {
     setBusy(true); fail(''); setNotice('');
     try {
       const r = await api<any>(`/hr/advances/${advPostConfirm.id}/post`, { method: 'POST', body: '{}' });
-      setAdvPostConfirm(null);
+      setAdvPostConfirm(null); setAdvDetailsId(null);
       notify(`Advance posted — ${r.companyDocNo ?? ''} · Branch serial ${r.branchSerialNo ?? ''}. Rs ${fmtRs(advPostConfirm.amount)} is now outstanding against ${advPostConfirm.employee_name}; it is recovered by the deductions the payroll operator types each month.`);
       await loadAdvances();
     } catch (err: any) { fail(err.message); setAdvPostConfirm(null); await loadAdvances(); }
@@ -419,7 +420,7 @@ export default function HrPage() {
     setBusy(true); fail('');
     try {
       await api(`/hr/advances/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: advDeleteReason.trim() }) });
-      setAdvDeletingId(null); setAdvDeleteReason('');
+      setAdvDeletingId(null); setAdvDeleteReason(''); setAdvDetailsId(null);
       notify('Draft advance deleted (restorable from the deleted view).');
       if (advEditingId === id) { setAdvEditingId(null); setAdvTab('existing'); }
       await loadAdvances(); if (advShowDeleted) await loadAdvDeleted();
@@ -429,6 +430,7 @@ export default function HrPage() {
     setBusy(true); fail(''); setNotice('');
     try {
       await api(`/hr/advances/${id}/restore`, { method: 'POST', body: '{}' });
+      setAdvDetailsId(null);
       notify('Advance restored.');
       await loadAdvances(); await loadAdvDeleted();
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
@@ -461,6 +463,7 @@ export default function HrPage() {
   useEffect(() => { if (bonusShowDeleted) loadBonusDeleted(); }, [bonusShowDeleted, loadBonusDeleted]);
 
   function openBonusEdit(d: BonusRow) {
+    setBonusDetailsId(null);
     setActiveForm('bonus');
     setBonusEditingId(d.id); setBonusBranchId(d.branch_id); setBonusEmpId(d.employee_id);
     setBonusDate(String(d.bonus_date).slice(0, 10)); setBonusOccasion(d.occasion ?? '');
@@ -510,7 +513,7 @@ export default function HrPage() {
     setBusy(true); fail('');
     try {
       await api(`/hr/bonuses/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: bonusDeleteReason.trim() }) });
-      setBonusDeletingId(null); setBonusDeleteReason('');
+      setBonusDeletingId(null); setBonusDeleteReason(''); setBonusDetailsId(null);
       notify('Bonus deleted (restorable from the deleted view).');
       if (bonusEditingId === id) { setBonusEditingId(null); setBonusTab('existing'); }
       await loadBonuses(); if (bonusShowDeleted) await loadBonusDeleted();
@@ -520,6 +523,7 @@ export default function HrPage() {
     setBusy(true); fail(''); setNotice('');
     try {
       await api(`/hr/bonuses/${id}/restore`, { method: 'POST', body: '{}' });
+      setBonusDetailsId(null);
       notify('Bonus restored.');
       await loadBonuses(); await loadBonusDeleted();
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
@@ -665,7 +669,7 @@ export default function HrPage() {
     setBusy(true); fail('');
     try {
       await api(`/payroll/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: payDeleteReason.trim() }) });
-      setPayDeletingId(null); setPayDeleteReason('');
+      setPayDeletingId(null); setPayDeleteReason(''); setPayDetailsId(null);
       notify('Draft payroll deleted — the branch and month are free for a fresh prepare (restorable from the deleted view).');
       if (payDetail?.id === id) setPayDetail(null);
       await loadPayrolls(); if (payShowDeleted) await loadPayDeleted();
@@ -675,6 +679,7 @@ export default function HrPage() {
     setBusy(true); fail(''); setNotice('');
     try {
       await api(`/payroll/${id}/restore`, { method: 'POST', body: '{}' });
+      setPayDetailsId(null);
       notify('Payroll restored.');
       await loadPayrolls(); await loadPayDeleted();
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
@@ -765,14 +770,79 @@ export default function HrPage() {
   ].join(' '), []);
   const payShown = payShowDeleted ? payDeleted : payRows;
   const payPager = useRecordPager(payShown ?? [], payText);
-  useEscapeClose(
-    salDetailsId !== null || advDetailsId !== null || bonusDetailsId !== null || payDetailsId !== null ||
-    advDeletingId !== null || bonusDeletingId !== null || payDeletingId !== null,
-    () => {
-      setSalDetailsId(null); setAdvDetailsId(null); setBonusDetailsId(null); setPayDetailsId(null);
-      setAdvDeletingId(null); setBonusDeletingId(null); setPayDeletingId(null);
-    },
-  );
+
+  // Each record's action set (Details excluded), rendered identically
+  // in the table row and in the Details pop-up footer. Salary entries
+  // have no row actions beyond Details, so their pop-up footer is
+  // Close only.
+  function advActions(d: AdvanceRow) {
+    return (
+      <>
+        {!advShowDeleted && d.status === 'draft' && (
+          <>
+            <ActionButton action="edit" onClick={() => openAdvEdit(d)}>
+              Edit
+            </ActionButton>
+            <ActionButton action="post" disabled={busy} onClick={() => setAdvPostConfirm(d)}>
+              Post
+            </ActionButton>
+            <ActionButton action="delete" onClick={() => { setAdvDeletingId(d.id); setAdvDeleteReason(''); }}>
+              Delete
+            </ActionButton>
+          </>
+        )}
+        {advShowDeleted && (
+          <ActionButton action="restore" disabled={busy} onClick={() => setRestoringAdv(d)}>
+            Restore
+          </ActionButton>
+        )}
+      </>
+    );
+  }
+
+  function bonusActions(d: BonusRow) {
+    return (
+      <>
+        {!bonusShowDeleted && !d.is_posted && (
+          <>
+            <ActionButton action="edit" onClick={() => openBonusEdit(d)}>
+              Edit
+            </ActionButton>
+            <ActionButton action="delete" onClick={() => { setBonusDeletingId(d.id); setBonusDeleteReason(''); }}>
+              Delete
+            </ActionButton>
+          </>
+        )}
+        {bonusShowDeleted && (
+          <ActionButton action="restore" disabled={busy} onClick={() => setRestoringBonus(d)}>
+            Restore
+          </ActionButton>
+        )}
+      </>
+    );
+  }
+
+  function payActions(d: PayrollRow) {
+    return (
+      <>
+        {!payShowDeleted && d.status === 'draft' && (
+          <ActionButton action="delete" onClick={() => { setPayDeletingId(d.id); setPayDeleteReason(''); }}>
+            Delete draft
+          </ActionButton>
+        )}
+        {payShowDeleted && (
+          <ActionButton action="restore" disabled={busy} onClick={() => setRestoringPay(d)}>
+            Restore
+          </ActionButton>
+        )}
+      </>
+    );
+  }
+
+  const detailsSalary = salDetailsId ? (salHistory ?? []).find((r) => r.id === salDetailsId) ?? null : null;
+  const detailsAdvance = advDetailsId ? (advShown ?? []).find((d) => d.id === advDetailsId) ?? null : null;
+  const detailsBonus = bonusDetailsId ? (bonusShown ?? []).find((d) => d.id === bonusDetailsId) ?? null : null;
+  const detailsPayroll = payDetailsId ? (payShown ?? []).find((d) => d.id === payDetailsId) ?? null : null;
 
   return (
     <div>
@@ -788,7 +858,7 @@ export default function HrPage() {
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
           <div className="gv-field">
             <label>Employee</label>
-            <select ref={salEmpRef} value={salEmployeeId} onFocus={() => setActiveForm('salary')} onChange={(e) => { setActiveForm('salary'); setSalEmployeeId(e.target.value); }} style={selectStyle}>
+            <select ref={salEmpRef} value={salEmployeeId} onFocus={() => setActiveForm('salary')} onChange={(e) => { setActiveForm('salary'); setSalEmployeeId(e.target.value); setSalDetailsId(null); }} style={selectStyle}>
               <option value="">Select employee…</option>
               {activeStaff.map((s) => <option key={s.id} value={s.id}>{s.full_name}</option>)}
             </select>
@@ -831,23 +901,12 @@ export default function HrPage() {
                           <td>{r.note ?? '—'}</td>
                           <td>
                             <ActionStack>
-                              <ActionButton action="details" onClick={() => setSalDetailsId(salDetailsId === r.id ? null : r.id)}>
-                                
-                                {salDetailsId === r.id ? 'Close' : 'Details'}
+                              <ActionButton action="details" onClick={() => setSalDetailsId(r.id)}>
+                                Details
                               </ActionButton>
                             </ActionStack>
                           </td>
                         </tr>
-                        {salDetailsId === r.id && (
-                          <DetailsRow colSpan={5}>
-                            <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
-                              <span><span className="gv-muted">Effective from: </span>{fmtDate(r.effective_from)}</span>
-                              <span><span className="gv-muted">Monthly salary: </span>Rs {fmtRs(r.monthly_salary)}</span>
-                              <span><span className="gv-muted">Recorded: </span>{fmtDate(r.created_at)}</span>
-                              {r.note && <span><span className="gv-muted">Note: </span>{r.note}</span>}
-                            </div>
-                          </DetailsRow>
-                        )}
                       </Fragment>
                     ))}
                   </tbody>
@@ -856,6 +915,21 @@ export default function HrPage() {
               </>
             )}
             </>
+            )}
+            {detailsSalary && (
+              <DetailsDialog
+                title={staffById.get(salEmployeeId)?.full_name ?? 'Salary entry'}
+                badge={currentSalary?.id === detailsSalary.id ? <ToneBadge tone="ok">Current</ToneBadge> : <ToneBadge tone="muted">Not current</ToneBadge>}
+                onClose={() => setSalDetailsId(null)}
+              >
+                            <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+                              <span><span className="gv-muted">Effective from: </span>{fmtDate(detailsSalary.effective_from)}</span>
+                              <span><span className="gv-muted">Monthly salary: </span>Rs {fmtRs(detailsSalary.monthly_salary)}</span>
+                              <span><span className="gv-muted">Recorded: </span>{fmtDate(detailsSalary.created_at)}</span>
+                              {detailsSalary.note && <span><span className="gv-muted">Note: </span>{detailsSalary.note}</span>}
+                            </div>
+                          
+              </DetailsDialog>
             )}
             {salTab === 'create' && (
             <form onSubmit={saveSalary} onFocus={() => setActiveForm('salary')} onKeyDown={formEnterChain}>
@@ -1180,54 +1254,38 @@ export default function HrPage() {
                           />
                         ) : (
                           <ActionStack>
-                            <ActionButton action="details" onClick={() => setAdvDetailsId(advDetailsId === d.id ? null : d.id)}>
-                              
-                              {advDetailsId === d.id ? 'Close' : 'Details'}
+                            <ActionButton action="details" onClick={() => setAdvDetailsId(d.id)}>
+                              Details
                             </ActionButton>
-                            {!advShowDeleted && d.status === 'draft' && (
-                              <>
-                                <ActionButton action="edit" onClick={() => openAdvEdit(d)}>
-                                  
-                                  Edit
-                                </ActionButton>
-                                <ActionButton action="post" disabled={busy} onClick={() => setAdvPostConfirm(d)}>
-                                  
-                                  Post
-                                </ActionButton>
-                                <ActionButton action="delete" onClick={() => { setAdvDeletingId(d.id); setAdvDeleteReason(''); }}>
-                                  
-                                  Delete
-                                </ActionButton>
-                              </>
-                            )}
-                            {advShowDeleted && (
-                              <ActionButton action="restore" disabled={busy} onClick={() => setRestoringAdv(d)}>
-                                
-                                Restore
-                              </ActionButton>
-                            )}
+                            {advActions(d)}
                           </ActionStack>
                         )}
                       </td>
                     </tr>
-                    {advDetailsId === d.id && (
-                      <DetailsRow colSpan={5}>
-                        <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
-                          <span><span className="gv-muted">Employee: </span>{d.employee_name}</span>
-                          <span><span className="gv-muted">Date: </span>{fmtDate(d.doc_date)}</span>
-                          <span><span className="gv-muted">Amount: </span>Rs {fmtRs(d.amount)}</span>
-                          <span><span className="gv-muted">Branch: </span>{branchName(d.branch_id)}</span>
-                          {d.reason && <span><span className="gv-muted">Reason: </span>{d.reason}</span>}
-                          {advShowDeleted && d.delete_reason && <span><span className="gv-muted">Delete reason: </span>{d.delete_reason}</span>}
-                        </div>
-                      </DetailsRow>
-                    )}
                   </Fragment>
                 ))}
               </tbody>
             </table>
           </div>
         </>
+      )}
+      {detailsAdvance && (
+        <DetailsDialog
+          title={detailsAdvance.company_doc_no ?? 'Draft'}
+          badge={advShowDeleted ? <DeletedBadge /> : detailsAdvance.status === 'posted' ? <ToneBadge tone="ok">Posted</ToneBadge> : <ToneBadge tone="muted">Draft</ToneBadge>}
+          onClose={() => setAdvDetailsId(null)}
+          actions={advActions(detailsAdvance)}
+        >
+                        <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+                          <span><span className="gv-muted">Employee: </span>{detailsAdvance.employee_name}</span>
+                          <span><span className="gv-muted">Date: </span>{fmtDate(detailsAdvance.doc_date)}</span>
+                          <span><span className="gv-muted">Amount: </span>Rs {fmtRs(detailsAdvance.amount)}</span>
+                          <span><span className="gv-muted">Branch: </span>{branchName(detailsAdvance.branch_id)}</span>
+                          {detailsAdvance.reason && <span><span className="gv-muted">Reason: </span>{detailsAdvance.reason}</span>}
+                          {advShowDeleted && detailsAdvance.delete_reason && <span><span className="gv-muted">Delete reason: </span>{detailsAdvance.delete_reason}</span>}
+                        </div>
+                      
+        </DetailsDialog>
       )}
       {advPostConfirm && (
         <ConfirmDialog title="Post this advance?" onCancel={() => setAdvPostConfirm(null)}>
@@ -1379,44 +1437,14 @@ export default function HrPage() {
                           />
                         ) : (
                           <ActionStack>
-                            <ActionButton action="details" onClick={() => setBonusDetailsId(bonusDetailsId === d.id ? null : d.id)}>
-                              
-                              {bonusDetailsId === d.id ? 'Close' : 'Details'}
+                            <ActionButton action="details" onClick={() => setBonusDetailsId(d.id)}>
+                              Details
                             </ActionButton>
-                            {!bonusShowDeleted && !d.is_posted && (
-                              <>
-                                <ActionButton action="edit" onClick={() => openBonusEdit(d)}>
-                                  
-                                  Edit
-                                </ActionButton>
-                                <ActionButton action="delete" onClick={() => { setBonusDeletingId(d.id); setBonusDeleteReason(''); }}>
-                                  
-                                  Delete
-                                </ActionButton>
-                              </>
-                            )}
-                            {bonusShowDeleted && (
-                              <ActionButton action="restore" disabled={busy} onClick={() => setRestoringBonus(d)}>
-                                
-                                Restore
-                              </ActionButton>
-                            )}
+                            {bonusActions(d)}
                           </ActionStack>
                         )}
                       </td>
                     </tr>
-                    {bonusDetailsId === d.id && (
-                      <DetailsRow colSpan={5}>
-                        <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
-                          <span><span className="gv-muted">Employee: </span>{d.employee_name}</span>
-                          <span><span className="gv-muted">Date: </span>{fmtDate(d.bonus_date)}</span>
-                          <span><span className="gv-muted">Amount: </span>Rs {fmtRs(d.amount)}</span>
-                          <span><span className="gv-muted">Branch: </span>{branchName(d.branch_id)}</span>
-                          {d.occasion && <span><span className="gv-muted">Occasion: </span>{d.occasion}</span>}
-                          {bonusShowDeleted && d.delete_reason && <span><span className="gv-muted">Delete reason: </span>{d.delete_reason}</span>}
-                        </div>
-                      </DetailsRow>
-                    )}
                   </Fragment>
                 ))}
               </tbody>
@@ -1426,6 +1454,25 @@ export default function HrPage() {
       )}
 
       </>
+      )}
+
+      {detailsBonus && (
+        <DetailsDialog
+          title={detailsBonus.employee_name}
+          badge={bonusShowDeleted ? <DeletedBadge /> : detailsBonus.is_posted ? <ToneBadge tone="ok">Paid / locked</ToneBadge> : <ToneBadge tone="muted">Unpaid</ToneBadge>}
+          onClose={() => setBonusDetailsId(null)}
+          actions={bonusActions(detailsBonus)}
+        >
+                        <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+                          <span><span className="gv-muted">Employee: </span>{detailsBonus.employee_name}</span>
+                          <span><span className="gv-muted">Date: </span>{fmtDate(detailsBonus.bonus_date)}</span>
+                          <span><span className="gv-muted">Amount: </span>Rs {fmtRs(detailsBonus.amount)}</span>
+                          <span><span className="gv-muted">Branch: </span>{branchName(detailsBonus.branch_id)}</span>
+                          {detailsBonus.occasion && <span><span className="gv-muted">Occasion: </span>{detailsBonus.occasion}</span>}
+                          {bonusShowDeleted && detailsBonus.delete_reason && <span><span className="gv-muted">Delete reason: </span>{detailsBonus.delete_reason}</span>}
+                        </div>
+                      
+        </DetailsDialog>
       )}
 
       {/* ================= PAYROLL ================= */}
@@ -1511,43 +1558,37 @@ export default function HrPage() {
                           <ActionStack>
                             <ActionButton
                               action="details"
-                              onClick={() => { if (payShowDeleted) setPayDetailsId(payDetailsId === d.id ? null : d.id); else void openPayroll(d.id); }}
+                              onClick={() => { if (payShowDeleted) setPayDetailsId(d.id); else void openPayroll(d.id); }}
                             >
-                              
-                              {payShowDeleted ? (payDetailsId === d.id ? 'Close' : 'Details') : d.status === 'draft' ? 'Open / edit lines' : 'Details'}
+                              {payShowDeleted ? 'Details' : d.status === 'draft' ? 'Open / edit lines' : 'Details'}
                             </ActionButton>
-                            {!payShowDeleted && d.status === 'draft' && (
-                              <ActionButton action="delete" onClick={() => { setPayDeletingId(d.id); setPayDeleteReason(''); }}>
-                                
-                                Delete draft
-                              </ActionButton>
-                            )}
-                            {payShowDeleted && (
-                              <ActionButton action="restore" disabled={busy} onClick={() => setRestoringPay(d)}>
-                                
-                                Restore
-                              </ActionButton>
-                            )}
+                            {payActions(d)}
                           </ActionStack>
                         )}
                       </td>
                     </tr>
-                    {payShowDeleted && payDetailsId === d.id && (
-                      <DetailsRow colSpan={7}>
-                        <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
-                          <span><span className="gv-muted">Branch: </span>{d.branch_name}</span>
-                          <span><span className="gv-muted">Month: </span>{monthLabel(d.month)}</span>
-                          <span><span className="gv-muted">Net: </span>Rs {fmtRs(d.total_net)}</span>
-                          {d.delete_reason && <span><span className="gv-muted">Delete reason: </span>{d.delete_reason}</span>}
-                        </div>
-                      </DetailsRow>
-                    )}
                   </Fragment>
                 ))}
               </tbody>
             </table>
           </div>
         </>
+      )}
+      {payShowDeleted && detailsPayroll && (
+        <DetailsDialog
+          title={`${monthLabel(detailsPayroll.month)} · ${detailsPayroll.branch_name}`}
+          badge={<DeletedBadge />}
+          onClose={() => setPayDetailsId(null)}
+          actions={payActions(detailsPayroll)}
+        >
+                        <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+                          <span><span className="gv-muted">Branch: </span>{detailsPayroll.branch_name}</span>
+                          <span><span className="gv-muted">Month: </span>{monthLabel(detailsPayroll.month)}</span>
+                          <span><span className="gv-muted">Net: </span>Rs {fmtRs(detailsPayroll.total_net)}</span>
+                          {detailsPayroll.delete_reason && <span><span className="gv-muted">Delete reason: </span>{detailsPayroll.delete_reason}</span>}
+                        </div>
+                      
+        </DetailsDialog>
       )}
       {payDetail && (
         <div style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>

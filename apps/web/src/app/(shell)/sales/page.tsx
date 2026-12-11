@@ -4,9 +4,9 @@ import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow,
+  ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsDialog,
   InlineDeleteConfirm, ListEmpty, ListLoading,
-  ShowDeletedToggle, ToneBadge, useEscapeClose,
+  ShowDeletedToggle, ToneBadge,
 } from '@/components/record-actions';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
@@ -274,7 +274,7 @@ export default function SalesPage() {
     setBusy(true);
     try {
       await api(`/stock-items/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: itemDeleteReason.trim() }) });
-      setItemDeletingId(null); setItemDeleteReason('');
+      setItemDeletingId(null); setItemDeleteReason(''); setItemDetailsId(null);
       notify('Stock item deleted — its stock was reversed.');
       await loadItems(); if (showDeletedItems) await loadDeletedItems();
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
@@ -283,7 +283,7 @@ export default function SalesPage() {
     setBusy(true);
     try {
       await api(`/stock-items/${id}/restore`, { method: 'POST', body: '{}' });
-      setItemRestoring(null);
+      setItemRestoring(null); setItemDetailsId(null);
       notify('Stock item restored — its stock is back in the branch.');
       await loadItems(); if (showDeletedItems) await loadDeletedItems();
     } catch (err: any) { setItemRestoring(null); fail(err.message); } finally { setBusy(false); }
@@ -391,6 +391,7 @@ export default function SalesPage() {
   }
 
   async function openEdit(doc: DocRow) {
+    setDetailsId(null);
     fail(''); setNotice('');
     try {
       const d = await api<DocDetail>(`/sales/${doc.id}`);
@@ -418,7 +419,6 @@ export default function SalesPage() {
   }
 
   async function toggleDetails(doc: DocRow) {
-    if (detailsId === doc.id) { setDetailsId(null); return; }
     setDetailsId(doc.id);
     if (showDeleted) return;
     fail('');
@@ -432,7 +432,7 @@ export default function SalesPage() {
     fail(''); setNotice('');
     try {
       setPostConfirm(await api<DocDetail>(`/sales/${doc.id}`));
-      setView(null); setReturnFor(null);
+      setReturnFor(null);
     } catch (err: any) { fail(err.message); }
   }
 
@@ -444,6 +444,7 @@ export default function SalesPage() {
       setReturnDate(today());
       setReturnSessionId('');
       setReturnNarration('');
+      setDetailsId(null);
       setView(null); setPostConfirm(null);
     } catch (err: any) { fail(err.message); }
   }
@@ -546,6 +547,7 @@ export default function SalesPage() {
       const companyNo = r.companyDocNo ?? r.company_doc_no ?? '';
       const serialNo = r.branchSerialNo ?? r.branch_serial_no ?? '';
       setPostConfirm(null);
+      setDetailsId(null);
       notify(`Posted — Company document no. ${companyNo} · Branch serial ${serialNo}. The tags are now sold.`);
       await reloadDocs();
     } catch (err: any) { fail(err.message); setPostConfirm(null); await reloadDocs(); }
@@ -580,7 +582,7 @@ export default function SalesPage() {
     setBusy(true); fail('');
     try {
       await api(`/sales/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: deleteReason.trim() }) });
-      setDeletingId(null); setDeleteReason('');
+      setDeletingId(null); setDeleteReason(''); setDetailsId(null);
       notify('Draft deleted (it can be restored from the deleted view).');
       if (editingId === id) setEditingId(null);
       await reloadDocs();
@@ -591,7 +593,7 @@ export default function SalesPage() {
     setBusy(true); fail(''); setNotice('');
     try {
       await api(`/sales/${id}/restore`, { method: 'POST', body: '{}' });
-      setRestoring(null);
+      setRestoring(null); setDetailsId(null);
       notify('Document restored.');
       await reloadDocs();
     } catch (err: any) { setRestoring(null); fail(err.message); } finally { setBusy(false); }
@@ -600,8 +602,58 @@ export default function SalesPage() {
   const customerLabel = (d: DocRow) => d.party_name ?? d.customer_name ?? '—';
   const returnSessions = returnFor ? openSessionsFor(returnFor.branch_id) : [];
 
-  useEscapeClose(detailsId !== null || deletingId !== null, () => { setDetailsId(null); setDeletingId(null); });
-  useEscapeClose(itemDetailsId !== null || itemDeletingId !== null, () => { setItemDetailsId(null); setItemDeletingId(null); });
+  // Each record's action set (Details excluded), rendered identically
+  // in the table row and in the Details pop-up footer.
+  function itemActions(i: StockItem) {
+    return (
+      <>
+        {!showDeletedItems && i.status === 'in_stock' && (
+          <ActionButton action="delete" disabled={busy} onClick={() => { setItemDeletingId(i.id); setItemDeleteReason(''); }}>
+            Delete
+          </ActionButton>
+        )}
+        {showDeletedItems && (
+          <ActionButton action="restore" disabled={busy} onClick={() => setItemRestoring(i)}>
+            Restore
+          </ActionButton>
+        )}
+      </>
+    );
+  }
+
+  function docActions(d: DocRow) {
+    return (
+      <>
+        {!showDeleted && d.status === 'draft' && !d.is_return && (
+          <>
+            <ActionButton action="edit" onClick={() => void openEdit(d)}>
+              Edit
+            </ActionButton>
+            <ActionButton action="post" disabled={busy} onClick={() => void openPostConfirm(d)}>
+              Post
+            </ActionButton>
+            <ActionButton action="delete" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
+              Delete
+            </ActionButton>
+          </>
+        )}
+        {!showDeleted && d.status === 'posted' && !d.is_return && (
+          <ActionButton action="return" onClick={() => void openReturn(d)}>
+            Return
+          </ActionButton>
+        )}
+        {showDeleted && (
+          <ActionButton action="restore" disabled={busy} onClick={() => setRestoring(d)}>
+            Restore
+          </ActionButton>
+        )}
+      </>
+    );
+  }
+
+  const detailsItem = itemDetailsId ? (shownItems ?? []).find((i) => i.id === itemDetailsId) ?? null : null;
+  const detailsDoc = detailsId ? (shownDocs ?? []).find((d) => d.id === detailsId) ?? null : null;
+
 
   // ---------- keyboard scheme (REQ-139, shared hook + strip) ----------
   const branchRef = useRef<HTMLElement | null>(null);
@@ -772,45 +824,42 @@ export default function SalesPage() {
                           />
                         ) : (
                           <ActionStack>
-                            <ActionButton action="details" onClick={() => setItemDetailsId(itemDetailsId === i.id ? null : i.id)}>
-                              
-                              {itemDetailsId === i.id ? 'Close' : 'Details'}
+                            <ActionButton action="details" onClick={() => setItemDetailsId(i.id)}>
+                              Details
                             </ActionButton>
-                            {!showDeletedItems && i.status === 'in_stock' && (
-                              <ActionButton action="delete" disabled={busy} onClick={() => { setItemDeletingId(i.id); setItemDeleteReason(''); }}>
-                                
-                                Delete
-                              </ActionButton>
-                            )}
-                            {showDeletedItems && (
-                              <ActionButton action="restore" disabled={busy} onClick={() => setItemRestoring(i)}>
-                                
-                                Restore
-                              </ActionButton>
-                            )}
+                            {itemActions(i)}
                           </ActionStack>
                         )}
                       </td>
                     </tr>
-                    {itemDetailsId === i.id && (
-                      <DetailsRow colSpan={6}>
-                        <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
-                          <span><span className="gv-muted">Product: </span>{i.product_name}</span>
-                          <span><span className="gv-muted">Branch: </span>{branchById.get(i.branch_id)?.name ?? '—'}</span>
-                          <span><span className="gv-muted">Gross: </span>{fmtGold(i.gross_weight)} g</span>
-                          <span><span className="gv-muted">Net: </span>{fmtGold(i.net_weight)} g</span>
-                          <span><span className="gv-muted">Purity: </span>{fmtGold4(i.purity)} /96</span>
-                          <span><span className="gv-muted">Labour: </span>Rs {fmtRs(i.labour)}</span>
-                          <span><span className="gv-muted">Stones: </span>Rs {fmtRs(i.stone_charges)}</span>
-                        </div>
-                      </DetailsRow>
-                    )}
                   </Fragment>
                 ))}
               </tbody>
             </table>
           </div>
         </>
+      )}
+
+      {detailsItem && (
+        <DetailsDialog
+          title={detailsItem.tag_no}
+          badge={showDeletedItems
+            ? <DeletedBadge />
+            : <ToneBadge tone={detailsItem.status === 'sold' ? 'muted' : 'ok'}>{detailsItem.status === 'sold' ? 'Sold' : 'In stock'}</ToneBadge>}
+          onClose={() => setItemDetailsId(null)}
+          actions={itemActions(detailsItem)}
+        >
+                        <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+                          <span><span className="gv-muted">Product: </span>{detailsItem.product_name}</span>
+                          <span><span className="gv-muted">Branch: </span>{branchById.get(detailsItem.branch_id)?.name ?? '—'}</span>
+                          <span><span className="gv-muted">Gross: </span>{fmtGold(detailsItem.gross_weight)} g</span>
+                          <span><span className="gv-muted">Net: </span>{fmtGold(detailsItem.net_weight)} g</span>
+                          <span><span className="gv-muted">Purity: </span>{fmtGold4(detailsItem.purity)} /96</span>
+                          <span><span className="gv-muted">Labour: </span>Rs {fmtRs(detailsItem.labour)}</span>
+                          <span><span className="gv-muted">Stones: </span>Rs {fmtRs(detailsItem.stone_charges)}</span>
+                        </div>
+                      
+        </DetailsDialog>
       )}
       {showDeletedItems && (
         <p className="gv-muted" style={{ fontSize: '0.85rem' }}>A sold tag cannot be deleted or restored — its correction is the sale&apos;s Return.</p>
@@ -1065,52 +1114,45 @@ export default function SalesPage() {
                         ) : (
                           <ActionStack>
                             <ActionButton action="details" onClick={() => void toggleDetails(d)}>
-                              
-                              {detailsId === d.id ? 'Close' : 'Details'}
+                              Details
                             </ActionButton>
-                            {!showDeleted && d.status === 'draft' && !d.is_return && (
-                              <>
-                                <ActionButton action="edit" onClick={() => void openEdit(d)}>
-                                  
-                                  Edit
-                                </ActionButton>
-                                <ActionButton action="post" disabled={busy} onClick={() => void openPostConfirm(d)}>
-                                  
-                                  Post
-                                </ActionButton>
-                                <ActionButton action="delete" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
-                                  
-                                  Delete
-                                </ActionButton>
-                              </>
-                            )}
-                            {!showDeleted && d.status === 'posted' && !d.is_return && (
-                              <ActionButton action="return" onClick={() => void openReturn(d)}>
-                                
-                                Return
-                              </ActionButton>
-                            )}
-                            {showDeleted && (
-                              <ActionButton action="restore" disabled={busy} onClick={() => setRestoring(d)}>
-                                
-                                Restore
-                              </ActionButton>
-                            )}
+                            {docActions(d)}
                           </ActionStack>
                         )}
                       </td>
                     </tr>
-                    {detailsId === d.id && (
-                      <DetailsRow colSpan={6}>
+                  </Fragment>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+
+
+      {detailsDoc && (
+        <DetailsDialog
+          wide
+          title={detailsDoc.company_doc_no ?? 'Draft'}
+          badge={showDeleted
+            ? <DeletedBadge />
+            : detailsDoc.is_return
+              ? <ToneBadge tone="muted">Return</ToneBadge>
+              : detailsDoc.status === 'posted'
+                ? <ToneBadge tone="ok">Posted</ToneBadge>
+                : <ToneBadge tone="muted">Draft</ToneBadge>}
+          onClose={() => setDetailsId(null)}
+          actions={docActions(detailsDoc)}
+        >
                         {showDeleted ? (
                           <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
-                            <span><span className="gv-muted">Customer: </span>{customerLabel(d)}</span>
-                            <span><span className="gv-muted">Date: </span>{fmtDate(d.doc_date)}</span>
-                            <span><span className="gv-muted">Items: </span>{d.line_count}</span>
-                            <span><span className="gv-muted">Total: </span>Rs {fmtRs(d.total_amount)}</span>
-                            {d.delete_reason && <span><span className="gv-muted">Delete reason: </span>{d.delete_reason}</span>}
+                            <span><span className="gv-muted">Customer: </span>{customerLabel(detailsDoc)}</span>
+                            <span><span className="gv-muted">Date: </span>{fmtDate(detailsDoc.doc_date)}</span>
+                            <span><span className="gv-muted">Items: </span>{detailsDoc.line_count}</span>
+                            <span><span className="gv-muted">Total: </span>Rs {fmtRs(detailsDoc.total_amount)}</span>
+                            {detailsDoc.delete_reason && <span><span className="gv-muted">Delete reason: </span>{detailsDoc.delete_reason}</span>}
                           </div>
-                        ) : view && view.id === d.id ? (
+                        ) : view && view.id === detailsDoc.id ? (
                           <>
 <p className="gv-muted" style={{ margin: '0.35rem 0' }}>
             Customer: <strong style={{ color: 'var(--gv-ink)' }}>{customerLabel(view)}</strong> ·{' '}
@@ -1171,14 +1213,8 @@ export default function SalesPage() {
                         ) : (
                           <p className="gv-muted" style={{ margin: 0 }}>Loading…</p>
                         )}
-                      </DetailsRow>
-                    )}
-                  </Fragment>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </>
+                      
+        </DetailsDialog>
       )}
 
       {/* ---------- post confirmation (rule 14 pop-up; the Confirm post

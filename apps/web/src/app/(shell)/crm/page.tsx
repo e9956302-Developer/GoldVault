@@ -1,12 +1,12 @@
 'use client';
-import { Fragment, useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { useCompanyPages, sectionVisible } from '@/components/use-company-pages';
 import {
-  ActionButton, ActionStack, ConfirmAction, DetailsRow, IconCheck,
-  ListEmpty, ListLoading, ToneBadge, useEscapeClose,
+  ActionButton, ActionStack, ConfirmAction, DetailsDialog, IconCheck,
+  ListEmpty, ListLoading, ToneBadge,
 } from '@/components/record-actions';
 
 // CRM — Reminders & Messages (spec 9.9). Everything is generated from data
@@ -136,6 +136,7 @@ export default function CrmPage() {
     setTplBusy(true);
     try {
       await api(`/crm/templates/${t.id}/active`, { method: 'POST', body: JSON.stringify({ isActive: !t.is_active }) });
+      setTplDetailsId(null);
       await loadTemplates();
     } catch (err: any) { setError(err.message); } finally { setTplBusy(false); }
   };
@@ -280,7 +281,34 @@ export default function CrmPage() {
     m.recipient, m.channel, kindLabel(m.template_kind), m.status, m.body,
   ].join(' '));
 
-  useEscapeClose(tplDetailsId !== null || logDetailsId !== null, () => { setTplDetailsId(null); setLogDetailsId(null); });
+
+  // The record's action set (Details excluded), rendered identically
+  // in the table row and in the Details pop-up footer.
+  function templateActions(t: Template) {
+    const inUse = inUseIds.has(t.id);
+    return (
+      <>
+        <ActionButton action="edit" onClick={() => { setTplDetailsId(null); setTplKind(t.kind); setTplBody(t.body); setTplEditing(true); setTplTab('create'); }}>
+          Edit as new version
+        </ActionButton>
+        <ActionButton action={t.is_active ? 'switchOff' : 'switchOn'} disabled={tplBusy} onClick={() => setPendingConfirm({
+          title: t.is_active ? 'Switch this template off?' : 'Switch this template on?',
+          impact: t.is_active
+            ? `${kindLabel(t.kind)} template saved ${new Date(t.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}${inUse ? ' — this is the version currently in use; switching it off leaves the next active version, if any, in use' : ''}.`
+            : `${kindLabel(t.kind)} template saved ${new Date(t.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })} becomes active; the newest active version of this type is the one in use.`,
+          confirmLabel: t.is_active ? 'Switch off' : 'Switch on',
+          busyLabel: 'Working…',
+          run: () => void toggleTemplate(t),
+        })}>
+          <IconCheck />
+          {t.is_active ? 'Switch off' : 'Switch on'}
+        </ActionButton>
+      </>
+    );
+  }
+
+  const detailsTemplate = tplDetailsId ? (templates ?? []).find((t) => t.id === tplDetailsId) ?? null : null;
+  const detailsLog = logDetailsId ? (log ?? []).find((m) => m.id === logDetailsId) ?? null : null;
 
   return (
     <div>
@@ -352,8 +380,7 @@ export default function CrmPage() {
               {tplPager.pageRows.map((t) => {
                 const inUse = inUseIds.has(t.id);
                 return (
-                  <Fragment key={t.id}>
-                    <tr>
+                    <tr key={t.id}>
                       <td>
                         <strong>{kindLabel(t.kind)}</strong>
                         <br />
@@ -363,40 +390,13 @@ export default function CrmPage() {
                       <td style={{ whiteSpace: 'pre-wrap', maxWidth: '30rem' }}>{t.body}</td>
                       <td>
                         <ActionStack>
-                          <ActionButton action="details" onClick={() => setTplDetailsId(tplDetailsId === t.id ? null : t.id)}>
-                            
-                            {tplDetailsId === t.id ? 'Close' : 'Details'}
+                          <ActionButton action="details" onClick={() => setTplDetailsId(t.id)}>
+                            Details
                           </ActionButton>
-                          <ActionButton action="edit" onClick={() => { setTplKind(t.kind); setTplBody(t.body); setTplEditing(true); setTplTab('create'); }}>
-                            
-                            Edit as new version
-                          </ActionButton>
-                          <ActionButton action={t.is_active ? 'switchOff' : 'switchOn'} disabled={tplBusy} onClick={() => setPendingConfirm({
-                            title: t.is_active ? 'Switch this template off?' : 'Switch this template on?',
-                            impact: t.is_active
-                              ? `${kindLabel(t.kind)} template saved ${new Date(t.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}${inUse ? ' — this is the version currently in use; switching it off leaves the next active version, if any, in use' : ''}.`
-                              : `${kindLabel(t.kind)} template saved ${new Date(t.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })} becomes active; the newest active version of this type is the one in use.`,
-                            confirmLabel: t.is_active ? 'Switch off' : 'Switch on',
-                            busyLabel: 'Working…',
-                            run: () => void toggleTemplate(t),
-                          })}>
-                            <IconCheck />
-                            {t.is_active ? 'Switch off' : 'Switch on'}
-                          </ActionButton>
+                          {templateActions(t)}
                         </ActionStack>
                       </td>
                     </tr>
-                    {tplDetailsId === t.id && (
-                      <DetailsRow colSpan={4}>
-                        <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
-                          <span><span className="gv-muted">Type: </span>{kindLabel(t.kind)}</span>
-                          <span><span className="gv-muted">Saved: </span>{new Date(t.created_at).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
-                          <span><span className="gv-muted">State: </span>{inUse ? 'In use' : t.is_active ? 'Active' : 'Off'}</span>
-                        </div>
-                        <p style={{ whiteSpace: 'pre-wrap', margin: '0.5rem 0 0' }}>{t.body}</p>
-                      </DetailsRow>
-                    )}
-                  </Fragment>
                 );
               })}
             </tbody>
@@ -407,6 +407,22 @@ export default function CrmPage() {
         </>
         )}
       </div>
+
+      {detailsTemplate && (
+        <DetailsDialog
+          title={kindLabel(detailsTemplate.kind)}
+          badge={inUseIds.has(detailsTemplate.id) ? <ToneBadge tone="ok">In use</ToneBadge> : detailsTemplate.is_active ? <ToneBadge tone="muted">Active</ToneBadge> : <ToneBadge tone="muted">Off</ToneBadge>}
+          onClose={() => setTplDetailsId(null)}
+          actions={templateActions(detailsTemplate)}
+        >
+          <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+            <span><span className="gv-muted">Type: </span>{kindLabel(detailsTemplate.kind)}</span>
+            <span><span className="gv-muted">Saved: </span>{new Date(detailsTemplate.created_at).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
+            <span><span className="gv-muted">State: </span>{inUseIds.has(detailsTemplate.id) ? 'In use' : detailsTemplate.is_active ? 'Active' : 'Off'}</span>
+          </div>
+          <p style={{ whiteSpace: 'pre-wrap', margin: '0.5rem 0 0' }}>{detailsTemplate.body}</p>
+        </DetailsDialog>
+      )}
 
       {/* ---------- Balance follow-ups ---------- */}
       </>)}
@@ -648,8 +664,7 @@ export default function CrmPage() {
               <thead><tr><th>Recipient</th><th>Status</th><th>Channel</th><th>Type</th><th>Message</th><th>Action</th></tr></thead>
               <tbody>
                 {logPager.pageRows.map((m) => (
-                  <Fragment key={m.id}>
-                    <tr>
+                    <tr key={m.id}>
                       <td>
                         <strong>{m.recipient}</strong>
                         <br />
@@ -661,26 +676,12 @@ export default function CrmPage() {
                       <td style={{ whiteSpace: 'pre-wrap', maxWidth: '26rem' }}>{m.body}</td>
                       <td>
                         <ActionStack>
-                          <ActionButton action="details" onClick={() => setLogDetailsId(logDetailsId === m.id ? null : m.id)}>
-                            
-                            {logDetailsId === m.id ? 'Close' : 'Details'}
+                          <ActionButton action="details" onClick={() => setLogDetailsId(m.id)}>
+                            Details
                           </ActionButton>
                         </ActionStack>
                       </td>
                     </tr>
-                    {logDetailsId === m.id && (
-                      <DetailsRow colSpan={6}>
-                        <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
-                          <span><span className="gv-muted">To: </span>{m.recipient}</span>
-                          <span><span className="gv-muted">Channel: </span>{m.channel}</span>
-                          <span><span className="gv-muted">Type: </span>{kindLabel(m.template_kind)}</span>
-                          <span><span className="gv-muted">Status: </span>{m.status === 'queued' ? 'Queued' : m.status}</span>
-                          <span><span className="gv-muted">When: </span>{new Date(m.created_at).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
-                        </div>
-                        <p style={{ whiteSpace: 'pre-wrap', margin: '0.5rem 0 0' }}>{m.body}</p>
-                      </DetailsRow>
-                    )}
-                  </Fragment>
                 ))}
               </tbody>
             </table>
@@ -689,6 +690,23 @@ export default function CrmPage() {
         )}
       </div>
       </>)}
+
+      {detailsLog && (
+        <DetailsDialog
+          title={detailsLog.recipient}
+          badge={<ToneBadge tone={detailsLog.status === 'queued' ? 'muted' : detailsLog.status === 'failed' ? 'danger' : 'ok'}>{detailsLog.status === 'queued' ? 'Queued' : detailsLog.status}</ToneBadge>}
+          onClose={() => setLogDetailsId(null)}
+        >
+          <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+            <span><span className="gv-muted">To: </span>{detailsLog.recipient}</span>
+            <span><span className="gv-muted">Channel: </span>{detailsLog.channel}</span>
+            <span><span className="gv-muted">Type: </span>{kindLabel(detailsLog.template_kind)}</span>
+            <span><span className="gv-muted">Status: </span>{detailsLog.status === 'queued' ? 'Queued' : detailsLog.status}</span>
+            <span><span className="gv-muted">When: </span>{new Date(detailsLog.created_at).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
+          </div>
+          <p style={{ whiteSpace: 'pre-wrap', margin: '0.5rem 0 0' }}>{detailsLog.body}</p>
+        </DetailsDialog>
+      )}
 
       {pendingConfirm && (
         <ConfirmAction

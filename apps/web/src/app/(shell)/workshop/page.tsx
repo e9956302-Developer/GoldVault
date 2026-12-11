@@ -6,9 +6,9 @@ import { formEnterChain, usePageShortcuts } from '@/components/use-page-shortcut
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow,
+  ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsDialog,
   InlineDeleteConfirm, ListEmpty, ListLoading,
-  ShowDeletedToggle, ToneBadge, useEscapeClose,
+  ShowDeletedToggle, ToneBadge,
 } from '@/components/record-actions';
 import { useCompanyPages, sectionVisible } from '@/components/use-company-pages';
 
@@ -326,6 +326,7 @@ export default function WorkshopPage() {
     setLines([newIssueLine()]);
   }
   async function openEdit(doc: JobRow) {
+    setDetailsId(null);
     fail(''); setNotice('');
     try {
       const d = await api<JobDetail>(`/workshop/${doc.id}`);
@@ -343,7 +344,6 @@ export default function WorkshopPage() {
     } catch (err: any) { fail(err.message); }
   }
   async function toggleDetails(doc: JobRow) {
-    if (detailsId === doc.id) { setDetailsId(null); return; }
     setDetailsId(doc.id);
     if (showDeleted) return;
     fail('');
@@ -359,6 +359,7 @@ export default function WorkshopPage() {
       setReturnFor(d);
       setRetDate(today()); setRetLines([newRetLine()]); setRetNarration('');
       setRetSettleOn(false); setRetSettle({ ...EMPTY_SETTLE });
+      setDetailsId(null);
       setView(null); setPostConfirm(null); setCloseFor(null); setReturnConfirm(false); setCloseConfirm(false);
     } catch (err: any) { fail(err.message); }
   }
@@ -368,6 +369,7 @@ export default function WorkshopPage() {
       const d = await api<JobDetail>(`/workshop/${doc.id}`);
       setCloseFor(d);
       setCloseSettle({ ...EMPTY_SETTLE, amount: d.figures.unsettled });
+      setDetailsId(null);
       setView(null); setPostConfirm(null); setReturnFor(null); setReturnConfirm(false); setCloseConfirm(false);
     } catch (err: any) { fail(err.message); }
   }
@@ -430,7 +432,7 @@ export default function WorkshopPage() {
     setBusy(true); fail(''); setNotice('');
     try {
       const r = await api<any>(`/workshop/${postConfirm.id}/post`, { method: 'POST', body: '{}' });
-      setPostConfirm(null);
+      setPostConfirm(null); setDetailsId(null);
       notify(`Issued — Job card ${r.companyDocNo ?? ''} · Branch serial ${r.branchSerialNo ?? ''}. The material is now on ${karigarName(postConfirm)}'s balance and stock-sourced lines have left branch stock.`);
       await reload();
     } catch (err: any) { fail(err.message); setPostConfirm(null); await reload(); }
@@ -548,7 +550,7 @@ export default function WorkshopPage() {
     setBusy(true); fail('');
     try {
       await api(`/workshop/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: deleteReason.trim() }) });
-      setDeletingId(null); setDeleteReason('');
+      setDeletingId(null); setDeleteReason(''); setDetailsId(null);
       notify('Draft job card deleted (it can be restored from the deleted view).');
       if (editingId === id) { resetForm(); }
       await reload();
@@ -558,6 +560,7 @@ export default function WorkshopPage() {
     setBusy(true); fail(''); setNotice('');
     try {
       await api(`/workshop/${id}/restore`, { method: 'POST', body: '{}' });
+      setDetailsId(null);
       notify('Job card restored.');
       await reload();
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
@@ -594,7 +597,45 @@ export default function WorkshopPage() {
     onEsc: jobFormActive ? clearLastLine : undefined,
   });
 
-  useEscapeClose(detailsId !== null || deletingId !== null, () => { setDetailsId(null); setDeletingId(null); });
+  // The record's action set (Details excluded), rendered identically
+  // in the table row and in the Details pop-up footer.
+  function jobActions(d: JobRow) {
+    return (
+      <>
+        {!showDeleted && d.status === 'draft' && (
+          <>
+            <ActionButton action="edit" onClick={() => void openEdit(d)}>
+              Edit
+            </ActionButton>
+            <ActionButton action="post" disabled={busy} onClick={() => { setPostConfirm(d); setReturnFor(null); setCloseFor(null); }}>
+              Issue (Post)
+            </ActionButton>
+            <ActionButton action="delete" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
+              Delete
+            </ActionButton>
+          </>
+        )}
+        {!showDeleted && (d.status === 'open' || d.status === 'partially_returned') && (
+          <>
+            <ActionButton action="return" onClick={() => void openReturn(d)}>
+              Add return
+            </ActionButton>
+            <ActionButton action="closeJob" onClick={() => void openClose(d)}>
+              Close job
+            </ActionButton>
+          </>
+        )}
+        {showDeleted && (
+          <ActionButton action="restore" disabled={busy} onClick={() => setRestoring(d)}>
+            Restore
+          </ActionButton>
+        )}
+      </>
+    );
+  }
+
+  const detailsJob = detailsId ? (shownJobs ?? []).find((d) => d.id === detailsId) ?? null : null;
+
   const retUnaccountedAfter = returnFor ? Number(returnFor.figures.unsettled) - retTotal : 0;
   const existingJobCount = showDeleted ? deletedJobs?.length : jobs?.length;
   function changeJobTab(next: RecordTabKey) {
@@ -807,57 +848,44 @@ export default function WorkshopPage() {
                           ) : (
                             <ActionStack>
                               <ActionButton action="details" onClick={() => void toggleDetails(d)}>
-                                
-                                {detailsId === d.id ? 'Close' : 'Details'}
+                                Details
                               </ActionButton>
-                              {!showDeleted && d.status === 'draft' && (
-                                <>
-                                  <ActionButton action="edit" onClick={() => void openEdit(d)}>
-                                    
-                                    Edit
-                                  </ActionButton>
-                                  <ActionButton action="post" disabled={busy} onClick={() => { setPostConfirm(d); setView(null); setReturnFor(null); setCloseFor(null); }}>
-                                    
-                                    Issue (Post)
-                                  </ActionButton>
-                                  <ActionButton action="delete" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
-                                    
-                                    Delete
-                                  </ActionButton>
-                                </>
-                              )}
-                              {!showDeleted && (d.status === 'open' || d.status === 'partially_returned') && (
-                                <>
-                                  <ActionButton action="return" onClick={() => void openReturn(d)}>
-                                    
-                                    Add return
-                                  </ActionButton>
-                                  <ActionButton action="closeJob" onClick={() => void openClose(d)}>
-                                    
-                                    Close job
-                                  </ActionButton>
-                                </>
-                              )}
-                              {showDeleted && (
-                                <ActionButton action="restore" disabled={busy} onClick={() => setRestoring(d)}>
-                                  
-                                  Restore
-                                </ActionButton>
-                              )}
+                              {jobActions(d)}
                             </ActionStack>
                           )}
                         </td>
                       </tr>
-                      {detailsId === d.id && (
-                        <DetailsRow colSpan={8}>
+                    </Fragment>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+
+
+      {detailsJob && (
+        <DetailsDialog
+          wide
+          title={detailsJob.company_doc_no ?? 'Draft'}
+          badge={<>
+            {showDeleted
+              ? <DeletedBadge />
+              : <ToneBadge tone={detailsJob.status === 'open' || detailsJob.status === 'completed' ? 'ok' : 'muted'}>{JOB_STATUS[detailsJob.status] ?? detailsJob.status}</ToneBadge>}
+            {detailsJob.is_overdue && !showDeleted && <ToneBadge tone="danger">Overdue — expected {fmtDate(detailsJob.expected_return_date)}</ToneBadge>}
+          </>}
+          onClose={() => setDetailsId(null)}
+          actions={jobActions(detailsJob)}
+        >
                           {showDeleted ? (
                             <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
-                              <span><span className="gv-muted">Karigar: </span>{karigarName(d)}</span>
-                              <span><span className="gv-muted">Date: </span>{fmtDate(d.doc_date)}</span>
-                              <span><span className="gv-muted">Issued: </span>{fmtGold(d.total_issued)} g</span>
-                              {d.delete_reason && <span><span className="gv-muted">Delete reason: </span>{d.delete_reason}</span>}
+                              <span><span className="gv-muted">Karigar: </span>{karigarName(detailsJob)}</span>
+                              <span><span className="gv-muted">Date: </span>{fmtDate(detailsJob.doc_date)}</span>
+                              <span><span className="gv-muted">Issued: </span>{fmtGold(detailsJob.total_issued)} g</span>
+                              {detailsJob.delete_reason && <span><span className="gv-muted">Delete reason: </span>{detailsJob.delete_reason}</span>}
                             </div>
-                          ) : view && view.id === d.id ? (
+                          ) : view && view.id === detailsJob.id ? (
                             <>
 <p className="gv-muted" style={{ margin: '0.35rem 0' }}>
             Issued {fmtDate(view.doc_date)}
@@ -935,15 +963,8 @@ export default function WorkshopPage() {
                           ) : (
                             <p className="gv-muted" style={{ margin: 0 }}>Loading…</p>
                           )}
-                        </DetailsRow>
-                      )}
-                    </Fragment>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </>
+                        
+        </DetailsDialog>
       )}
 
       {/* issue (post) confirmation */}

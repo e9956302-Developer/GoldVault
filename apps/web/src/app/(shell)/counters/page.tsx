@@ -6,7 +6,7 @@ import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ActionButton, ActionStack, ConfirmAction, DeletedBadge, DetailsRow,
+  ActionButton, ActionStack, ConfirmAction, DeletedBadge, DetailsDialog,
   InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle,
   ToneBadge, useEscapeClose,
 } from '@/components/record-actions';
@@ -78,7 +78,6 @@ export default function CountersPage() {
     title: string; impact: React.ReactNode; confirmLabel: string; busyLabel: string;
     run: () => void;
   } | null>(null);
-  useEscapeClose(detailsId !== null, () => setDetailsId(null));
   useEscapeClose(panelId !== null, () => setPanelId(null));
   const [busy, setBusy] = useState(false);
   const nameRef = useRef<HTMLInputElement | null>(null);
@@ -120,7 +119,7 @@ export default function CountersPage() {
     setBusy(true); setError(''); setNotice('');
     try {
       await api(`/counters/${c.id}/open`, { method: 'POST', body: JSON.stringify({ openingGold: f.gold || '0', openingCash: f.cash || '0' }) });
-      setNotice(`Session opened for ${c.name}.`); setPanelId(null); load(showDeleted);
+      setNotice(`Session opened for ${c.name}.`); setPanelId(null); setDetailsId(null); load(showDeleted);
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
@@ -138,7 +137,7 @@ export default function CountersPage() {
         method: 'POST',
         body: JSON.stringify({ countedGold: f.gold || '0', countedCash: f.cash || '0', differenceNote: f.note || undefined }),
       });
-      setNotice(`Session closed for ${c.name}.`); setPanelId(null); load(showDeleted);
+      setNotice(`Session closed for ${c.name}.`); setPanelId(null); setDetailsId(null); load(showDeleted);
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
@@ -147,7 +146,7 @@ export default function CountersPage() {
     setBusy(true); setError(''); setNotice('');
     try {
       await api(`/counters/${c.id}`, { method: 'PATCH', body: JSON.stringify({ name: renameText }) });
-      setRenamingId(null); setNotice('Counter renamed.'); load(showDeleted);
+      setRenamingId(null); setDetailsId(null); setNotice('Counter renamed.'); load(showDeleted);
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
@@ -156,7 +155,7 @@ export default function CountersPage() {
     setBusy(true); setError(''); setNotice('');
     try {
       await api(`/counters/${c.id}`, { method: 'DELETE', body: JSON.stringify({ reason: delReason.trim() }) });
-      setDeletingId(null); setDelReason(''); setNotice('Counter deleted.'); load(showDeleted);
+      setDeletingId(null); setDelReason(''); setDetailsId(null); setNotice('Counter deleted.'); load(showDeleted);
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
@@ -168,7 +167,7 @@ export default function CountersPage() {
         method: 'POST',
         body: JSON.stringify({ note: f.note.trim() || undefined }),
       });
-      setNotice(`Session verified for ${s.counter_name}.`); setPanelId(null); load(showDeleted);
+      setNotice(`Session verified for ${s.counter_name}.`); setPanelId(null); setDetailsId(null); load(showDeleted);
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
@@ -181,7 +180,7 @@ export default function CountersPage() {
         method: 'POST',
         body: JSON.stringify({ reason: f.reason.trim() }),
       });
-      setNotice(`Verification rejected — session re-opened for ${s.counter_name}.`); setPanelId(null); load(showDeleted);
+      setNotice(`Verification rejected — session re-opened for ${s.counter_name}.`); setPanelId(null); setDetailsId(null); load(showDeleted);
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
@@ -226,10 +225,70 @@ export default function CountersPage() {
     setBusy(true); setError(''); setNotice('');
     try {
       await api(`/counters/${id}/restore`, { method: 'POST', body: '{}' });
+      setDetailsId(null);
       setNotice('Counter restored.');
       load(showDeleted);
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
+
+  // Each record's action set (Details excluded), rendered identically
+  // in the table row and in the Details pop-up footer. Rename and the
+  // open/close/verify panels are data entry in the row, so they close
+  // the pop-up first; Delete/Restore stack their confirmation on top.
+  function counterActions(c: Counter) {
+    return (
+      <>
+        {!showDeleted && (
+          <>
+            <ActionButton action="rename" onClick={() => { setDetailsId(null); setRenamingId(c.id); setRenameText(c.name); }}>
+              
+              Rename
+            </ActionButton>
+            {!c.open_session_id && c.i_may_open && (
+              <ActionButton action="openSession" onClick={() => { setDetailsId(null); setPanelId(c.id); }}>
+                
+                Open session
+              </ActionButton>
+            )}
+            {c.open_session_id && (
+              <ActionButton action="closeSession" onClick={() => { setDetailsId(null); setPanelId(c.id); }}>
+                
+                Close session
+              </ActionButton>
+            )}
+            {!c.open_session_id && (
+              <ActionButton action="delete" onClick={() => { setDeletingId(c.id); setDelReason(''); }}>
+                
+                Delete
+              </ActionButton>
+            )}
+          </>
+        )}
+        {showDeleted && (
+          <ActionButton action="restore" disabled={busy} onClick={() => setRestoring(c)}>
+            
+            Restore
+          </ActionButton>
+        )}
+      </>
+    );
+  }
+
+  function sessionActions(s: Session) {
+    return (
+      <>
+        {s.state === 'pending_verification' && (
+          <ActionButton action="verify" onClick={() => { setDetailsId(null); setPanelId(s.id); }}>
+            
+            Verify
+          </ActionButton>
+        )}
+      </>
+    );
+  }
+
+  const detailsCounter = detailsId ? (rows ?? []).find((c) => c.id === detailsId) ?? null : null;
+  const detailsSession = detailsId ? (sessions ?? []).find((s) => s.id === detailsId) ?? null : null;
 
   return (
     <div>
@@ -383,63 +442,15 @@ export default function CountersPage() {
                     </div>
                   ) : (
                     <>
-                      <ActionButton action="details" onClick={() => setDetailsId(detailsId === c.id ? null : c.id)}>
+                      <ActionButton action="details" onClick={() => setDetailsId(c.id)}>
                         
-                        {detailsId === c.id ? 'Close' : 'Details'}
+                        Details
                       </ActionButton>
-                      {!showDeleted && (
-                        <>
-                          <ActionButton action="rename" onClick={() => { setRenamingId(c.id); setRenameText(c.name); }}>
-                            
-                            Rename
-                          </ActionButton>
-                          {!c.open_session_id && c.i_may_open && (
-                            <ActionButton action="openSession" onClick={() => setPanelId(c.id)}>
-                              
-                              Open session
-                            </ActionButton>
-                          )}
-                          {c.open_session_id && (
-                            <ActionButton action="closeSession" onClick={() => setPanelId(c.id)}>
-                              
-                              Close session
-                            </ActionButton>
-                          )}
-                          {!c.open_session_id && (
-                            <ActionButton action="delete" onClick={() => { setDeletingId(c.id); setDelReason(''); }}>
-                              
-                              Delete
-                            </ActionButton>
-                          )}
-                        </>
-                      )}
-                      {showDeleted && (
-                        <ActionButton action="restore" disabled={busy} onClick={() => setRestoring(c)}>
-                          
-                          Restore
-                        </ActionButton>
-                      )}
+                      {counterActions(c)}
                     </>
                   )}
                 </td>
               </tr>
-              {detailsId === c.id && (
-                <DetailsRow colSpan={5}>
-                  <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
-                    <span><span className="gv-muted">Counter: </span>{c.name}</span>
-                    <span><span className="gv-muted">Branch: </span>{branchName(c.branch_id)}</span>
-                    <span><span className="gv-muted">Session: </span>{showDeleted ? 'Deleted' : c.open_session_id ? `Open since ${new Date(c.opened_at!).toLocaleString()}${c.opened_by_name ? ` by ${c.opened_by_name}` : ''}` : 'Closed'}</span>
-                    {c.open_session_id && (
-                      <>
-                        <span><span className="gv-muted">Opening: </span>{Number(c.opening_gold).toFixed(3)} g / Rs {Number(c.opening_cash).toLocaleString('en-PK')}</span>
-                        <span><span className="gv-muted">In hand: </span>{c.gold_in_hand !== null && c.gold_in_hand !== undefined ? Number(c.gold_in_hand).toFixed(3) : '—'} g / Rs {c.cash_in_hand !== null && c.cash_in_hand !== undefined ? Number(c.cash_in_hand).toLocaleString('en-PK', { minimumFractionDigits: 2 }) : '—'}</span>
-                      </>
-                    )}
-                    {!showDeleted && !c.open_session_id && !c.i_may_open && <span className="gv-muted">You are not assigned to this counter.</span>}
-                    {showDeleted && c.delete_reason && <span><span className="gv-muted">Delete reason: </span>{c.delete_reason}</span>}
-                  </div>
-                </DetailsRow>
-              )}
               </Fragment>
               );
             })}
@@ -514,32 +525,15 @@ export default function CountersPage() {
                     </div>
                   ) : (
                     <>
-                      <ActionButton action="details" onClick={() => setDetailsId(detailsId === s.id ? null : s.id)}>
+                      <ActionButton action="details" onClick={() => setDetailsId(s.id)}>
                         
-                        {detailsId === s.id ? 'Close' : 'Details'}
+                        Details
                       </ActionButton>
-                      {s.state === 'pending_verification' && (
-                        <ActionButton action="verify" onClick={() => setPanelId(s.id)}>
-                          
-                          Verify
-                        </ActionButton>
-                      )}
+                      {sessionActions(s)}
                     </>
                   )}
                 </td>
               </tr>
-              {detailsId === s.id && (
-                <DetailsRow colSpan={6}>
-                  <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
-                    <span><span className="gv-muted">Counter: </span>{s.counter_name}</span>
-                    <span><span className="gv-muted">Branch: </span>{branchName(s.branch_id)}</span>
-                    <span><span className="gv-muted">Opened: </span>{new Date(s.opened_at).toLocaleString()}{s.opened_by_name ? ` by ${s.opened_by_name}` : ''}</span>
-                    <span><span className="gv-muted">Opening: </span>{Number(s.opening_gold).toFixed(3)} g / Rs {Number(s.opening_cash).toLocaleString('en-PK')}</span>
-                    {s.closed_at && <span><span className="gv-muted">Closed: </span>{new Date(s.closed_at).toLocaleString()}{s.closed_by_name ? ` by ${s.closed_by_name}` : ''} — counted {Number(s.counted_gold).toFixed(3)} g / Rs {Number(s.counted_cash).toLocaleString('en-PK')}{s.difference_note ? ` — ${s.difference_note}` : ''}</span>}
-                    {s.state === 'verified' && <span><span className="gv-muted">Verified: </span>{new Date(s.verified_at!).toLocaleString()}{s.verified_by_name ? ` by ${s.verified_by_name}` : ''}{s.verify_note ? ` — ${s.verify_note}` : ''}</span>}
-                  </div>
-                </DetailsRow>
-              )}
               </Fragment>
               );
             })}
@@ -549,6 +543,50 @@ export default function CountersPage() {
         </>
       )}
       </>
+      )}
+
+      {detailsCounter && (
+        <DetailsDialog
+          title={detailsCounter.name}
+          badge={showDeleted
+            ? <DeletedBadge />
+            : detailsCounter.open_session_id
+              ? <ToneBadge tone="ok">Open</ToneBadge>
+              : <ToneBadge tone="muted">Closed</ToneBadge>}
+          onClose={() => setDetailsId(null)}
+          actions={counterActions(detailsCounter)}
+        >
+          <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+            <span><span className="gv-muted">Counter: </span>{detailsCounter.name}</span>
+            <span><span className="gv-muted">Branch: </span>{branchName(detailsCounter.branch_id)}</span>
+            <span><span className="gv-muted">Session: </span>{showDeleted ? 'Deleted' : detailsCounter.open_session_id ? `Open since ${new Date(detailsCounter.opened_at!).toLocaleString()}${detailsCounter.opened_by_name ? ` by ${detailsCounter.opened_by_name}` : ''}` : 'Closed'}</span>
+            {detailsCounter.open_session_id && (
+              <>
+                <span><span className="gv-muted">Opening: </span>{Number(detailsCounter.opening_gold).toFixed(3)} g / Rs {Number(detailsCounter.opening_cash).toLocaleString('en-PK')}</span>
+                <span><span className="gv-muted">In hand: </span>{detailsCounter.gold_in_hand !== null && detailsCounter.gold_in_hand !== undefined ? Number(detailsCounter.gold_in_hand).toFixed(3) : '—'} g / Rs {detailsCounter.cash_in_hand !== null && detailsCounter.cash_in_hand !== undefined ? Number(detailsCounter.cash_in_hand).toLocaleString('en-PK', { minimumFractionDigits: 2 }) : '—'}</span>
+              </>
+            )}
+            {!showDeleted && !detailsCounter.open_session_id && !detailsCounter.i_may_open && <span className="gv-muted">You are not assigned to this counter.</span>}
+            {showDeleted && detailsCounter.delete_reason && <span><span className="gv-muted">Delete reason: </span>{detailsCounter.delete_reason}</span>}
+          </div>
+        </DetailsDialog>
+      )}
+      {detailsSession && (
+        <DetailsDialog
+          title={detailsSession.counter_name}
+          badge={stateBadge(detailsSession)}
+          onClose={() => setDetailsId(null)}
+          actions={sessionActions(detailsSession)}
+        >
+          <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+            <span><span className="gv-muted">Counter: </span>{detailsSession.counter_name}</span>
+            <span><span className="gv-muted">Branch: </span>{branchName(detailsSession.branch_id)}</span>
+            <span><span className="gv-muted">Opened: </span>{new Date(detailsSession.opened_at).toLocaleString()}{detailsSession.opened_by_name ? ` by ${detailsSession.opened_by_name}` : ''}</span>
+            <span><span className="gv-muted">Opening: </span>{Number(detailsSession.opening_gold).toFixed(3)} g / Rs {Number(detailsSession.opening_cash).toLocaleString('en-PK')}</span>
+            {detailsSession.closed_at && <span><span className="gv-muted">Closed: </span>{new Date(detailsSession.closed_at).toLocaleString()}{detailsSession.closed_by_name ? ` by ${detailsSession.closed_by_name}` : ''} — counted {Number(detailsSession.counted_gold).toFixed(3)} g / Rs {Number(detailsSession.counted_cash).toLocaleString('en-PK')}{detailsSession.difference_note ? ` — ${detailsSession.difference_note}` : ''}</span>}
+            {detailsSession.state === 'verified' && <span><span className="gv-muted">Verified: </span>{new Date(detailsSession.verified_at!).toLocaleString()}{detailsSession.verified_by_name ? ` by ${detailsSession.verified_by_name}` : ''}{detailsSession.verify_note ? ` — ${detailsSession.verify_note}` : ''}</span>}
+          </div>
+        </DetailsDialog>
       )}
 
       {restoring && (

@@ -8,9 +8,8 @@ import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { useCompanyPages, sectionVisible } from '@/components/use-company-pages';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ActionButton, ActionStack, ConfirmAction, DeletedBadge, DetailsRow,
+  ActionButton, ActionStack, ConfirmAction, DeletedBadge, DetailsDialog,
   InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle,
-  useEscapeClose,
 } from '@/components/record-actions';
 
 interface Product {
@@ -66,8 +65,6 @@ export default function ProductsPage() {
   const [deletedCats, setDeletedCats] = useState<Category[] | null>(null);
   const [catDetailsId, setCatDetailsId] = useState<string | null>(null);
   const [prodDetailsId, setProdDetailsId] = useState<string | null>(null);
-  useEscapeClose(catDetailsId !== null, () => setCatDetailsId(null));
-  useEscapeClose(prodDetailsId !== null, () => setProdDetailsId(null));
   const [prodTab, setProdTab] = useState<RecordTabKey>('existing');
   const nameRef = useRef<HTMLInputElement | null>(null);
 
@@ -106,6 +103,7 @@ export default function ProductsPage() {
     setBusy(true); setError(''); setNotice('');
     try {
       await api(`/products/${id}/restore`, { method: 'POST', body: '{}' });
+      setProdDetailsId(null);
       setNotice('Product restored.');
       load(catFilter, showDeleted); loadCategories();
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
@@ -148,6 +146,7 @@ export default function ProductsPage() {
   }
 
   function edit(p: Product) {
+    setProdDetailsId(null);
     setEditingId(p.id);
     setForm({
       name: p.name, sku: p.sku ?? '', waste: p.waste ?? '', impurity: p.impurity ?? '', div_factor: p.div_factor ?? '',
@@ -162,7 +161,7 @@ export default function ProductsPage() {
     setBusy(true); setError('');
     try {
       await api(`/products/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: deleteReason.trim() }) });
-      setDeletingId(null); setDeleteReason(''); setNotice('Product deleted.');
+      setDeletingId(null); setDeleteReason(''); setProdDetailsId(null); setNotice('Product deleted.');
       load(catFilter, showDeleted); loadCategories();
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
@@ -202,7 +201,7 @@ export default function ProductsPage() {
     setBusy(true); setError('');
     try {
       await api(`/product-categories/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: catReason.trim() }) });
-      setDeletingCat(null); setCatReason(''); setNotice('Category deleted; its products are now uncategorised.');
+      setDeletingCat(null); setCatReason(''); setCatDetailsId(null); setNotice('Category deleted; its products are now uncategorised.');
       if (catFilter === id) setCatFilter('');
       loadCategories(); load(catFilter === id ? '' : catFilter, showDeleted);
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
@@ -212,6 +211,7 @@ export default function ProductsPage() {
     setBusy(true); setError(''); setNotice('');
     try {
       await api(`/product-categories/${id}/restore`, { method: 'POST', body: '{}' });
+      setCatDetailsId(null);
       setNotice('Category restored. Products uncategorised at deletion stay uncategorised.');
       setDeletedCats((rows) => (rows ?? []).filter((c) => c.id !== id));
       loadCategories();
@@ -248,6 +248,62 @@ export default function ProductsPage() {
   });
 
   const num = (v: string | null, dp = 2) => (v === null || v === undefined ? '—' : Number(v).toFixed(dp));
+
+  // Each record's action set (Details excluded), rendered identically
+  // in the table row and in the Details pop-up footer. Rename opens the
+  // inline name field in the row, so it closes the pop-up first.
+  function catActions(c: Category) {
+    return (
+      <>
+        {!showDeletedCats && (
+          <>
+            <ActionButton action="rename" onClick={() => { setCatDetailsId(null); setRenamingCat(c.id); setRenameText(c.name); }}>
+              
+              Rename
+            </ActionButton>
+            <ActionButton action="delete" onClick={() => { setDeletingCat(c.id); setCatReason(''); }}>
+              
+              Delete
+            </ActionButton>
+          </>
+        )}
+        {showDeletedCats && (
+          <ActionButton action="restore" disabled={busy} onClick={() => setRestoringCat(c)}>
+            
+            Restore
+          </ActionButton>
+        )}
+      </>
+    );
+  }
+
+  function prodActions(p: Product) {
+    return (
+      <>
+        {!showDeleted && (
+          <>
+            <ActionButton action="edit" onClick={() => edit(p)}>
+              
+              Edit
+            </ActionButton>
+            <ActionButton action="delete" onClick={() => { setDeletingId(p.id); setDeleteReason(''); }}>
+              
+              Delete
+            </ActionButton>
+          </>
+        )}
+        {showDeleted && (
+          <ActionButton action="restore" disabled={busy} onClick={() => setRestoring(p)}>
+            
+            Restore
+          </ActionButton>
+        )}
+      </>
+    );
+  }
+
+  const detailsCat = catDetailsId ? (shownCats ?? []).find((c) => c.id === catDetailsId) ?? null : null;
+  const detailsProd = prodDetailsId ? (rows ?? []).find((p) => p.id === prodDetailsId) ?? null : null;
 
   return (
     <div>
@@ -332,41 +388,15 @@ export default function ProductsPage() {
                       </ActionStack>
                     ) : (
                       <>
-                        <ActionButton action="details" onClick={() => setCatDetailsId(catDetailsId === c.id ? null : c.id)}>
+                        <ActionButton action="details" onClick={() => setCatDetailsId(c.id)}>
                           
-                          {catDetailsId === c.id ? 'Close' : 'Details'}
+                          Details
                         </ActionButton>
-                        {!showDeletedCats && (
-                          <>
-                            <ActionButton action="rename" onClick={() => { setRenamingCat(c.id); setRenameText(c.name); }}>
-                              
-                              Rename
-                            </ActionButton>
-                            <ActionButton action="delete" onClick={() => { setDeletingCat(c.id); setCatReason(''); }}>
-                              
-                              Delete
-                            </ActionButton>
-                          </>
-                        )}
-                        {showDeletedCats && (
-                          <ActionButton action="restore" disabled={busy} onClick={() => setRestoringCat(c)}>
-                            
-                            Restore
-                          </ActionButton>
-                        )}
+                        {catActions(c)}
                       </>
                     )}
                   </td>
                 </tr>
-                {catDetailsId === c.id && (
-                  <DetailsRow colSpan={3}>
-                    <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
-                      <span><span className="gv-muted">Category: </span>{c.name}</span>
-                      <span><span className="gv-muted">Products: </span>{c.product_count}</span>
-                      {showDeletedCats && c.delete_reason && <span><span className="gv-muted">Delete reason: </span>{c.delete_reason}</span>}
-                    </div>
-                  </DetailsRow>
-                )}
                 </Fragment>
               ))}
             </tbody>
@@ -476,49 +506,15 @@ export default function ProductsPage() {
                     />
                   ) : (
                     <>
-                      <ActionButton action="details" onClick={() => setProdDetailsId(prodDetailsId === p.id ? null : p.id)}>
+                      <ActionButton action="details" onClick={() => setProdDetailsId(p.id)}>
                         
-                        {prodDetailsId === p.id ? 'Close' : 'Details'}
+                        Details
                       </ActionButton>
-                      {!showDeleted && (
-                        <>
-                          <ActionButton action="edit" onClick={() => edit(p)}>
-                            
-                            Edit
-                          </ActionButton>
-                          <ActionButton action="delete" onClick={() => { setDeletingId(p.id); setDeleteReason(''); }}>
-                            
-                            Delete
-                          </ActionButton>
-                        </>
-                      )}
-                      {showDeleted && (
-                        <ActionButton action="restore" disabled={busy} onClick={() => setRestoring(p)}>
-                          
-                          Restore
-                        </ActionButton>
-                      )}
+                      {prodActions(p)}
                     </>
                   )}
                 </td>
               </tr>
-              {prodDetailsId === p.id && (
-                <DetailsRow colSpan={6}>
-                  <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
-                    <span><span className="gv-muted">Product: </span>{p.name}{p.is_scrap ? ' (scrap)' : ''}</span>
-                    <span><span className="gv-muted">SKU: </span>{p.sku ?? '—'}</span>
-                    <span><span className="gv-muted">Category: </span>{p.category_name ?? '—'}</span>
-                    <span><span className="gv-muted">Wastage /10g: </span>{num(p.waste, 4)}</span>
-                    <span><span className="gv-muted">Purity factor: </span>{num(p.impurity, 4)}</span>
-                    <span><span className="gv-muted">Div factor: </span>{num(p.div_factor, 4)}</span>
-                    <span><span className="gv-muted">Mul factor: </span>{num(p.mul_factor, 4)}</span>
-                    <span><span className="gv-muted">Labour /g: </span>{num(p.per_gram_lab)}</span>
-                    <span><span className="gv-muted">Jeweller labour: </span>{num(p.labour_jeweller)}</span>
-                    <span><span className="gv-muted">Stock: </span>{num(p.stock_qty, 3)} qty / {num(p.stock_weight, 3)} g</span>
-                    {showDeleted && p.delete_reason && <span><span className="gv-muted">Delete reason: </span>{p.delete_reason}</span>}
-                  </div>
-                </DetailsRow>
-              )}
               </Fragment>
             ))}
           </tbody>
@@ -528,6 +524,43 @@ export default function ProductsPage() {
       )}
       </>)}
       </>)}
+
+      {detailsCat && (
+        <DetailsDialog
+          title={detailsCat.name}
+          badge={showDeletedCats ? <DeletedBadge /> : undefined}
+          onClose={() => setCatDetailsId(null)}
+          actions={catActions(detailsCat)}
+        >
+          <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+            <span><span className="gv-muted">Category: </span>{detailsCat.name}</span>
+            <span><span className="gv-muted">Products: </span>{detailsCat.product_count}</span>
+            {showDeletedCats && detailsCat.delete_reason && <span><span className="gv-muted">Delete reason: </span>{detailsCat.delete_reason}</span>}
+          </div>
+        </DetailsDialog>
+      )}
+      {detailsProd && (
+        <DetailsDialog
+          title={`${detailsProd.name}${detailsProd.is_scrap ? ' (scrap)' : ''}`}
+          badge={showDeleted ? <DeletedBadge /> : undefined}
+          onClose={() => setProdDetailsId(null)}
+          actions={prodActions(detailsProd)}
+        >
+          <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+            <span><span className="gv-muted">Product: </span>{detailsProd.name}{detailsProd.is_scrap ? ' (scrap)' : ''}</span>
+            <span><span className="gv-muted">SKU: </span>{detailsProd.sku ?? '—'}</span>
+            <span><span className="gv-muted">Category: </span>{detailsProd.category_name ?? '—'}</span>
+            <span><span className="gv-muted">Wastage /10g: </span>{num(detailsProd.waste, 4)}</span>
+            <span><span className="gv-muted">Purity factor: </span>{num(detailsProd.impurity, 4)}</span>
+            <span><span className="gv-muted">Div factor: </span>{num(detailsProd.div_factor, 4)}</span>
+            <span><span className="gv-muted">Mul factor: </span>{num(detailsProd.mul_factor, 4)}</span>
+            <span><span className="gv-muted">Labour /g: </span>{num(detailsProd.per_gram_lab)}</span>
+            <span><span className="gv-muted">Jeweller labour: </span>{num(detailsProd.labour_jeweller)}</span>
+            <span><span className="gv-muted">Stock: </span>{num(detailsProd.stock_qty, 3)} qty / {num(detailsProd.stock_weight, 3)} g</span>
+            {showDeleted && detailsProd.delete_reason && <span><span className="gv-muted">Delete reason: </span>{detailsProd.delete_reason}</span>}
+          </div>
+        </DetailsDialog>
+      )}
 
       {restoringCat && (
         <ConfirmAction

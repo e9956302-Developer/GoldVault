@@ -4,7 +4,7 @@ import { api } from '@/lib/api';
 import { listAttachments, uploadAttachment } from '@/components/attachments';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import {
-  ActionButton, ActionStack, DetailsRow, ListEmpty, ListLoading, useEscapeClose,
+  ActionButton, ActionStack, DetailsDialog, ListEmpty, ListLoading,
 } from '@/components/record-actions';
 
 interface BranchSub {
@@ -236,7 +236,6 @@ export default function CompanySubscriptionPage() {
 
   const [branchFilter, setBranchFilter] = useState<string | null>(null);
   const [detailsId, setDetailsId] = useState<string | null>(null);
-  useEscapeClose(detailsId !== null, () => setDetailsId(null));
   const [payingId, setPayingId] = useState<string | null>(null);
   const [payAmount, setPayAmount] = useState('');
   const [payMethod, setPayMethod] = useState('bank_transfer');
@@ -338,6 +337,29 @@ export default function CompanySubscriptionPage() {
     inv.outstanding, fmtDate(inv.period_from), fmtDate(inv.period_to), fmtDate(inv.due_date),
   ].join(' '));
 
+  // The record's action set (Details excluded), rendered identically
+  // in the table row and in the Details pop-up footer. View invoices
+  // and Pay close the pop-up, then filter and scroll as before.
+  function branchActions(b: BranchSub, open: CompanyInvoice[], outstanding: number) {
+    return (
+      <>
+        <ActionButton action="viewInvoices" onClick={() => { setDetailsId(null); viewBranchInvoices(b.branch_id, false); }}>
+          View invoices
+        </ActionButton>
+        {open.length > 0 && (
+          <ActionButton action="pay" onClick={() => { setDetailsId(null); viewBranchInvoices(b.branch_id, true); }}>
+            Pay {fmtMoney(outstanding)}
+          </ActionButton>
+        )}
+      </>
+    );
+  }
+
+  const detailsBranch = detailsId ? view?.branches.find((b) => b.branch_id === detailsId) ?? null : null;
+  const detailsOpen = detailsBranch ? branchInvoices(detailsBranch.branch_id).filter(payable) : [];
+  const detailsOutstanding = detailsOpen.reduce((sum, inv) => sum + Number(inv.outstanding), 0);
+  const detailsStatus = detailsBranch ? detailsBranch.derived_status ?? detailsBranch.status : null;
+
   return (
     <div>
       <h1 style={{ marginTop: 0 }}>My Subscription</h1>
@@ -396,37 +418,13 @@ export default function CompanySubscriptionPage() {
                             <td>{fmtDate(b.trial_ends_on)}</td>
                             <td>
                               <ActionStack>
-                                <ActionButton action="details" onClick={() => setDetailsId(detailsId === b.branch_id ? null : b.branch_id)}>
-                                  
-                                  {detailsId === b.branch_id ? 'Close' : 'Details'}
+                                <ActionButton action="details" onClick={() => setDetailsId(b.branch_id)}>
+                                  Details
                                 </ActionButton>
-                                <ActionButton action="viewInvoices" onClick={() => viewBranchInvoices(b.branch_id, false)}>
-                                  
-                                  View invoices
-                                </ActionButton>
-                                {open.length > 0 && (
-                                  <ActionButton action="pay" onClick={() => viewBranchInvoices(b.branch_id, true)}>
-                                    
-                                    Pay {fmtMoney(outstanding)}
-                                  </ActionButton>
-                                )}
+                                {branchActions(b, open, outstanding)}
                               </ActionStack>
                             </td>
                           </tr>
-                          {detailsId === b.branch_id && (
-                            <DetailsRow key={`${b.branch_id}-details`} colSpan={6}>
-                              <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
-                                <span><span className="gv-muted">Branch: </span>{b.branch_name} ({b.branch_code})</span>
-                                <span><span className="gv-muted">Plan: </span>{b.plan_name ?? 'No plan'}</span>
-                                <span><span className="gv-muted">Status: </span>{st ? statusLabel(st) : '—'}</span>
-                                <span><span className="gv-muted">Started: </span>{fmtDate(b.starts_on)}</span>
-                                <span><span className="gv-muted">Period: </span>{fmtDate(b.current_period_start)} → {fmtDate(b.current_period_end)}</span>
-                                <span><span className="gv-muted">Trial ends: </span>{fmtDate(b.trial_ends_on)}</span>
-                                <span><span className="gv-muted">Grace ends: </span>{fmtDate(b.grace_ends_on)}</span>
-                                <span><span className="gv-muted">Open invoices: </span>{open.length}{open.length > 0 ? ` — ${fmtMoney(outstanding)} outstanding` : ''}</span>
-                              </div>
-                            </DetailsRow>
-                          )}
                         </Fragment>
                       );
                     })}
@@ -436,6 +434,26 @@ export default function CompanySubscriptionPage() {
             </>
           )}
         </>
+      )}
+
+      {detailsBranch && (
+        <DetailsDialog
+          title={detailsBranch.branch_name}
+          badge={detailsStatus ? <Badge tone={statusTone(detailsStatus)}>{statusLabel(detailsStatus)}</Badge> : undefined}
+          onClose={() => setDetailsId(null)}
+          actions={branchActions(detailsBranch, detailsOpen, detailsOutstanding)}
+        >
+                        <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+                          <span><span className="gv-muted">Branch: </span>{detailsBranch.branch_name} ({detailsBranch.branch_code})</span>
+                          <span><span className="gv-muted">Plan: </span>{detailsBranch.plan_name ?? 'No plan'}</span>
+                          <span><span className="gv-muted">Status: </span>{detailsStatus ? statusLabel(detailsStatus) : '—'}</span>
+                          <span><span className="gv-muted">Started: </span>{fmtDate(detailsBranch.starts_on)}</span>
+                          <span><span className="gv-muted">Period: </span>{fmtDate(detailsBranch.current_period_start)} → {fmtDate(detailsBranch.current_period_end)}</span>
+                          <span><span className="gv-muted">Trial ends: </span>{fmtDate(detailsBranch.trial_ends_on)}</span>
+                          <span><span className="gv-muted">Grace ends: </span>{fmtDate(detailsBranch.grace_ends_on)}</span>
+                          <span><span className="gv-muted">Open invoices: </span>{detailsOpen.length}{detailsOpen.length > 0 ? ` — ${fmtMoney(detailsOutstanding)} outstanding` : ''}</span>
+                        </div>
+        </DetailsDialog>
       )}
 
       <div id="gv-invoices" style={{ display: 'flex', alignItems: 'baseline', gap: '0.75rem', flexWrap: 'wrap' }}>

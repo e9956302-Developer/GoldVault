@@ -5,8 +5,8 @@ import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { ModuleAccessSwitch, type ModuleSwitchState } from '@/components/module-access-switch';
 import {
-  ActionButton, ConfirmAction, DeletedBadge, DetailsRow,
-  InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle, StatusSwitch, useEscapeClose,
+  ActionButton, ConfirmAction, DeletedBadge, DetailsDialog, ToneBadge,
+  InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle, StatusSwitch,
 } from '@/components/record-actions';
 
 // Page placement map (owner, 10 Dec 2026): the plan form and Details draw
@@ -257,9 +257,6 @@ export default function AdminPlansPage() {
 
   useEffect(() => { load(); }, [load]);
 
-  // Confirmatory actions open pop-up windows (rule 14) which handle
-  // their own Escape; only the Details expansion needs this hook.
-  useEscapeClose(detailsId !== null, () => { setDetailsId(null); setDetails(null); });
 
   function set<K extends keyof PlanForm>(key: K, value: string) {
     setForm((current) => ({ ...current, [key]: value }));
@@ -278,6 +275,8 @@ export default function AdminPlansPage() {
   }
 
   async function openEdit(plan: SubscriptionPlan) {
+    setDetailsId(null);
+    setDetails(null);
     setLoadingPlanId(plan.id);
     setError('');
     setNotice('');
@@ -402,6 +401,8 @@ export default function AdminPlansPage() {
       });
       setNotice(`Plan “${plan.name}” deleted.`);
       setDeletingId(null);
+      setDetailsId(null);
+      setDetails(null);
       setDeleteReason('');
       if (editingId === plan.id) resetForm();
       await load();
@@ -419,6 +420,8 @@ export default function AdminPlansPage() {
     try {
       await api(`/admin/plans/${plan.id}/restore`, { method: 'POST' });
       setRestoreConfirmId(null);
+      setDetailsId(null);
+      setDetails(null);
       setNotice(`Plan “${plan.name}” restored. Switch back to live plans to use it.`);
       await load();
     } catch (err: any) {
@@ -431,11 +434,6 @@ export default function AdminPlansPage() {
   const moduleName = (key: string) => registry.find((item) => item.module_key === key)?.display_name ?? key;
 
   async function toggleDetails(plan: SubscriptionPlan) {
-    if (detailsId === plan.id) {
-      setDetailsId(null);
-      setDetails(null);
-      return;
-    }
     setDetailsId(plan.id);
     setDetails(null);
     setDetailsLoadingId(plan.id);
@@ -485,6 +483,42 @@ export default function AdminPlansPage() {
     `${p.active_branch_count ?? 0} active branches`,
     p.module_keys.map((key) => moduleName(key)).join(' '),
   ].join(' '));
+
+  // The record's action set (Details excluded), rendered identically
+  // in the table row and in the Details pop-up footer.
+  function planActions(plan: SubscriptionPlan) {
+    return (
+      <>
+    {!plan.deleted_at && (
+      <>
+        <ActionButton action="edit" onClick={() => void openEdit(plan)} disabled={loadingPlanId === plan.id || busyPlanId === plan.id}>
+      
+          {loadingPlanId === plan.id ? 'Loading…' : 'Edit'}
+        </ActionButton>
+        <ActionButton
+          action="delete"
+          onClick={() => {
+            setDeletingId(plan.id);
+            setDeleteReason('');
+            setError('');
+          }}
+        >
+      
+          Delete
+        </ActionButton>
+      </>
+    )}
+    {plan.deleted_at && (
+      <ActionButton action="restore" onClick={() => setRestoreConfirmId(plan.id)} disabled={busyPlanId === plan.id}>
+    
+        Restore
+      </ActionButton>
+    )}
+      </>
+    );
+  }
+
+  const detailsPlan = detailsId ? (plans ?? []).find((plan) => plan.id === detailsId) ?? null : null;
 
   return (
     <div>
@@ -722,33 +756,9 @@ export default function AdminPlansPage() {
                           <>
                             <ActionButton action="details" onClick={() => void toggleDetails(plan)} disabled={detailsLoadingId === plan.id}>
                               
-                              {detailsLoadingId === plan.id ? 'Loading…' : detailsId === plan.id ? 'Close' : 'Details'}
+                              {detailsLoadingId === plan.id ? 'Loading…' : 'Details'}
                             </ActionButton>
-                            {!plan.deleted_at && (
-                              <>
-                                <ActionButton action="edit" onClick={() => void openEdit(plan)} disabled={loadingPlanId === plan.id || busyPlanId === plan.id}>
-                                  
-                                  {loadingPlanId === plan.id ? 'Loading…' : 'Edit'}
-                                </ActionButton>
-                                <ActionButton
-                                  action="delete"
-                                  onClick={() => {
-                                    setDeletingId(plan.id);
-                                    setDeleteReason('');
-                                    setError('');
-                                  }}
-                                >
-                                  
-                                  Delete
-                                </ActionButton>
-                              </>
-                            )}
-                            {plan.deleted_at && (
-                              <ActionButton action="restore" onClick={() => setRestoreConfirmId(plan.id)} disabled={busyPlanId === plan.id}>
-                                
-                                Restore
-                              </ActionButton>
-                            )}
+                            {planActions(plan)}
                             {statusConfirmId === plan.id && !plan.deleted_at && (
                               <ConfirmAction
                                 title={plan.is_active ? 'Deactivate plan' : 'Activate plan'}
@@ -777,88 +787,6 @@ export default function AdminPlansPage() {
                         )}
                       </td>
                     </tr>
-                    {detailsId === plan.id && (
-                      <DetailsRow colSpan={7}>
-                          {detailsLoadingId === plan.id && <p className="gv-muted" style={{ margin: 0 }}>Loading…</p>}
-                          {details && details.id === plan.id && (
-                            <div>
-                              <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap', marginBottom: '0.6rem' }}>
-                                <span><span className="gv-muted">Status: </span>{details.deleted_at ? 'Deleted' : details.is_active ? 'Active' : 'Inactive'}</span>
-                                <span><span className="gv-muted">Price: </span>{formatPrice(details.price)}</span>
-                                <span><span className="gv-muted">Duration: </span>{details.duration_months} month(s)</span>
-                                <span><span className="gv-muted">Employees: </span>{details.employee_limit ?? 'No limit'}</span>
-                                <span><span className="gv-muted">Counters per branch: </span>{details.counter_limit ?? 'No limit'}</span>
-                                <span><span className="gv-muted">Trial: </span>{details.trial_days} day(s)</span>
-                                <span><span className="gv-muted">Grace: </span>{details.grace_days} day(s)</span>
-                                <span><span className="gv-muted">Companies subscribed: </span>{details.company_count}</span>
-                                <span><span className="gv-muted">Active branches: </span>{details.active_branch_count ?? 0}</span>
-                                <span><span className="gv-muted">Created: </span>{new Date(details.created_at).toLocaleDateString()}</span>
-                              </div>
-                              {Object.keys(details.feature_flags ?? {}).length > 0 && (
-                                <p style={{ margin: '0 0 0.6rem' }}>
-                                  <span className="gv-muted">Feature flags: </span>
-                                  {Object.entries(details.feature_flags).map(([key, value]) => `${key}: ${String(value)}`).join(', ')}
-                                </p>
-                              )}
-                              {details.deleted_at && (
-                                <p style={{ margin: '0 0 0.6rem' }}>
-                                  <span className="gv-muted">Deleted {new Date(details.deleted_at).toLocaleDateString()}: </span>
-                                  {details.delete_reason ?? 'No reason recorded'}
-                                </p>
-                              )}
-                              <div className="gv-mod-bands">
-                                {boxesWithLeftovers((details.modules ?? []).flatMap((item) => (item.pages ?? []).map((page) => page.page_key))).map((box) => {
-                                  const ticked = new Set(
-                                    (details.modules ?? []).flatMap((item) => (item.pages ?? []).filter((page) => page.ticked).map((page) => page.page_key)),
-                                  );
-                                  const boxKeys = box.entries.flatMap(entryPageKeys);
-                                  const boxOn = boxKeys.filter((key) => ticked.has(key)).length;
-                                  const boxState: ModuleSwitchState = boxKeys.length === 0 || boxOn === 0 ? false : boxOn === boxKeys.length ? true : 'mixed';
-                                  const chip = (pageKey: string, label: string) => {
-                                    const on = ticked.has(pageKey);
-                                    return (
-                                      <div key={pageKey} className={`gv-page-chip is-readonly ${on ? 'is-on' : 'is-off'}`}>
-                                        <span className="gv-page-chip-name">{label}</span>
-                                        <ModuleAccessSwitch label={label} checked={on} hideWord disabled />
-                                      </div>
-                                    );
-                                  };
-                                  return (
-                                    <div key={box.name} className={`gv-mod-tile gv-band${boxState === true ? ' is-full' : boxState === 'mixed' ? ' is-partial' : ''}`}>
-                                      <div className="gv-band-side">
-                                        <div className="gv-band-name">{box.name}</div>
-                                        <div className="gv-band-count">{boxOn} of {boxKeys.length} pages</div>
-                                        <ModuleAccessSwitch label={box.name} checked={boxState} disabled />
-                                      </div>
-                                      <div className="gv-band-main">
-                                        <div className="gv-chip-grid">
-                                          {box.entries.map((entry) => {
-                                            if (entry.kind === 'page') return chip(entry.pageKey, pageLabel(entry.pageKey, entry.label));
-                                            const blockOn = entry.pageKeys.filter((key) => ticked.has(key)).length;
-                                            const blockState: ModuleSwitchState = blockOn === 0 ? false : blockOn === entry.pageKeys.length ? true : 'mixed';
-                                            return (
-                                              <Fragment key={entry.name}>
-                                                <div className="gv-mod-tile-mod gv-chip-block-head">
-                                                  <span>
-                                                    <span className="gv-mod-tile-modname">{entry.name}</span>{' '}
-                                                    <span className="gv-mod-count">{blockOn} of {entry.pageKeys.length}</span>
-                                                  </span>
-                                                  <ModuleAccessSwitch label={entry.name} checked={blockState} disabled />
-                                                </div>
-                                                {entry.pageKeys.map((pageKey) => chip(pageKey, pageLabel(pageKey)))}
-                                              </Fragment>
-                                            );
-                                          })}
-                                        </div>
-                                      </div>
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            </div>
-                          )}
-                      </DetailsRow>
-                    )}
                   </Fragment>
                 ))}
               </tbody>
@@ -867,6 +795,97 @@ export default function AdminPlansPage() {
         </>
       )}
       </>
+      )}
+
+      {detailsPlan && (
+        <DetailsDialog
+          wide
+          title={detailsPlan.name}
+          badge={detailsPlan.deleted_at
+            ? <DeletedBadge />
+            : <ToneBadge tone={detailsPlan.is_active ? 'ok' : 'muted'}>{detailsPlan.is_active ? 'Active' : 'Inactive'}</ToneBadge>}
+          onClose={() => { setDetailsId(null); setDetails(null); }}
+          actions={planActions(detailsPlan)}
+        >
+                    {detailsLoadingId === detailsPlan.id && <p className="gv-muted" style={{ margin: 0 }}>Loading…</p>}
+                    {details && details.id === detailsPlan.id && (
+                      <div>
+                        <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap', marginBottom: '0.6rem' }}>
+                          <span><span className="gv-muted">Status: </span>{details.deleted_at ? 'Deleted' : details.is_active ? 'Active' : 'Inactive'}</span>
+                          <span><span className="gv-muted">Price: </span>{formatPrice(details.price)}</span>
+                          <span><span className="gv-muted">Duration: </span>{details.duration_months} month(s)</span>
+                          <span><span className="gv-muted">Employees: </span>{details.employee_limit ?? 'No limit'}</span>
+                          <span><span className="gv-muted">Counters per branch: </span>{details.counter_limit ?? 'No limit'}</span>
+                          <span><span className="gv-muted">Trial: </span>{details.trial_days} day(s)</span>
+                          <span><span className="gv-muted">Grace: </span>{details.grace_days} day(s)</span>
+                          <span><span className="gv-muted">Companies subscribed: </span>{details.company_count}</span>
+                          <span><span className="gv-muted">Active branches: </span>{details.active_branch_count ?? 0}</span>
+                          <span><span className="gv-muted">Created: </span>{new Date(details.created_at).toLocaleDateString()}</span>
+                        </div>
+                        {Object.keys(details.feature_flags ?? {}).length > 0 && (
+                          <p style={{ margin: '0 0 0.6rem' }}>
+                            <span className="gv-muted">Feature flags: </span>
+                            {Object.entries(details.feature_flags).map(([key, value]) => `${key}: ${String(value)}`).join(', ')}
+                          </p>
+                        )}
+                        {details.deleted_at && (
+                          <p style={{ margin: '0 0 0.6rem' }}>
+                            <span className="gv-muted">Deleted {new Date(details.deleted_at).toLocaleDateString()}: </span>
+                            {details.delete_reason ?? 'No reason recorded'}
+                          </p>
+                        )}
+                        <div className="gv-mod-bands">
+                          {boxesWithLeftovers((details.modules ?? []).flatMap((item) => (item.pages ?? []).map((page) => page.page_key))).map((box) => {
+                            const ticked = new Set(
+                              (details.modules ?? []).flatMap((item) => (item.pages ?? []).filter((page) => page.ticked).map((page) => page.page_key)),
+                            );
+                            const boxKeys = box.entries.flatMap(entryPageKeys);
+                            const boxOn = boxKeys.filter((key) => ticked.has(key)).length;
+                            const boxState: ModuleSwitchState = boxKeys.length === 0 || boxOn === 0 ? false : boxOn === boxKeys.length ? true : 'mixed';
+                            const chip = (pageKey: string, label: string) => {
+                              const on = ticked.has(pageKey);
+                              return (
+                                <div key={pageKey} className={`gv-page-chip is-readonly ${on ? 'is-on' : 'is-off'}`}>
+                                  <span className="gv-page-chip-name">{label}</span>
+                                  <ModuleAccessSwitch label={label} checked={on} hideWord disabled />
+                                </div>
+                              );
+                            };
+                            return (
+                              <div key={box.name} className={`gv-mod-tile gv-band${boxState === true ? ' is-full' : boxState === 'mixed' ? ' is-partial' : ''}`}>
+                                <div className="gv-band-side">
+                                  <div className="gv-band-name">{box.name}</div>
+                                  <div className="gv-band-count">{boxOn} of {boxKeys.length} pages</div>
+                                  <ModuleAccessSwitch label={box.name} checked={boxState} disabled />
+                                </div>
+                                <div className="gv-band-main">
+                                  <div className="gv-chip-grid">
+                                    {box.entries.map((entry) => {
+                                      if (entry.kind === 'page') return chip(entry.pageKey, pageLabel(entry.pageKey, entry.label));
+                                      const blockOn = entry.pageKeys.filter((key) => ticked.has(key)).length;
+                                      const blockState: ModuleSwitchState = blockOn === 0 ? false : blockOn === entry.pageKeys.length ? true : 'mixed';
+                                      return (
+                                        <Fragment key={entry.name}>
+                                          <div className="gv-mod-tile-mod gv-chip-block-head">
+                                            <span>
+                                              <span className="gv-mod-tile-modname">{entry.name}</span>{' '}
+                                              <span className="gv-mod-count">{blockOn} of {entry.pageKeys.length}</span>
+                                            </span>
+                                            <ModuleAccessSwitch label={entry.name} checked={blockState} disabled />
+                                          </div>
+                                          {entry.pageKeys.map((pageKey) => chip(pageKey, pageLabel(pageKey)))}
+                                        </Fragment>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+        </DetailsDialog>
       )}
     </div>
   );

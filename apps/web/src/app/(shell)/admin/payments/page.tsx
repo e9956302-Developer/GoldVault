@@ -4,8 +4,8 @@ import { api, getToken } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ActionButton, ConfirmAction, DetailsRow,
-  InlineDeleteConfirm, ListEmpty, ListLoading, ToneBadge, useEscapeClose,
+  ActionButton, ConfirmAction, DetailsDialog,
+  InlineDeleteConfirm, ListEmpty, ListLoading, ToneBadge,
 } from '@/components/record-actions';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
@@ -203,6 +203,7 @@ export default function AdminPaymentsPage() {
           ? `Payment approved for ${p.company_name}. Invoice ${p.invoice_no} is paid in full — the subscription now runs until ${fmtDate(res.newPeriodEnd)}.`
           : `Payment of ${fmtMoney(p.amount)} approved for ${p.company_name} and settled against invoice ${p.invoice_no}.`,
       );
+      setDetails(null);
       await Promise.all([loadQueue(), loadLedger()]);
     } catch (err: any) {
       setError(err.message);
@@ -222,6 +223,7 @@ export default function AdminPaymentsPage() {
       setNotice(`Payment from ${p.company_name} rejected. The invoice and subscription were not changed.`);
       setRejectingId(null);
       setRejectReason('');
+      setDetails(null);
       await Promise.all([loadQueue(), loadLedger()]);
     } catch (err: any) {
       setError(err.message);
@@ -246,6 +248,7 @@ export default function AdminPaymentsPage() {
       );
       setReversingId(null);
       setReverseReason('');
+      setDetails(null);
       await loadLedger();
     } catch (err: any) {
       setError(err.message);
@@ -339,9 +342,9 @@ export default function AdminPaymentsPage() {
   const statusBadge = (p: PaymentRow) =>
     p.status === 'verified' ? <ToneBadge tone="ok">Verified</ToneBadge> : p.status === 'rejected' ? <ToneBadge tone="danger">Rejected</ToneBadge> : <ToneBadge tone="muted">Pending</ToneBadge>;
 
-  const [detailsId, setDetailsId] = useState<string | null>(null);
-  useEscapeClose(detailsId !== null, () => setDetailsId(null));
-  // Confirmation pop-ups (rule 14) handle their own Escape/backdrop cancel.
+  // Which table the Details pop-up was opened from decides its footer
+  // actions (queue: Approve/Reject; ledger: Reverse).
+  const [details, setDetails] = useState<{ id: string; source: 'queue' | 'ledger' } | null>(null);
 
   const approving = queue?.find((p) => p.id === approvingId) ?? null;
 
@@ -412,6 +415,45 @@ export default function AdminPaymentsPage() {
     </>
   );
 
+  // The record's action set (Details excluded), rendered identically
+  // in the table row and in the Details pop-up footer.
+  const queueActions = (p: PaymentRow) => (
+    <>
+      <ActionButton action="approve" disabled={busyId === p.id} onClick={() => setApprovingId(p.id)}>
+        Approve
+      </ActionButton>
+      <ActionButton
+        action="reject"
+        onClick={() => {
+          setRejectingId(p.id);
+          setRejectReason('');
+        }}
+      >
+        Reject
+      </ActionButton>
+    </>
+  );
+
+  const ledgerActions = (p: PaymentRow) => (
+    <>
+      {p.status === 'verified' && !p.is_reversal && (
+        <ActionButton
+          action="reverse"
+          onClick={() => {
+            setReversingId(p.id);
+            setReverseReason('');
+          }}
+        >
+          Reverse
+        </ActionButton>
+      )}
+    </>
+  );
+
+  const detailsPayment = details
+    ? [...(queue ?? []), ...(ledger ?? [])].find((p) => p.id === details.id) ?? null
+    : null;
+
   return (
     <div>
       <h1 style={{ marginTop: 0 }}>Subscription Payments</h1>
@@ -461,31 +503,14 @@ export default function AdminPaymentsPage() {
                         />
                       ) : (
                         <>
-                          <ActionButton action="details" onClick={() => setDetailsId(detailsId === p.id ? null : p.id)}>
-                            
-                            {detailsId === p.id ? 'Close' : 'Details'}
+                          <ActionButton action="details" onClick={() => setDetails({ id: p.id, source: 'queue' })}>
+                            Details
                           </ActionButton>
-                          <ActionButton action="approve" disabled={busyId === p.id} onClick={() => setApprovingId(p.id)}>
-                            
-                            Approve
-                          </ActionButton>
-                          <ActionButton
-                            action="reject"
-                            onClick={() => {
-                              setRejectingId(p.id);
-                              setRejectReason('');
-                            }}
-                          >
-                            
-                            Reject
-                          </ActionButton>
+                          {queueActions(p)}
                         </>
                       )}
                     </td>
                   </tr>
-                  {detailsId === p.id && (
-                    <DetailsRow colSpan={6}>{paymentDetails(p)}</DetailsRow>
-                  )}
                 </Fragment>
               ))}
             </tbody>
@@ -620,29 +645,14 @@ export default function AdminPaymentsPage() {
                         />
                       ) : (
                         <>
-                          <ActionButton action="details" onClick={() => setDetailsId(detailsId === p.id ? null : p.id)}>
-                            
-                            {detailsId === p.id ? 'Close' : 'Details'}
+                          <ActionButton action="details" onClick={() => setDetails({ id: p.id, source: 'ledger' })}>
+                            Details
                           </ActionButton>
-                          {p.status === 'verified' && !p.is_reversal && (
-                            <ActionButton
-                              action="reverse"
-                              onClick={() => {
-                                setReversingId(p.id);
-                                setReverseReason('');
-                              }}
-                            >
-                              
-                              Reverse
-                            </ActionButton>
-                          )}
+                          {ledgerActions(p)}
                         </>
                       )}
                     </td>
                   </tr>
-                  {detailsId === p.id && (
-                    <DetailsRow colSpan={6}>{paymentDetails(p)}</DetailsRow>
-                  )}
                 </Fragment>
               ))}
             </tbody>
@@ -663,6 +673,16 @@ export default function AdminPaymentsPage() {
           onConfirm={() => void approve(approving)}
           onCancel={() => setApprovingId(null)}
         />
+      )}
+      {details && detailsPayment && (
+        <DetailsDialog
+          title={`Invoice ${detailsPayment.invoice_no}`}
+          badge={statusBadge(detailsPayment)}
+          onClose={() => setDetails(null)}
+          actions={details.source === 'queue' ? queueActions(detailsPayment) : ledgerActions(detailsPayment)}
+        >
+          {paymentDetails(detailsPayment)}
+        </DetailsDialog>
       )}
     </div>
   );

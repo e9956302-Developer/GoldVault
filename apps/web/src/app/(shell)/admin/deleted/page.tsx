@@ -3,8 +3,8 @@ import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import {
-  ActionButton, ConfirmAction, DetailsRow,
-  ListEmpty, ListLoading, useEscapeClose,
+  ActionButton, ConfirmAction, DeletedBadge, DetailsDialog,
+  ListEmpty, ListLoading,
 } from '@/components/record-actions';
 
 // Deleted-records console (SB4; adoption A18, Team Lead scope ruling):
@@ -76,9 +76,6 @@ export default function DeletedRecordsPage() {
 
   useEffect(() => { load(); }, [load]);
 
-  useEscapeClose(detailsId !== null, () => setDetailsId(null));
-  // The confirmation pop-up (rule 14) handles its own Escape/backdrop cancel.
-
   const entityLabel = ENTITIES.find((e) => e.value === entity)?.label ?? entity;
 
   const confirmRow = records.find((r) => r.id === confirmId) ?? null;
@@ -95,6 +92,7 @@ export default function DeletedRecordsPage() {
     try {
       await api(`/admin/deleted/${entity}/${id}/restore`, { method: 'POST', body: '{}' });
       setNotice('Record restored.');
+      setDetailsId(null);
       await load();
     } catch (err: any) {
       setError(err.message);
@@ -103,6 +101,18 @@ export default function DeletedRecordsPage() {
       setConfirmId(null);
     }
   }
+
+  // The record's action set (Details excluded), rendered identically
+  // in the table row and in the Details pop-up footer.
+  function rowActions(row: DeletedRow) {
+    return (
+      <ActionButton action="restore" disabled={busy} onClick={() => setConfirmId(row.id)}>
+        Restore
+      </ActionButton>
+    );
+  }
+
+  const detailsRow = detailsId ? records.find((r) => r.id === detailsId) ?? null : null;
 
   return (
     <div>
@@ -160,28 +170,12 @@ export default function DeletedRecordsPage() {
                       : <span className="gv-muted">—</span>}
                   </td>
                   <td style={{ whiteSpace: 'nowrap' }}>
-                    <ActionButton action="details" onClick={() => setDetailsId(detailsId === row.id ? null : row.id)}>
-                      
-                      {detailsId === row.id ? 'Close' : 'Details'}
+                    <ActionButton action="details" onClick={() => setDetailsId(row.id)}>
+                      Details
                     </ActionButton>
-                    <ActionButton action="restore" disabled={busy} onClick={() => setConfirmId(row.id)}>
-                      
-                      Restore
-                    </ActionButton>
+                    {rowActions(row)}
                   </td>
                 </tr>
-                {detailsId === row.id && (
-                  <DetailsRow colSpan={6}>
-                    <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
-                      <span><span className="gv-muted">Record: </span>{row.display_name}</span>
-                      <span><span className="gv-muted">Type: </span>{entityLabel}</span>
-                      <span><span className="gv-muted">Company: </span>{row.company_name ?? '—'}</span>
-                      <span><span className="gv-muted">Deleted by: </span>{row.deleted_by_name ?? '—'}</span>
-                      <span><span className="gv-muted">Deleted: </span>{fmtWhen(row.deleted_at)}</span>
-                      <span><span className="gv-muted">Reason: </span>{row.delete_reason ?? 'No reason recorded'}</span>
-                    </div>
-                  </DetailsRow>
-                )}
               </Fragment>
             ))}
           </tbody>
@@ -200,6 +194,23 @@ export default function DeletedRecordsPage() {
           onConfirm={() => void restore(confirmRow.id)}
           onCancel={() => setConfirmId(null)}
         />
+      )}
+      {detailsRow && (
+        <DetailsDialog
+          title={detailsRow.display_name}
+          badge={<DeletedBadge />}
+          onClose={() => setDetailsId(null)}
+          actions={rowActions(detailsRow)}
+        >
+          <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+            <span><span className="gv-muted">Record: </span>{detailsRow.display_name}</span>
+            <span><span className="gv-muted">Type: </span>{entityLabel}</span>
+            <span><span className="gv-muted">Company: </span>{detailsRow.company_name ?? '—'}</span>
+            <span><span className="gv-muted">Deleted by: </span>{detailsRow.deleted_by_name ?? '—'}</span>
+            <span><span className="gv-muted">Deleted: </span>{fmtWhen(detailsRow.deleted_at)}</span>
+            <span><span className="gv-muted">Reason: </span>{detailsRow.delete_reason ?? 'No reason recorded'}</span>
+          </div>
+        </DetailsDialog>
       )}
     </div>
   );

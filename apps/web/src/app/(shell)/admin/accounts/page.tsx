@@ -4,9 +4,9 @@ import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ActionButton, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow,
+  ActionButton, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsDialog,
   InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle,
-  StatusSwitch, useEscapeClose,
+  StatusSwitch, ToneBadge,
 } from '@/components/record-actions';
 
 // SaaS Admin accounts (three-part structure Part 1; REQ-140): the platform's
@@ -50,10 +50,6 @@ export default function AdminAccountsPage() {
   }, [showDeleted]);
   useEffect(() => { void load(); }, [load]);
 
-  // Confirmatory actions open pop-up windows (rule 14) which handle
-  // their own Escape; only the Details expansion needs this hook.
-  useEscapeClose(detailsId !== null, () => setDetailsId(null));
-
   const pager = useRecordPager(accounts ?? [], (a) => [
     a.full_name, a.login_email, a.totp_enrolled ? 'Enrolled' : 'Not enrolled',
     a.deleted_at ? 'Deleted' : 'Active', fmtWhen(a.last_login_at),
@@ -75,7 +71,7 @@ export default function AdminAccountsPage() {
       const res = await api<{ sessionsRevoked: number; totpReset: boolean }>(`/admin/accounts/${id}/reset-password`, {
         method: 'POST', body: JSON.stringify(resetForm),
       });
-      setResetId(null); setResetForm({ newPassword: '', resetTotp: false });
+      setResetId(null); setResetForm({ newPassword: '', resetTotp: false }); setDetailsId(null);
       note(`Password reset. ${res.sessionsRevoked} session(s) revoked${res.totpReset ? '; authenticator cleared for re-enrollment' : ''}.`);
       await load();
     } catch (err: any) { fail(err); } finally { setBusy(false); }
@@ -86,7 +82,7 @@ export default function AdminAccountsPage() {
     setBusy(true);
     try {
       await api(`/admin/accounts/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: deleteReason.trim() }) });
-      setDeleteId(null); setDeleteReason('');
+      setDeleteId(null); setDeleteReason(''); setDetailsId(null);
       note('Account deactivated.');
       await load();
     } catch (err: any) { fail(err); } finally { setBusy(false); }
@@ -96,11 +92,37 @@ export default function AdminAccountsPage() {
     setBusy(true);
     try {
       await api(`/admin/accounts/${id}/restore`, { method: 'POST', body: '{}' });
-      setRestoreId(null);
+      setRestoreId(null); setDetailsId(null);
       note('Account restored.');
       await load();
     } catch (err: any) { fail(err); } finally { setBusy(false); }
   }
+
+  // The record's action set (Details excluded), rendered identically
+  // in the table row and in the Details pop-up footer.
+  function accountActions(a: AdminAccount) {
+    return (
+      <>
+        {!a.deleted_at && (
+          <>
+            <ActionButton action="resetPassword" disabled={busy} onClick={() => { setResetId(a.id); setResetForm({ newPassword: '', resetTotp: false }); setDeleteId(null); }}>
+              Reset password
+            </ActionButton>
+            <ActionButton action="deactivate" disabled={busy} onClick={() => { setDeleteId(a.id); setDeleteReason(''); setResetId(null); }}>
+              Deactivate
+            </ActionButton>
+          </>
+        )}
+        {a.deleted_at && (
+          <ActionButton action="restore" disabled={busy} onClick={() => setRestoreId(a.id)}>
+            Restore
+          </ActionButton>
+        )}
+      </>
+    );
+  }
+
+  const detailsAccount = detailsId ? (accounts ?? []).find((a) => a.id === detailsId) ?? null : null;
 
   return (
     <div>
@@ -231,28 +253,10 @@ export default function AdminAccountsPage() {
                         </ConfirmDialog>
                       ) : (
                         <>
-                          <ActionButton action="details" onClick={() => setDetailsId(detailsId === a.id ? null : a.id)}>
-                            
-                            {detailsId === a.id ? 'Close' : 'Details'}
+                          <ActionButton action="details" onClick={() => setDetailsId(a.id)}>
+                            Details
                           </ActionButton>
-                          {!a.deleted_at && (
-                            <>
-                              <ActionButton action="resetPassword" disabled={busy} onClick={() => { setResetId(a.id); setResetForm({ newPassword: '', resetTotp: false }); setDeleteId(null); }}>
-                                
-                                Reset password
-                              </ActionButton>
-                              <ActionButton action="deactivate" disabled={busy} onClick={() => { setDeleteId(a.id); setDeleteReason(''); setResetId(null); }}>
-                                
-                                Deactivate
-                              </ActionButton>
-                            </>
-                          )}
-                          {a.deleted_at && (
-                            <ActionButton action="restore" disabled={busy} onClick={() => setRestoreId(a.id)}>
-                              
-                              Restore
-                            </ActionButton>
-                          )}
+                          {accountActions(a)}
                           {restoreId === a.id && a.deleted_at && (
                             <ConfirmAction
                               title="Restore account"
@@ -268,21 +272,6 @@ export default function AdminAccountsPage() {
                       )}
                     </td>
                   </tr>
-                  {detailsId === a.id && (
-                    <DetailsRow colSpan={5}>
-                      <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
-                        <span><span className="gv-muted">Role: </span>SaaS Admin</span>
-                        <span><span className="gv-muted">Email: </span>{a.login_email}</span>
-                        <span><span className="gv-muted">Authenticator: </span>{a.totp_enrolled ? 'Enrolled' : 'Not enrolled'}</span>
-                        <span><span className="gv-muted">Recovery codes left: </span>{a.recovery_codes_left}</span>
-                        <span><span className="gv-muted">Last sign-in: </span>{fmtWhen(a.last_login_at)}</span>
-                        <span><span className="gv-muted">Created: </span>{new Date(a.created_at).toLocaleDateString()}</span>
-                        {a.deleted_at && (
-                          <span><span className="gv-muted">Deleted: </span>{fmtWhen(a.deleted_at)}</span>
-                        )}
-                      </div>
-                    </DetailsRow>
-                  )}
                 </Fragment>
               ))}
             </tbody>
@@ -291,6 +280,26 @@ export default function AdminAccountsPage() {
         </>
       )}
       </>
+      )}
+      {detailsAccount && (
+        <DetailsDialog
+          title={detailsAccount.full_name}
+          badge={detailsAccount.deleted_at ? <DeletedBadge /> : <ToneBadge tone="ok">Active</ToneBadge>}
+          onClose={() => setDetailsId(null)}
+          actions={accountActions(detailsAccount)}
+        >
+          <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+            <span><span className="gv-muted">Role: </span>SaaS Admin</span>
+            <span><span className="gv-muted">Email: </span>{detailsAccount.login_email}</span>
+            <span><span className="gv-muted">Authenticator: </span>{detailsAccount.totp_enrolled ? 'Enrolled' : 'Not enrolled'}</span>
+            <span><span className="gv-muted">Recovery codes left: </span>{detailsAccount.recovery_codes_left}</span>
+            <span><span className="gv-muted">Last sign-in: </span>{fmtWhen(detailsAccount.last_login_at)}</span>
+            <span><span className="gv-muted">Created: </span>{new Date(detailsAccount.created_at).toLocaleDateString()}</span>
+            {detailsAccount.deleted_at && (
+              <span><span className="gv-muted">Deleted: </span>{fmtWhen(detailsAccount.deleted_at)}</span>
+            )}
+          </div>
+        </DetailsDialog>
       )}
     </div>
   );

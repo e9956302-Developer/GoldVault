@@ -5,8 +5,8 @@ import { focusField, formEnterChain, usePageShortcuts } from '@/components/use-p
 import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import {
-  ActionButton, ActionStack, ConfirmAction, DetailsRow,
-  ListEmpty, ListLoading, StatusSwitch, ToneBadge, useEscapeClose,
+  ActionButton, ActionStack, ConfirmAction, DetailsDialog,
+  ListEmpty, ListLoading, StatusSwitch, ToneBadge,
 } from '@/components/record-actions';
 
 interface Branch {
@@ -64,7 +64,6 @@ export default function CompanyBranchesPage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [confirmToggle, setConfirmToggle] = useState<Branch | null>(null);
   const [detailsId, setDetailsId] = useState<string | null>(null);
-  useEscapeClose(detailsId !== null, () => setDetailsId(null));
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
@@ -177,7 +176,7 @@ export default function CompanyBranchesPage() {
   // (except while the inline rate form is open). F8 focuses the
   // rate-history From filter while that panel is open, else the edit
   // form's name field. Esc cancels, innermost first: rate form, edit,
-  // then the rate-history panel.
+  // then the rate-history pop-up (its own Esc handling runs first).
   usePageShortcuts({
     onSave: !editingId || rateFormBranch ? undefined : () => { void save({ preventDefault: () => {} } as React.FormEvent); },
     saveEnabled: !busy,
@@ -190,6 +189,32 @@ export default function CompanyBranchesPage() {
           ? () => setHistoryBranch(null)
           : undefined,
   });
+
+  // The record's action set (Details excluded), rendered identically
+  // in the table row and in the Details pop-up footer. Edit and
+  // Update rate close the pop-up into their inline forms; Rate
+  // history stacks its own pop-up on top.
+  function branchActions(b: Branch) {
+    return (
+      <>
+        <ActionButton action="edit" onClick={() => { setDetailsId(null); setEditingId(b.id); setForm({ name: b.name, code: b.code }); }}>
+          Edit
+        </ActionButton>
+        {canSetRate && (
+          <ActionButton action="updateRate" onClick={() => { setDetailsId(null); setRateFormBranch(b.id); setRateInput(''); }}>
+            Update rate
+          </ActionButton>
+        )}
+        {canViewRate && (
+          <ActionButton action="history" onClick={() => openHistory(b)}>
+            Rate history
+          </ActionButton>
+        )}
+      </>
+    );
+  }
+
+  const detailsBranch = detailsId ? (rows ?? []).find((b) => b.id === detailsId) ?? null : null;
 
   return (
     <div>
@@ -286,50 +311,14 @@ export default function CompanyBranchesPage() {
                     </div>
                   ) : (
                     <>
-                      <ActionButton action="details" onClick={() => setDetailsId(detailsId === b.id ? null : b.id)}>
-                        
-                        {detailsId === b.id ? 'Close' : 'Details'}
+                      <ActionButton action="details" onClick={() => setDetailsId(b.id)}>
+                        Details
                       </ActionButton>
-                      {(
-                        <ActionButton action="edit" onClick={() => { setEditingId(b.id); setForm({ name: b.name, code: b.code }); }}>
-                          
-                          Edit
-                        </ActionButton>
-                      )}
-                      {canSetRate && (
-                        <ActionButton action="updateRate" onClick={() => { setRateFormBranch(b.id); setRateInput(''); }}>
-                          
-                          Update rate
-                        </ActionButton>
-                      )}
-                      {canViewRate && (
-                        <ActionButton action="history" onClick={() => openHistory(b)}>
-                          
-                          Rate history
-                        </ActionButton>
-                      )}
+                      {branchActions(b)}
                     </>
                   )}
                 </td>
               </tr>
-              {detailsId === b.id && (
-                <DetailsRow colSpan={8}>
-                  <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
-                    <span><span className="gv-muted">Branch: </span>{b.name}</span>
-                    <span><span className="gv-muted">Code: </span>{b.code}</span>
-                    <span><span className="gv-muted">Status: </span>{b.is_active ? 'Active' : 'Inactive'}</span>
-                    <span><span className="gv-muted">Opened: </span>{b.is_opened ? 'Opened' : 'Not opened yet'}</span>
-                    <span><span className="gv-muted">Plan: </span>{b.plan_name ?? 'No plan'}{b.subscription_status ? ` — ${subStatusLabel(b.subscription_status)}` : ''}</span>
-                    {b.current_period_end && <span><span className="gv-muted">Period ends: </span>{b.current_period_end}</span>}
-                    {b.trial_ends_on && <span><span className="gv-muted">Trial ends: </span>{b.trial_ends_on}</span>}
-                    <span><span className="gv-muted">Counters: </span>{b.counter_count ?? '—'}</span>
-                    <span><span className="gv-muted">Staff: </span>{b.staff_count ?? '—'}</span>
-                    {canViewRate && (
-                      <span><span className="gv-muted">Current gold rate: </span>{currentRates[b.id] ? `Rs ${fmtRs(currentRates[b.id]!.rate)} / g since ${fmtSetAt(currentRates[b.id]!.effective_at)}` : 'Not set'}</span>
-                    )}
-                  </div>
-                </DetailsRow>
-              )}
               </Fragment>
             ))}
           </tbody>
@@ -338,12 +327,36 @@ export default function CompanyBranchesPage() {
         </>
       )}
 
+      {detailsBranch && (
+        <DetailsDialog
+          title={detailsBranch.name}
+          badge={<ToneBadge tone={detailsBranch.is_active ? 'ok' : 'muted'}>{detailsBranch.is_active ? 'Active' : 'Inactive'}</ToneBadge>}
+          onClose={() => setDetailsId(null)}
+          actions={branchActions(detailsBranch)}
+        >
+                <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+                  <span><span className="gv-muted">Branch: </span>{detailsBranch.name}</span>
+                  <span><span className="gv-muted">Code: </span>{detailsBranch.code}</span>
+                  <span><span className="gv-muted">Status: </span>{detailsBranch.is_active ? 'Active' : 'Inactive'}</span>
+                  <span><span className="gv-muted">Opened: </span>{detailsBranch.is_opened ? 'Opened' : 'Not opened yet'}</span>
+                  <span><span className="gv-muted">Plan: </span>{detailsBranch.plan_name ?? 'No plan'}{detailsBranch.subscription_status ? ` — ${subStatusLabel(detailsBranch.subscription_status)}` : ''}</span>
+                  {detailsBranch.current_period_end && <span><span className="gv-muted">Period ends: </span>{detailsBranch.current_period_end}</span>}
+                  {detailsBranch.trial_ends_on && <span><span className="gv-muted">Trial ends: </span>{detailsBranch.trial_ends_on}</span>}
+                  <span><span className="gv-muted">Counters: </span>{detailsBranch.counter_count ?? '—'}</span>
+                  <span><span className="gv-muted">Staff: </span>{detailsBranch.staff_count ?? '—'}</span>
+                  {canViewRate && (
+                    <span><span className="gv-muted">Current gold rate: </span>{currentRates[detailsBranch.id] ? `Rs ${fmtRs(currentRates[detailsBranch.id]!.rate)} / g since ${fmtSetAt(currentRates[detailsBranch.id]!.effective_at)}` : 'Not set'}</span>
+                  )}
+                </div>
+        </DetailsDialog>
+      )}
+
       {historyBranch && (
-        <div className="gv-card" style={{ padding: '1rem', marginTop: '1.25rem' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
-            <h3 style={{ margin: 0 }}>Rate history — {historyBranch.name}</h3>
-            <button className="gv-btn-secondary" onClick={() => setHistoryBranch(null)}>Close</button>
-          </div>
+        <DetailsDialog
+          wide
+          title={`Rate history — ${historyBranch.name}`}
+          onClose={() => setHistoryBranch(null)}
+        >
           <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'end', flexWrap: 'wrap', margin: '0.75rem 0' }}>
             <div className="gv-field" style={{ marginBottom: 0 }}>
               <label>From</label>
@@ -379,7 +392,7 @@ export default function CompanyBranchesPage() {
             </div>
             </>
           )}
-        </div>
+        </DetailsDialog>
       )}
       </>
 

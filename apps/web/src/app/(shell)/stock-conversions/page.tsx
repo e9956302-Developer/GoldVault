@@ -3,9 +3,9 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { api } from '@/lib/api';
 import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
 import {
-  ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow,
+  ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsDialog,
   InlineDeleteConfirm, ListEmpty, ListLoading,
-  ShowDeletedToggle, ToneBadge, useEscapeClose,
+  ShowDeletedToggle, ToneBadge,
 } from '@/components/record-actions';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
@@ -203,6 +203,7 @@ export default function StockConversionsPage() {
   }
 
   async function openEdit(doc: DocRow) {
+    setDetailsId(null);
     fail(''); setNotice('');
     try {
       const d = await api<DocDetail>(`/stock-conversions/${doc.id}`);
@@ -217,7 +218,6 @@ export default function StockConversionsPage() {
   }
 
   async function toggleDetails(doc: DocRow) {
-    if (detailsId === doc.id) { setDetailsId(null); return; }
     setDetailsId(doc.id);
     if (showDeleted) return;
     fail('');
@@ -232,7 +232,7 @@ export default function StockConversionsPage() {
     try {
       // The list carries no line totals, so the confirmation loads the detail.
       setPostConfirm(await api<DocDetail>(`/stock-conversions/${doc.id}`));
-      setView(null); setReturnFor(null);
+      setReturnFor(null);
     } catch (err: any) { fail(err.message); }
   }
 
@@ -243,6 +243,7 @@ export default function StockConversionsPage() {
       setReturnFor(d);
       setReturnDate(today());
       setReturnNarration('');
+      setDetailsId(null);
       setView(null); setPostConfirm(null);
     } catch (err: any) { fail(err.message); }
   }
@@ -326,6 +327,7 @@ export default function StockConversionsPage() {
       const companyNo = r.companyDocNo ?? r.company_doc_no ?? '';
       const serialNo = r.branchSerialNo ?? r.branch_serial_no ?? '';
       setPostConfirm(null);
+      setDetailsId(null);
       notify(`Posted — Company document no. ${companyNo} · Branch serial ${serialNo}.`);
       await reload();
     } catch (err: any) { fail(err.message); setPostConfirm(null); await reload(); }
@@ -356,6 +358,7 @@ export default function StockConversionsPage() {
     try {
       await api(`/stock-conversions/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: deleteReason.trim() }) });
       setDeletingId(null); setDeleteReason('');
+      setDetailsId(null);
       notify('Draft deleted (it can be restored from the deleted view).');
       if (editingId === id) resetForm();
       await reload();
@@ -366,12 +369,11 @@ export default function StockConversionsPage() {
     setBusy(true); fail(''); setNotice('');
     try {
       await api(`/stock-conversions/${id}/restore`, { method: 'POST', body: '{}' });
+      setDetailsId(null);
       notify('Document restored.');
       await reload();
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
   }
-
-  useEscapeClose(detailsId !== null || deletingId !== null, () => { setDetailsId(null); setDeletingId(null); });
 
   // ---------- keyboard scheme (REQ-139, shared hook + strip) ----------
   const formRef = useRef<HTMLFormElement>(null);
@@ -416,6 +418,40 @@ export default function StockConversionsPage() {
     setTab(next);
     if (next === 'create') setTimeout(() => (branchRef.current ?? dateRef.current)?.focus(), 60);
   }
+
+  // The record's action set (Details excluded), rendered identically
+  // in the table row and in the Details pop-up footer.
+  function docActions(d: DocRow) {
+    return (
+      <>
+        {!showDeleted && d.status === 'draft' && !d.is_return && (
+          <>
+            <ActionButton action="edit" onClick={() => openEdit(d)}>
+              Edit
+            </ActionButton>
+            <ActionButton action="post" disabled={busy} onClick={() => void openPostConfirm(d)}>
+              Post
+            </ActionButton>
+            <ActionButton action="delete" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
+              Delete
+            </ActionButton>
+          </>
+        )}
+        {!showDeleted && d.status === 'posted' && !d.is_return && (
+          <ActionButton action="return" onClick={() => void openReturn(d)}>
+            Return
+          </ActionButton>
+        )}
+        {showDeleted && (
+          <ActionButton action="restore" disabled={busy} onClick={() => setRestoring(d)}>
+            Restore
+          </ActionButton>
+        )}
+      </>
+    );
+  }
+
+  const detailsDoc = detailsId ? (shownDocs ?? []).find((d) => d.id === detailsId) ?? null : null;
 
   const existingCount = showDeleted ? deletedDocs?.length : docs?.length;
 
@@ -628,50 +664,42 @@ export default function StockConversionsPage() {
                           ) : (
                             <ActionStack>
                               <ActionButton action="details" onClick={() => void toggleDetails(d)}>
-                                
-                                {detailsId === d.id ? 'Close' : 'Details'}
+                                Details
                               </ActionButton>
-                              {!showDeleted && d.status === 'draft' && !d.is_return && (
-                                <>
-                                  <ActionButton action="edit" onClick={() => openEdit(d)}>
-                                    
-                                    Edit
-                                  </ActionButton>
-                                  <ActionButton action="post" disabled={busy} onClick={() => void openPostConfirm(d)}>
-                                    
-                                    Post
-                                  </ActionButton>
-                                  <ActionButton action="delete" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
-                                    
-                                    Delete
-                                  </ActionButton>
-                                </>
-                              )}
-                              {!showDeleted && d.status === 'posted' && !d.is_return && (
-                                <ActionButton action="return" onClick={() => void openReturn(d)}>
-                                  
-                                  Return
-                                </ActionButton>
-                              )}
-                              {showDeleted && (
-                                <ActionButton action="restore" disabled={busy} onClick={() => setRestoring(d)}>
-                                  
-                                  Restore
-                                </ActionButton>
-                              )}
+                              {docActions(d)}
                             </ActionStack>
                           )}
                         </td>
                       </tr>
-                      {detailsId === d.id && (
-                        <DetailsRow colSpan={6}>
+                    </Fragment>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+
+        {detailsDoc && (
+          <DetailsDialog
+            wide
+            title={detailsDoc.company_doc_no ?? 'Draft'}
+            badge={showDeleted
+              ? <DeletedBadge />
+              : detailsDoc.is_return
+                ? <ToneBadge tone="muted">Return</ToneBadge>
+                : detailsDoc.status === 'posted'
+                  ? <ToneBadge tone="ok">Posted</ToneBadge>
+                  : <ToneBadge tone="muted">Draft</ToneBadge>}
+            onClose={() => setDetailsId(null)}
+            actions={docActions(detailsDoc)}
+          >
                           {showDeleted ? (
                             <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
-                              <span><span className="gv-muted">Branch: </span>{branchName(d.branch_id)}</span>
-                              <span><span className="gv-muted">Date: </span>{fmtDate(d.doc_date)}</span>
-                              {d.delete_reason && <span><span className="gv-muted">Delete reason: </span>{d.delete_reason}</span>}
+                              <span><span className="gv-muted">Branch: </span>{branchName(detailsDoc.branch_id)}</span>
+                              <span><span className="gv-muted">Date: </span>{fmtDate(detailsDoc.doc_date)}</span>
+                              {detailsDoc.delete_reason && <span><span className="gv-muted">Delete reason: </span>{detailsDoc.delete_reason}</span>}
                             </div>
-                          ) : view && view.id === d.id ? (
+                          ) : view && view.id === detailsDoc.id ? (
                             <>
 <p className="gv-muted" style={{ margin: '0.35rem 0' }}>
             Branch: <strong style={{ color: 'var(--gv-ink)' }}>{branchName(view.branch_id)}</strong> ·{' '}
@@ -691,14 +719,7 @@ export default function StockConversionsPage() {
                           ) : (
                             <p className="gv-muted" style={{ margin: 0 }}>Loading…</p>
                           )}
-                        </DetailsRow>
-                      )}
-                    </Fragment>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </>
+          </DetailsDialog>
         )}
 
       {/* ---------- return panel ---------- */}

@@ -6,9 +6,9 @@ import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, type StripKey } from '@/components/shortcut-strip';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow,
+  ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsDialog,
   InlineDeleteConfirm, ListEmpty, ListLoading,
-  ShowDeletedToggle, ToneBadge, useEscapeClose,
+  ShowDeletedToggle, ToneBadge,
 } from '@/components/record-actions';
 
 // Transfers (spec sections 9.3 + 9.5). Two entities on one page, each
@@ -241,6 +241,7 @@ export default function TransfersPage() {
     setLines([newLine()]);
   }
   async function openEdit(doc: TransferRow) {
+    setDetailsId(null);
     fail(''); setNotice('');
     try {
       const d = await api<TransferDetail>(`/transfers/${doc.id}`);
@@ -254,7 +255,6 @@ export default function TransfersPage() {
     } catch (err: any) { fail(err.message); }
   }
   async function toggleDetails(doc: TransferRow) {
-    if (detailsId === doc.id) { setDetailsId(null); return; }
     setDetailsId(doc.id);
     if (showDeleted) return;
     fail('');
@@ -271,11 +271,13 @@ export default function TransfersPage() {
       for (const l of d.lines) init[l.id] = { qty: String(l.qty), weight: String(l.weight) };
       setReceiveLines(init);
       setReceiveFor(d);
+      setDetailsId(null);
       setView(null); setDispatchConfirm(null); setReturnFor(null);
     } catch (err: any) { fail(err.message); }
   }
   function openReturn(doc: TransferRow) {
     setReturnFor(doc); setReturnDate(today()); setReturnNarration('');
+    setDetailsId(null);
     setView(null); setDispatchConfirm(null); setReceiveFor(null);
   }
 
@@ -325,6 +327,7 @@ export default function TransfersPage() {
     try {
       const r = await api<any>(`/transfers/${dispatchConfirm.id}/dispatch`, { method: 'POST', body: '{}' });
       setDispatchConfirm(null);
+      setDetailsId(null);
       notify(`Dispatched — Company document no. ${r.companyDocNo ?? ''} · Branch serial ${r.branchSerialNo ?? ''}. The stock has left ${dispatchConfirm.from_branch_name} and is in transit.`);
       await reload();
     } catch (err: any) { fail(err.message); setDispatchConfirm(null); await reload(); }
@@ -377,6 +380,7 @@ export default function TransfersPage() {
     try {
       await api(`/transfers/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: deleteReason.trim() }) });
       setDeletingId(null); setDeleteReason('');
+      setDetailsId(null);
       notify('Draft deleted (it can be restored from the deleted view).');
       if (editingId === id) resetForm();
       await reload();
@@ -386,6 +390,7 @@ export default function TransfersPage() {
     setBusy(true); fail(''); setNotice('');
     try {
       await api(`/transfers/${id}/restore`, { method: 'POST', body: '{}' });
+      setDetailsId(null);
       notify('Transfer restored.');
       await reload();
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
@@ -399,6 +404,7 @@ export default function TransfersPage() {
     setCtFromSessionId(''); setCtToSessionId('');
   }
   function openCtEdit(doc: CTRow) {
+    setCtDetailsId(null);
     setCtEditingId(doc.id);
     setCtBranchId(doc.branch_id);
     setCtFromSessionId(doc.from_session_id); setCtToSessionId(doc.to_session_id);
@@ -412,6 +418,7 @@ export default function TransfersPage() {
     setTimeout(() => ctBranchRef.current?.focus(), 60);
   }
   function openTransferBack(doc: CTRow) {
+    setCtDetailsId(null);
     resetCtForm();
     setCtBranchId(doc.branch_id);
     setCtFromSessionId(doc.to_session_id); setCtToSessionId(doc.from_session_id);
@@ -467,6 +474,7 @@ export default function TransfersPage() {
     try {
       const r = await api<any>(`/counter-transfers/${ctPostConfirm.id}/post`, { method: 'POST', body: '{}' });
       setCtPostConfirm(null);
+      setCtDetailsId(null);
       notify(`Posted — Company document no. ${r.companyDocNo ?? ''} · Branch serial ${r.branchSerialNo ?? ''}.`);
       await reload();
     } catch (err: any) { fail(err.message); setCtPostConfirm(null); await reload(); }
@@ -479,6 +487,7 @@ export default function TransfersPage() {
     try {
       await api(`/counter-transfers/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: ctDeleteReason.trim() }) });
       setCtDeletingId(null); setCtDeleteReason('');
+      setCtDetailsId(null);
       notify('Counter transfer draft deleted (it can be restored from the deleted view).');
       if (ctEditingId === id) resetCtForm();
       await reload();
@@ -488,13 +497,11 @@ export default function TransfersPage() {
     setBusy(true); fail(''); setNotice('');
     try {
       await api(`/counter-transfers/${id}/restore`, { method: 'POST', body: '{}' });
+      setCtDetailsId(null);
       notify('Counter transfer restored.');
       await reload();
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
   }
-
-  useEscapeClose(detailsId !== null || deletingId !== null, () => { setDetailsId(null); setDeletingId(null); });
-  useEscapeClose(ctDetailsId !== null || ctDeletingId !== null, () => { setCtDetailsId(null); setCtDeletingId(null); });
 
   // ---------- keyboard scheme (REQ-139, shared hook + strip) ----------
   const fromBranchRef = useRef<HTMLElement | null>(null);
@@ -542,7 +549,7 @@ export default function TransfersPage() {
   // also save either entity's form behind it — for dispatch/post the shell
   // handler clicks the pop-up's data-hotkey="post" Confirm button instead,
   // exactly as it clicked the old inline panel's. F8 likewise stays put.
-  const confirmOpen = Boolean(dispatchConfirm || ctPostConfirm || restoreConfirm || ctRestoreConfirm || deletingId || ctDeletingId);
+  const confirmOpen = Boolean(dispatchConfirm || ctPostConfirm || restoreConfirm || ctRestoreConfirm || deletingId || ctDeletingId || detailsId || ctDetailsId);
   usePageShortcuts({
     // F2 saves the open form's draft exactly as its Save button does — but
     // only in the plain create/edit context: when a dispatch/receive/return/
@@ -572,6 +579,76 @@ export default function TransfersPage() {
     { kbd: 'F2', label: 'Save Transaction' },
     { kbd: 'F8', label: 'From branch' },
   ];
+  // Each record's action set (Details excluded), rendered identically
+  // in the table row and in the Details pop-up footer.
+  function docActions(d: TransferRow) {
+    return (
+      <>
+        {!showDeleted && d.status === 'draft' && !d.is_return && (
+          <>
+            <ActionButton action="edit" onClick={() => void openEdit(d)}>
+              Edit
+            </ActionButton>
+            <ActionButton action="dispatch" disabled={busy} onClick={() => { setDispatchConfirm(d); setReceiveFor(null); setReturnFor(null); }}>
+              Dispatch
+            </ActionButton>
+            <ActionButton action="delete" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
+              Delete
+            </ActionButton>
+          </>
+        )}
+        {!showDeleted && d.status === 'in_transit' && !d.is_return && (
+          <ActionButton action="receive" onClick={() => void openReceive(d)}>
+            Receive
+          </ActionButton>
+        )}
+        {!showDeleted && (d.status === 'in_transit' || d.status === 'received') && !d.is_return && (
+          <ActionButton action="return" onClick={() => openReturn(d)}>
+            Return
+          </ActionButton>
+        )}
+        {showDeleted && (
+          <ActionButton action="restore" disabled={busy} onClick={() => setRestoreConfirm(d)}>
+            Restore
+          </ActionButton>
+        )}
+      </>
+    );
+  }
+
+  function ctActions(d: CTRow) {
+    return (
+      <>
+        {!ctShowDeleted && d.status === 'draft' && (
+          <>
+            <ActionButton action="edit" onClick={() => openCtEdit(d)}>
+              Edit
+            </ActionButton>
+            <ActionButton action="post" disabled={busy} onClick={() => setCtPostConfirm(d)}>
+              Post
+            </ActionButton>
+            <ActionButton action="delete" onClick={() => { setCtDeletingId(d.id); setCtDeleteReason(''); }}>
+              Delete
+            </ActionButton>
+          </>
+        )}
+        {!ctShowDeleted && d.status === 'posted' && (
+          <ActionButton action="transferBack" onClick={() => openTransferBack(d)}>
+            Transfer back
+          </ActionButton>
+        )}
+        {ctShowDeleted && (
+          <ActionButton action="restore" disabled={busy} onClick={() => setCtRestoreConfirm(d)}>
+            Restore
+          </ActionButton>
+        )}
+      </>
+    );
+  }
+
+  const detailsDoc = detailsId ? (shownDocs ?? []).find((d) => d.id === detailsId) ?? null : null;
+  const ctDetailsDoc = ctDetailsId ? (shownCt ?? []).find((d) => d.id === ctDetailsId) ?? null : null;
+
   const trExistingCount = showDeleted ? deletedDocs?.length : docs?.length;
   const ctExistingCount = ctShowDeleted ? ctDeleted?.length : ctDocs?.length;
 
@@ -729,57 +806,41 @@ export default function TransfersPage() {
                         ) : (
                           <ActionStack>
                             <ActionButton action="details" onClick={() => void toggleDetails(d)}>
-                              
-                              {detailsId === d.id ? 'Close' : 'Details'}
+                              Details
                             </ActionButton>
-                            {!showDeleted && d.status === 'draft' && !d.is_return && (
-                              <>
-                                <ActionButton action="edit" onClick={() => void openEdit(d)}>
-                                  
-                                  Edit
-                                </ActionButton>
-                                <ActionButton action="dispatch" disabled={busy} onClick={() => { setDispatchConfirm(d); setView(null); setReceiveFor(null); setReturnFor(null); }}>
-                                  
-                                  Dispatch
-                                </ActionButton>
-                                <ActionButton action="delete" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
-                                  
-                                  Delete
-                                </ActionButton>
-                              </>
-                            )}
-                            {!showDeleted && d.status === 'in_transit' && !d.is_return && (
-                              <ActionButton action="receive" onClick={() => void openReceive(d)}>
-                                
-                                Receive
-                              </ActionButton>
-                            )}
-                            {!showDeleted && (d.status === 'in_transit' || d.status === 'received') && !d.is_return && (
-                              <ActionButton action="return" onClick={() => openReturn(d)}>
-                                
-                                Return
-                              </ActionButton>
-                            )}
-                            {showDeleted && (
-                              <ActionButton action="restore" disabled={busy} onClick={() => setRestoreConfirm(d)}>
-                                
-                                Restore
-                              </ActionButton>
-                            )}
+                            {docActions(d)}
                           </ActionStack>
                         )}
                       </td>
                     </tr>
-                    {detailsId === d.id && (
-                      <DetailsRow colSpan={5}>
+                  </Fragment>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+
+      {detailsDoc && (
+        <DetailsDialog
+          wide
+          title={detailsDoc.company_doc_no ?? 'Draft'}
+          badge={showDeleted
+            ? <DeletedBadge />
+            : detailsDoc.is_return
+              ? <ToneBadge tone="muted">Return</ToneBadge>
+              : <ToneBadge tone={detailsDoc.status === 'received' ? 'ok' : 'muted'}>{TR_STATUS[detailsDoc.status] ?? detailsDoc.status}</ToneBadge>}
+          onClose={() => setDetailsId(null)}
+          actions={docActions(detailsDoc)}
+        >
                         {showDeleted ? (
                           <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
-                            <span><span className="gv-muted">From → To: </span>{d.from_branch_name} → {d.to_branch_name}</span>
-                            <span><span className="gv-muted">Date: </span>{fmtDate(d.doc_date)}</span>
-                            <span><span className="gv-muted">Lines: </span>{Number(d.line_count)}</span>
-                            {d.delete_reason && <span><span className="gv-muted">Delete reason: </span>{d.delete_reason}</span>}
+                            <span><span className="gv-muted">From → To: </span>{detailsDoc.from_branch_name} → {detailsDoc.to_branch_name}</span>
+                            <span><span className="gv-muted">Date: </span>{fmtDate(detailsDoc.doc_date)}</span>
+                            <span><span className="gv-muted">Lines: </span>{Number(detailsDoc.line_count)}</span>
+                            {detailsDoc.delete_reason && <span><span className="gv-muted">Delete reason: </span>{detailsDoc.delete_reason}</span>}
                           </div>
-                        ) : view && view.id === d.id ? (
+                        ) : view && view.id === detailsDoc.id ? (
                           <>
 <p className="gv-muted" style={{ margin: '0.35rem 0' }}>
             {view.status === 'draft'
@@ -821,14 +882,7 @@ export default function TransfersPage() {
                         ) : (
                           <p className="gv-muted" style={{ margin: 0 }}>Loading…</p>
                         )}
-                      </DetailsRow>
-                    )}
-                  </Fragment>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </>
+        </DetailsDialog>
       )}
 
       {/* dispatch confirmation pop-up (rule 14) */}
@@ -1092,53 +1146,42 @@ export default function TransfersPage() {
                           />
                         ) : (
                           <ActionStack>
-                            <ActionButton action="details" onClick={() => { if (ctDetailsId === d.id) { setCtDetailsId(null); } else { setCtDetailsId(d.id); setCtView(d); setCtPostConfirm(null); } }}>
-                              
-                              {ctDetailsId === d.id ? 'Close' : 'Details'}
+                            <ActionButton action="details" onClick={() => { setCtDetailsId(d.id); setCtView(d); setCtPostConfirm(null); }}>
+                              Details
                             </ActionButton>
-                            {!ctShowDeleted && d.status === 'draft' && (
-                              <>
-                                <ActionButton action="edit" onClick={() => openCtEdit(d)}>
-                                  
-                                  Edit
-                                </ActionButton>
-                                <ActionButton action="post" disabled={busy} onClick={() => { setCtPostConfirm(d); setCtView(null); }}>
-                                  
-                                  Post
-                                </ActionButton>
-                                <ActionButton action="delete" onClick={() => { setCtDeletingId(d.id); setCtDeleteReason(''); }}>
-                                  
-                                  Delete
-                                </ActionButton>
-                              </>
-                            )}
-                            {!ctShowDeleted && d.status === 'posted' && (
-                              <ActionButton action="transferBack" onClick={() => openTransferBack(d)}>
-                                
-                                Transfer back
-                              </ActionButton>
-                            )}
-                            {ctShowDeleted && (
-                              <ActionButton action="restore" disabled={busy} onClick={() => setCtRestoreConfirm(d)}>
-                                
-                                Restore
-                              </ActionButton>
-                            )}
+                            {ctActions(d)}
                           </ActionStack>
                         )}
                       </td>
                     </tr>
-                    {ctDetailsId === d.id && (
-                      <DetailsRow colSpan={6}>
+                  </Fragment>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+
+      {ctDetailsDoc && (
+        <DetailsDialog
+          title={ctDetailsDoc.company_doc_no ?? 'Draft'}
+          badge={ctShowDeleted
+            ? <DeletedBadge />
+            : ctDetailsDoc.status === 'posted'
+              ? <ToneBadge tone="ok">Posted</ToneBadge>
+              : <ToneBadge tone="muted">Draft</ToneBadge>}
+          onClose={() => setCtDetailsId(null)}
+          actions={ctActions(ctDetailsDoc)}
+        >
                         {ctShowDeleted ? (
                           <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
-                            <span><span className="gv-muted">From → To counter: </span>{d.from_counter_name} → {d.to_counter_name}</span>
-                            <span><span className="gv-muted">Date: </span>{fmtDate(d.doc_date)}</span>
-                            <span><span className="gv-muted">Gold: </span>{fmtGold(d.gold_weight)} g</span>
-                            <span><span className="gv-muted">Cash: </span>Rs {fmtRs(d.cash_amount)}</span>
-                            {d.delete_reason && <span><span className="gv-muted">Delete reason: </span>{d.delete_reason}</span>}
+                            <span><span className="gv-muted">From → To counter: </span>{ctDetailsDoc.from_counter_name} → {ctDetailsDoc.to_counter_name}</span>
+                            <span><span className="gv-muted">Date: </span>{fmtDate(ctDetailsDoc.doc_date)}</span>
+                            <span><span className="gv-muted">Gold: </span>{fmtGold(ctDetailsDoc.gold_weight)} g</span>
+                            <span><span className="gv-muted">Cash: </span>Rs {fmtRs(ctDetailsDoc.cash_amount)}</span>
+                            {ctDetailsDoc.delete_reason && <span><span className="gv-muted">Delete reason: </span>{ctDetailsDoc.delete_reason}</span>}
                           </div>
-                        ) : ctView && ctView.id === d.id ? (
+                        ) : ctView && ctView.id === ctDetailsDoc.id ? (
                           <>
 <p className="gv-muted" style={{ margin: '0.35rem 0' }}>
             {ctView.status === 'posted'
@@ -1154,14 +1197,7 @@ export default function TransfersPage() {
                         ) : (
                           <p className="gv-muted" style={{ margin: 0 }}>Loading…</p>
                         )}
-                      </DetailsRow>
-                    )}
-                  </Fragment>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </>
+        </DetailsDialog>
       )}
 
       {/* counter post confirmation pop-up (rule 14) */}

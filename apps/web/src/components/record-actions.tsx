@@ -9,7 +9,7 @@
 // two-per-row grid itself is the shared table CSS (last-cell buttons
 // and .gv-action-stack; owner, 11 Dec 2026); ActionStack wraps
 // grouped buttons in the action cell.
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 // Distinct colour + icon per action (owner, 11 Dec 2026): every
 // distinct action in the application has its own registry entry —
@@ -245,36 +245,44 @@ export function StatusSwitch({ checked, ariaLabel, onToggle, disabled, onWord = 
   );
 }
 
-// Confirmation pop-up (owner rule 14, 10 Dec 2026): every confirmatory
-// action — Delete, Status Active/Inactive, Restore, Reject, Reverse,
-// Post/Issue, Cancel — opens this centred pop-up window instead of an
-// inline panel. Escape and backdrop click cancel; focus is trapped
-// inside and returns to the invoking button on close; the page behind
-// does not scroll while it is open.
-export function ConfirmDialog({ title, onCancel, children }: {
-  title: string;
-  onCancel: () => void;
-  children: React.ReactNode;
-}) {
+// Shared pop-up shell (owner rules 14 + Details pop-up, 11 Dec 2026):
+// centred overlay, focus trapped inside, Escape/backdrop close, focus
+// returns to the invoking button, page behind does not scroll. Dialogs
+// STACK: a Rule 14 confirmation opened from inside a Details pop-up
+// sits on top (higher z-index), only the topmost dialog answers
+// Escape/Tab, and cancelling it returns to the dialog beneath — the
+// operator never loses the record they were looking at.
+const dialogStack: symbol[] = [];
+let savedBodyOverflow: string | null = null;
+
+function useDialogShell(onClose: () => void, pickInitialFocus: (box: HTMLElement) => HTMLElement | null | undefined) {
   const boxRef = useRef<HTMLDivElement>(null);
+  const [depth, setDepth] = useState(0);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  const pickRef = useRef(pickInitialFocus);
+  pickRef.current = pickInitialFocus;
 
   useEffect(() => {
+    const id = Symbol('gv-dialog');
+    dialogStack.push(id);
+    setDepth(dialogStack.length - 1);
     const previouslyFocused = document.activeElement as HTMLElement | null;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    if (savedBodyOverflow === null) {
+      savedBodyOverflow = document.body.style.overflow;
+      document.body.style.overflow = 'hidden';
+    }
     const box = boxRef.current;
     const focusables = () =>
-      box ? Array.from(box.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')) : [];
-    // Focus the first field when there is one (e.g. the reason), else
-    // the Cancel button — the safe choice for a destructive action.
-    const first = focusables();
-    (first.find((el) => el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') ??
-      first.find((el) => el.textContent?.trim() === 'Cancel') ??
-      first[0])?.focus();
+      box ? Array.from(box.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])')) : [];
+    if (box) (pickRef.current(box) ?? focusables()[0])?.focus();
+    const isTop = () => dialogStack[dialogStack.length - 1] === id;
     const handler = (event: KeyboardEvent) => {
+      if (!isTop()) return;
       if (event.key === 'Escape') {
+        event.preventDefault();
         event.stopPropagation();
-        onCancel();
+        closeRef.current();
       } else if (event.key === 'Tab') {
         const items = focusables();
         if (items.length === 0) return;
@@ -291,10 +299,39 @@ export function ConfirmDialog({ title, onCancel, children }: {
     document.addEventListener('keydown', handler, true);
     return () => {
       document.removeEventListener('keydown', handler, true);
-      document.body.style.overflow = prevOverflow;
+      const at = dialogStack.indexOf(id);
+      if (at >= 0) dialogStack.splice(at, 1);
+      if (dialogStack.length === 0 && savedBodyOverflow !== null) {
+        document.body.style.overflow = savedBodyOverflow;
+        savedBodyOverflow = null;
+      }
       previouslyFocused?.focus?.();
     };
-  }, [onCancel]);
+    // Mount-only: onClose/pickInitialFocus are read through refs so a
+    // re-render never re-traps focus or loses the invoking button.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  return { boxRef, zIndex: 1000 + depth * 10 };
+}
+
+// Confirmation pop-up (owner rule 14, 10 Dec 2026): every confirmatory
+// action — Delete, Status Active/Inactive, Restore, Reject, Reverse,
+// Post/Issue, Cancel — opens this centred pop-up window instead of an
+// inline panel.
+export function ConfirmDialog({ title, onCancel, children }: {
+  title: string;
+  onCancel: () => void;
+  children: React.ReactNode;
+}) {
+  const { boxRef, zIndex } = useDialogShell(onCancel, (box) => {
+    const items = Array.from(box.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled])'));
+    // Focus the first field when there is one (e.g. the reason), else
+    // the Cancel button — the safe choice for a destructive action.
+    return items.find((el) => el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') ??
+      items.find((el) => el.textContent?.trim() === 'Cancel') ??
+      items[0];
+  });
 
   return (
     <div
@@ -302,7 +339,7 @@ export function ConfirmDialog({ title, onCancel, children }: {
       style={{
         position: 'fixed',
         inset: 0,
-        zIndex: 1000,
+        zIndex,
         background: 'rgba(0, 0, 0, 0.45)',
         display: 'flex',
         alignItems: 'center',
@@ -331,6 +368,97 @@ export function ConfirmDialog({ title, onCancel, children }: {
       >
         <h3 style={{ margin: '0 0 0.6rem', fontSize: '1.05rem' }}>{title}</h3>
         {children}
+      </div>
+    </div>
+  );
+}
+
+// Details pop-up (owner, 11 Dec 2026): pressing Details on any record
+// opens this centred window with the record's details and its relevant
+// action buttons in the footer — the same set, order, colours and
+// handlers as its table row (passed via `actions`, Details itself
+// excluded; Close is appended). Header (record identity + status
+// badge) and footer stay pinned; tall details scroll inside the body.
+// Edit closes the pop-up into the form (the page's handler does that);
+// confirmatory actions stack their Rule 14 pop-up on top via the
+// shared shell. Close via ×, footer Close, Escape or backdrop; focus
+// returns to the invoking Details button.
+export function DetailsDialog({ title, badge, onClose, actions, wide, children }: {
+  title: string;
+  badge?: React.ReactNode;
+  onClose: () => void;
+  actions?: React.ReactNode;
+  wide?: boolean;
+  children: React.ReactNode;
+}) {
+  const { boxRef, zIndex } = useDialogShell(onClose, (box) =>
+    box.querySelector<HTMLElement>('[data-gv-details-close]'));
+
+  return (
+    <div
+      onClick={onClose}
+      style={{
+        position: 'fixed',
+        inset: 0,
+        zIndex,
+        background: 'rgba(0, 0, 0, 0.45)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: '1rem',
+      }}
+    >
+      <div
+        ref={boxRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        onClick={(e) => e.stopPropagation()}
+        style={{
+          background: 'var(--gv-surface)',
+          color: 'var(--gv-ink)',
+          border: '1px solid var(--gv-line)',
+          borderRadius: 'calc(var(--gv-radius) * 2)',
+          boxShadow: '0 1.5rem 3rem rgba(0, 0, 0, 0.35)',
+          width: wide ? 'min(62rem, 100%)' : 'min(46rem, 100%)',
+          maxHeight: 'calc(100dvh - 2rem)',
+          display: 'flex',
+          flexDirection: 'column',
+          whiteSpace: 'normal',
+        }}
+      >
+        <div style={{
+          display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap',
+          padding: '1rem 1.25rem 0.75rem', borderBottom: '1px solid var(--gv-line)',
+        }}>
+          <h3 style={{ margin: 0, fontSize: '1.1rem', overflowWrap: 'anywhere' }}>{title}</h3>
+          {badge}
+          <span style={{ flex: 1 }} />
+          <button
+            type="button"
+            data-gv-details-close
+            aria-label="Close details"
+            onClick={onClose}
+            style={{
+              border: '1px solid var(--gv-line)', background: 'var(--gv-surface)',
+              color: 'var(--gv-ink)', borderRadius: 'var(--gv-radius)',
+              width: '2rem', height: '2rem', lineHeight: 1, cursor: 'pointer',
+              display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
+            }}
+          >
+            {ACTION_REGISTRY.cancel.icon}
+          </button>
+        </div>
+        <div className="gv-details-shell" style={{ overflowY: 'auto', minHeight: 0, padding: '1rem 1.25rem' }}>
+          {children}
+        </div>
+        <div
+          className="gv-action-stack gv-details-dialog-actions"
+          style={{ padding: '0.85rem 1.25rem 1rem', borderTop: '1px solid var(--gv-line)' }}
+        >
+          {actions}
+          <ActionButton action="cancel" onClick={onClose}>Close</ActionButton>
+        </div>
       </div>
     </div>
   );
@@ -401,20 +529,6 @@ export function ConfirmAction({ title, impact, confirmLabel = 'Confirm', busyLab
         </ActionButton>
       </div>
     </ConfirmDialog>
-  );
-}
-
-// Full-width details expansion row. The shell contains its content
-// (build-standards Rule 12): inline-size containment keeps the details
-// content out of the table's intrinsic sizing, so opening Details can
-// never widen the table or the page — content wraps inside the cell.
-export function DetailsRow({ colSpan, children }: { colSpan: number; children: React.ReactNode }) {
-  return (
-    <tr>
-      <td colSpan={colSpan}>
-        <div className="gv-details-shell">{children}</div>
-      </td>
-    </tr>
   );
 }
 

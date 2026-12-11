@@ -4,8 +4,8 @@ import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ActionButton, ActionStack, ConfirmAction, DetailsRow,
-  InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle, useEscapeClose,
+  ActionButton, ActionStack, ConfirmAction, DeletedBadge, DetailsDialog,
+  InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle, ToneBadge,
 } from '@/components/record-actions';
 
 interface Role { id: string; name: string; rights: string[]; employee_count: number; deleted_at?: string | null; delete_reason?: string | null }
@@ -37,7 +37,6 @@ export default function CompanyRolesPage() {
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<RecordTabKey>('existing');
   const [detailsId, setDetailsId] = useState<string | null>(null);
-  useEscapeClose(detailsId !== null, () => setDetailsId(null));
 
   const load = useCallback(async () => {
     try {
@@ -80,7 +79,7 @@ export default function CompanyRolesPage() {
     setBusy(true); setError('');
     try {
       await api(`/company/roles/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: deleteReason.trim() }) });
-      setDeletingId(null); setDeleteReason(''); setNotice('Role deleted.');
+      setDeletingId(null); setDeleteReason(''); setDetailsId(null); setNotice('Role deleted.');
       if (rightsRole?.id === id) setRightsRole(null);
       load();
       if (showDeleted) loadDeleted();
@@ -91,6 +90,7 @@ export default function CompanyRolesPage() {
     setBusy(true); setError(''); setNotice('');
     try {
       await api(`/company/roles/${id}/restore`, { method: 'POST', body: '{}' });
+      setDetailsId(null);
       setNotice('Role restored.');
       load();
       loadDeleted();
@@ -98,6 +98,7 @@ export default function CompanyRolesPage() {
   }
 
   async function openRights(role: Role) {
+    setDetailsId(null);
     setRightsRole(role); setError(''); setNotice(''); setTab('create');
     try { setRights(await api<string[]>(`/company/roles/${role.id}/rights`)); }
     catch (err: any) { setError(err.message); }
@@ -135,6 +136,36 @@ export default function CompanyRolesPage() {
     }
     return [...byModule.entries()].sort((a, b) => a[0].localeCompare(b[0]));
   };
+
+  // The record's action set (Details excluded), rendered identically
+  // in the table row and in the Details pop-up footer. Rename and
+  // Permissions close the pop-up into their inline form / editor tab.
+  function roleActions(r: Role) {
+    return (
+      <>
+        {!showDeleted && (
+          <>
+            <ActionButton action="rename" onClick={() => { setDetailsId(null); setRenamingId(r.id); setRenameText(r.name); }}>
+              Rename
+            </ActionButton>
+            <ActionButton action="permissions" onClick={() => void openRights(r)}>
+              Permissions
+            </ActionButton>
+            <ActionButton action="delete" onClick={() => { setDeletingId(r.id); setDeleteReason(''); }}>
+              Delete
+            </ActionButton>
+          </>
+        )}
+        {showDeleted && (
+          <ActionButton action="restore" disabled={busy} onClick={() => setConfirmRestore(r)}>
+            Restore
+          </ActionButton>
+        )}
+      </>
+    );
+  }
+
+  const detailsRole = detailsId ? (shownRoles ?? []).find((r) => r.id === detailsId) ?? null : null;
 
   return (
     <div>
@@ -264,57 +295,14 @@ export default function CompanyRolesPage() {
                         </ActionStack>
                       ) : (
                         <>
-                          <ActionButton action="details" onClick={() => setDetailsId(detailsId === r.id ? null : r.id)}>
-                            
-                            {detailsId === r.id ? 'Close' : 'Details'}
+                          <ActionButton action="details" onClick={() => setDetailsId(r.id)}>
+                            Details
                           </ActionButton>
-                          {!showDeleted && (
-                            <>
-                              <ActionButton action="rename" onClick={() => { setRenamingId(r.id); setRenameText(r.name); }}>
-                                
-                                Rename
-                              </ActionButton>
-                              <ActionButton action="permissions" onClick={() => void openRights(r)}>
-                                
-                                Permissions
-                              </ActionButton>
-                              <ActionButton action="delete" onClick={() => { setDeletingId(r.id); setDeleteReason(''); }}>
-                                
-                                Delete
-                              </ActionButton>
-                            </>
-                          )}
-                          {showDeleted && (
-                            <ActionButton action="restore" disabled={busy} onClick={() => setConfirmRestore(r)}>
-                              
-                              Restore
-                            </ActionButton>
-                          )}
+                          {roleActions(r)}
                         </>
                       )}
                     </td>
                   </tr>
-                  {detailsId === r.id && (
-                    <DetailsRow colSpan={4}>
-                      <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap', marginBottom: '0.5rem' }}>
-                        <span><span className="gv-muted">Role: </span>{r.name}</span>
-                        <span><span className="gv-muted">Members: </span>{r.employee_count}</span>
-                        <span><span className="gv-muted">Rights: </span>{r.rights.includes('*') ? 'All rights (*)' : r.rights.length}</span>
-                        {showDeleted && r.delete_reason && <span><span className="gv-muted">Delete reason: </span>{r.delete_reason}</span>}
-                      </div>
-                      {r.rights.includes('*') ? (
-                        <span className="gv-muted">Every module and right in the company package.</span>
-                      ) : r.rights.length === 0 ? (
-                        <span className="gv-muted">No rights granted.</span>
-                      ) : (
-                        <div style={{ display: 'flex', gap: '0.35rem 1.25rem', flexWrap: 'wrap' }}>
-                          {groupedRights(r).map(([label, keys]) => (
-                            <span key={label}><span className="gv-muted">{label}: </span>{keys.join(', ')}</span>
-                          ))}
-                        </div>
-                      )}
-                    </DetailsRow>
-                  )}
                   </Fragment>
                 ))}
               </tbody>
@@ -325,6 +313,34 @@ export default function CompanyRolesPage() {
         </>
       )}
 
+      {detailsRole && (
+        <DetailsDialog
+          title={detailsRole.name}
+          badge={showDeleted
+            ? <DeletedBadge />
+            : <ToneBadge tone="muted">{detailsRole.rights.includes('*') ? 'All rights (*)' : detailsRole.rights.length === 0 ? 'No rights' : `${detailsRole.rights.length} right${detailsRole.rights.length === 1 ? '' : 's'}`}</ToneBadge>}
+          onClose={() => setDetailsId(null)}
+          actions={roleActions(detailsRole)}
+        >
+                  <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap', marginBottom: '0.5rem' }}>
+                    <span><span className="gv-muted">Role: </span>{detailsRole.name}</span>
+                    <span><span className="gv-muted">Members: </span>{detailsRole.employee_count}</span>
+                    <span><span className="gv-muted">Rights: </span>{detailsRole.rights.includes('*') ? 'All rights (*)' : detailsRole.rights.length}</span>
+                    {showDeleted && detailsRole.delete_reason && <span><span className="gv-muted">Delete reason: </span>{detailsRole.delete_reason}</span>}
+                  </div>
+                  {detailsRole.rights.includes('*') ? (
+                    <span className="gv-muted">Every module and right in the company package.</span>
+                  ) : detailsRole.rights.length === 0 ? (
+                    <span className="gv-muted">No rights granted.</span>
+                  ) : (
+                    <div style={{ display: 'flex', gap: '0.35rem 1.25rem', flexWrap: 'wrap' }}>
+                      {groupedRights(detailsRole).map(([label, keys]) => (
+                        <span key={label}><span className="gv-muted">{label}: </span>{keys.join(', ')}</span>
+                      ))}
+                    </div>
+                  )}
+        </DetailsDialog>
+      )}
       {confirmRestore && (
         <ConfirmAction
           title="Restore role"

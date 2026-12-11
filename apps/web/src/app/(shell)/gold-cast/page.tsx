@@ -4,9 +4,9 @@ import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow,
+  ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsDialog,
   InlineDeleteConfirm, ListEmpty, ListLoading,
-  ShowDeletedToggle, ToneBadge, useEscapeClose,
+  ShowDeletedToggle, ToneBadge,
 } from '@/components/record-actions';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
@@ -462,6 +462,7 @@ export default function GoldCastPage() {
   }
 
   async function openEdit(doc: DocRow) {
+    setDetailsId(null);
     fail(''); setNotice('');
     try {
       const d = await api<DocDetail>(`/gold-cast/${doc.id}`);
@@ -581,7 +582,6 @@ export default function GoldCastPage() {
 
   // ---------- history actions ----------
   async function toggleDetails(doc: DocRow) {
-    if (detailsId === doc.id) { setDetailsId(null); return; }
     setDetailsId(doc.id);
     if (showDeleted) return;
     fail('');
@@ -595,7 +595,7 @@ export default function GoldCastPage() {
     fail(''); setNotice('');
     try {
       setPostConfirm(await api<DocDetail>(`/gold-cast/${doc.id}`));
-      setView(null); setReturnFor(null);
+      setReturnFor(null);
     } catch (err: any) { fail(err.message); }
   }
 
@@ -607,7 +607,8 @@ export default function GoldCastPage() {
       setReturnDate(today());
       setReturnSessionId('');
       setReturnNarration('');
-      setView(null); setPostConfirm(null);
+      setDetailsId(null);
+      setPostConfirm(null);
     } catch (err: any) { fail(err.message); }
   }
 
@@ -619,6 +620,7 @@ export default function GoldCastPage() {
       const companyNo = r.companyDocNo ?? r.company_doc_no ?? '';
       const serialNo = r.branchSerialNo ?? r.branch_serial_no ?? '';
       setPostConfirm(null);
+      setDetailsId(null);
       notify(`Posted — Company document no. ${companyNo} · Branch serial ${serialNo}.`);
       await reload();
     } catch (err: any) { fail(err.message); setPostConfirm(null); await reload(); }
@@ -641,6 +643,7 @@ export default function GoldCastPage() {
       const companyNo = r.companyDocNo ?? r.company_doc_no ?? '';
       const serialNo = r.branchSerialNo ?? r.branch_serial_no ?? '';
       setReturnFor(null);
+      setDetailsId(null);
       notify(`Return posted — Company document no. ${companyNo} · Branch serial ${serialNo}. The original document is fully reversed.`);
       await reload();
     } catch (err: any) { fail(err.message); }
@@ -653,6 +656,7 @@ export default function GoldCastPage() {
     try {
       await api(`/gold-cast/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: deleteReason.trim() }) });
       setDeletingId(null); setDeleteReason('');
+      setDetailsId(null);
       notify('Draft deleted (it can be restored from the deleted view).');
       if (editingId === id) { resetForm(); }
       await reload();
@@ -664,14 +668,53 @@ export default function GoldCastPage() {
     setBusy(true); fail(''); setNotice('');
     try {
       await api(`/gold-cast/${id}/restore`, { method: 'POST', body: '{}' });
+      setDetailsId(null);
       notify('Document restored.');
       await reload();
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
   }
 
+  // The record's action set (Details excluded), rendered identically
+  // in the table row and in the Details pop-up footer.
+  function docActions(d: DocRow) {
+    return (
+      <>
+    {!showDeleted && d.status === 'draft' && !d.is_return && (
+      <>
+        <ActionButton action="edit" onClick={() => openEdit(d)}>
+      
+          Edit
+        </ActionButton>
+        <ActionButton action="post" disabled={busy} onClick={() => void openPostConfirm(d)}>
+      
+          Post
+        </ActionButton>
+        <ActionButton action="delete" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
+      
+          Delete
+        </ActionButton>
+      </>
+    )}
+    {!showDeleted && d.status === 'posted' && !d.is_return && (
+      <ActionButton action="return" onClick={() => void openReturn(d)}>
+    
+        Return
+      </ActionButton>
+    )}
+    {showDeleted && (
+      <ActionButton action="restore" disabled={busy} onClick={() => setRestoring(d)}>
+    
+        Restore
+      </ActionButton>
+    )}
+      </>
+    );
+  }
+
+  const detailsDoc = detailsId ? (shownDocs ?? []).find((d) => d.id === detailsId) ?? null : null;
+
   const returnSessions = returnFor ? openSessionsFor(returnFor.branch_id) : [];
 
-  useEscapeClose(detailsId !== null || deletingId !== null, () => { setDetailsId(null); setDeletingId(null); });
 
   // ---------- keyboard scheme ----------
   function enterTo(next: React.RefObject<HTMLElement | null>) {
@@ -1033,111 +1076,98 @@ export default function GoldCastPage() {
                             <ActionStack>
                               <ActionButton action="details" onClick={() => void toggleDetails(d)}>
                                 
-                                {detailsId === d.id ? 'Close' : 'Details'}
+                                Details
                               </ActionButton>
-                              {!showDeleted && d.status === 'draft' && !d.is_return && (
-                                <>
-                                  <ActionButton action="edit" onClick={() => openEdit(d)}>
-                                    
-                                    Edit
-                                  </ActionButton>
-                                  <ActionButton action="post" disabled={busy} onClick={() => void openPostConfirm(d)}>
-                                    
-                                    Post
-                                  </ActionButton>
-                                  <ActionButton action="delete" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
-                                    
-                                    Delete
-                                  </ActionButton>
-                                </>
-                              )}
-                              {!showDeleted && d.status === 'posted' && !d.is_return && (
-                                <ActionButton action="return" onClick={() => void openReturn(d)}>
-                                  
-                                  Return
-                                </ActionButton>
-                              )}
-                              {showDeleted && (
-                                <ActionButton action="restore" disabled={busy} onClick={() => setRestoring(d)}>
-                                  
-                                  Restore
-                                </ActionButton>
-                              )}
+                              {docActions(d)}
                             </ActionStack>
                           )}
                         </td>
                       </tr>
-                      {detailsId === d.id && (
-                        <DetailsRow colSpan={6}>
-                          {showDeleted ? (
-                            <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
-                              <span><span className="gv-muted">Party: </span>{d.party_name}</span>
-                              <span><span className="gv-muted">Date: </span>{fmtDate(d.doc_date)}</span>
-                              <span><span className="gv-muted">Lines: </span>{d.line_count}</span>
-                              {d.delete_reason && <span><span className="gv-muted">Delete reason: </span>{d.delete_reason}</span>}
-                            </div>
-                          ) : view && view.id === d.id ? (
-                            <>
-<p className="gv-muted" style={{ margin: '0.35rem 0' }}>
-              Party: <strong style={{ color: 'var(--gv-ink)' }}>{view.party_name}</strong> ·{' '}
-              {view.status === 'posted'
-                ? <>Company document no. {view.company_doc_no ?? '—'} · Branch serial {view.branch_serial_no ?? '—'}</>
-                : 'Draft — numbers are assigned on posting.'}
-              {view.is_return && <> · Return of the original document</>}
-              {view.gold_rate != null && <> · Gold rate: <strong style={{ color: 'var(--gv-ink)' }}>Rs {fmtRs(view.gold_rate)} /g</strong></>}
-            </p>
-            <div className="gv-table-wrap">
-              <table className="gv-table">
-                <thead>
-                  <tr><th>Product</th><th className="gv-num">Cast (g)</th><th className="gv-num">Waste /10 g</th><th className="gv-num">Waste (g)</th><th className="gv-num">Total (g)</th><th className="gv-num">Purity /96</th><th className="gv-num">Impurity (g)</th><th className="gv-num">Net (g)</th></tr>
-                </thead>
-                <tbody>
-                  {view.lines.map((l) => (
-                    <tr key={l.id}>
-                      <td>{l.product_name}{l.product_sku ? <span className="gv-muted"> — {l.product_sku}</span> : ''}</td>
-                      <td className="gv-num">{fmtGold(l.cast_weight)}</td>
-                      <td className="gv-num">{fmtGold4(l.waste_per_ten)}</td>
-                      <td className="gv-num">{fmtGold4(l.waste)}</td>
-                      <td className="gv-num">{fmtGold4(l.tot_weight)}</td>
-                      <td className="gv-num">{fmtGold4(l.purity_factor)}</td>
-                      <td className="gv-num">{fmtGold4(l.impurity_weight)}</td>
-                      <td className="gv-num">{fmtGold4(l.net_weight)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-                <tfoot>
-                  <tr>
-                    <td><strong>Totals</strong></td>
-                    <td className="gv-num"><strong>{fmtGold(view.totals.cast_weight)}</strong></td>
-                    <td></td><td></td><td></td><td></td><td></td>
-                    <td className="gv-num"><strong>{fmtGold4(view.totals.net_weight)}</strong></td>
-                  </tr>
-                </tfoot>
-              </table>
-            </div>
-            <p style={{ margin: '0.5rem 0 0' }}>
-              Settlement received — Gold: {fmtGold(view.receive_gold)} g
-              {Number(view.converted_gold) > 0 && <> (of which converted from cash: {fmtGold(view.converted_gold)} g)</>}
-              {' '}· Cash: Rs {fmtRs(view.receive_amount)}.
-            </p>
-            {view.status === 'posted' && view.posted_gold_delta !== null && (
-              <p style={{ margin: '0.5rem 0 0' }}>
-                Posted effect on the party&apos;s balance — Gold: {fmtGold(view.posted_gold_delta)} g · Cash: Rs {fmtRs(view.posted_amount_delta ?? '0')}.
-              </p>
-            )}
-            {view.narration && <p style={{ margin: '0.5rem 0 0' }}>Narration: {view.narration}</p>}
-                            </>
-                          ) : (
-                            <p className="gv-muted" style={{ margin: 0 }}>Loading…</p>
-                          )}
-                        </DetailsRow>
-                      )}
                     </Fragment>
                   ))}
                 </tbody>
               </table>
             </div>
           </>
+        )}
+
+
+        {detailsDoc && (
+          <DetailsDialog
+            wide
+            title={detailsDoc.company_doc_no ?? 'Draft'}
+            badge={showDeleted
+              ? <DeletedBadge />
+              : detailsDoc.is_return
+                ? <ToneBadge tone="muted">Return</ToneBadge>
+                : detailsDoc.status === 'posted'
+                  ? <ToneBadge tone="ok">Posted</ToneBadge>
+                  : <ToneBadge tone="muted">Draft</ToneBadge>}
+            onClose={() => setDetailsId(null)}
+            actions={docActions(detailsDoc)}
+          >
+                      {showDeleted ? (
+                        <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+                          <span><span className="gv-muted">Party: </span>{detailsDoc.party_name}</span>
+                          <span><span className="gv-muted">Date: </span>{fmtDate(detailsDoc.doc_date)}</span>
+                          <span><span className="gv-muted">Lines: </span>{detailsDoc.line_count}</span>
+                          {detailsDoc.delete_reason && <span><span className="gv-muted">Delete reason: </span>{detailsDoc.delete_reason}</span>}
+                        </div>
+                      ) : view && view.id === detailsDoc.id ? (
+                        <>
+            <p className="gv-muted" style={{ margin: '0.35rem 0' }}>
+                          Party: <strong style={{ color: 'var(--gv-ink)' }}>{view.party_name}</strong> ·{' '}
+                          {view.status === 'posted'
+            ? <>Company document no. {view.company_doc_no ?? '—'} · Branch serial {view.branch_serial_no ?? '—'}</>
+            : 'Draft — numbers are assigned on posting.'}
+                          {view.is_return && <> · Return of the original document</>}
+                          {view.gold_rate != null && <> · Gold rate: <strong style={{ color: 'var(--gv-ink)' }}>Rs {fmtRs(view.gold_rate)} /g</strong></>}
+                        </p>
+                        <div className="gv-table-wrap">
+                          <table className="gv-table">
+            <thead>
+              <tr><th>Product</th><th className="gv-num">Cast (g)</th><th className="gv-num">Waste /10 g</th><th className="gv-num">Waste (g)</th><th className="gv-num">Total (g)</th><th className="gv-num">Purity /96</th><th className="gv-num">Impurity (g)</th><th className="gv-num">Net (g)</th></tr>
+            </thead>
+            <tbody>
+              {view.lines.map((l) => (
+                <tr key={l.id}>
+                  <td>{l.product_name}{l.product_sku ? <span className="gv-muted"> — {l.product_sku}</span> : ''}</td>
+                  <td className="gv-num">{fmtGold(l.cast_weight)}</td>
+                  <td className="gv-num">{fmtGold4(l.waste_per_ten)}</td>
+                  <td className="gv-num">{fmtGold4(l.waste)}</td>
+                  <td className="gv-num">{fmtGold4(l.tot_weight)}</td>
+                  <td className="gv-num">{fmtGold4(l.purity_factor)}</td>
+                  <td className="gv-num">{fmtGold4(l.impurity_weight)}</td>
+                  <td className="gv-num">{fmtGold4(l.net_weight)}</td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr>
+                <td><strong>Totals</strong></td>
+                <td className="gv-num"><strong>{fmtGold(view.totals.cast_weight)}</strong></td>
+                <td></td><td></td><td></td><td></td><td></td>
+                <td className="gv-num"><strong>{fmtGold4(view.totals.net_weight)}</strong></td>
+              </tr>
+            </tfoot>
+                          </table>
+                        </div>
+                        <p style={{ margin: '0.5rem 0 0' }}>
+                          Settlement received — Gold: {fmtGold(view.receive_gold)} g
+                          {Number(view.converted_gold) > 0 && <> (of which converted from cash: {fmtGold(view.converted_gold)} g)</>}
+                          {' '}· Cash: Rs {fmtRs(view.receive_amount)}.
+                        </p>
+                        {view.status === 'posted' && view.posted_gold_delta !== null && (
+                          <p style={{ margin: '0.5rem 0 0' }}>
+            Posted effect on the party&apos;s balance — Gold: {fmtGold(view.posted_gold_delta)} g · Cash: Rs {fmtRs(view.posted_amount_delta ?? '0')}.
+                          </p>
+                        )}
+                        {view.narration && <p style={{ margin: '0.5rem 0 0' }}>Narration: {view.narration}</p>}
+                        </>
+                      ) : (
+                        <p className="gv-muted" style={{ margin: 0 }}>Loading…</p>
+                      )}
+          </DetailsDialog>
         )}
 
         {/* ---------- post confirmation ---------- */}

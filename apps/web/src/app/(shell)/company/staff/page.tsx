@@ -6,9 +6,9 @@ import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ActionButton, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow,
+  ActionButton, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsDialog,
   InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle,
-  StatusSwitch, ToneBadge, useEscapeClose,
+  StatusSwitch, ToneBadge,
 } from '@/components/record-actions';
 
 interface StaffBranch { id: string; name: string; is_primary?: boolean }
@@ -56,7 +56,6 @@ export default function CompanyStaffPage() {
   const [confirmRestore, setConfirmRestore] = useState<Staff | null>(null);
   const [detailsId, setDetailsId] = useState<string | null>(null);
   const [detailsOverrides, setDetailsOverrides] = useState<Override[] | null>(null);
-  useEscapeClose(detailsId !== null, () => setDetailsId(null));
   const [deleteReason, setDeleteReason] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -109,6 +108,7 @@ export default function CompanyStaffPage() {
   }
 
   async function startEdit(s: Staff) {
+    setDetailsId(null);
     setEditing(s);
     setEditRoles(s.roles.map((r) => r.id));
     setEditBranches(s.branches.map((b) => b.id));
@@ -155,7 +155,7 @@ export default function CompanyStaffPage() {
     setBusy(true); setError(''); setNotice('');
     try {
       await api(`/company/staff/${id}/reset-password`, { method: 'POST', body: JSON.stringify({ newPassword: resetPassword }) });
-      setResetId(null); setResetPassword(''); setNotice('Password reset.');
+      setResetId(null); setResetPassword(''); setDetailsId(null); setNotice('Password reset.');
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
@@ -163,7 +163,7 @@ export default function CompanyStaffPage() {
     setBusy(true); setError(''); setNotice('');
     try {
       const res = await api<{ sessionsRevoked: number }>(`/company/staff/${id}/reset-totp`, { method: 'POST', body: '{}' });
-      setResetTotpId(null);
+      setResetTotpId(null); setDetailsId(null);
       setNotice(`Authenticator reset — the employee enrols a new one at their next sign-in. ${res.sessionsRevoked} session(s) revoked.`);
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
@@ -173,7 +173,7 @@ export default function CompanyStaffPage() {
     setBusy(true); setError('');
     try {
       await api(`/company/staff/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: deleteReason.trim() }) });
-      setDeletingId(null); setDeleteReason(''); setNotice('Staff account deleted.');
+      setDeletingId(null); setDeleteReason(''); setDetailsId(null); setNotice('Staff account deleted.');
       load(showDeleted);
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
@@ -182,6 +182,7 @@ export default function CompanyStaffPage() {
     setBusy(true); setError(''); setNotice('');
     try {
       await api(`/company/staff/${id}/restore`, { method: 'POST', body: '{}' });
+      setDetailsId(null);
       setNotice('Staff account restored.');
       load(showDeleted);
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
@@ -196,8 +197,7 @@ export default function CompanyStaffPage() {
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
-  async function toggleDetails(s: Staff) {
-    if (detailsId === s.id) { setDetailsId(null); return; }
+  async function openDetails(s: Staff) {
     setDetailsId(s.id);
     setDetailsOverrides(null);
     try { setDetailsOverrides(await api<Override[]>(`/company/staff/${s.id}/rights`)); }
@@ -230,6 +230,38 @@ export default function CompanyStaffPage() {
       <input type="checkbox" checked={checked} onChange={onChange} /> {label}
     </label>
   );
+
+  // The record's action set (Details excluded), rendered identically
+  // in the table row and in the Details pop-up footer.
+  function staffActions(s: Staff) {
+    return (
+      <>
+        {!showDeleted && (
+          <>
+            <ActionButton action="edit" onClick={() => void startEdit(s)}>
+              Edit
+            </ActionButton>
+            <ActionButton action="resetPassword" onClick={() => { setResetId(s.id); setResetPassword(''); }}>
+              Reset password
+            </ActionButton>
+            <ActionButton action="resetAuthenticator" onClick={() => setResetTotpId(s.id)}>
+              Reset authenticator
+            </ActionButton>
+            <ActionButton action="delete" onClick={() => { setDeletingId(s.id); setDeleteReason(''); }}>
+              Delete
+            </ActionButton>
+          </>
+        )}
+        {showDeleted && (
+          <ActionButton action="restore" disabled={busy} onClick={() => setConfirmRestore(s)}>
+            Restore
+          </ActionButton>
+        )}
+      </>
+    );
+  }
+
+  const detailsStaff = detailsId ? (rows ?? []).find((s) => s.id === detailsId) ?? null : null;
 
   return (
     <div>
@@ -390,59 +422,14 @@ export default function CompanyStaffPage() {
                     />
                   ) : (
                     <>
-                      <ActionButton action="details" onClick={() => void toggleDetails(s)}>
-                        
-                        {detailsId === s.id ? 'Close' : 'Details'}
+                      <ActionButton action="details" onClick={() => void openDetails(s)}>
+                        Details
                       </ActionButton>
-                      {!showDeleted && (
-                        <>
-                          <ActionButton action="edit" onClick={() => void startEdit(s)}>
-                            
-                            Edit
-                          </ActionButton>
-                          <ActionButton action="resetPassword" onClick={() => { setResetId(s.id); setResetPassword(''); }}>
-                            
-                            Reset password
-                          </ActionButton>
-                          <ActionButton action="resetAuthenticator" onClick={() => setResetTotpId(s.id)}>
-                            
-                            Reset authenticator
-                          </ActionButton>
-                          <ActionButton action="delete" onClick={() => { setDeletingId(s.id); setDeleteReason(''); }}>
-                            
-                            Delete
-                          </ActionButton>
-                        </>
-                      )}
-                      {showDeleted && (
-                        <ActionButton action="restore" disabled={busy} onClick={() => setConfirmRestore(s)}>
-                          
-                          Restore
-                        </ActionButton>
-                      )}
+                      {staffActions(s)}
                     </>
                   )}
                 </td>
               </tr>
-              {detailsId === s.id && (
-                <DetailsRow colSpan={6}>
-                  <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
-                    <span><span className="gv-muted">Employee: </span>{s.full_name}</span>
-                    <span><span className="gv-muted">Login email: </span>{s.login_email ?? '—'}</span>
-                    <span><span className="gv-muted">Status: </span>{showDeleted ? 'Deleted' : s.is_active ? 'Active' : 'Inactive'}</span>
-                    <span><span className="gv-muted">Home branch: </span>{branchName(s.home_branch_id)}</span>
-                    <span><span className="gv-muted">Branches: </span>{s.branches.map((b) => b.name).join(', ') || '—'}</span>
-                    <span><span className="gv-muted">Roles: </span>{s.roles.map((r) => r.name).join(', ') || '—'}</span>
-                    <span><span className="gv-muted">Authenticator: </span>{s.totp_enrolled ? 'Enrolled' : 'Not enrolled'}</span>
-                    <span><span className="gv-muted">Last sign-in: </span>{s.last_login_at ? new Date(s.last_login_at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : 'Never'}</span>
-                    <span>
-                      <span className="gv-muted">Rights overrides: </span>
-                      {detailsOverrides === null ? 'Loading…' : detailsOverrides.length === 0 ? 'None' : detailsOverrides.map((o) => `${o.effect} ${o.right_key}`).join(', ')}
-                    </span>
-                    {showDeleted && s.delete_reason && <span><span className="gv-muted">Delete reason: </span>{s.delete_reason}</span>}
-                  </div>
-                </DetailsRow>
-              )}
               </Fragment>
             ))}
           </tbody>
@@ -453,6 +440,32 @@ export default function CompanyStaffPage() {
       </>
       )}
 
+      {detailsStaff && (
+        <DetailsDialog
+          title={detailsStaff.full_name}
+          badge={showDeleted
+            ? <DeletedBadge />
+            : <ToneBadge tone={detailsStaff.is_active ? 'ok' : 'muted'}>{detailsStaff.is_active ? 'Active' : 'Inactive'}</ToneBadge>}
+          onClose={() => setDetailsId(null)}
+          actions={staffActions(detailsStaff)}
+        >
+                <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+                  <span><span className="gv-muted">Employee: </span>{detailsStaff.full_name}</span>
+                  <span><span className="gv-muted">Login email: </span>{detailsStaff.login_email ?? '—'}</span>
+                  <span><span className="gv-muted">Status: </span>{showDeleted ? 'Deleted' : detailsStaff.is_active ? 'Active' : 'Inactive'}</span>
+                  <span><span className="gv-muted">Home branch: </span>{branchName(detailsStaff.home_branch_id)}</span>
+                  <span><span className="gv-muted">Branches: </span>{detailsStaff.branches.map((b) => b.name).join(', ') || '—'}</span>
+                  <span><span className="gv-muted">Roles: </span>{detailsStaff.roles.map((r) => r.name).join(', ') || '—'}</span>
+                  <span><span className="gv-muted">Authenticator: </span>{detailsStaff.totp_enrolled ? 'Enrolled' : 'Not enrolled'}</span>
+                  <span><span className="gv-muted">Last sign-in: </span>{detailsStaff.last_login_at ? new Date(detailsStaff.last_login_at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : 'Never'}</span>
+                  <span>
+                    <span className="gv-muted">Rights overrides: </span>
+                    {detailsOverrides === null ? 'Loading…' : detailsOverrides.length === 0 ? 'None' : detailsOverrides.map((o) => `${o.effect} ${o.right_key}`).join(', ')}
+                  </span>
+                  {showDeleted && detailsStaff.delete_reason && <span><span className="gv-muted">Delete reason: </span>{detailsStaff.delete_reason}</span>}
+                </div>
+        </DetailsDialog>
+      )}
       {confirmToggle && (
         <ConfirmAction
           title={confirmToggle.is_active ? 'Deactivate employee' : 'Activate employee'}

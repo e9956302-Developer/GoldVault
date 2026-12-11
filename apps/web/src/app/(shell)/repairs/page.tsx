@@ -7,8 +7,8 @@ import { formEnterChain, usePageShortcuts } from '@/components/use-page-shortcut
 import { ShortcutStrip, type StripKey } from '@/components/shortcut-strip';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ActionButton, ActionStack, ConfirmAction, DeletedBadge, DetailsRow,
-  ListEmpty, ListLoading, ShowDeletedToggle, ToneBadge, useEscapeClose,
+  ActionButton, ActionStack, ConfirmAction, DeletedBadge, DetailsDialog,
+  ListEmpty, ListLoading, ShowDeletedToggle, ToneBadge,
 } from '@/components/record-actions';
 
 // Repair Jobs (spec section 9.7) + Return (section 5A) — RP / RPR.
@@ -189,7 +189,6 @@ export default function RepairsPage() {
   }, [fail]);
 
   async function toggleDetails(job: RepairRow) {
-    if (detailsId === job.id) { setDetailsId(null); return; }
     setDetailsId(job.id);
     if (showDeleted) return;
     fail('');
@@ -257,6 +256,7 @@ export default function RepairsPage() {
     setBusy(true); fail(''); setNotice('');
     try {
       await api(`/repairs/${job.id}/status`, { method: 'POST', body: JSON.stringify({ status }) });
+      setDetailsId(null);
       notify(status === 'in_workshop'
         ? `Job ${job.company_doc_no ?? ''} is now in the workshop.`
         : `Job ${job.company_doc_no ?? ''} is ready for delivery.`);
@@ -272,6 +272,7 @@ export default function RepairsPage() {
     setDPaidAmount('');
     setDDeliveryWeight(String(job.gross_weight_intake ?? '0'));
     setDSessionId('');
+    setDetailsId(null);
     setReturnFor(null);
   }
 
@@ -318,6 +319,7 @@ export default function RepairsPage() {
   function openReturn(job: RepairRow) {
     setReturnFor(job);
     setReturnDate(today()); setReturnSessionId(''); setReturnNarration('');
+    setDetailsId(null);
     setDeliverFor(null);
   }
 
@@ -349,8 +351,6 @@ export default function RepairsPage() {
     finally { setBusy(false); setReturnConfirm(false); }
   }
 
-  useEscapeClose(detailsId !== null, () => setDetailsId(null));
-
   // REQ-139 shortcuts: active only while the Create tab shows the intake
   // form (deliver/return panels keep their existing behaviour — F10 still
   // focuses the deliver "Paid now" field via the shell's data-hotkey scheme).
@@ -375,6 +375,44 @@ export default function RepairsPage() {
   const deliverSessions = deliverFor ? openSessionsFor(deliverFor.branch_id) : [];
   const returnSessions = returnFor ? openSessionsFor(returnFor.branch_id) : [];
   const canReturn = (j: RepairRow) => !j.is_return && j.status !== 'cancelled';
+
+  // The record's action set (Details excluded), rendered identically
+  // in the table row and in the Details pop-up footer. Deleted jobs
+  // have no actions (no delete/restore route) — Details only.
+  function jobActions(j: RepairRow) {
+    return (
+      <>
+        {!showDeleted && !j.is_return && j.status === 'received' && (
+          <ActionButton action="startWork" disabled={busy} onClick={() => setStatusConfirm({ job: j, status: 'in_workshop', label: 'Start work' })}>
+            Start work
+          </ActionButton>
+        )}
+        {!showDeleted && !j.is_return && j.status === 'in_workshop' && (
+          <ActionButton action="markReady" disabled={busy} onClick={() => setStatusConfirm({ job: j, status: 'ready', label: 'Mark ready' })}>
+            Mark ready
+          </ActionButton>
+        )}
+        {!showDeleted && !j.is_return && j.status === 'ready' && (
+          <>
+            <ActionButton action="deliver" disabled={busy} onClick={() => openDeliver(j)}>
+              Deliver
+            </ActionButton>
+            <ActionButton action="backToWorkshop" disabled={busy} onClick={() => setStatusConfirm({ job: j, status: 'in_workshop', label: 'Back to workshop' })}>
+              Back to workshop
+            </ActionButton>
+          </>
+        )}
+        {!showDeleted && canReturn(j) && (
+          <ActionButton action="return" onClick={() => openReturn(j)}>
+            Cancel job (Return)
+          </ActionButton>
+        )}
+      </>
+    );
+  }
+
+  const detailsJob = detailsId ? (shownJobs ?? []).find((j) => j.id === detailsId) ?? null : null;
+
 
   return (
     <div>
@@ -526,52 +564,39 @@ export default function RepairsPage() {
                       <td>
                         <ActionStack>
                           <ActionButton action="details" onClick={() => void toggleDetails(j)}>
-                            
-                            {detailsId === j.id ? 'Close' : 'Details'}
+                            Details
                           </ActionButton>
-                          {!showDeleted && !j.is_return && j.status === 'received' && (
-                            <ActionButton action="startWork" disabled={busy} onClick={() => setStatusConfirm({ job: j, status: 'in_workshop', label: 'Start work' })}>
-                              
-                              Start work
-                            </ActionButton>
-                          )}
-                          {!showDeleted && !j.is_return && j.status === 'in_workshop' && (
-                            <ActionButton action="markReady" disabled={busy} onClick={() => setStatusConfirm({ job: j, status: 'ready', label: 'Mark ready' })}>
-                              
-                              Mark ready
-                            </ActionButton>
-                          )}
-                          {!showDeleted && !j.is_return && j.status === 'ready' && (
-                            <>
-                              <ActionButton action="deliver" disabled={busy} onClick={() => openDeliver(j)}>
-                                
-                                Deliver
-                              </ActionButton>
-                              <ActionButton action="backToWorkshop" disabled={busy} onClick={() => setStatusConfirm({ job: j, status: 'in_workshop', label: 'Back to workshop' })}>
-                                
-                                Back to workshop
-                              </ActionButton>
-                            </>
-                          )}
-                          {!showDeleted && canReturn(j) && (
-                            <ActionButton action="return" onClick={() => openReturn(j)}>
-                              
-                              Cancel job (Return)
-                            </ActionButton>
-                          )}
+                          {jobActions(j)}
                         </ActionStack>
                       </td>
                     </tr>
-                    {detailsId === j.id && (
-                      <DetailsRow colSpan={6}>
+                  </Fragment>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+      {detailsJob && (
+        <DetailsDialog
+          wide
+          title={detailsJob.company_doc_no ?? '—'}
+          badge={showDeleted
+            ? <DeletedBadge />
+            : detailsJob.is_return
+              ? <ToneBadge tone="muted">Return</ToneBadge>
+              : <ToneBadge tone={detailsJob.status === 'delivered' ? 'ok' : detailsJob.status === 'cancelled' ? 'danger' : 'muted'}>{STATUS_LABEL[detailsJob.status] ?? detailsJob.status}</ToneBadge>}
+          onClose={() => setDetailsId(null)}
+          actions={jobActions(detailsJob)}
+        >
                         {showDeleted ? (
                           <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
-                            <span><span className="gv-muted">Customer: </span>{j.customer_name}</span>
-                            <span><span className="gv-muted">Item: </span>{j.item_description}</span>
-                            <span><span className="gv-muted">Date: </span>{fmtDate(j.doc_date)}</span>
-                            {j.delete_reason && <span><span className="gv-muted">Delete reason: </span>{j.delete_reason}</span>}
+                            <span><span className="gv-muted">Customer: </span>{detailsJob.customer_name}</span>
+                            <span><span className="gv-muted">Item: </span>{detailsJob.item_description}</span>
+                            <span><span className="gv-muted">Date: </span>{fmtDate(detailsJob.doc_date)}</span>
+                            {detailsJob.delete_reason && <span><span className="gv-muted">Delete reason: </span>{detailsJob.delete_reason}</span>}
                           </div>
-                        ) : view && view.id === j.id ? (
+                        ) : view && view.id === detailsJob.id ? (
                           <>
 <p className="gv-muted" style={{ margin: '0.35rem 0' }}>
             Company job no. {view.company_doc_no ?? '—'} · Branch serial {view.branch_serial_no ?? '—'} ·{' '}
@@ -638,14 +663,7 @@ export default function RepairsPage() {
                         ) : (
                           <p className="gv-muted" style={{ margin: 0 }}>Loading…</p>
                         )}
-                      </DetailsRow>
-                    )}
-                  </Fragment>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </>
+        </DetailsDialog>
       )}
       {showDeleted && (
         <p className="gv-muted" style={{ fontSize: '0.85rem' }}>

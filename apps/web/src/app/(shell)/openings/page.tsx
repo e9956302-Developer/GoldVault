@@ -6,8 +6,8 @@ import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ActionButton, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow,
-  InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle, ToneBadge, useEscapeClose,
+  ActionButton, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsDialog,
+  InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle, ToneBadge,
 } from '@/components/record-actions';
 
 // Openings (spec 9.11, Gate 0): load a branch's starting position — party
@@ -307,7 +307,6 @@ function BalanceSection(props: SectionShared & {
   const shownDocs = props.showDeleted ? props.deletedDocs : docs;
   const pager = useRecordPager(shownDocs ?? [], docText);
   const [detailsId, setDetailsId] = useState<string | null>(null);
-  useEscapeClose(detailsId !== null, () => setDetailsId(null));
 
   const branchOpened = branch.is_opened;
   const effectiveAdjustment = branchOpened ? true : isAdjustment;
@@ -339,6 +338,7 @@ function BalanceSection(props: SectionShared & {
   }
 
   async function openEdit(doc: DocRow) {
+    setDetailsId(null);
     props.fail(''); props.notify('');
     try {
       const detail = await api<BalanceDetail>(`/openings/balance/${doc.id}`);
@@ -356,7 +356,6 @@ function BalanceSection(props: SectionShared & {
   }
 
   async function toggleDetails(doc: DocRow) {
-    if (detailsId === doc.id) { setDetailsId(null); return; }
     setDetailsId(doc.id);
     if (props.showDeleted) return;
     props.fail('');
@@ -369,7 +368,6 @@ function BalanceSection(props: SectionShared & {
     try {
       const detail = await api<BalanceDetail>(`/openings/balance/${doc.id}`);
       setConfirm({ doc, detail });
-      setView(null);
     } catch (err: any) { props.fail(err.message); }
   }
 
@@ -430,6 +428,7 @@ function BalanceSection(props: SectionShared & {
       const companyNo = r.companyDocNo ?? r.company_doc_no ?? '';
       const serialNo = r.branchSerialNo ?? r.branch_serial_no ?? '';
       setConfirm(null);
+      setDetailsId(null);
       const fresh = await props.reload();
       let msg = `Posted — Company document no. ${companyNo} · Branch serial ${serialNo}.`;
       if (fresh?.is_opened && !branchOpened) msg += ` ${branch.name} is now opened.`;
@@ -446,7 +445,7 @@ function BalanceSection(props: SectionShared & {
     setBusy(true); props.fail('');
     try {
       await api(`/openings/balance/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: deleteReason.trim() }) });
-      setDeletingId(null); setDeleteReason('');
+      setDeletingId(null); setDeleteReason(''); setDetailsId(null);
       props.notify('Draft deleted.');
       if (editingId === id) { resetForm(); setTab('existing'); }
       await props.reload();
@@ -457,6 +456,7 @@ function BalanceSection(props: SectionShared & {
     setBusy(true); props.fail(''); props.notify('');
     try {
       await api(`/openings/balance/${id}/restore`, { method: 'POST', body: '{}' });
+      setDetailsId(null);
       props.notify('Draft restored.');
       await props.reload();
     } catch (err: any) { props.fail(err.message); } finally { setBusy(false); }
@@ -490,6 +490,41 @@ function BalanceSection(props: SectionShared & {
             ? () => setDeletingId(null)
             : undefined,
   });
+
+  // The record's action set (Details excluded), rendered identically
+  // in the table row and in the Details pop-up footer. Edit closes the
+  // pop-up into the form; Post/Delete/Restore stack their Rule 14
+  // confirmation on top of it.
+  function docActions(d: DocRow) {
+    return (
+      <>
+        {!props.showDeleted && d.status === 'draft' && (
+          <>
+            <ActionButton action="edit" onClick={() => void openEdit(d)}>
+              
+              Edit
+            </ActionButton>
+            <ActionButton action="post" disabled={busy} onClick={() => void openPostConfirm(d)}>
+              
+              Post
+            </ActionButton>
+            <ActionButton action="delete" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
+              
+              Delete
+            </ActionButton>
+          </>
+        )}
+        {props.showDeleted && (
+          <ActionButton action="restore" disabled={busy} onClick={() => setRestoring(d)}>
+            
+            Restore
+          </ActionButton>
+        )}
+      </>
+    );
+  }
+
+  const detailsDoc = detailsId ? (shownDocs ?? []).find((d) => d.id === detailsId) ?? null : null;
 
   return (
     <div className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
@@ -649,76 +684,62 @@ function BalanceSection(props: SectionShared & {
                           <>
                             <ActionButton action="details" onClick={() => void toggleDetails(d)}>
                               
-                              {detailsId === d.id ? 'Close' : 'Details'}
+                              Details
                             </ActionButton>
-                            {!props.showDeleted && d.status === 'draft' && (
-                              <>
-                                <ActionButton action="edit" onClick={() => void openEdit(d)}>
-                                  
-                                  Edit
-                                </ActionButton>
-                                <ActionButton action="post" disabled={busy} onClick={() => void openPostConfirm(d)}>
-                                  
-                                  Post
-                                </ActionButton>
-                                <ActionButton action="delete" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
-                                  
-                                  Delete
-                                </ActionButton>
-                              </>
-                            )}
-                            {props.showDeleted && (
-                              <ActionButton action="restore" disabled={busy} onClick={() => setRestoring(d)}>
-                                
-                                Restore
-                              </ActionButton>
-                            )}
+                            {docActions(d)}
                           </>
                         )}
                       </td>
                     </tr>
-                    {detailsId === d.id && (
-                      <DetailsRow colSpan={6}>
-                        {props.showDeleted ? (
-                          <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
-                            <span><span className="gv-muted">Document: </span>{d.company_doc_no ?? 'Draft'}</span>
-                            <span><span className="gv-muted">As-of date: </span>{fmtDate(d.as_of_date)}</span>
-                            <span><span className="gv-muted">Lines: </span>{Number(d.line_count)}</span>
-                            <span><span className="gv-muted">Totals: </span>{fmtGold(d.total_gold ?? 0)} g / Rs {fmtRs(d.total_amount ?? 0)}</span>
-                            {d.delete_reason && <span><span className="gv-muted">Delete reason: </span>{d.delete_reason}</span>}
-                          </div>
-                        ) : !view || view.id !== d.id ? (
-                          <span className="gv-muted">Loading…</span>
-                        ) : (
-                          <>
-                            <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap', marginBottom: '0.5rem' }}>
-                              <span><span className="gv-muted">As-of date: </span>{fmtDate(view.as_of_date)}</span>
-                              {view.status === 'posted' && <span><span className="gv-muted">Company document no.: </span>{view.company_doc_no ?? '—'}</span>}
-                              {view.status === 'posted' && <span><span className="gv-muted">Branch serial: </span>{view.branch_serial_no ?? '—'}</span>}
-                              {view.is_adjustment && <span><span className="gv-muted">Adjustment: </span>{view.adjustment_reason ?? 'Yes'}</span>}
-                            </div>
-                            <div className="gv-table-wrap">
-                            <table className="gv-table">
-                              <thead><tr><th>Party</th><th className="gv-num">Gold (g)</th><th className="gv-num">Amount (Rs)</th></tr></thead>
-                              <tbody>
-                                {view.lines.map((l) => (
-                                  <tr key={l.id ?? l.party_id}><td>{l.party_name ?? partyName(l.party_id)}</td><td className="gv-num">{fmtGold(l.gold)}</td><td className="gv-num">{fmtRs(l.amount)}</td></tr>
-                                ))}
-                                {view.lines.length === 0 && <tr><td colSpan={3} className="gv-muted">No lines.</td></tr>}
-                              </tbody>
-                              <tfoot><tr><td><strong>Totals</strong></td><td className="gv-num"><strong>{fmtGold(view.totals.gold)}</strong></td><td className="gv-num"><strong>{fmtRs(view.totals.amount)}</strong></td></tr></tfoot>
-                            </table>
-                            </div>
-                          </>
-                        )}
-                      </DetailsRow>
-                    )}
                     </Fragment>
                   ))}
                 </tbody>
               </table>
               </div>
             </>
+          )}
+
+          {detailsDoc && (
+            <DetailsDialog
+              wide
+              title={detailsDoc.company_doc_no ?? 'Draft'}
+              badge={<StatusBadge doc={detailsDoc} />}
+              onClose={() => setDetailsId(null)}
+              actions={docActions(detailsDoc)}
+            >
+              {props.showDeleted ? (
+                <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+                  <span><span className="gv-muted">Document: </span>{detailsDoc.company_doc_no ?? 'Draft'}</span>
+                  <span><span className="gv-muted">As-of date: </span>{fmtDate(detailsDoc.as_of_date)}</span>
+                  <span><span className="gv-muted">Lines: </span>{Number(detailsDoc.line_count)}</span>
+                  <span><span className="gv-muted">Totals: </span>{fmtGold(detailsDoc.total_gold ?? 0)} g / Rs {fmtRs(detailsDoc.total_amount ?? 0)}</span>
+                  {detailsDoc.delete_reason && <span><span className="gv-muted">Delete reason: </span>{detailsDoc.delete_reason}</span>}
+                </div>
+              ) : !view || view.id !== detailsDoc.id ? (
+                <span className="gv-muted">Loading…</span>
+              ) : (
+                <>
+                  <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap', marginBottom: '0.5rem' }}>
+                    <span><span className="gv-muted">As-of date: </span>{fmtDate(view.as_of_date)}</span>
+                    {view.status === 'posted' && <span><span className="gv-muted">Company document no.: </span>{view.company_doc_no ?? '—'}</span>}
+                    {view.status === 'posted' && <span><span className="gv-muted">Branch serial: </span>{view.branch_serial_no ?? '—'}</span>}
+                    {view.is_adjustment && <span><span className="gv-muted">Adjustment: </span>{view.adjustment_reason ?? 'Yes'}</span>}
+                  </div>
+                  <div className="gv-table-wrap">
+                  <table className="gv-table">
+                    <thead><tr><th>Party</th><th className="gv-num">Gold (g)</th><th className="gv-num">Amount (Rs)</th></tr></thead>
+                    <tbody>
+                      {view.lines.map((l) => (
+                        <tr key={l.id ?? l.party_id}><td>{l.party_name ?? partyName(l.party_id)}</td><td className="gv-num">{fmtGold(l.gold)}</td><td className="gv-num">{fmtRs(l.amount)}</td></tr>
+                      ))}
+                      {view.lines.length === 0 && <tr><td colSpan={3} className="gv-muted">No lines.</td></tr>}
+                    </tbody>
+                    <tfoot><tr><td><strong>Totals</strong></td><td className="gv-num"><strong>{fmtGold(view.totals.gold)}</strong></td><td className="gv-num"><strong>{fmtRs(view.totals.amount)}</strong></td></tr></tfoot>
+                  </table>
+                  </div>
+                </>
+              )}
+            </DetailsDialog>
           )}
 
           {confirm && (
@@ -792,7 +813,6 @@ function StockSection(props: SectionShared & {
   const shownDocs = props.showDeleted ? props.deletedDocs : docs;
   const pager = useRecordPager(shownDocs ?? [], docText);
   const [detailsId, setDetailsId] = useState<string | null>(null);
-  useEscapeClose(detailsId !== null, () => setDetailsId(null));
 
   const branchOpened = branch.is_opened;
   const effectiveAdjustment = branchOpened ? true : isAdjustment;
@@ -824,6 +844,7 @@ function StockSection(props: SectionShared & {
   }
 
   async function openEdit(doc: DocRow) {
+    setDetailsId(null);
     props.fail(''); props.notify('');
     try {
       const detail = await api<StockDetail>(`/openings/stock/${doc.id}`);
@@ -841,7 +862,6 @@ function StockSection(props: SectionShared & {
   }
 
   async function toggleDetails(doc: DocRow) {
-    if (detailsId === doc.id) { setDetailsId(null); return; }
     setDetailsId(doc.id);
     if (props.showDeleted) return;
     props.fail('');
@@ -854,7 +874,6 @@ function StockSection(props: SectionShared & {
     try {
       const detail = await api<StockDetail>(`/openings/stock/${doc.id}`);
       setConfirm({ doc, detail });
-      setView(null);
     } catch (err: any) { props.fail(err.message); }
   }
 
@@ -918,6 +937,7 @@ function StockSection(props: SectionShared & {
       const companyNo = r.companyDocNo ?? r.company_doc_no ?? '';
       const serialNo = r.branchSerialNo ?? r.branch_serial_no ?? '';
       setConfirm(null);
+      setDetailsId(null);
       const fresh = await props.reload();
       let msg = `Posted — Company document no. ${companyNo} · Branch serial ${serialNo}.`;
       if (fresh?.is_opened && !branchOpened) msg += ` ${branch.name} is now opened.`;
@@ -934,7 +954,7 @@ function StockSection(props: SectionShared & {
     setBusy(true); props.fail('');
     try {
       await api(`/openings/stock/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: deleteReason.trim() }) });
-      setDeletingId(null); setDeleteReason('');
+      setDeletingId(null); setDeleteReason(''); setDetailsId(null);
       props.notify('Draft deleted.');
       if (editingId === id) { resetForm(); setTab('existing'); }
       await props.reload();
@@ -945,6 +965,7 @@ function StockSection(props: SectionShared & {
     setBusy(true); props.fail(''); props.notify('');
     try {
       await api(`/openings/stock/${id}/restore`, { method: 'POST', body: '{}' });
+      setDetailsId(null);
       props.notify('Draft restored.');
       await props.reload();
     } catch (err: any) { props.fail(err.message); } finally { setBusy(false); }
@@ -978,6 +999,41 @@ function StockSection(props: SectionShared & {
             ? () => setDeletingId(null)
             : undefined,
   });
+
+  // The record's action set (Details excluded), rendered identically
+  // in the table row and in the Details pop-up footer. Edit closes the
+  // pop-up into the form; Post/Delete/Restore stack their Rule 14
+  // confirmation on top of it.
+  function docActions(d: DocRow) {
+    return (
+      <>
+        {!props.showDeleted && d.status === 'draft' && (
+          <>
+            <ActionButton action="edit" onClick={() => void openEdit(d)}>
+              
+              Edit
+            </ActionButton>
+            <ActionButton action="post" disabled={busy} onClick={() => void openPostConfirm(d)}>
+              
+              Post
+            </ActionButton>
+            <ActionButton action="delete" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
+              
+              Delete
+            </ActionButton>
+          </>
+        )}
+        {props.showDeleted && (
+          <ActionButton action="restore" disabled={busy} onClick={() => setRestoring(d)}>
+            
+            Restore
+          </ActionButton>
+        )}
+      </>
+    );
+  }
+
+  const detailsDoc = detailsId ? (shownDocs ?? []).find((d) => d.id === detailsId) ?? null : null;
 
   return (
     <div className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
@@ -1136,76 +1192,62 @@ function StockSection(props: SectionShared & {
                           <>
                             <ActionButton action="details" onClick={() => void toggleDetails(d)}>
                               
-                              {detailsId === d.id ? 'Close' : 'Details'}
+                              Details
                             </ActionButton>
-                            {!props.showDeleted && d.status === 'draft' && (
-                              <>
-                                <ActionButton action="edit" onClick={() => void openEdit(d)}>
-                                  
-                                  Edit
-                                </ActionButton>
-                                <ActionButton action="post" disabled={busy} onClick={() => void openPostConfirm(d)}>
-                                  
-                                  Post
-                                </ActionButton>
-                                <ActionButton action="delete" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
-                                  
-                                  Delete
-                                </ActionButton>
-                              </>
-                            )}
-                            {props.showDeleted && (
-                              <ActionButton action="restore" disabled={busy} onClick={() => setRestoring(d)}>
-                                
-                                Restore
-                              </ActionButton>
-                            )}
+                            {docActions(d)}
                           </>
                         )}
                       </td>
                     </tr>
-                    {detailsId === d.id && (
-                      <DetailsRow colSpan={6}>
-                        {props.showDeleted ? (
-                          <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
-                            <span><span className="gv-muted">Document: </span>{d.company_doc_no ?? 'Draft'}</span>
-                            <span><span className="gv-muted">As-of date: </span>{fmtDate(d.as_of_date)}</span>
-                            <span><span className="gv-muted">Lines: </span>{Number(d.line_count)}</span>
-                            <span><span className="gv-muted">Totals: </span>{fmtQty(d.total_qty ?? 0)} qty / {fmtGold(d.total_weight ?? 0)} g</span>
-                            {d.delete_reason && <span><span className="gv-muted">Delete reason: </span>{d.delete_reason}</span>}
-                          </div>
-                        ) : !view || view.id !== d.id ? (
-                          <span className="gv-muted">Loading…</span>
-                        ) : (
-                          <>
-                            <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap', marginBottom: '0.5rem' }}>
-                              <span><span className="gv-muted">As-of date: </span>{fmtDate(view.as_of_date)}</span>
-                              {view.status === 'posted' && <span><span className="gv-muted">Company document no.: </span>{view.company_doc_no ?? '—'}</span>}
-                              {view.status === 'posted' && <span><span className="gv-muted">Branch serial: </span>{view.branch_serial_no ?? '—'}</span>}
-                              {view.is_adjustment && <span><span className="gv-muted">Adjustment: </span>{view.adjustment_reason ?? 'Yes'}</span>}
-                            </div>
-                            <div className="gv-table-wrap">
-                            <table className="gv-table">
-                              <thead><tr><th>Party</th><th className="gv-num">Qty</th><th className="gv-num">Weight (g)</th></tr></thead>
-                              <tbody>
-                                {view.lines.map((l) => (
-                                  <tr key={l.id ?? l.product_id}><td>{l.product_name ?? productName(l.product_id)}{l.product_sku ? <span className="gv-muted"> — {l.product_sku}</span> : ''}</td><td className="gv-num">{fmtQty(l.qty)}</td><td className="gv-num">{fmtGold(l.weight)}</td></tr>
-                                ))}
-                                {view.lines.length === 0 && <tr><td colSpan={3} className="gv-muted">No lines.</td></tr>}
-                              </tbody>
-                              <tfoot><tr><td><strong>Totals</strong></td><td className="gv-num"><strong>{fmtQty(view.totals.qty)}</strong></td><td className="gv-num"><strong>{fmtGold(view.totals.weight)}</strong></td></tr></tfoot>
-                            </table>
-                            </div>
-                          </>
-                        )}
-                      </DetailsRow>
-                    )}
                     </Fragment>
                   ))}
                 </tbody>
               </table>
               </div>
             </>
+          )}
+
+          {detailsDoc && (
+            <DetailsDialog
+              wide
+              title={detailsDoc.company_doc_no ?? 'Draft'}
+              badge={<StatusBadge doc={detailsDoc} />}
+              onClose={() => setDetailsId(null)}
+              actions={docActions(detailsDoc)}
+            >
+              {props.showDeleted ? (
+                <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+                  <span><span className="gv-muted">Document: </span>{detailsDoc.company_doc_no ?? 'Draft'}</span>
+                  <span><span className="gv-muted">As-of date: </span>{fmtDate(detailsDoc.as_of_date)}</span>
+                  <span><span className="gv-muted">Lines: </span>{Number(detailsDoc.line_count)}</span>
+                  <span><span className="gv-muted">Totals: </span>{fmtQty(detailsDoc.total_qty ?? 0)} qty / {fmtGold(detailsDoc.total_weight ?? 0)} g</span>
+                  {detailsDoc.delete_reason && <span><span className="gv-muted">Delete reason: </span>{detailsDoc.delete_reason}</span>}
+                </div>
+              ) : !view || view.id !== detailsDoc.id ? (
+                <span className="gv-muted">Loading…</span>
+              ) : (
+                <>
+                  <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap', marginBottom: '0.5rem' }}>
+                    <span><span className="gv-muted">As-of date: </span>{fmtDate(view.as_of_date)}</span>
+                    {view.status === 'posted' && <span><span className="gv-muted">Company document no.: </span>{view.company_doc_no ?? '—'}</span>}
+                    {view.status === 'posted' && <span><span className="gv-muted">Branch serial: </span>{view.branch_serial_no ?? '—'}</span>}
+                    {view.is_adjustment && <span><span className="gv-muted">Adjustment: </span>{view.adjustment_reason ?? 'Yes'}</span>}
+                  </div>
+                  <div className="gv-table-wrap">
+                  <table className="gv-table">
+                    <thead><tr><th>Party</th><th className="gv-num">Qty</th><th className="gv-num">Weight (g)</th></tr></thead>
+                    <tbody>
+                      {view.lines.map((l) => (
+                        <tr key={l.id ?? l.product_id}><td>{l.product_name ?? productName(l.product_id)}{l.product_sku ? <span className="gv-muted"> — {l.product_sku}</span> : ''}</td><td className="gv-num">{fmtQty(l.qty)}</td><td className="gv-num">{fmtGold(l.weight)}</td></tr>
+                      ))}
+                      {view.lines.length === 0 && <tr><td colSpan={3} className="gv-muted">No lines.</td></tr>}
+                    </tbody>
+                    <tfoot><tr><td><strong>Totals</strong></td><td className="gv-num"><strong>{fmtQty(view.totals.qty)}</strong></td><td className="gv-num"><strong>{fmtGold(view.totals.weight)}</strong></td></tr></tfoot>
+                  </table>
+                  </div>
+                </>
+              )}
+            </DetailsDialog>
           )}
 
           {confirm && (

@@ -6,9 +6,9 @@ import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, type StripKey } from '@/components/shortcut-strip';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ActionButton, ActionStack, ConfirmAction, DeletedBadge, DetailsRow,
+  ActionButton, ActionStack, ConfirmAction, DeletedBadge, DetailsDialog,
   InlineDeleteConfirm, ListEmpty, ListLoading,
-  ShowDeletedToggle, ToneBadge, useEscapeClose,
+  ShowDeletedToggle, ToneBadge,
 } from '@/components/record-actions';
 
 // Melting & Refining (spec section 9.6) + Return (section 5A) — ML / MLR.
@@ -240,6 +240,7 @@ export default function MeltingPage() {
     setView(null); setIssueConfirm(null); setReturnFor(null);
   }
   async function openEdit(job: JobRow) {
+    setDetailsId(null);
     fail(''); setNotice('');
     try {
       const d = await api<JobDetail>(`/melting/${job.id}`);
@@ -254,7 +255,6 @@ export default function MeltingPage() {
     } catch (err: any) { fail(err.message); }
   }
   async function toggleDetails(job: JobRow) {
-    if (detailsId === job.id) { setDetailsId(null); return; }
     setDetailsId(job.id);
     if (showDeleted) return;
     fail('');
@@ -269,6 +269,7 @@ export default function MeltingPage() {
   }
   function openReturn(job: JobRow) {
     setReturnFor(job); setReturnDate(today()); setReturnNarration('');
+    setDetailsId(null);
     setIssueConfirm(null);
   }
 
@@ -329,6 +330,7 @@ export default function MeltingPage() {
     try {
       const r = await api<any>(`/melting/${issueConfirm.id}/post`, { method: 'POST', body: '{}' });
       setIssueConfirm(null);
+      setDetailsId(null);
       notify(`Job issued — Company document no. ${r.companyDocNo ?? ''} · Branch serial ${r.branchSerialNo ?? ''}. ${fmtGold4(issueConfirm.total_issued_pure)} g pure is now on ${issueConfirm.refiner_name}'s balance.`);
       await reload();
       if (view && view.id === issueConfirm.id) await refreshView(issueConfirm.id);
@@ -416,6 +418,7 @@ export default function MeltingPage() {
     try {
       await api(`/melting/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: deleteReason.trim() }) });
       setDeletingId(null); setDeleteReason('');
+      setDetailsId(null);
       notify('Draft deleted (it can be restored from the deleted view).');
       if (editingId === id) { setPanelOpen(false); setEditingId(null); }
       await reload();
@@ -426,6 +429,7 @@ export default function MeltingPage() {
     try {
       await api(`/melting/${id}/restore`, { method: 'POST', body: '{}' });
       setRestoreConfirm(null);
+      setDetailsId(null);
       notify('Job restored.');
       await reload();
     } catch (err: any) { fail(err.message); setRestoreConfirm(null); } finally { setBusy(false); }
@@ -433,8 +437,6 @@ export default function MeltingPage() {
 
   const viewIsOpen = view && (view.status === 'open' || view.status === 'partially_received');
   const viewLoss = view ? Number(view.current_loss) : 0;
-
-  useEscapeClose(detailsId !== null || deletingId !== null, () => { setDetailsId(null); setDeletingId(null); });
 
   // ---------- keyboard scheme (REQ-139, shared hook + strip) ----------
   const branchRef = useRef<HTMLElement | null>(null);
@@ -496,6 +498,40 @@ export default function MeltingPage() {
     setTab(next);
     if (next === 'create') setTimeout(() => (branchRef.current ?? refinerRef.current)?.focus(), 60);
   }
+  // The record's action set (Details excluded), rendered identically
+  // in the table row and in the Details pop-up footer.
+  function jobActions(j: JobRow) {
+    return (
+      <>
+        {!showDeleted && j.status === 'draft' && !j.is_return && (
+          <>
+            <ActionButton action="edit" onClick={() => void openEdit(j)}>
+              Edit
+            </ActionButton>
+            <ActionButton action="post" disabled={busy} onClick={() => { setIssueConfirm(j); setReturnFor(null); }}>
+              Issue
+            </ActionButton>
+            <ActionButton action="delete" onClick={() => { setDeletingId(j.id); setDeleteReason(''); }}>
+              Delete
+            </ActionButton>
+          </>
+        )}
+        {!showDeleted && (j.status === 'open' || j.status === 'partially_received') && !j.is_return && (
+          <ActionButton action="return" onClick={() => openReturn(j)}>
+            Return
+          </ActionButton>
+        )}
+        {showDeleted && (
+          <ActionButton action="restore" disabled={busy} onClick={() => setRestoreConfirm(j)}>
+            Restore
+          </ActionButton>
+        )}
+      </>
+    );
+  }
+
+  const detailsJob = detailsId ? (shownJobs ?? []).find((j) => j.id === detailsId) ?? null : null;
+
   const existingCount = showDeleted ? deletedJobs?.length : jobs?.length;
 
   const mlStripKeys: StripKey[] = [
@@ -704,51 +740,41 @@ export default function MeltingPage() {
                         ) : (
                           <ActionStack>
                             <ActionButton action="details" onClick={() => void toggleDetails(j)}>
-                              
-                              {detailsId === j.id ? 'Close' : 'Details'}
+                              Details
                             </ActionButton>
-                            {!showDeleted && j.status === 'draft' && !j.is_return && (
-                              <>
-                                <ActionButton action="edit" onClick={() => void openEdit(j)}>
-                                  
-                                  Edit
-                                </ActionButton>
-                                <ActionButton action="post" disabled={busy} onClick={() => { setIssueConfirm(j); setReturnFor(null); }}>
-                                  
-                                  Issue
-                                </ActionButton>
-                                <ActionButton action="delete" onClick={() => { setDeletingId(j.id); setDeleteReason(''); }}>
-                                  
-                                  Delete
-                                </ActionButton>
-                              </>
-                            )}
-                            {!showDeleted && (j.status === 'open' || j.status === 'partially_received') && !j.is_return && (
-                              <ActionButton action="return" onClick={() => openReturn(j)}>
-                                
-                                Return
-                              </ActionButton>
-                            )}
-                            {showDeleted && (
-                              <ActionButton action="restore" disabled={busy} onClick={() => setRestoreConfirm(j)}>
-                                
-                                Restore
-                              </ActionButton>
-                            )}
+                            {jobActions(j)}
                           </ActionStack>
                         )}
                       </td>
                     </tr>
-                    {detailsId === j.id && (
-                      <DetailsRow colSpan={7}>
+                  </Fragment>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+
+      {detailsJob && (
+        <DetailsDialog
+          wide
+          title={detailsJob.company_doc_no ?? 'Draft'}
+          badge={showDeleted
+            ? <DeletedBadge />
+            : detailsJob.is_return
+              ? <ToneBadge tone="muted">Return</ToneBadge>
+              : <ToneBadge tone={detailsJob.status === 'closed' ? 'ok' : 'muted'}>{STATUS_LABEL[detailsJob.status] ?? detailsJob.status}</ToneBadge>}
+          onClose={() => setDetailsId(null)}
+          actions={jobActions(detailsJob)}
+        >
                         {showDeleted ? (
                           <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
-                            <span><span className="gv-muted">Refiner: </span>{j.refiner_name}</span>
-                            <span><span className="gv-muted">Date: </span>{fmtDate(j.doc_date)}</span>
-                            <span><span className="gv-muted">Issued pure: </span>{fmtGold4(j.total_issued_pure)} g</span>
-                            {j.delete_reason && <span><span className="gv-muted">Delete reason: </span>{j.delete_reason}</span>}
+                            <span><span className="gv-muted">Refiner: </span>{detailsJob.refiner_name}</span>
+                            <span><span className="gv-muted">Date: </span>{fmtDate(detailsJob.doc_date)}</span>
+                            <span><span className="gv-muted">Issued pure: </span>{fmtGold4(detailsJob.total_issued_pure)} g</span>
+                            {detailsJob.delete_reason && <span><span className="gv-muted">Delete reason: </span>{detailsJob.delete_reason}</span>}
                           </div>
-                        ) : view && view.id === j.id ? (
+                        ) : view && view.id === detailsJob.id ? (
                           <>
 <p className="gv-muted" style={{ margin: '0.35rem 0' }}>
             {view.status === 'draft'
@@ -947,14 +973,7 @@ export default function MeltingPage() {
                         ) : (
                           <p className="gv-muted" style={{ margin: 0 }}>Loading…</p>
                         )}
-                      </DetailsRow>
-                    )}
-                  </Fragment>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </>
+        </DetailsDialog>
       )}
 
       {/* ---------- issue confirmation (pop-up, rule 14) ---------- */}

@@ -3,7 +3,7 @@ import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import {
-  ActionButton, DetailsRow, ListEmpty, ListLoading, ToneBadge, useEscapeClose,
+  ActionButton, DetailsDialog, ListEmpty, ListLoading, ToneBadge,
 } from '@/components/record-actions';
 
 // Login Logs (three-part structure Part 1; REQ-141): the platform's
@@ -50,12 +50,12 @@ export default function LoginLogsPage() {
 
   useEffect(() => { void load(); }, [load]);
 
-  useEscapeClose(detailsId !== null, () => setDetailsId(null));
-
   const pager = useRecordPager(rows ?? [], (r) => [
     r.email_attempted, r.employee_name ?? '', r.company_name ?? '',
     r.success ? 'Signed in' : 'Failed', r.reason ?? '', r.ip_address ?? '', fmtWhen(r.created_at),
   ].join(' '));
+
+  const detailsLog = detailsId !== null ? (rows ?? []).find((r) => r.id === detailsId) ?? null : null;
 
   return (
     <div>
@@ -110,32 +110,35 @@ export default function LoginLogsPage() {
                     <td>{r.company_name ?? <span className="gv-muted">—</span>}</td>
                     <td style={{ whiteSpace: 'nowrap' }}>{fmtWhen(r.created_at)}</td>
                     <td style={{ whiteSpace: 'nowrap' }}>
-                      <ActionButton action="details" onClick={() => setDetailsId(detailsId === r.id ? null : r.id)}>
-                        
-                        {detailsId === r.id ? 'Close' : 'Details'}
+                      <ActionButton action="details" onClick={() => setDetailsId(r.id)}>
+                        Details
                       </ActionButton>
                     </td>
                   </tr>
-                  {detailsId === r.id && (
-                    <DetailsRow colSpan={5}>
-                      <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
-                        <span><span className="gv-muted">Email attempted: </span>{r.email_attempted}</span>
-                        <span><span className="gv-muted">Account: </span>{r.employee_name ?? '—'}</span>
-                        <span><span className="gv-muted">Company: </span>{r.company_name ?? '—'}</span>
-                        <span><span className="gv-muted">Result: </span>{r.success ? 'Signed in' : 'Failed'}</span>
-                        {r.reason && <span><span className="gv-muted">Reason: </span>{r.reason}</span>}
-                        <span><span className="gv-muted">IP: </span>{r.ip_address ?? '—'}</span>
-                        <span><span className="gv-muted">When: </span>{new Date(r.created_at).toLocaleString()}</span>
-                        <span><span className="gv-muted">Device: </span>{r.user_agent ?? '—'}</span>
-                      </div>
-                    </DetailsRow>
-                  )}
                 </Fragment>
               ))}
             </tbody>
           </table>
         </div>
         </>
+      )}
+      {detailsLog && (
+        <DetailsDialog
+          title={detailsLog.employee_name ?? detailsLog.email_attempted}
+          badge={detailsLog.success ? <ToneBadge tone="ok">Signed in</ToneBadge> : <ToneBadge tone="danger">Failed</ToneBadge>}
+          onClose={() => setDetailsId(null)}
+        >
+          <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+            <span><span className="gv-muted">Email attempted: </span>{detailsLog.email_attempted}</span>
+            <span><span className="gv-muted">Account: </span>{detailsLog.employee_name ?? '—'}</span>
+            <span><span className="gv-muted">Company: </span>{detailsLog.company_name ?? '—'}</span>
+            <span><span className="gv-muted">Result: </span>{detailsLog.success ? 'Signed in' : 'Failed'}</span>
+            {detailsLog.reason && <span><span className="gv-muted">Reason: </span>{detailsLog.reason}</span>}
+            <span><span className="gv-muted">IP: </span>{detailsLog.ip_address ?? '—'}</span>
+            <span><span className="gv-muted">When: </span>{new Date(detailsLog.created_at).toLocaleString()}</span>
+            <span><span className="gv-muted">Device: </span>{detailsLog.user_agent ?? '—'}</span>
+          </div>
+        </DetailsDialog>
       )}
     </div>
   );

@@ -6,9 +6,9 @@ import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow,
+  ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsDialog,
   InlineDeleteConfirm, ListEmpty, ListLoading,
-  ShowDeletedToggle, ToneBadge, useEscapeClose,
+  ShowDeletedToggle, ToneBadge,
 } from '@/components/record-actions';
 
 // Gold Cast Jewellery (spec section 4) + Return (section 5A) — GCJ / GCJR.
@@ -460,6 +460,7 @@ export default function GoldCastJewelleryPage() {
   }
 
   async function openEdit(doc: DocRow) {
+    setDetailsId(null);
     fail(''); setNotice('');
     try {
       const d = await api<DocDetail>(`/gold-cast-jewellery/${doc.id}`);
@@ -598,7 +599,6 @@ export default function GoldCastJewelleryPage() {
 
   // ---------- existing-tab actions ----------
   async function toggleDetails(doc: DocRow) {
-    if (detailsId === doc.id) { setDetailsId(null); return; }
     setDetailsId(doc.id);
     if (showDeleted) return;
     fail('');
@@ -612,7 +612,7 @@ export default function GoldCastJewelleryPage() {
     fail(''); setNotice('');
     try {
       setPostConfirm(await api<DocDetail>(`/gold-cast-jewellery/${doc.id}`));
-      setView(null); setReturnFor(null);
+      setReturnFor(null);
     } catch (err: any) { fail(err.message); }
   }
 
@@ -624,7 +624,7 @@ export default function GoldCastJewelleryPage() {
       setReturnDate(today());
       setReturnSessionId('');
       setReturnNarration('');
-      setView(null); setPostConfirm(null);
+      setDetailsId(null); setPostConfirm(null);
     } catch (err: any) { fail(err.message); }
   }
 
@@ -636,6 +636,7 @@ export default function GoldCastJewelleryPage() {
       const companyNo = r.companyDocNo ?? r.company_doc_no ?? '';
       const serialNo = r.branchSerialNo ?? r.branch_serial_no ?? '';
       setPostConfirm(null);
+      setDetailsId(null);
       notify(`Posted — Company document no. ${companyNo} · Branch serial ${serialNo}.`);
       await reload();
     } catch (err: any) { fail(err.message); setPostConfirm(null); await reload(); }
@@ -658,6 +659,7 @@ export default function GoldCastJewelleryPage() {
       const companyNo = r.companyDocNo ?? r.company_doc_no ?? '';
       const serialNo = r.branchSerialNo ?? r.branch_serial_no ?? '';
       setReturnFor(null);
+      setDetailsId(null);
       notify(`Return posted — Company document no. ${companyNo} · Branch serial ${serialNo}. The original document is fully reversed.`);
       await reload();
     } catch (err: any) { fail(err.message); }
@@ -670,6 +672,7 @@ export default function GoldCastJewelleryPage() {
     try {
       await api(`/gold-cast-jewellery/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: deleteReason.trim() }) });
       setDeletingId(null); setDeleteReason('');
+      setDetailsId(null);
       notify('Draft deleted (it can be restored from the deleted view).');
       if (editingId === id) { resetForm(); }
       await reload();
@@ -681,14 +684,47 @@ export default function GoldCastJewelleryPage() {
     setBusy(true); fail(''); setNotice('');
     try {
       await api(`/gold-cast-jewellery/${id}/restore`, { method: 'POST', body: '{}' });
+      setDetailsId(null);
       notify('Document restored.');
       await reload();
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
   }
 
-  const returnSessions = returnFor ? openSessionsFor(returnFor.branch_id) : [];
+  // The record's action set (Details excluded), rendered identically
+  // in the table row and in the Details pop-up footer.
+  function docActions(d: DocRow) {
+    return (
+      <>
+        {!showDeleted && d.status === 'draft' && !d.is_return && (
+          <>
+            <ActionButton action="edit" onClick={() => openEdit(d)}>
+              Edit
+            </ActionButton>
+            <ActionButton action="post" disabled={busy} onClick={() => void openPostConfirm(d)}>
+              Post
+            </ActionButton>
+            <ActionButton action="delete" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
+              Delete
+            </ActionButton>
+          </>
+        )}
+        {!showDeleted && d.status === 'posted' && !d.is_return && (
+          <ActionButton action="return" onClick={() => void openReturn(d)}>
+            Return
+          </ActionButton>
+        )}
+        {showDeleted && (
+          <ActionButton action="restore" disabled={busy} onClick={() => setRestoring(d)}>
+            Restore
+          </ActionButton>
+        )}
+      </>
+    );
+  }
 
-  useEscapeClose(detailsId !== null || deletingId !== null, () => { setDetailsId(null); setDeletingId(null); });
+  const detailsDoc = detailsId ? (shownDocs ?? []).find((d) => d.id === detailsId) ?? null : null;
+
+  const returnSessions = returnFor ? openSessionsFor(returnFor.branch_id) : [];
 
   // ---------- keyboard scheme ----------
   function enterTo(next: React.RefObject<HTMLElement | null>) {
@@ -1056,51 +1092,43 @@ export default function GoldCastJewelleryPage() {
                           ) : (
                             <ActionStack>
                               <ActionButton action="details" onClick={() => void toggleDetails(d)}>
-                                
-                                {detailsId === d.id ? 'Close' : 'Details'}
+                                Details
                               </ActionButton>
-                              {!showDeleted && d.status === 'draft' && !d.is_return && (
-                                <>
-                                  <ActionButton action="edit" onClick={() => openEdit(d)}>
-                                    
-                                    Edit
-                                  </ActionButton>
-                                  <ActionButton action="post" disabled={busy} onClick={() => void openPostConfirm(d)}>
-                                    
-                                    Post
-                                  </ActionButton>
-                                  <ActionButton action="delete" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
-                                    
-                                    Delete
-                                  </ActionButton>
-                                </>
-                              )}
-                              {!showDeleted && d.status === 'posted' && !d.is_return && (
-                                <ActionButton action="return" onClick={() => void openReturn(d)}>
-                                  
-                                  Return
-                                </ActionButton>
-                              )}
-                              {showDeleted && (
-                                <ActionButton action="restore" disabled={busy} onClick={() => setRestoring(d)}>
-                                  
-                                  Restore
-                                </ActionButton>
-                              )}
+                              {docActions(d)}
                             </ActionStack>
                           )}
                         </td>
                       </tr>
-                      {detailsId === d.id && (
-                        <DetailsRow colSpan={6}>
+                    </Fragment>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+
+        {detailsDoc && (
+          <DetailsDialog
+            wide
+            title={detailsDoc.company_doc_no ?? 'Draft'}
+            badge={showDeleted
+              ? <DeletedBadge />
+              : detailsDoc.is_return
+                ? <ToneBadge tone="muted">Return</ToneBadge>
+                : detailsDoc.status === 'posted'
+                  ? <ToneBadge tone="ok">Posted</ToneBadge>
+                  : <ToneBadge tone="muted">Draft</ToneBadge>}
+            onClose={() => setDetailsId(null)}
+            actions={docActions(detailsDoc)}
+          >
                           {showDeleted ? (
                             <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
-                              <span><span className="gv-muted">Party: </span>{d.party_name}</span>
-                              <span><span className="gv-muted">Date: </span>{fmtDate(d.doc_date)}</span>
-                              <span><span className="gv-muted">Lines: </span>{d.line_count}</span>
-                              {d.delete_reason && <span><span className="gv-muted">Delete reason: </span>{d.delete_reason}</span>}
+                              <span><span className="gv-muted">Party: </span>{detailsDoc.party_name}</span>
+                              <span><span className="gv-muted">Date: </span>{fmtDate(detailsDoc.doc_date)}</span>
+                              <span><span className="gv-muted">Lines: </span>{detailsDoc.line_count}</span>
+                              {detailsDoc.delete_reason && <span><span className="gv-muted">Delete reason: </span>{detailsDoc.delete_reason}</span>}
                             </div>
-                          ) : view && view.id === d.id ? (
+                          ) : view && view.id === detailsDoc.id ? (
                             <>
 <p className="gv-muted" style={{ margin: '0.35rem 0' }}>
               Party: <strong style={{ color: 'var(--gv-ink)' }}>{view.party_name}</strong> ·{' '}
@@ -1155,14 +1183,7 @@ export default function GoldCastJewelleryPage() {
                           ) : (
                             <p className="gv-muted" style={{ margin: 0 }}>Loading…</p>
                           )}
-                        </DetailsRow>
-                      )}
-                    </Fragment>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </>
+          </DetailsDialog>
         )}
 
         {/* ---------- post confirmation ---------- */}

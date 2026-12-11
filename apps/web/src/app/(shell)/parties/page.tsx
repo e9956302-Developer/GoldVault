@@ -6,8 +6,8 @@ import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ActionButton, ConfirmAction, DeletedBadge, DetailsRow,
-  InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle, useEscapeClose,
+  ActionButton, ConfirmAction, DeletedBadge, DetailsDialog,
+  InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle,
 } from '@/components/record-actions';
 
 interface Party {
@@ -40,7 +40,6 @@ export default function PartiesPage() {
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [restoring, setRestoring] = useState<Party | null>(null);
   const [detailsId, setDetailsId] = useState<string | null>(null);
-  useEscapeClose(detailsId !== null, () => setDetailsId(null));
   const [deleteReason, setDeleteReason] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -67,6 +66,7 @@ export default function PartiesPage() {
     setBusy(true); setError(''); setNotice('');
     try {
       await api(`/parties/${id}/restore`, { method: 'POST', body: '{}' });
+      setDetailsId(null);
       setNotice('Party restored.');
       load(showDeleted);
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
@@ -107,6 +107,7 @@ export default function PartiesPage() {
   }
 
   function edit(p: Party) {
+    setDetailsId(null);
     setEditingId(p.id);
     setForm({
       name: p.name, mobile: p.mobile ?? '', cnic: p.cnic ?? '', address: p.address ?? '',
@@ -120,7 +121,7 @@ export default function PartiesPage() {
     setBusy(true); setError('');
     try {
       await api(`/parties/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: deleteReason.trim() }) });
-      setDeletingId(null); setDeleteReason(''); setNotice('Party deleted.');
+      setDeletingId(null); setDeleteReason(''); setDetailsId(null); setNotice('Party deleted.');
       load(showDeleted);
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
@@ -159,6 +160,39 @@ export default function PartiesPage() {
     return 'Settled';
   };
   const roles = (p: Party) => [p.is_customer && 'Customer', p.is_vendor && 'Vendor', p.is_refiner && 'Refiner', p.is_bullion_dealer && 'Bullion dealer'].filter(Boolean).join(', ') || '—';
+
+  // The record's action set (Details excluded), rendered identically
+  // in the table row and in the Details pop-up footer.
+  function partyActions(p: Party) {
+    return (
+      <>
+        {!showDeleted && (
+          <>
+            <ActionButton action="edit" onClick={() => edit(p)}>
+              
+              Edit
+            </ActionButton>
+            <ActionButton action="ledger" onClick={() => { window.location.href = `/reports?party=${p.id}`; }}>
+              
+              Ledger
+            </ActionButton>
+            <ActionButton action="delete" onClick={() => { setDeletingId(p.id); setDeleteReason(''); }}>
+              
+              Delete
+            </ActionButton>
+          </>
+        )}
+        {showDeleted && (
+          <ActionButton action="restore" disabled={busy} onClick={() => setRestoring(p)}>
+            
+            Restore
+          </ActionButton>
+        )}
+      </>
+    );
+  }
+
+  const detailsParty = detailsId ? (rows ?? []).find((p) => p.id === detailsId) ?? null : null;
 
   return (
     <div>
@@ -269,50 +303,15 @@ export default function PartiesPage() {
                     />
                   ) : (
                     <>
-                      <ActionButton action="details" onClick={() => setDetailsId(detailsId === p.id ? null : p.id)}>
+                      <ActionButton action="details" onClick={() => setDetailsId(p.id)}>
                         
-                        {detailsId === p.id ? 'Close' : 'Details'}
+                        Details
                       </ActionButton>
-                      {!showDeleted && (
-                        <>
-                          <ActionButton action="edit" onClick={() => edit(p)}>
-                            
-                            Edit
-                          </ActionButton>
-                          <ActionButton action="ledger" onClick={() => { window.location.href = `/reports?party=${p.id}`; }}>
-                            
-                            Ledger
-                          </ActionButton>
-                          <ActionButton action="delete" onClick={() => { setDeletingId(p.id); setDeleteReason(''); }}>
-                            
-                            Delete
-                          </ActionButton>
-                        </>
-                      )}
-                      {showDeleted && (
-                        <ActionButton action="restore" disabled={busy} onClick={() => setRestoring(p)}>
-                          
-                          Restore
-                        </ActionButton>
-                      )}
+                      {partyActions(p)}
                     </>
                   )}
                 </td>
               </tr>
-              {detailsId === p.id && (
-                <DetailsRow colSpan={5}>
-                  <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
-                    <span><span className="gv-muted">Party: </span>{p.name}</span>
-                    <span><span className="gv-muted">Mobile: </span>{p.mobile ?? '—'}</span>
-                    <span><span className="gv-muted">CNIC: </span>{p.cnic ?? '—'}</span>
-                    <span><span className="gv-muted">Address: </span>{p.address ?? '—'}</span>
-                    <span><span className="gv-muted">Roles: </span>{roles(p)}</span>
-                    <span><span className="gv-muted">Gold balance: </span>{Number(p.gold_balance).toFixed(3)} g ({balanceWord(p.gold_balance).toLowerCase()})</span>
-                    <span><span className="gv-muted">Amount balance: </span>Rs {Number(p.amount_balance).toLocaleString('en-PK', { minimumFractionDigits: 2 })} ({balanceWord(p.amount_balance).toLowerCase()})</span>
-                    {showDeleted && p.delete_reason && <span><span className="gv-muted">Delete reason: </span>{p.delete_reason}</span>}
-                  </div>
-                </DetailsRow>
-              )}
               </Fragment>
             ))}
           </tbody>
@@ -321,6 +320,26 @@ export default function PartiesPage() {
         </>
       )}
       </>
+      )}
+
+      {detailsParty && (
+        <DetailsDialog
+          title={detailsParty.name}
+          badge={showDeleted ? <DeletedBadge /> : undefined}
+          onClose={() => setDetailsId(null)}
+          actions={partyActions(detailsParty)}
+        >
+          <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+            <span><span className="gv-muted">Party: </span>{detailsParty.name}</span>
+            <span><span className="gv-muted">Mobile: </span>{detailsParty.mobile ?? '—'}</span>
+            <span><span className="gv-muted">CNIC: </span>{detailsParty.cnic ?? '—'}</span>
+            <span><span className="gv-muted">Address: </span>{detailsParty.address ?? '—'}</span>
+            <span><span className="gv-muted">Roles: </span>{roles(detailsParty)}</span>
+            <span><span className="gv-muted">Gold balance: </span>{Number(detailsParty.gold_balance).toFixed(3)} g ({balanceWord(detailsParty.gold_balance).toLowerCase()})</span>
+            <span><span className="gv-muted">Amount balance: </span>Rs {Number(detailsParty.amount_balance).toLocaleString('en-PK', { minimumFractionDigits: 2 })} ({balanceWord(detailsParty.amount_balance).toLowerCase()})</span>
+            {showDeleted && detailsParty.delete_reason && <span><span className="gv-muted">Delete reason: </span>{detailsParty.delete_reason}</span>}
+          </div>
+        </DetailsDialog>
       )}
 
       {restoring && (

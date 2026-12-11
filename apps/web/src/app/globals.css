@@ -1133,6 +1133,17 @@ html[data-landing-mode="night"] .gv-lp-mode-icon-moon { display: flex; }
   overflow-wrap: anywhere;
 }
 .gv-details-shell .gv-mod-bands { min-width: 0; }
+
+/* Details pop-up footer (owner, 11 Dec 2026): the record's action
+   buttons 2 per row inside the dialog (odd last spans full width via
+   the shared stack rule). Unlike the table column, the dialog cannot
+   widen past the viewport, so footer buttons may wrap their label
+   instead of clipping at narrow widths. */
+.gv-details-dialog-actions > button {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 @media (max-width: 48rem) {
   .gv-band { flex-wrap: wrap; }
   .gv-band-side { flex: 1 1 100%; min-width: 0; }
