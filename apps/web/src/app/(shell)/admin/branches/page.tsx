@@ -555,7 +555,7 @@ export default function AdminBranchesPage() {
                   <thead>
                     <tr>
                       <th>Branch</th><th>Company</th><th>Plan</th><th>Status</th>
-                      <th>Period end</th><th className="gv-num">Counters</th><th className="gv-num">Staff</th><th>Action</th>
+                      <th>Period end</th><th className="gv-num">Counters</th><th>Action</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -592,7 +592,6 @@ export default function AdminBranchesPage() {
                           </td>
                           <td>{b.subscription ? fmtDate(b.subscription.periodEnd) : '—'}</td>
                           <td className="gv-num">{b.counterCount}</td>
-                          <td className="gv-num">{b.staffCount}</td>
                           <td>
                             <ActionStack>
                               <ActionButton color={ACTION_COLORS.details} onClick={() => setDetailsId(detailsId === b.id ? null : b.id)}>
@@ -640,7 +639,7 @@ export default function AdminBranchesPage() {
                           </td>
                         </tr>
                         {detailsId === b.id && (
-                          <DetailsRow colSpan={8}>
+                          <DetailsRow colSpan={7}>
                             <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
                               <span><span className="gv-muted">Branch: </span>{b.name} ({b.code}){b.isFirstBranch ? ' · first branch' : ''}</span>
                               <span><span className="gv-muted">Company: </span>{b.companyName}</span>
