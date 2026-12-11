@@ -6,6 +6,8 @@ import { AuthedUser } from '../auth/auth.types';
 
 class CreateCompanyDto {
   @IsString() @MinLength(1) name: string;
+  /** Suggested company code from the create form (owner, 11 Dec 2026). */
+  @IsOptional() @IsString() code?: string;
   @IsString() @MinLength(1) branchName: string;
   @IsString() @MinLength(1) branchCode: string;
   @IsString() @MinLength(1) adminName: string;

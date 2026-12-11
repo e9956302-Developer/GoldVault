@@ -92,7 +92,7 @@ export class ModulesService {
     // companies by default, ?deleted=1 returns soft-deleted ones for the
     // Show-deleted view, mirroring Plans/Accounts.
     return this.db.platformQuery(
-      `SELECT c.id, c.name, c.status, c.created_at, c.deleted_at, c.delete_reason,
+      `SELECT c.id, c.name, c.code, c.status, c.created_at, c.deleted_at, c.delete_reason,
               (SELECT COUNT(*) FROM branches b WHERE b.company_id = c.id AND b.deleted_at IS NULL) AS branch_count
          FROM companies c
         WHERE ${deletedOnly ? 'c.deleted_at IS NOT NULL' : 'c.deleted_at IS NULL'}
@@ -139,7 +139,7 @@ export class ModulesService {
   async createCompany(
     user: AuthedUser,
     dto: {
-      name: string; branchName: string; branchCode: string; adminName: string; adminEmail: string; adminPassword: string;
+      name: string; code?: string; branchName: string; branchCode: string; adminName: string; adminEmail: string; adminPassword: string;
       planId?: string; startDate?: string;
     },
   ) {
@@ -160,7 +160,7 @@ export class ModulesService {
     const passwordHash = await this.auth.hashPassword(dto.adminPassword);
     let noteRows: NotificationRow[] = [];
     const result = await this.db.withTransaction(async (client) => {
-      const comp = await client.query('INSERT INTO companies (name) VALUES ($1) RETURNING id', [dto.name]);
+      const comp = await client.query('INSERT INTO companies (name, code) VALUES ($1, $2) RETURNING id', [dto.name, dto.code?.trim() || null]);
       const companyId: string = comp.rows[0].id;
       const br = await client.query(
         'INSERT INTO branches (company_id, name, code) VALUES ($1,$2,$3) RETURNING id',

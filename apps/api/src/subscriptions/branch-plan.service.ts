@@ -5,6 +5,7 @@ import { AuditService } from '../audit/audit.service';
 import { AuthedUser } from '../auth/auth.types';
 import { NotificationsService, NotificationRow } from '../notifications/notifications.service';
 import { computeBranchPlanTerms, round2 } from './branch-plan-terms';
+import { deriveBranchStatus, BranchSubRow } from './subscription-status';
 import { seedBranchSampleTemplates } from '../printing/sample-templates';
 
 export interface BranchPlanResult {
@@ -406,11 +407,32 @@ export class BranchPlanService {
   }
 
   /**
+   * The package a new branch starts on when none is chosen (owner
+   * 11 Dec 2026): the FIRST branch's current package (earliest created
+   * non-deleted branch's subscription plan), falling back to the
+   * company default plan, else none (grandfathered).
+   */
+  private async defaultPlanForNewBranch(client: PoolClient, companyId: string): Promise<string | null> {
+    const first = await client.query(
+      `SELECT bs.plan_id
+         FROM branches b
+         LEFT JOIN branch_subscriptions bs ON bs.branch_id = b.id AND bs.deleted_at IS NULL
+        WHERE b.company_id = $1 AND b.deleted_at IS NULL
+        ORDER BY b.created_at, b.id
+        LIMIT 1`,
+      [companyId],
+    );
+    if (first.rows[0]?.plan_id) return first.rows[0].plan_id;
+    const comp = await client.query('SELECT default_plan_id FROM companies WHERE id = $1', [companyId]);
+    return comp.rows[0]?.default_plan_id ?? null;
+  }
+
+  /**
    * New-branch auto-subscribe (SaaS Admin add branch): the branch
-   * starts on the company default plan with its invoice raised;
-   * operations are not blocked awaiting payment. Grandfathered company
-   * (no default plan) -> null, branch created without a subscription,
-   * exactly as before. Runs inside the caller's transaction.
+   * starts on the first branch's package (else the company default
+   * plan) with its invoice raised; operations are not blocked awaiting
+   * payment. Grandfathered company (neither) -> null, branch created
+   * without a subscription. Runs inside the caller's transaction.
    */
   async assignDefaultPlanForNewBranch(
     client: PoolClient,
@@ -418,8 +440,7 @@ export class BranchPlanService {
     companyId: string,
     branchId: string,
   ): Promise<{ result: BranchPlanResult; noteRows: NotificationRow[] } | null> {
-    const comp = await client.query('SELECT default_plan_id FROM companies WHERE id = $1', [companyId]);
-    const planId = comp.rows[0]?.default_plan_id;
+    const planId = await this.defaultPlanForNewBranch(client, companyId);
     if (!planId) return null;
     return this.assignBranchPlanTx(client, actor, branchId, planId, 'assign');
   }
@@ -427,8 +448,9 @@ export class BranchPlanService {
   /**
    * SaaS Admin adds a branch to a company (owner ruling 11 Dec 2026:
    * Company Admins edit branch details only, they do not create
-   * branches). Plan = explicit planId, else the company default plan;
-   * grandfathered company with neither -> branch without subscription.
+   * branches). Plan = explicit planId, else the first branch's current
+   * package, else the company default plan; grandfathered company with
+   * none of those -> branch without subscription.
    * Invoice raised at the plan's full price via assignBranchPlanTx.
    */
   async createBranchForCompany(
@@ -448,6 +470,7 @@ export class BranchPlanService {
         [companyId],
       );
       if (!comp.rows[0]) throw new NotFoundException('Company not found');
+      const planId = dto.planId ?? (await this.defaultPlanForNewBranch(client, companyId));
       let res: any;
       try {
         res = await client.query(
@@ -468,7 +491,6 @@ export class BranchPlanService {
         await this.audit.log(client, { ...ctx, entityTable: 'print_templates', entityId: branchId, action: 'create', newValue: 'Sample print templates seeded by system' });
       }
       await this.audit.log(client, { ...ctx, entityTable: 'branches', entityId: branchId, action: 'create', newValue: name });
-      const planId = dto.planId ?? comp.rows[0].default_plan_id;
       let subscription = null;
       if (planId) {
         const assigned = await this.assignBranchPlanTx(client, user, branchId, planId, 'assign');
@@ -484,5 +506,251 @@ export class BranchPlanService {
     });
     await this.notifications.emit(noteRows);
     return result;
+  }
+
+  // ================= SaaS Admin Branches page (Batch 1, plan 11 Dec 2026) =================
+
+  /** Platform-wide branch register for the Branches page. */
+  async listAdminBranches(user: AuthedUser, opts: { companyId?: string; deleted?: boolean } = {}) {
+    this.requirePlatform(user);
+    const companyId = opts.companyId?.trim() || null;
+    if (companyId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(companyId)) {
+      throw new BadRequestException('companyId is not a valid company id');
+    }
+    const rows = await this.db.platformQuery(
+      `SELECT b.id, b.name, b.code, b.is_active, b.is_opened, b.created_at,
+              b.deleted_at, b.deleted_by, b.delete_reason,
+              c.id AS company_id, c.name AS company_name, c.default_plan_id AS company_default_plan_id,
+              (b.id = (SELECT fb.id FROM branches fb
+                        WHERE fb.company_id = b.company_id AND fb.deleted_at IS NULL
+                        ORDER BY fb.created_at, fb.id LIMIT 1)) AS is_first_branch,
+              (SELECT COUNT(*)::int FROM cash_counters cc
+                WHERE cc.branch_id = b.id AND cc.deleted_at IS NULL) AS counter_count,
+              (SELECT COUNT(*)::int FROM employee_branches eb
+                 JOIN employees e ON e.id = eb.employee_id AND e.deleted_at IS NULL
+                WHERE eb.branch_id = b.id) AS staff_count,
+              bs.id AS subscription_id, bs.plan_id, bs.status AS subscription_status,
+              bs.snapshot AS subscription_snapshot,
+              bs.trial_ends_on::text AS trial_ends_on,
+              bs.current_period_start::text AS current_period_start,
+              bs.current_period_end::text AS current_period_end,
+              bs.grace_ends_on::text AS grace_ends_on,
+              COALESCE(bs.snapshot->>'plan_name', p.name) AS plan_name,
+              gr.rate AS gold_rate, gr.effective_at AS gold_rate_set_at
+         FROM branches b
+         JOIN companies c ON c.id = b.company_id AND c.deleted_at IS NULL
+         LEFT JOIN branch_subscriptions bs ON bs.branch_id = b.id AND bs.deleted_at IS NULL
+         LEFT JOIN subscription_plans p ON p.id = bs.plan_id
+         LEFT JOIN LATERAL (
+           SELECT rate, effective_at FROM branch_gold_rates
+            WHERE branch_id = b.id AND effective_at <= now()
+            ORDER BY effective_at DESC, created_at DESC LIMIT 1
+         ) gr ON true
+        WHERE (CASE WHEN $2 THEN b.deleted_at IS NOT NULL ELSE b.deleted_at IS NULL END)
+          AND ($1::uuid IS NULL OR b.company_id = $1)
+        ORDER BY c.name, b.created_at, b.id`,
+      [companyId, !!opts.deleted],
+    );
+    const today = this.today();
+    return rows.map((r: any) => ({
+      id: r.id, name: r.name, code: r.code,
+      isActive: r.is_active, isOpened: r.is_opened, createdAt: r.created_at,
+      deletedAt: r.deleted_at, deletedBy: r.deleted_by, deleteReason: r.delete_reason,
+      companyId: r.company_id, companyName: r.company_name,
+      companyDefaultPlanId: r.company_default_plan_id,
+      isFirstBranch: !!r.is_first_branch,
+      counterCount: r.counter_count, staffCount: r.staff_count,
+      goldRate: r.gold_rate === null ? null : Number(r.gold_rate),
+      goldRateSetAt: r.gold_rate_set_at,
+      subscription: r.subscription_id
+        ? {
+            id: r.subscription_id,
+            planId: r.plan_id,
+            planName: r.plan_name,
+            price: r.subscription_snapshot?.price != null ? Number(r.subscription_snapshot.price) : null,
+            durationMonths: r.subscription_snapshot?.duration_months ?? null,
+            status: deriveBranchStatus(
+              {
+                status: r.subscription_status, trial_ends_on: r.trial_ends_on,
+                current_period_end: r.current_period_end, grace_ends_on: r.grace_ends_on,
+                snapshot: r.subscription_snapshot,
+              } as BranchSubRow,
+              today,
+            ),
+            periodStart: r.current_period_start,
+            periodEnd: r.current_period_end,
+            trialEndsOn: r.trial_ends_on,
+            graceEndsOn: r.grace_ends_on,
+          }
+        : null,
+    }));
+  }
+
+  private async loadAdminBranch(client: PoolClient, branchId: string, deleted: boolean) {
+    const res = await client.query(
+      `SELECT b.*, c.name AS company_name
+         FROM branches b JOIN companies c ON c.id = b.company_id AND c.deleted_at IS NULL
+        WHERE b.id = $1 AND (CASE WHEN $2 THEN b.deleted_at IS NOT NULL ELSE b.deleted_at IS NULL END)
+        FOR UPDATE OF b`,
+      [branchId, deleted],
+    );
+    if (!res.rows[0]) throw new NotFoundException(deleted ? 'Deleted branch not found' : 'Branch not found');
+    return res.rows[0];
+  }
+
+  /** SaaS Admin edits branch details (name/code/active). Plan changes
+   *  stay their own money action (assign-plan), never part of edit. */
+  async updateAdminBranch(
+    user: AuthedUser,
+    branchId: string,
+    dto: { name?: string; code?: string; isActive?: boolean },
+  ) {
+    this.requirePlatform(user);
+    const updates: Record<string, unknown> = {};
+    if (dto.name !== undefined) {
+      if (!dto.name.trim()) throw new BadRequestException('Branch name is required');
+      updates.name = dto.name.trim();
+    }
+    if (dto.code !== undefined) {
+      if (!dto.code.trim()) throw new BadRequestException('Branch code is required');
+      updates.code = dto.code.trim();
+    }
+    if (dto.isActive !== undefined) updates.is_active = !!dto.isActive;
+    return this.db.withTransaction(async (client) => {
+      const before = await this.loadAdminBranch(client, branchId, false);
+      const fields = Object.keys(updates);
+      if (fields.length === 0) {
+        return {
+          id: before.id, companyId: before.company_id, name: before.name, code: before.code,
+          isActive: before.is_active, isOpened: before.is_opened, changed: [] as string[],
+        };
+      }
+      const sets = fields.map((f, i) => `${f} = $${i + 2}`).join(', ');
+      try {
+        await client.query(`UPDATE branches SET ${sets} WHERE id = $1`, [branchId, ...fields.map((f) => updates[f])]);
+      } catch (err: any) {
+        if (err?.code === '23505') {
+          throw new ConflictException(`A branch with code "${updates.code}" already exists in this company`);
+        }
+        throw err;
+      }
+      const after = await this.loadAdminBranch(client, branchId, false);
+      await this.audit.logDiff(
+        client,
+        {
+          companyId: before.company_id, branchId, employeeId: user.employeeId,
+          sessionId: user.sessionId, deviceId: user.deviceId,
+          entityTable: 'branches', entityId: branchId,
+        },
+        before, after, fields,
+      );
+      return {
+        id: after.id, companyId: after.company_id, name: after.name, code: after.code,
+        isActive: after.is_active, isOpened: after.is_opened, changed: fields,
+      };
+    });
+  }
+
+  /**
+   * SaaS Admin soft-deletes a branch (plan section 2.4): mandatory
+   * reason, audit-logged, restorable; the branch subscription is
+   * suspended (period and invoices kept; a cancelled subscription
+   * stays cancelled). Guard rails: never the company's last remaining
+   * branch, never with an open counter session.
+   */
+  async deleteAdminBranch(user: AuthedUser, branchId: string, reason: string) {
+    this.requirePlatform(user);
+    if (!reason?.trim()) throw new BadRequestException('A reason is required to delete a branch');
+    let noteRows: NotificationRow[] = [];
+    const result = await this.db.withTransaction(async (client) => {
+      const branch = await this.loadAdminBranch(client, branchId, false);
+      const others = await client.query(
+        'SELECT COUNT(*)::int AS n FROM branches WHERE company_id = $1 AND deleted_at IS NULL AND id <> $2',
+        [branch.company_id, branchId],
+      );
+      if (others.rows[0].n === 0) {
+        throw new BadRequestException(
+          `This is ${branch.company_name}'s only branch — a company must keep at least one branch. Suspend the company instead.`,
+        );
+      }
+      const open = await client.query(
+        'SELECT COUNT(*)::int AS n FROM counter_sessions WHERE branch_id = $1 AND closed_at IS NULL',
+        [branchId],
+      );
+      if (open.rows[0].n > 0) {
+        throw new BadRequestException(
+          `This branch has ${open.rows[0].n} open counter session(s) — close or verify the counter session before deleting the branch.`,
+        );
+      }
+      const sub = await client.query(
+        'SELECT id, status FROM branch_subscriptions WHERE branch_id = $1 AND deleted_at IS NULL FOR UPDATE',
+        [branchId],
+      );
+      let subscriptionStatus: string | null = sub.rows[0]?.status ?? null;
+      if (sub.rows[0] && subscriptionStatus !== 'cancelled' && subscriptionStatus !== 'suspended') {
+        await client.query(
+          "UPDATE branch_subscriptions SET status = 'suspended', updated_at = now() WHERE id = $1",
+          [sub.rows[0].id],
+        );
+        await this.audit.log(client, {
+          companyId: branch.company_id, branchId, employeeId: user.employeeId,
+          sessionId: user.sessionId, deviceId: user.deviceId,
+          entityTable: 'branch_subscriptions', entityId: sub.rows[0].id,
+          action: 'suspend',
+          newValue: `status ${subscriptionStatus} -> suspended; branch deleted: ${reason.trim()}`,
+          reason: reason.trim(),
+        });
+        subscriptionStatus = 'suspended';
+      }
+      await client.query(
+        'UPDATE branches SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1',
+        [branchId, user.employeeId, reason.trim()],
+      );
+      await this.audit.log(client, {
+        companyId: branch.company_id, branchId, employeeId: user.employeeId,
+        sessionId: user.sessionId, deviceId: user.deviceId,
+        entityTable: 'branches', entityId: branchId, action: 'delete',
+        oldValue: `${branch.name} (${branch.code})`,
+        newValue: `branch deleted${subscriptionStatus ? `; subscription ${subscriptionStatus}` : ''}`,
+        reason: reason.trim(),
+      });
+      noteRows = await this.notifications.notify(client, 'branch_deleted', {
+        title: 'Branch deleted',
+        body: `${branch.company_name} · ${branch.name} (${branch.code}) was deleted by the SaaS Admin. Reason: ${reason.trim()}`,
+        companyId: branch.company_id,
+        branchId,
+        entityTable: 'branches',
+        entityId: branchId,
+        excludeEmployeeId: user.employeeId,
+      });
+      return { id: branchId, deleted: true, subscriptionStatus };
+    });
+    await this.notifications.emit(noteRows);
+    return result;
+  }
+
+  /** Restore a deleted branch. The subscription stays suspended —
+   *  billing never restarts silently; SaaS Admin reactivates. */
+  async restoreAdminBranch(user: AuthedUser, branchId: string) {
+    this.requirePlatform(user);
+    return this.db.withTransaction(async (client) => {
+      const branch = await this.loadAdminBranch(client, branchId, true);
+      await client.query(
+        'UPDATE branches SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1',
+        [branchId],
+      );
+      const sub = await client.query(
+        'SELECT status FROM branch_subscriptions WHERE branch_id = $1 AND deleted_at IS NULL',
+        [branchId],
+      );
+      await this.audit.log(client, {
+        companyId: branch.company_id, branchId, employeeId: user.employeeId,
+        sessionId: user.sessionId, deviceId: user.deviceId,
+        entityTable: 'branches', entityId: branchId, action: 'restore',
+        oldValue: `deleted: ${branch.delete_reason ?? ''}`,
+        newValue: `${branch.name} (${branch.code}) restored; subscription ${sub.rows[0]?.status ?? 'none'}`,
+      });
+      return { id: branchId, restored: true, subscriptionStatus: sub.rows[0]?.status ?? null };
+    });
   }
 }

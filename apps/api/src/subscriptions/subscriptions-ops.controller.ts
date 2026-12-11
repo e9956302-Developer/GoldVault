@@ -1,5 +1,5 @@
-import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
-import { IsDateString, IsInt, IsOptional, IsString, Min, MinLength } from 'class-validator';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { IsBoolean, IsDateString, IsInt, IsOptional, IsString, Min, MinLength } from 'class-validator';
 import { SubscriptionsOpsService } from './subscriptions-ops.service';
 import { BranchPlanService } from './branch-plan.service';
 import { CurrentUser } from '../auth/decorators';
@@ -18,6 +18,11 @@ class AssignPlanDto {
 }
 class RenewPlanDto {
   @IsOptional() @IsString() planId?: string;
+}
+class UpdateBranchDto {
+  @IsOptional() @IsString() @MinLength(1) name?: string;
+  @IsOptional() @IsString() @MinLength(1) code?: string;
+  @IsOptional() @IsBoolean() isActive?: boolean;
 }
 class CreateBranchDto {
   @IsString() @MinLength(1) name: string;
@@ -80,6 +85,32 @@ export class SubscriptionsOpsController {
   @Post('admin/companies/:id/branches')
   createBranch(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: CreateBranchDto) {
     return this.branchPlan.createBranchForCompany(user, id, dto);
+  }
+
+  // SaaS Admin Branches page (Batch 1): platform branch register,
+  // edit, soft delete/restore with guard rails.
+  @Get('admin/branches')
+  listAdminBranches(
+    @CurrentUser() user: AuthedUser,
+    @Query('companyId') companyId?: string,
+    @Query('deleted') deleted?: string,
+  ) {
+    return this.branchPlan.listAdminBranches(user, { companyId, deleted: deleted === '1' });
+  }
+
+  @Patch('admin/branches/:id')
+  updateAdminBranch(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: UpdateBranchDto) {
+    return this.branchPlan.updateAdminBranch(user, id, dto);
+  }
+
+  @Delete('admin/branches/:id')
+  deleteAdminBranch(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: ReasonDto) {
+    return this.branchPlan.deleteAdminBranch(user, id, dto.reason);
+  }
+
+  @Post('admin/branches/:id/restore')
+  restoreAdminBranch(@CurrentUser() user: AuthedUser, @Param('id') id: string) {
+    return this.branchPlan.restoreAdminBranch(user, id);
   }
 
   @Post('admin/companies/:id/assign-plan-all')
