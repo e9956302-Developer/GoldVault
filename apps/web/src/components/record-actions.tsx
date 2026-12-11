@@ -6,8 +6,9 @@
 // rollout so no page re-implements it. One colour language app-wide —
 // Details blue, Edit amber, Delete red, Restore/Confirm green, Cancel
 // neutral — inline SVG icons plus text labels, never emoji. The
-// vertical stack itself is the shared table CSS (last-cell buttons);
-// ActionStack wraps grouped buttons such as an inline confirmation.
+// two-per-row grid itself is the shared table CSS (last-cell buttons
+// and .gv-action-stack; owner, 11 Dec 2026); ActionStack wraps
+// grouped buttons in the action cell.
 import { useEffect, useRef } from 'react';
 
 export const ACTION_COLORS = {

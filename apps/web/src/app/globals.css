@@ -1089,23 +1089,34 @@ html[data-landing-mode="night"] .gv-lp-mode-icon-moon { display: flex; }
 .gv-mod-tile .gv-mod-row { min-height: 2.4rem; padding: 0.2rem 0; }
 .gv-mod-tile .gv-mod-row:last-child { border-bottom: 0; }
 
-/* ——— Record-table action columns (owner, 9 Dec 2026): the buttons in
-   the last cell of a gv-table body row stack VERTICALLY — one per line
-   in the order they appear, equal width (the column sizes to its
-   widest button), a small even gap. Inline confirmations living in
-   the same cell stack with them. One shared rule for every record
-   table; a page that wraps its action buttons in a container puts
-   .gv-action-stack on that container for the same stack. ——— */
+/* ——— Record-table action columns (owner, 11 Dec 2026; supersedes the
+   9 Dec vertical stack): the buttons in the last cell of a gv-table
+   body row arrange TWO PER ROW in the order they appear, left to
+   right, top to bottom, in two equal columns; a single button left
+   in the last row (odd count, including a lone action) spans the
+   full action-column width. The column widens to the longest label
+   pair (labels never clip or wrap; the table scrolls inside its
+   wrap on narrow screens — Rule 12). One shared rule for every
+   record table: pages wrapping buttons in .gv-action-stack and
+   pages rendering them directly in the last cell get the same grid.
+   Rule 14 confirmation pop-ups are position:fixed, so they never
+   occupy a grid cell. ——— */
+.gv-action-stack,
+.gv-table tbody td:last-child:has(> button) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.25rem;
+  align-items: stretch;
+}
+.gv-action-stack > button,
 .gv-table tbody td:last-child > button {
   display: flex; align-items: center; justify-content: flex-start; gap: 0.35rem;
-  width: 100%; margin: 0 0 0.25rem; white-space: nowrap;
-  box-sizing: border-box; text-align: left;
-}
-.gv-table tbody td:last-child > button:last-of-type { margin-bottom: 0; }
-.gv-action-stack { display: flex; flex-direction: column; align-items: stretch; gap: 0.25rem; }
-.gv-action-stack > button {
-  display: flex; align-items: center; justify-content: flex-start; gap: 0.35rem;
   white-space: nowrap; box-sizing: border-box; text-align: left;
+  min-width: max-content;
+}
+.gv-action-stack > button:last-of-type:nth-of-type(odd),
+.gv-table tbody td:last-child > button:last-of-type:nth-of-type(odd) {
+  grid-column: 1 / -1;
 }
 
 /* ——— Details expansion shell (build-standards Rule 12, owner 10 Dec
