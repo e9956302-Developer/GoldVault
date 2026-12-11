@@ -72,6 +72,11 @@ export default function CompanyStaffPage() {
         api<Branch[]>('/company/branches'),
       ]);
       setRows(staff); setRoles(r); setBranches(b);
+      // Drop stale branch selections that are not in this company's
+      // branch list (e.g. picked before the list was company-scoped).
+      const own = new Set(b.map((x) => x.id));
+      setCreateBranches((prev) => prev.filter((id) => own.has(id)));
+      setForm((prev) => (prev.homeBranchId && !own.has(prev.homeBranchId) ? { ...prev, homeBranchId: '' } : prev));
     } catch (err: any) { setError(err.message); }
   }, []);
 
@@ -111,9 +116,9 @@ export default function CompanyStaffPage() {
 
   async function startEdit(s: Staff) {
     setDetailsId(null);
-    setEditing(s);
+    setEditing({ ...s, home_branch_id: s.home_branch_id && branches.some((b) => b.id === s.home_branch_id) ? s.home_branch_id : null });
     setEditRoles(s.roles.map((r) => r.id));
-    setEditBranches(s.branches.map((b) => b.id));
+    setEditBranches(s.branches.map((b) => b.id).filter((id) => branches.some((b) => b.id === id)));
     setError(''); setNotice('');
     setTab('create');
     try { setOverrides(await api<Override[]>(`/company/staff/${s.id}/rights`)); }
@@ -288,7 +293,7 @@ export default function CompanyStaffPage() {
                 <label>Home branch</label>
                 <select value={editing.home_branch_id ?? ''} onChange={(e) => setEditing({ ...editing, home_branch_id: e.target.value || null })} style={{ padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%' }}>
                   <option value="">—</option>
-                  {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                  {branches.map((b) => <option key={b.id} value={b.id}>{b.name} [{b.code}]</option>)}
                 </select>
               </div>
             </div>
@@ -302,7 +307,7 @@ export default function CompanyStaffPage() {
             </div>
             <p style={{ margin: '0 0 0.4rem' }}><strong>Branches this person may work at</strong></p>
             <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
-              {branches.map((b) => <span key={b.id}>{checkRow(editBranches.includes(b.id), () => toggleIn(editBranches, b.id, setEditBranches), b.name)}</span>)}
+              {branches.map((b) => <span key={b.id}>{checkRow(editBranches.includes(b.id), () => toggleIn(editBranches, b.id, setEditBranches), `${b.name} [${b.code}]`)}</span>)}
             </div>
             <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
               <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? 'Saving…' : 'Save changes'}</button>
@@ -343,7 +348,7 @@ export default function CompanyStaffPage() {
                 <label>Home branch</label>
                 <select value={form.homeBranchId} onChange={(e) => setForm((f) => ({ ...f, homeBranchId: e.target.value }))} style={{ padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%' }}>
                   <option value="">First assigned branch</option>
-                  {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+                  {branches.map((b) => <option key={b.id} value={b.id}>{b.name} [{b.code}]</option>)}
                 </select>
               </div>
             </div>
@@ -354,7 +359,7 @@ export default function CompanyStaffPage() {
             </div>
             <p style={{ margin: '0 0 0.4rem' }}><strong>Branches this person may work at</strong></p>
             <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
-              {branches.map((b) => <span key={b.id}>{checkRow(createBranches.includes(b.id), () => toggleIn(createBranches, b.id, setCreateBranches), b.name)}</span>)}
+              {branches.map((b) => <span key={b.id}>{checkRow(createBranches.includes(b.id), () => toggleIn(createBranches, b.id, setCreateBranches), `${b.name} [${b.code}]`)}</span>)}
             </div>
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? 'Creating…' : 'Add staff account'}</button>
           </form>
