@@ -57,7 +57,7 @@ export class PayrollService {
     return this.db.withTenant(user.companyId, async (client) => {
       const existing = await client.query(
         'SELECT id, status FROM payroll_documents WHERE branch_id = $1 AND month = $2 AND deleted_at IS NULL',
-        [dto.branchId, monthStart]);
+        [dto.branchId, monthStart, user.companyId]);
       if (existing.rows[0]) {
         if (existing.rows[0].status === 'finalised') throw new BadRequestException('Payroll for this month is already finalised');
         return { id: existing.rows[0].id, status: 'draft', reused: true };
@@ -73,7 +73,7 @@ export class PayrollService {
                   WHERE employee_id = e.id AND effective_from < ($2::date + INTERVAL '1 month')
                   ORDER BY effective_from DESC LIMIT 1) AS salary
            FROM employees e
-          WHERE e.branch_id = $1 AND e.is_active = true AND e.deleted_at IS NULL
+          WHERE e.branch_id = $1 AND e.company_id = $3 AND e.is_active = true AND e.deleted_at IS NULL
           ORDER BY e.full_name`, [dto.branchId, monthStart]);
       for (const emp of employees.rows) {
         const att = await client.query(

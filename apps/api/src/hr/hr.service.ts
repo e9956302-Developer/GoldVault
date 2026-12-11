@@ -154,9 +154,9 @@ export class HrService {
            LEFT JOIN attendance_records a
              ON a.employee_id = e.id AND a.branch_id = $1
             AND a.att_date >= $2::date AND a.att_date < ($2::date + INTERVAL '1 month')
-          WHERE e.branch_id = $1 AND e.deleted_at IS NULL AND e.is_active = true
+          WHERE e.branch_id = $1 AND e.company_id = $3 AND e.deleted_at IS NULL AND e.is_active = true
           ORDER BY e.full_name, a.att_date`,
-        [branchId, this.monthStart(month)]);
+        [branchId, this.monthStart(month), user.companyId]);
       const byEmployee = new Map<string, { employeeId: string; fullName: string; statuses: AttendanceStatus[] }>();
       for (const row of res.rows) {
         if (!byEmployee.has(row.employee_id)) {
@@ -180,7 +180,7 @@ export class HrService {
            FROM attendance_records a JOIN employees e ON e.id = a.employee_id
           WHERE a.branch_id = $1 AND a.att_date >= $2::date AND a.att_date < ($2::date + INTERVAL '1 month')
           ORDER BY e.full_name, a.att_date`,
-        [branchId, this.monthStart(month)],
+        [branchId, this.monthStart(month), user.companyId],
       );
       return res.rows;
     });
@@ -190,7 +190,7 @@ export class HrService {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         'SELECT 1 FROM hr_month_locks WHERE branch_id = $1 AND month = $2',
-        [branchId, this.monthStart(month)],
+        [branchId, this.monthStart(month), user.companyId],
       );
       return { locked: res.rows.length > 0 };
     });
@@ -277,8 +277,8 @@ export class HrService {
                              WHERE l.employee_id = e.id AND d.status = 'finalised' AND d.deleted_at IS NULL
                                AND ($1::uuid IS NULL OR d.branch_id = $1)),0) AS outstanding
            FROM employees e
-          WHERE e.deleted_at IS NULL
-          ORDER BY e.full_name`, [branchId ?? null]);
+          WHERE e.deleted_at IS NULL AND e.company_id = $2
+          ORDER BY e.full_name`, [branchId ?? null, user.companyId]);
       return res.rows.filter((r: any) => Number(r.outstanding) !== 0);
       return res.rows;
     });

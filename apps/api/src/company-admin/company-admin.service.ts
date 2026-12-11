@@ -11,8 +11,10 @@ const MANAGE = 'company_admin.manage';
 
 /**
  * Company Admin foundation (admin batch SB3, adoption list A1/A2/A9):
- * branches, staff accounts and roles for ONE company (tenant-scoped, RLS
- * underneath). Every entity follows build rule 9 — list / view / edit /
+ * branches, staff accounts and roles for ONE company. Every query carries
+ * an explicit company_id filter: RLS is enabled but not FORCEd and the app
+ * connects as table owner, so RLS alone does NOT scope these queries
+ * (that leak showed the SaaS Admin as company staff, 11 Dec 2026). Every entity follows build rule 9 — list / view / edit /
  * delete / restore in the same batch as create; deletes are soft with a
  * mandatory reason. Roles joined the standard pattern with migration 0029
  * (soft-delete columns on roles); a role still assigned to staff is refused
@@ -140,9 +142,10 @@ export class CompanyAdminService {
            FROM branches
            LEFT JOIN branch_subscriptions bs ON bs.branch_id = branches.id AND bs.deleted_at IS NULL
            LEFT JOIN subscription_plans p ON p.id = bs.plan_id
-          WHERE (CASE WHEN $1 THEN branches.deleted_at IS NOT NULL ELSE branches.deleted_at IS NULL END)
+          WHERE branches.company_id = $2
+            AND (CASE WHEN $1 THEN branches.deleted_at IS NOT NULL ELSE branches.deleted_at IS NULL END)
           ORDER BY branches.code`,
-        [deleted],
+        [deleted, user.companyId],
       );
       const today = new Date().toISOString().slice(0, 10);
       return res.rows.map((r: any) => {
@@ -163,7 +166,7 @@ export class CompanyAdminService {
   async updateBranch(user: AuthedUser, id: string, dto: { name?: string; code?: string }) {
     requireRight(user, MANAGE);
     return this.db.withTenant(user.companyId, async (client) => {
-      const before = await client.query('SELECT * FROM branches WHERE id = $1 AND deleted_at IS NULL', [id]);
+      const before = await client.query('SELECT * FROM branches WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [id, user.companyId]);
       if (!before.rows[0]) throw new NotFoundException('Branch not found');
       const fields = ['name', 'code'].filter((f) => (dto as any)[f] !== undefined);
       if (fields.length === 0) return { ok: true, changed: [] };
@@ -183,7 +186,7 @@ export class CompanyAdminService {
   async toggleBranchActive(user: AuthedUser, id: string) {
     requireRight(user, MANAGE);
     return this.db.withTenant(user.companyId, async (client) => {
-      const before = await client.query('SELECT * FROM branches WHERE id = $1 AND deleted_at IS NULL', [id]);
+      const before = await client.query('SELECT * FROM branches WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [id, user.companyId]);
       if (!before.rows[0]) throw new NotFoundException('Branch not found');
       await client.query('UPDATE branches SET is_active = NOT is_active WHERE id = $1', [id]);
       const after = await client.query('SELECT * FROM branches WHERE id = $1', [id]);
@@ -208,14 +211,19 @@ export class CompanyAdminService {
                             FROM employee_branches eb JOIN branches b ON b.id = eb.branch_id
                            WHERE eb.employee_id = e.id), '[]') AS branches
            FROM employees e
-          WHERE (CASE WHEN $1 THEN e.deleted_at IS NOT NULL ELSE e.deleted_at IS NULL END)
+          WHERE e.company_id = $2
+            AND (CASE WHEN $1 THEN e.deleted_at IS NOT NULL ELSE e.deleted_at IS NULL END)
+            -- Platform (SaaS Admin) accounts are never company staff, even
+            -- if a stray platform-role row ever lands in this company.
+            AND NOT EXISTS (SELECT 1 FROM employee_roles er JOIN roles r ON r.id = er.role_id
+                             WHERE er.employee_id = e.id AND r.company_id IS NULL AND r.deleted_at IS NULL)
             -- REQ-154: the company Admin (Owner account) is not staff — an
             -- account holding the Owner role never appears in the employee
             -- list (his account is managed from his own profile, not here).
             AND NOT EXISTS (SELECT 1 FROM employee_roles er JOIN roles r ON r.id = er.role_id
                              WHERE er.employee_id = e.id AND r.name = 'Owner' AND r.deleted_at IS NULL)
           ORDER BY e.full_name`,
-        [deleted],
+        [deleted, user.companyId],
       );
       return res.rows;
     });
@@ -241,11 +249,11 @@ export class CompanyAdminService {
       const { limit: employeeLimit, branchScoped } = await this.staffLimit(client, user.companyId, homeBranchId);
       if (employeeLimit !== null) {
         const count = await client.query(
-          `SELECT COUNT(*)::int AS n FROM employees e WHERE e.deleted_at IS NULL
+          `SELECT COUNT(*)::int AS n FROM employees e WHERE e.deleted_at IS NULL AND e.company_id = $2
              AND ($1::uuid IS NULL OR e.branch_id = $1)
              AND NOT EXISTS (SELECT 1 FROM employee_roles er JOIN roles r ON r.id = er.role_id
                               WHERE er.employee_id = e.id AND r.name = 'Owner' AND r.deleted_at IS NULL)`,
-          [branchScoped ? homeBranchId : null],
+          [branchScoped ? homeBranchId : null, user.companyId],
         );
         if (count.rows[0].n >= employeeLimit) {
           throw new ConflictException(
@@ -290,7 +298,7 @@ export class CompanyAdminService {
   async updateStaff(user: AuthedUser, id: string, dto: { name?: string; homeBranchId?: string | null; isActive?: boolean }) {
     requireRight(user, MANAGE);
     return this.db.withTenant(user.companyId, async (client) => {
-      const before = await client.query('SELECT * FROM employees WHERE id = $1 AND deleted_at IS NULL', [id]);
+      const before = await client.query('SELECT * FROM employees WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [id, user.companyId]);
       if (!before.rows[0]) throw new NotFoundException('Staff member not found');
       const map: Record<string, string> = { name: 'full_name', homeBranchId: 'branch_id', isActive: 'is_active' };
       const keys = Object.keys(map).filter((k) => (dto as any)[k] !== undefined);
@@ -309,8 +317,8 @@ export class CompanyAdminService {
     const passwordHash = await this.auth.hashPassword(newPassword);
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
-        'UPDATE employees SET password_hash = $2 WHERE id = $1 AND deleted_at IS NULL RETURNING id',
-        [id, passwordHash],
+        'UPDATE employees SET password_hash = $2 WHERE id = $1 AND company_id = $3 AND deleted_at IS NULL RETURNING id',
+        [id, passwordHash, user.companyId],
       );
       if (!res.rows[0]) throw new NotFoundException('Staff member not found');
       // The password itself is never written to the audit log — only the fact.
@@ -328,7 +336,7 @@ export class CompanyAdminService {
     let noteRows: NotificationRow[] = [];
     const result = await this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
-        'UPDATE employees SET totp_secret = NULL WHERE id = $1 AND deleted_at IS NULL RETURNING id, full_name, login_email, branch_id', [id]);
+        'UPDATE employees SET totp_secret = NULL WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL RETURNING id, full_name, login_email, branch_id', [id, user.companyId]);
       if (!res.rows[0]) throw new NotFoundException('Staff member not found');
       await client.query('DELETE FROM totp_recovery_codes WHERE employee_id = $1 AND used_at IS NULL', [id]);
       const revoked = await client.query(
@@ -366,7 +374,7 @@ export class CompanyAdminService {
            FROM audit_log a
            LEFT JOIN employees e ON e.id = a.employee_id
            LEFT JOIN branches b ON b.id = a.branch_id
-          WHERE ($1::uuid IS NULL OR a.branch_id = $1)
+          WHERE a.company_id = $10 AND ($1::uuid IS NULL OR a.branch_id = $1)
             AND ($2::uuid IS NULL OR a.employee_id = $2)
             AND ($3::text IS NULL OR a.entity_table = $3)
             AND ($4::text IS NULL OR a.action = $4)
@@ -378,11 +386,11 @@ export class CompanyAdminService {
                  OR a.reason ILIKE '%' || $9 || '%' OR e.full_name ILIKE '%' || $9 || '%')
           ORDER BY a.created_at DESC
           LIMIT $7 OFFSET $8`,
-        [q.branchId ?? null, q.employeeId ?? null, q.entityTable ?? null, q.action ?? null, q.from ?? null, q.to ?? null, limit, offset, q.search?.trim() || null]);
+        [q.branchId ?? null, q.employeeId ?? null, q.entityTable ?? null, q.action ?? null, q.from ?? null, q.to ?? null, limit, offset, q.search?.trim() || null, user.companyId]);
       const total = await client.query(
         `SELECT COUNT(*)::int AS n FROM audit_log a
            LEFT JOIN employees e ON e.id = a.employee_id
-          WHERE ($1::uuid IS NULL OR a.branch_id = $1)
+          WHERE a.company_id = $8 AND ($1::uuid IS NULL OR a.branch_id = $1)
             AND ($2::uuid IS NULL OR a.employee_id = $2)
             AND ($3::text IS NULL OR a.entity_table = $3)
             AND ($4::text IS NULL OR a.action = $4)
@@ -392,7 +400,7 @@ export class CompanyAdminService {
                  OR a.action ILIKE '%' || $7 || '%' OR a.field_name ILIKE '%' || $7 || '%'
                  OR a.old_value ILIKE '%' || $7 || '%' OR a.new_value ILIKE '%' || $7 || '%'
                  OR a.reason ILIKE '%' || $7 || '%' OR e.full_name ILIKE '%' || $7 || '%')`,
-        [q.branchId ?? null, q.employeeId ?? null, q.entityTable ?? null, q.action ?? null, q.from ?? null, q.to ?? null, q.search?.trim() || null]);
+        [q.branchId ?? null, q.employeeId ?? null, q.entityTable ?? null, q.action ?? null, q.from ?? null, q.to ?? null, q.search?.trim() || null, user.companyId]);
       return { rows: rows.rows, total: total.rows[0].n, limit, offset };
     });
   }
@@ -400,7 +408,7 @@ export class CompanyAdminService {
   async setStaffRoles(user: AuthedUser, id: string, roleIds: string[]) {
     requireRight(user, MANAGE);
     return this.db.withTenant(user.companyId, async (client) => {
-      const emp = await client.query('SELECT id FROM employees WHERE id = $1 AND deleted_at IS NULL', [id]);
+      const emp = await client.query('SELECT id FROM employees WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [id, user.companyId]);
       if (!emp.rows[0]) throw new NotFoundException('Staff member not found');
       const unique = [...new Set(roleIds)];
       await this.assertRolesOwned(client, user.companyId, unique);
@@ -416,7 +424,7 @@ export class CompanyAdminService {
   async setStaffBranches(user: AuthedUser, id: string, branchIds: string[], primaryBranchId?: string | null) {
     requireRight(user, MANAGE);
     return this.db.withTenant(user.companyId, async (client) => {
-      const emp = await client.query('SELECT id FROM employees WHERE id = $1 AND deleted_at IS NULL', [id]);
+      const emp = await client.query('SELECT id FROM employees WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [id, user.companyId]);
       if (!emp.rows[0]) throw new NotFoundException('Staff member not found');
       const unique = [...new Set(branchIds)];
       await this.assertBranchesOwned(client, user.companyId, unique);
@@ -437,7 +445,7 @@ export class CompanyAdminService {
 
   async getStaffRights(user: AuthedUser, id: string) {
     return this.db.withTenant(user.companyId, async (client) => {
-      const emp = await client.query('SELECT id FROM employees WHERE id = $1', [id]);
+      const emp = await client.query('SELECT id FROM employees WHERE id = $1 AND company_id = $2', [id, user.companyId]);
       if (!emp.rows[0]) throw new NotFoundException('Staff member not found');
       const res = await client.query(
         'SELECT right_key, effect, granted_by, created_at FROM employee_rights WHERE employee_id = $1 ORDER BY right_key',
@@ -450,7 +458,7 @@ export class CompanyAdminService {
   async setStaffRights(user: AuthedUser, id: string, rights: { right_key: string; effect: string }[]) {
     requireRight(user, MANAGE);
     return this.db.withTenant(user.companyId, async (client) => {
-      const emp = await client.query('SELECT id FROM employees WHERE id = $1 AND deleted_at IS NULL', [id]);
+      const emp = await client.query('SELECT id FROM employees WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [id, user.companyId]);
       if (!emp.rows[0]) throw new NotFoundException('Staff member not found');
       for (const r of rights) {
         if (!r || typeof r.right_key !== 'string' || !['grant', 'revoke'].includes(r.effect)) {
@@ -482,8 +490,8 @@ export class CompanyAdminService {
     if (id === user.employeeId) throw new ConflictException('You cannot delete your own account');
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
-        'UPDATE employees SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1 AND deleted_at IS NULL RETURNING id',
-        [id, user.employeeId, reason],
+        'UPDATE employees SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1 AND company_id = $4 AND deleted_at IS NULL RETURNING id',
+        [id, user.employeeId, reason, user.companyId],
       );
       if (!res.rows[0]) throw new NotFoundException('Staff member not found');
       await this.audit.log(client, { ...this.ctx(user, 'employees'), entityId: id, action: 'delete', reason });
@@ -495,8 +503,8 @@ export class CompanyAdminService {
     requireRight(user, MANAGE);
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
-        'UPDATE employees SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND deleted_at IS NOT NULL RETURNING id',
-        [id],
+        'UPDATE employees SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND company_id = $2 AND deleted_at IS NOT NULL RETURNING id',
+        [id, user.companyId],
       );
       if (!res.rows[0]) throw new NotFoundException('Deleted staff member not found');
       await this.audit.log(client, { ...this.ctx(user, 'employees'), entityId: id, action: 'restore' });
