@@ -5,6 +5,7 @@ import { focusField, formEnterChain, usePageShortcuts } from '@/components/use-p
 import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
+import { SummaryStrip } from '@/components/summary-strip';
 import {
   ActionButton, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsDialog,
   InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle, ToneBadge,
@@ -190,7 +191,7 @@ export default function OpeningsPage() {
         <>
           <div className="gv-field" style={{ maxWidth: '28rem' }}>
             <label>Branch</label>
-            <select ref={branchSelectRef} value={branchId} onChange={(e) => { setBranchId(e.target.value); setNotice(''); setError(''); }} style={selectStyle}>
+            <select ref={branchSelectRef} value={branchId} onChange={(e) => { setBranchId(e.target.value); setBalDeleted(null); setStockDeleted(null); setNotice(''); setError(''); }} style={selectStyle}>
               {branches!.map((b) => (
                 <option key={b.id} value={b.id}>{b.name} ({b.code}) — {b.is_opened ? 'Opened' : 'Not opened'}</option>
               ))}
@@ -525,6 +526,36 @@ function BalanceSection(props: SectionShared & {
 
   const detailsDoc = detailsId ? (shownDocs ?? []).find((d) => d.id === detailsId) ?? null : null;
 
+  // Summary strip (Existing tab, this branch): whole live document set,
+  // never the current page/search. Net figures sum POSTED documents
+  // only (adjustments included — they are part of the net position);
+  // drafts have applied nothing. Deleted joins only while Show-deleted
+  // is on and the loaded deleted count is non-zero.
+  const postedDocs = docs.filter((d) => d.status === 'posted');
+  const deletedCount = props.deletedDocs?.length ?? 0;
+  const summary = [
+    {
+      label: 'OB documents', value: docs.length,
+      onClick: () => { props.onToggleDeleted(false); pager.setQuery(''); },
+      active: !props.showDeleted && pager.query === '',
+    },
+    {
+      label: 'Posted', value: postedDocs.length, tone: 'post',
+      onClick: () => { props.onToggleDeleted(false); pager.setQuery('posted'); },
+      active: !props.showDeleted && pager.query === 'posted',
+    },
+    {
+      label: 'Drafts', value: docs.filter((d) => d.status === 'draft').length, tone: 'edit',
+      onClick: () => { props.onToggleDeleted(false); pager.setQuery('draft'); },
+      active: !props.showDeleted && pager.query === 'draft',
+    },
+    { label: 'Net gold posted (g)', value: fmtGold(postedDocs.reduce((sum, d) => sum + Number(d.total_gold ?? 0), 0)), tone: 'updateRate' },
+    { label: 'Net amount posted (Rs)', value: fmtRs(postedDocs.reduce((sum, d) => sum + Number(d.total_amount ?? 0), 0)), tone: 'pay' },
+    ...(props.showDeleted && deletedCount > 0
+      ? [{ label: 'Deleted', value: deletedCount, tone: 'delete', onClick: () => props.onToggleDeleted(false), active: true }]
+      : []),
+  ];
+
   return (
     <div className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
@@ -646,6 +677,7 @@ function BalanceSection(props: SectionShared & {
 
       {tab === 'existing' && (
         <>
+          <SummaryStrip items={summary} />
           {shownDocs === null && <ListLoading />}
           {shownDocs !== null && shownDocs.length === 0 && (
             <ListEmpty>{props.showDeleted ? 'No deleted opening balance documents for this branch.' : 'No opening balance documents for this branch yet.'}</ListEmpty>
@@ -1034,6 +1066,36 @@ function StockSection(props: SectionShared & {
 
   const detailsDoc = detailsId ? (shownDocs ?? []).find((d) => d.id === detailsId) ?? null : null;
 
+  // Summary strip (Existing tab, this branch): whole live document set,
+  // never the current page/search. Stock totals sum POSTED documents
+  // only (adjustments included — they are part of the net stock);
+  // drafts have applied nothing. Deleted joins only while Show-deleted
+  // is on and the loaded deleted count is non-zero.
+  const postedDocs = docs.filter((d) => d.status === 'posted');
+  const deletedCount = props.deletedDocs?.length ?? 0;
+  const summary = [
+    {
+      label: 'OS documents', value: docs.length,
+      onClick: () => { props.onToggleDeleted(false); pager.setQuery(''); },
+      active: !props.showDeleted && pager.query === '',
+    },
+    {
+      label: 'Posted', value: postedDocs.length, tone: 'post',
+      onClick: () => { props.onToggleDeleted(false); pager.setQuery('posted'); },
+      active: !props.showDeleted && pager.query === 'posted',
+    },
+    {
+      label: 'Drafts', value: docs.filter((d) => d.status === 'draft').length, tone: 'edit',
+      onClick: () => { props.onToggleDeleted(false); pager.setQuery('draft'); },
+      active: !props.showDeleted && pager.query === 'draft',
+    },
+    { label: 'Qty posted', value: fmtQty(postedDocs.reduce((sum, d) => sum + Number(d.total_qty ?? 0), 0)) },
+    { label: 'Stock gold posted (g)', value: fmtGold(postedDocs.reduce((sum, d) => sum + Number(d.total_weight ?? 0), 0)), tone: 'updateRate' },
+    ...(props.showDeleted && deletedCount > 0
+      ? [{ label: 'Deleted', value: deletedCount, tone: 'delete', onClick: () => props.onToggleDeleted(false), active: true }]
+      : []),
+  ];
+
   return (
     <div className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
@@ -1154,6 +1216,7 @@ function StockSection(props: SectionShared & {
 
       {tab === 'existing' && (
         <>
+          <SummaryStrip items={summary} />
           {shownDocs === null && <ListLoading />}
           {shownDocs !== null && shownDocs.length === 0 && (
             <ListEmpty>{props.showDeleted ? 'No deleted opening stock documents for this branch.' : 'No opening stock documents for this branch yet.'}</ListEmpty>

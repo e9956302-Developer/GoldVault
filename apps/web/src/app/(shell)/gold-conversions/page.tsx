@@ -8,6 +8,7 @@ import {
   ShowDeletedToggle, ToneBadge,
 } from '@/components/record-actions';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
+import { SummaryStrip } from '@/components/summary-strip';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
 
@@ -515,6 +516,21 @@ export default function GoldConversionsPage() {
 
       {/* ---------- existing tab ---------- */}
       <div style={{ display: tab === 'existing' ? undefined : 'none' }}>
+        {(() => {
+          const rows = docs ?? [];
+          const t = new Date().toLocaleDateString('en-CA'); const m = t.slice(0, 7);
+          const live = rows.filter((r) => r.status !== 'draft');
+          const isToday = (r: any) => String(r.doc_date).slice(0, 10) === t;
+          const sum = (list: any[], f: (r: any) => number) => list.reduce((a, r) => a + (Number(f(r)) || 0), 0);
+          return <SummaryStrip loading={docs === null} items={[
+            { label: 'Today conversions', value: live.filter(isToday).length },
+            { label: 'Today gold', value: `${fmtGold(sum(live.filter(isToday), (r) => r.conv_gold))} g` },
+            { label: 'Today amount', value: `Rs ${fmtRs(sum(live.filter(isToday), (r) => r.conv_amount))}` },
+            { label: 'Drafts pending', value: rows.filter((r) => r.status === 'draft').length, tone: 'edit', onClick: () => setStatusFilter('draft') },
+            { label: 'This month', value: live.filter((r) => String(r.doc_date).slice(0, 7) === m).length },
+            ...(showDeleted && deletedDocs?.length ? [{ label: 'Deleted', value: deletedDocs.length, tone: 'delete' as const }] : []),
+          ]} />;
+        })()}
         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
           <h3 style={{ margin: 0 }}>{showDeleted ? `Deleted ${'Gold Conversion'} documents` : `Existing ${'Gold Conversion'} documents`}</h3>
           <span style={{ flex: 1 }} />

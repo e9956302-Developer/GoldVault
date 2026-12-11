@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
+import { SummaryStrip, type SummaryItem } from '@/components/summary-strip';
 import { useCompanyPages, sectionVisible } from '@/components/use-company-pages';
 import {
   ActionButton, ActionStack, ConfirmAction, DetailsDialog, IconCheck,
@@ -100,6 +101,10 @@ export default function CrmPage() {
 
   // Follow-ups
   const [days, setDays] = useState('30');
+  // Threshold the loaded follow-up list was actually fetched with (the
+  // input may be edited before Refresh) — due/overdue derive from it.
+  const [loadedDays, setLoadedDays] = useState(30);
+  const [fuFilter, setFuFilter] = useState<'' | 'due' | 'overdue'>('');
   const [followups, setFollowups] = useState<Followup[] | null>(null);
   const [fuChannel, setFuChannel] = useState<Record<string, string>>({});
   const [fuBusyId, setFuBusyId] = useState<string | null>(null);
@@ -114,6 +119,7 @@ export default function CrmPage() {
 
   // Ready repairs
   const [repairs, setRepairs] = useState<Repair[] | null>(null);
+  const [rpFilter, setRpFilter] = useState<'' | 'today' | 'overdue'>('');
   const [rpChannel, setRpChannel] = useState<Record<string, string>>({});
   const [rpBusyId, setRpBusyId] = useState<string | null>(null);
   const [rpSent, setRpSent] = useState<Record<string, SentResult>>({});
@@ -147,6 +153,7 @@ export default function CrmPage() {
     try { setLog(await api<LogRow[]>('/crm/log')); } catch { /* log is a supporting view */ }
   }, []);
   const loadFollowups = useCallback(async (d: string) => {
+    setLoadedDays(parseInt(d, 10) || 30);
     try { setFollowups(await api<Followup[]>(`/crm/followups?days=${encodeURIComponent(d || '30')}`)); }
     catch (err: any) { setError(err.message); }
   }, []);
@@ -265,21 +272,75 @@ export default function CrmPage() {
     }
   }
 
+  // Follow-ups carry no due-date field: a party falls due when its last
+  // movement is exactly loadedDays old, and is overdue beyond that.
+  const fuCutoff = (() => {
+    const d = new Date(`${today()}T00:00:00`);
+    d.setDate(d.getDate() - loadedDays);
+    return d.toLocaleDateString('en-CA');
+  })();
+  const fuLastMovement = (f: Followup) => (f.last_movement ? String(f.last_movement).slice(0, 10) : null);
+  const fuDueToday = (followups ?? []).filter((f) => fuLastMovement(f) === fuCutoff);
+  const fuOverdue = (followups ?? []).filter((f) => { const m = fuLastMovement(f); return m !== null && m < fuCutoff; });
+  const fuShown = fuFilter === 'due' ? fuDueToday : fuFilter === 'overdue' ? fuOverdue : (followups ?? []);
+  const rpPromised = (r: Repair) => (r.promised_date ? String(r.promised_date).slice(0, 10) : null);
+  const rpShown = rpFilter === 'today'
+    ? (repairs ?? []).filter((r) => rpPromised(r) === today())
+    : rpFilter === 'overdue'
+      ? (repairs ?? []).filter((r) => { const p = rpPromised(r); return p !== null && p < today(); })
+      : (repairs ?? []);
+
   const tplPager = useRecordPager(templates ?? [], (t) => [
     kindLabel(t.kind), t.body, t.is_active ? 'In use Active' : 'Off',
   ].join(' '));
-  const fuPager = useRecordPager(followups ?? [], (f) => [
+  const fuPager = useRecordPager(fuShown, (f) => [
     f.name, f.mobile ?? '', f.gold_balance, f.amount_balance, fmtDate(f.last_movement),
   ].join(' '));
   const occPager = useRecordPager(occasions ?? [], (o) => [
     o.name, o.occasion === 'birthday' ? 'Birthday' : 'Anniversary', o.mobile ?? '',
   ].join(' '));
-  const rpPager = useRecordPager(repairs ?? [], (r) => [
+  const rpPager = useRecordPager(rpShown, (r) => [
     r.company_doc_no ?? '', r.customer_name, r.item_description, fmtDate(r.promised_date),
   ].join(' '));
   const logPager = useRecordPager(log ?? [], (m) => [
     m.recipient, m.channel, kindLabel(m.template_kind), m.status, m.body,
   ].join(' '));
+
+  // Summary strips (plan sections 2-3), one per list, whole loaded set.
+  // The message log loads the latest 100 rows, so its figures cover that
+  // loaded set; "this week" is the last 7 days including today.
+  const tplSummaryItems: SummaryItem[] = [
+    { label: 'Templates', value: templates?.length ?? 0, onClick: () => tplPager.setQuery(''), active: tplPager.query === '' },
+    { label: 'In use', value: inUseIds.size, tone: 'switchOn' },
+    { label: 'Active', value: (templates ?? []).filter((t) => t.is_active).length, onClick: () => tplPager.setQuery('Active'), active: tplPager.query === 'Active' },
+    { label: 'Off', value: (templates ?? []).filter((t) => !t.is_active).length, tone: 'switchOff', onClick: () => tplPager.setQuery('Off'), active: tplPager.query === 'Off' },
+  ];
+  const fuSummaryItems: SummaryItem[] = [
+    { label: 'Parties to follow up', value: followups?.length ?? 0, onClick: () => setFuFilter(''), active: fuFilter === '' },
+    { label: 'Due today', value: fuDueToday.length, onClick: () => setFuFilter('due'), active: fuFilter === 'due' },
+    { label: 'Overdue', value: fuOverdue.length, tone: 'suspend', onClick: () => setFuFilter('overdue'), active: fuFilter === 'overdue' },
+    { label: 'Without mobile', value: (followups ?? []).filter((f) => !f.mobile).length },
+  ];
+  const occSummaryItems: SummaryItem[] = [
+    { label: 'Occasions', value: occasions?.length ?? 0, onClick: () => occPager.setQuery(''), active: occPager.query === '' },
+    { label: 'Birthdays', value: (occasions ?? []).filter((o) => o.occasion === 'birthday').length, onClick: () => occPager.setQuery('Birthday'), active: occPager.query === 'Birthday' },
+    { label: 'Anniversaries', value: (occasions ?? []).filter((o) => o.occasion !== 'birthday').length, onClick: () => occPager.setQuery('Anniversary'), active: occPager.query === 'Anniversary' },
+    { label: 'Without mobile', value: (occasions ?? []).filter((o) => !o.mobile).length },
+  ];
+  const rpSummaryItems: SummaryItem[] = [
+    { label: 'Ready for collection', value: repairs?.length ?? 0, onClick: () => setRpFilter(''), active: rpFilter === '' },
+    { label: 'Promised today', value: (repairs ?? []).filter((r) => rpPromised(r) === today()).length, onClick: () => setRpFilter('today'), active: rpFilter === 'today' },
+    { label: 'Overdue', value: (repairs ?? []).filter((r) => { const p = rpPromised(r); return p !== null && p < today(); }).length, tone: 'suspend', onClick: () => setRpFilter('overdue'), active: rpFilter === 'overdue' },
+    { label: 'No promised date', value: (repairs ?? []).filter((r) => !r.promised_date).length },
+  ];
+  const logWeekStart = (() => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - 6); return d.getTime(); })();
+  const logThisWeek = (log ?? []).filter((m) => new Date(m.created_at).getTime() >= logWeekStart);
+  const logSummaryItems: SummaryItem[] = [
+    { label: 'Messages queued', value: (log ?? []).filter((m) => m.status === 'queued').length, tone: 'sendMessage', onClick: () => logPager.setQuery('queued'), active: logPager.query === 'queued' },
+    { label: 'Queued this week', value: logThisWeek.filter((m) => m.status === 'queued').length },
+    { label: 'Sent this week', value: logThisWeek.filter((m) => m.status === 'sent').length, onClick: () => logPager.setQuery('sent'), active: logPager.query === 'sent' },
+    { label: 'In message log', value: log?.length ?? 0, onClick: () => logPager.setQuery(''), active: logPager.query === '' },
+  ];
 
 
   // The record's action set (Details excluded), rendered identically
@@ -364,6 +425,7 @@ export default function CrmPage() {
 
         {tplTab === 'existing' && (
         <>
+        <SummaryStrip items={tplSummaryItems} loading={templates === null} />
         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
           <h3 style={{ margin: 0 }}>Existing message templates</h3>
         </div>
@@ -433,8 +495,9 @@ export default function CrmPage() {
             <label>No movement for (days)</label>
             <input type="number" min="1" value={days} onChange={(e) => setDays(e.target.value)} />
           </div>
-          <button className="gv-btn-secondary" onClick={() => { setFollowups(null); loadFollowups(days); }}>Refresh list</button>
+          <button className="gv-btn-secondary" onClick={() => { setFollowups(null); setFuFilter(''); loadFollowups(days); }}>Refresh list</button>
         </div>
+        <SummaryStrip items={fuSummaryItems} loading={followups === null} />
         {!followups && <ListLoading />}
         {followups && followups.length === 0 && <ListEmpty>Nobody to follow up.</ListEmpty>}
         {followups && followups.length > 0 && (
@@ -490,6 +553,7 @@ export default function CrmPage() {
           </div>
           <button className="gv-btn-secondary" onClick={() => { setOccasions(null); loadOccasions(occDate); }}>Show occasions</button>
         </div>
+        <SummaryStrip items={occSummaryItems} loading={occasions === null} />
         {!occasions && <ListLoading />}
         {occasions && occasions.length === 0 && <ListEmpty>No birthdays or anniversaries on {fmtDate(occDate)}.</ListEmpty>}
         {occasions && occasions.length > 0 && (
@@ -540,6 +604,7 @@ export default function CrmPage() {
       {sectionVisible(pages, 'crm_reminders.ready_for_collection') && (<>
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
         <h3 style={{ marginTop: 0 }}>Ready for collection — repairs</h3>
+        <SummaryStrip items={rpSummaryItems} loading={repairs === null} />
         {!repairs && <ListLoading />}
         {repairs && repairs.length === 0 && <ListEmpty>No repair jobs are waiting at “ready” right now.</ListEmpty>}
         {repairs && repairs.length > 0 && (
@@ -653,6 +718,7 @@ export default function CrmPage() {
       {sectionVisible(pages, 'crm_reminders.message_log') && (<>
       <div className="gv-card" style={{ padding: '1rem' }}>
         <h3 style={{ marginTop: 0 }}>Message log</h3>
+        <SummaryStrip items={logSummaryItems} loading={log === null} />
         {!log && <ListLoading />}
         {log && log.length === 0 && <ListEmpty>No messages yet.</ListEmpty>}
         {log && log.length > 0 && (

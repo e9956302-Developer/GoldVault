@@ -3,6 +3,7 @@ import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
+import { SummaryStrip } from '@/components/summary-strip';
 import {
   ActionButton, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsDialog,
   InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle,
@@ -21,14 +22,25 @@ interface AdminAccount {
   last_login_at: string | null; recovery_codes_left: number;
 }
 
+function isToday(iso: string | null) {
+  if (!iso) return false;
+  const d = new Date(iso);
+  const now = new Date();
+  return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+}
+
 function fmtWhen(iso: string | null) {
   if (!iso) return 'Never';
   return new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 }
 
 export default function AdminAccountsPage() {
-  const [accounts, setAccounts] = useState<AdminAccount[] | null>(null);
+  // Live and deactivated (deleted) sets are both loaded so the summary
+  // strip can show whole-set figures; the table shows one set at a time.
+  const [liveAccounts, setLiveAccounts] = useState<AdminAccount[] | null>(null);
+  const [deletedAccounts, setDeletedAccounts] = useState<AdminAccount[] | null>(null);
   const [showDeleted, setShowDeleted] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
@@ -45,12 +57,30 @@ export default function AdminAccountsPage() {
   const note = (msg: string) => { setNotice(msg); setError(''); };
 
   const load = useCallback(async () => {
-    try { setAccounts(await api<AdminAccount[]>(`/admin/accounts${showDeleted ? '?deleted=1' : ''}`)); }
-    catch (err: any) { fail(err); }
-  }, [showDeleted]);
+    try {
+      const [live, deleted] = await Promise.all([
+        api<AdminAccount[]>('/admin/accounts'),
+        api<AdminAccount[]>('/admin/accounts?deleted=1'),
+      ]);
+      setLiveAccounts(live);
+      setDeletedAccounts(deleted);
+    } catch (err: any) { fail(err); }
+  }, []);
   useEffect(() => { void load(); }, [load]);
 
-  const pager = useRecordPager(accounts ?? [], (a) => [
+  const accounts = showDeleted ? deletedAccounts : liveAccounts;
+  // Deactivation is the soft delete on this page, so inactive rows are
+  // exactly the deleted set; the strip cards switch set + filter together.
+  const shownRows = (accounts ?? []).filter((a) =>
+    statusFilter === 'active' ? !a.deleted_at : statusFilter === 'inactive' ? !!a.deleted_at : true);
+  const pickStatus = (f: 'all' | 'active' | 'inactive') => {
+    const next = f !== 'all' && statusFilter === f ? 'all' : f;
+    setStatusFilter(next);
+    setShowDeleted(next === 'inactive');
+    setDetailsId(null);
+  };
+
+  const pager = useRecordPager(shownRows, (a) => [
     a.full_name, a.login_email, a.totp_enrolled ? 'Enrolled' : 'Not enrolled',
     a.deleted_at ? 'Deleted' : 'Active', fmtWhen(a.last_login_at),
   ].join(' '));
@@ -168,6 +198,7 @@ export default function AdminAccountsPage() {
           noun="SaaS Admin accounts"
           onToggle={() => {
             setShowDeleted((value) => !value);
+            setStatusFilter('all');
             setDeleteId(null);
             setDeleteReason('');
             setResetId(null);
@@ -177,11 +208,27 @@ export default function AdminAccountsPage() {
         />
       </div>
 
+      {!(error && liveAccounts === null) && (
+        <SummaryStrip
+          loading={liveAccounts === null || deletedAccounts === null}
+          items={[
+            { label: 'Total accounts', value: (liveAccounts ?? []).length, tone: 'details', onClick: () => pickStatus('all'), active: statusFilter === 'all' && !showDeleted },
+            { label: 'Active', value: (liveAccounts ?? []).filter((a) => !a.deleted_at).length, tone: 'activate', onClick: () => pickStatus('active'), active: statusFilter === 'active' },
+            { label: 'Inactive', value: (deletedAccounts ?? []).length, tone: 'suspend', onClick: () => pickStatus('inactive'), active: statusFilter === 'inactive' },
+            { label: 'Authenticator enrolled', value: (liveAccounts ?? []).filter((a) => a.totp_enrolled).length, tone: 'permissions' },
+            { label: 'Last login today', value: (liveAccounts ?? []).filter((a) => isToday(a.last_login_at)).length, tone: 'history' },
+            ...(showDeleted && (deletedAccounts ?? []).length > 0
+              ? [{ label: 'Deleted', value: (deletedAccounts ?? []).length, tone: 'delete' as const }]
+              : []),
+          ]}
+        />
+      )}
+
       {accounts === null && <ListLoading />}
-      {accounts && accounts.length === 0 && (
+      {accounts && shownRows.length === 0 && (
         <ListEmpty>{showDeleted ? 'No deleted SaaS Admin accounts.' : 'No SaaS Admin accounts.'}</ListEmpty>
       )}
-      {accounts && accounts.length > 0 && (
+      {accounts && shownRows.length > 0 && (
         <>
         <RecordPagerBar pager={pager} noun="SaaS Admin accounts" />
         <div className="gv-table-wrap">

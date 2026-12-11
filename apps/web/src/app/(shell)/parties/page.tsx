@@ -5,6 +5,7 @@ import { focusField, formEnterChain, usePageShortcuts } from '@/components/use-p
 import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
+import { SummaryStrip } from '@/components/summary-strip';
 import {
   ActionButton, ConfirmAction, DeletedBadge, DetailsDialog,
   InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle,
@@ -33,6 +34,10 @@ const EMPTY = { name: '', mobile: '', cnic: '', address: '', is_customer: true, 
 // ONE cash balance that only documents can move.
 export default function PartiesPage() {
   const [rows, setRows] = useState<Party[] | null>(null);
+  // Last live (non-deleted) list loaded, kept so the summary strip
+  // still shows live totals while the deleted list is on screen
+  // (the deleted view replaces `rows` with deleted parties only).
+  const [liveRows, setLiveRows] = useState<Party[] | null>(null);
   const [showDeleted, setShowDeleted] = useState(false);
   const [form, setForm] = useState({ ...EMPTY });
   const [opening, setOpening] = useState({ amount: '', gold: '', direction: 'party_owes' as 'party_owes' | 'we_owe' });
@@ -49,7 +54,9 @@ export default function PartiesPage() {
 
   const load = useCallback(async (del = false) => {
     try {
-      setRows(await api<Party[]>(`/parties?limit=500${del ? '&deleted=1' : ''}`));
+      const data = await api<Party[]>(`/parties?limit=500${del ? '&deleted=1' : ''}`);
+      setRows(data);
+      if (!del) setLiveRows(data);
     } catch (err: any) { setError(err.message); }
   }, []);
 
@@ -66,6 +73,12 @@ export default function PartiesPage() {
     setBusy(true); setError(''); setNotice('');
     try {
       await api(`/parties/${id}/restore`, { method: 'POST', body: '{}' });
+      // Keep the retained live list (summary strip) in step: the
+      // reload below only refetches the deleted list.
+      const restored = (rows ?? []).find((p) => p.id === id);
+      if (restored) {
+        setLiveRows((prev) => (prev && !prev.some((p) => p.id === id) ? [...prev, restored] : prev));
+      }
       setDetailsId(null);
       setNotice('Party restored.');
       load(showDeleted);
@@ -194,6 +207,61 @@ export default function PartiesPage() {
 
   const detailsParty = detailsId ? (rows ?? []).find((p) => p.id === detailsId) ?? null : null;
 
+  // Summary strip (Existing tab): whole live record set as loaded
+  // (not the search/page slice); deleted parties are excluded, and
+  // while Show-deleted is on a Deleted card is added. Receivable =
+  // positive balances (party owes the shop), payable = negative
+  // balances shown absolute; gold and amount are summed per
+  // component, so a party owing gold but owed cash counts in both.
+  const summaryRows = showDeleted ? liveRows : rows;
+  const bal = (v: string) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+  const sumPos = (pick: (p: Party) => string) =>
+    (summaryRows ?? []).reduce((s, p) => s + Math.max(0, bal(pick(p))), 0);
+  const sumNegAbs = (pick: (p: Party) => string) =>
+    (summaryRows ?? []).reduce((s, p) => s + Math.abs(Math.min(0, bal(pick(p)))), 0);
+  const goldRs = (gold: number, amount: number) =>
+    `${gold.toFixed(3)} g · Rs ${amount.toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  // Role cards filter through the universal search, whose text
+  // already carries 'Customer' / 'Vendor' per party; clicking one
+  // from the deleted view returns to the live list first. The total
+  // card clears back to all live parties.
+  const filterRole = (word: string) => { setShowDeleted(false); pager.setQuery(word); };
+  const summaryItems = [
+    {
+      label: 'Total parties',
+      value: summaryRows?.length ?? 0,
+      onClick: () => { setShowDeleted(false); pager.setQuery(''); },
+      active: !showDeleted && pager.query === '',
+    },
+    {
+      label: 'Customers',
+      value: (summaryRows ?? []).filter((p) => p.is_customer).length,
+      tone: 'approve',
+      onClick: () => filterRole('Customer'),
+      active: !showDeleted && pager.query === 'Customer',
+    },
+    {
+      label: 'Vendors',
+      value: (summaryRows ?? []).filter((p) => p.is_vendor).length,
+      tone: 'dispatch',
+      onClick: () => filterRole('Vendor'),
+      active: !showDeleted && pager.query === 'Vendor',
+    },
+    {
+      label: 'Receivable',
+      value: goldRs(sumPos((p) => p.gold_balance), sumPos((p) => p.amount_balance)),
+      tone: 'receive',
+    },
+    {
+      label: 'Payable',
+      value: goldRs(sumNegAbs((p) => p.gold_balance), sumNegAbs((p) => p.amount_balance)),
+      tone: 'pay',
+    },
+    ...(showDeleted && rows && rows.length > 0
+      ? [{ label: 'Deleted', value: rows.length, tone: 'delete' }]
+      : []),
+  ];
+
   return (
     <div>
       <ShortcutStrip keys={masterStripKeys()} />
@@ -264,6 +332,9 @@ export default function PartiesPage() {
           }}
         />
       </div>
+      {!(error && !summaryRows) && (
+        <SummaryStrip items={summaryItems} loading={!summaryRows} />
+      )}
       {!rows && <ListLoading />}
       {rows && rows.length === 0 && <ListEmpty>{showDeleted ? 'No deleted parties.' : 'No parties found.'}</ListEmpty>}
       {rows && rows.length > 0 && (

@@ -5,6 +5,7 @@ import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, type StripKey } from '@/components/shortcut-strip';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
+import { SummaryStrip } from '@/components/summary-strip';
 import {
   ActionButton, ActionStack, ConfirmAction, DeletedBadge, DetailsDialog,
   InlineDeleteConfirm, ListEmpty, ListLoading,
@@ -661,6 +662,21 @@ export default function MeltingPage() {
 
       {/* ================= EXISTING TAB ================= */}
       <div style={{ display: tab === 'existing' ? undefined : 'none' }}>
+        {(() => {
+          const rows = jobs ?? [];
+          const t = new Date().toLocaleDateString('en-CA'); const m = t.slice(0, 7);
+          const live = rows.filter((r) => r.status !== 'draft');
+          const isToday = (r: any) => String(r.doc_date).slice(0, 10) === t;
+          const sum = (list: any[], f: (r: any) => number) => list.reduce((a, r) => a + (Number(f(r)) || 0), 0);
+          return <SummaryStrip loading={jobs === null} items={[
+            { label: 'At refiner', value: rows.filter((r) => r.status === 'open' || r.status === 'partially_received').length, tone: 'dispatch' },
+            { label: 'Overdue', value: rows.filter((r) => (r.status === 'open' || r.status === 'partially_received') && r.expected_return_date && String(r.expected_return_date).slice(0, 10) < t).length, tone: 'suspend' },
+            { label: 'Issued today', value: `${fmtGold(sum(live.filter(isToday), (r) => r.total_issued_pure))} g` },
+            { label: 'Drafts pending', value: rows.filter((r) => r.status === 'draft').length, tone: 'edit', onClick: () => setStatusFilter('draft') },
+            { label: 'This month', value: live.filter((r) => String(r.doc_date).slice(0, 7) === m).length },
+            ...(showDeleted && deletedJobs?.length ? [{ label: 'Deleted', value: deletedJobs.length, tone: 'delete' as const }] : []),
+          ]} />;
+        })()}
       <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
         <h3 style={{ margin: 0 }}>{showDeleted ? 'Deleted melting jobs' : 'Existing melting jobs'}</h3>
         <span style={{ flex: 1 }} />

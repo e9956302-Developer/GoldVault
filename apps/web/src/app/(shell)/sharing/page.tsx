@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, getToken } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
+import { SummaryStrip, type SummaryItem } from '@/components/summary-strip';
 import {
   ActionButton, ActionStack, ConfirmAction, DetailsDialog,
   ListEmpty, ListLoading, ToneBadge,
@@ -78,6 +79,9 @@ export default function SharingPage() {
 
   // Settings
   const [settings, setSettings] = useState<Settings | null>(null);
+  // Last saved switches (settings above carries unsaved checkbox edits).
+  const [savedSettings, setSavedSettings] = useState<Settings | null>(null);
+  const [shareView, setShareView] = useState<'all' | 'own' | 'cross'>('all');
   const [setBusy, setSetBusy] = useState(false);
 
   // Flag form
@@ -100,11 +104,16 @@ export default function SharingPage() {
   } | null>(null);
 
   const loadSettings = useCallback(async () => {
-    try { setSettings(await api<Settings>('/sharing/settings')); } catch (err: any) { setError(err.message); }
-  }, []);
-  const loadLibrary = useCallback(async (category = '') => {
     try {
-      setCards(await api<Card[]>(`/sharing/library${category ? `?category=${encodeURIComponent(category)}` : ''}`));
+      const s = await api<Settings>('/sharing/settings');
+      setSettings(s); setSavedSettings(s);
+    } catch (err: any) { setError(err.message); }
+  }, []);
+  // Whole library loaded once; the category filter applies client-side so
+  // the summary strip always shows whole-set totals (plan section 3).
+  const loadLibrary = useCallback(async () => {
+    try {
+      setCards(await api<Card[]>('/sharing/library'));
     } catch (err: any) { setError(err.message); }
   }, []);
 
@@ -134,9 +143,9 @@ export default function SharingPage() {
           shareWatermark: settings.share_watermark,
         }),
       });
-      setSettings(saved);
+      setSettings(saved); setSavedSettings(saved);
       setNotice('Sharing settings saved.');
-      loadLibrary(categoryFilter);
+      loadLibrary();
     } catch (err: any) { setError(err.message); } finally { setSetBusy(false); }
   }
 
@@ -158,7 +167,7 @@ export default function SharingPage() {
         });
       }
       setNotice(shared ? 'Design card sharing updated.' : 'Design card removed from sharing.');
-      loadLibrary(categoryFilter);
+      loadLibrary();
     } catch (err: any) { setError(err.message); } finally { setFlagBusy(false); }
   }
 
@@ -186,7 +195,7 @@ export default function SharingPage() {
       setNotice(shared
         ? `“${card.name}” is now also flagged for cross-company sharing.`
         : `“${card.name}” is no longer shared${scope === 'within' ? ' within the company' : ' across companies'}.`);
-      loadLibrary(categoryFilter);
+      loadLibrary();
     } catch (err: any) { setError(err.message); } finally { setBusyCardId(null); }
   }
 
@@ -199,14 +208,27 @@ export default function SharingPage() {
     } catch (err: any) { setError(err.message); } finally { setBusyCardId(null); }
   }
 
-  const ownCards = (cards ?? []).filter((c) => myCompanyId && c.company_id === myCompanyId);
-  const crossCards = (cards ?? []).filter((c) => myCompanyId && c.company_id !== myCompanyId);
+  const ownAll = (cards ?? []).filter((c) => myCompanyId && c.company_id === myCompanyId);
+  const crossAll = (cards ?? []).filter((c) => myCompanyId && c.company_id !== myCompanyId);
+  const cardsShown = categoryFilter ? (cards ?? []).filter((c) => c.category === categoryFilter) : (cards ?? []);
+  const ownCards = cardsShown.filter((c) => myCompanyId && c.company_id === myCompanyId);
+  const crossCards = cardsShown.filter((c) => myCompanyId && c.company_id !== myCompanyId);
   const cardText = (c: Card) => [
     c.name, c.category ?? '', c.source_company_name, c.waste ?? '', c.impurity ?? '', c.per_gram_lab ?? '',
   ].join(' ');
   const ownPager = useRecordPager(ownCards, cardText);
   const crossPager = useRecordPager(crossCards, cardText);
   const categories = Array.from(new Set((cards ?? []).map((c) => c.category).filter(Boolean) as string[])).sort();
+
+  // Summary strip (plan sections 2-3): whole loaded library, switches as
+  // last saved; own/cross cards filter the two lists below.
+  const sharingSummaryItems: SummaryItem[] = [
+    { label: 'Shared designs', value: cards?.length ?? 0, onClick: () => setShareView('all'), active: shareView === 'all' },
+    { label: 'Shared by you', value: ownAll.length, tone: 'share', onClick: () => setShareView('own'), active: shareView === 'own' },
+    { label: 'From other companies', value: crossAll.length, tone: 'importCatalogue', onClick: () => setShareView('cross'), active: shareView === 'cross' },
+    { label: 'Within-company sharing', value: savedSettings ? (savedSettings.share_within_company ? 'On' : 'Off') : '—', tone: savedSettings?.share_within_company ? 'switchOn' : 'switchOff' },
+    { label: 'Cross-company sharing', value: savedSettings ? (savedSettings.share_cross_company ? 'On' : 'Off') : '—', tone: savedSettings?.share_cross_company ? 'switchOn' : 'switchOff' },
+  ];
 
   // The record's action set (Details excluded), rendered identically
   // in the table row and in the Details pop-up footer.
@@ -372,18 +394,20 @@ export default function SharingPage() {
       {/* ---------- Library ---------- */}
       {tab === 'existing' && (
       <>
+      <SummaryStrip items={sharingSummaryItems} loading={cards === null || savedSettings === null || myCompanyId === null} />
       <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
         <h3 style={{ margin: 0 }}>Existing designs</h3>
         <span style={{ flex: 1 }} />
         <div className="gv-field" style={{ marginBottom: 0, width: '14rem' }}>
           <label>Category</label>
-          <select style={selectStyle} value={categoryFilter} onChange={(e) => { setCategoryFilter(e.target.value); setCards(null); loadLibrary(e.target.value); }}>
+          <select style={selectStyle} value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}>
             <option value="">All categories</option>
             {categories.map((c) => <option key={c} value={c}>{c}</option>)}
           </select>
         </div>
       </div>
 
+      {shareView !== 'cross' && (<>
       <h2>Your company&apos;s shared designs</h2>
       {!cards && <ListLoading />}
       {cards && ownCards.length === 0 && (
@@ -396,6 +420,8 @@ export default function SharingPage() {
         </>
       )}
 
+      </>)}
+      {shareView !== 'own' && (<>
       <h2 style={{ marginTop: '2rem' }}>Designs from other companies</h2>
       {cards && crossCards.length === 0 && (
         <ListEmpty>Nothing here yet.</ListEmpty>
@@ -406,6 +432,7 @@ export default function SharingPage() {
           {cardTable(crossPager.pageRows, false)}
         </>
       )}
+      </>)}
       </>
       )}
 

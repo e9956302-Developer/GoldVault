@@ -7,6 +7,7 @@ import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { useCompanyPages, sectionVisible } from '@/components/use-company-pages';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
+import { SummaryStrip } from '@/components/summary-strip';
 import {
   ActionButton, ActionStack, ConfirmAction, DeletedBadge, DetailsDialog,
   InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle,
@@ -43,7 +44,13 @@ const selectStyle: React.CSSProperties = { padding: '0.55rem 0.7rem', border: '1
 export default function ProductsPage() {
   const pages = useCompanyPages();
   const [rows, setRows] = useState<Product[] | null>(null);
+  // Last unfiltered live product list loaded, kept so the summary
+  // strip shows whole-set figures while a category filter or the
+  // deleted list is on screen (`rows` then holds only that slice).
+  const [summaryRows, setSummaryRows] = useState<Product[] | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [categoriesLoaded, setCategoriesLoaded] = useState(false);
+  const [categoriesFailed, setCategoriesFailed] = useState(false);
   const [catFilter, setCatFilter] = useState('');
   const [showDeleted, setShowDeleted] = useState(false);
   const [form, setForm] = useState({ ...EMPTY });
@@ -69,7 +76,11 @@ export default function ProductsPage() {
   const nameRef = useRef<HTMLInputElement | null>(null);
 
   const loadCategories = useCallback(async () => {
-    try { setCategories(await api<Category[]>('/product-categories')); } catch (err: any) { setError(err.message); }
+    try {
+      setCategories(await api<Category[]>('/product-categories'));
+      setCategoriesLoaded(true);
+      setCategoriesFailed(false);
+    } catch (err: any) { setError(err.message); setCategoriesFailed(true); }
   }, []);
 
   const load = useCallback(async (cat: string, del = false) => {
@@ -77,7 +88,9 @@ export default function ProductsPage() {
       const qs = new URLSearchParams({ limit: '500' });
       if (cat) qs.set('categoryId', cat);
       if (del) qs.set('deleted', '1');
-      setRows(await api<Product[]>(`/products?${qs.toString()}`));
+      const data = await api<Product[]>(`/products?${qs.toString()}`);
+      setRows(data);
+      if (!cat && !del) setSummaryRows(data);
     } catch (err: any) { setError(err.message); }
   }, []);
 
@@ -103,6 +116,12 @@ export default function ProductsPage() {
     setBusy(true); setError(''); setNotice('');
     try {
       await api(`/products/${id}/restore`, { method: 'POST', body: '{}' });
+      // Keep the retained whole-set list (summary strip) in step:
+      // the reload below only refetches the deleted list.
+      const restored = (rows ?? []).find((p) => p.id === id);
+      if (restored) {
+        setSummaryRows((prev) => (prev && !prev.some((p) => p.id === id) ? [...prev, restored] : prev));
+      }
       setProdDetailsId(null);
       setNotice('Product restored.');
       load(catFilter, showDeleted); loadCategories();
@@ -139,7 +158,27 @@ export default function ProductsPage() {
     try {
       const wasEditing = Boolean(editingId);
       if (editingId) { await api(`/products/${editingId}`, { method: 'PATCH', body: JSON.stringify(payload()) }); setNotice('Product updated.'); }
-      else { await api('/products', { method: 'POST', body: JSON.stringify(payload()) }); setNotice('Product created.'); }
+      else {
+        const created = await api<Partial<Product>>('/products', { method: 'POST', body: JSON.stringify(payload()) });
+        setNotice('Product created.');
+        // While a category filter / the deleted list is on screen the
+        // reload below will not refresh the retained whole-set list,
+        // so add the new product (stock starts at zero) to it here.
+        if (catFilter || showDeleted) {
+          setSummaryRows((prev) => (prev ? [...prev, {
+            id: created?.id ?? `new-${Date.now()}`,
+            name: form.name, sku: form.sku || null,
+            waste: form.waste || null, impurity: form.impurity || null,
+            div_factor: form.div_factor || null, mul_factor: form.mul_factor || null,
+            per_gram_lab: form.per_gram_lab || null, labour_jeweller: form.labour_jeweller || null,
+            is_scrap: form.is_scrap,
+            category_id: form.category_id === '' ? null : form.category_id,
+            category_name: null,
+            stock_qty: created?.stock_qty ?? '0',
+            stock_weight: created?.stock_weight ?? '0',
+          }] : prev));
+        }
+      }
       setForm({ ...EMPTY }); setEditingId(null); load(catFilter, showDeleted);
       if (wasEditing) setProdTab('existing');
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
@@ -161,6 +200,7 @@ export default function ProductsPage() {
     setBusy(true); setError('');
     try {
       await api(`/products/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: deleteReason.trim() }) });
+      setSummaryRows((prev) => (prev ? prev.filter((p) => p.id !== id) : prev));
       setDeletingId(null); setDeleteReason(''); setProdDetailsId(null); setNotice('Product deleted.');
       load(catFilter, showDeleted); loadCategories();
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
@@ -305,6 +345,63 @@ export default function ProductsPage() {
   const detailsCat = catDetailsId ? (shownCats ?? []).find((c) => c.id === catDetailsId) ?? null : null;
   const detailsProd = prodDetailsId ? (rows ?? []).find((p) => p.id === prodDetailsId) ?? null : null;
 
+  // Summary strips (Existing tabs): whole live record set as loaded
+  // (not the search/page/category-filter slice); deleted records are
+  // excluded, and while a Show-deleted toggle is on a Deleted card
+  // is added. Tagged-item stock is not loaded on this page, so the
+  // stock figure is the products' own stock_qty total.
+  const stockNum = (v: string) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+  const stockQty = (summaryRows ?? []).reduce((s, p) => s + stockNum(p.stock_qty), 0);
+  const stockWeight = (summaryRows ?? []).reduce((s, p) => s + stockNum(p.stock_weight), 0);
+  const catSummaryItems = [
+    {
+      label: 'Categories',
+      value: categories.length,
+      onClick: () => { setShowDeletedCats(false); catPager.setQuery(''); },
+      active: !showDeletedCats && catPager.query === '',
+    },
+    {
+      label: 'Categorised products',
+      value: categories.reduce((s, c) => s + c.product_count, 0),
+      tone: 'dispatch',
+    },
+    {
+      label: 'With products',
+      value: categories.filter((c) => c.product_count > 0).length,
+      tone: 'approve',
+    },
+    {
+      label: 'Empty',
+      value: categories.filter((c) => c.product_count === 0).length,
+      tone: 'dismiss',
+    },
+    ...(showDeletedCats && deletedCats && deletedCats.length > 0
+      ? [{ label: 'Deleted', value: deletedCats.length, tone: 'delete' }]
+      : []),
+  ];
+  const prodSummaryItems = [
+    {
+      label: 'Products',
+      value: summaryRows?.length ?? 0,
+      onClick: () => { setShowDeleted(false); setCatFilter(''); pager.setQuery(''); },
+      active: !showDeleted && catFilter === '' && pager.query === '',
+    },
+    { label: 'Categories', value: categoriesFailed ? '—' : categories.length, tone: 'dispatch' },
+    {
+      label: 'Stock qty',
+      value: stockQty.toLocaleString('en-PK', { maximumFractionDigits: 3 }),
+      tone: 'receive',
+    },
+    {
+      label: 'Stock gold weight',
+      value: `${stockWeight.toFixed(3)} g`,
+      tone: 'updateRate',
+    },
+    ...(showDeleted && rows && rows.length > 0
+      ? [{ label: 'Deleted', value: rows.length, tone: 'delete' }]
+      : []),
+  ];
+
   return (
     <div>
       <ShortcutStrip keys={masterStripKeys()} />
@@ -344,6 +441,9 @@ export default function ProductsPage() {
             }}
           />
         </div>
+        {!categoriesFailed && (
+          <SummaryStrip items={catSummaryItems} loading={!categoriesLoaded} />
+        )}
         {shownCats === null && <ListLoading />}
         {shownCats !== null && shownCats.length === 0 && <ListEmpty>{showDeletedCats ? 'No deleted categories.' : 'No categories yet.'}</ListEmpty>}
         {shownCats !== null && shownCats.length > 0 && (
@@ -468,6 +568,9 @@ export default function ProductsPage() {
           }}
         />
       </div>
+      {!(error && !summaryRows) && (
+        <SummaryStrip items={prodSummaryItems} loading={!summaryRows || (!categoriesLoaded && !categoriesFailed)} />
+      )}
       {!rows && <ListLoading />}
       {rows && rows.length === 0 && <ListEmpty>{showDeleted ? 'No deleted products.' : 'No products found.'}</ListEmpty>}
       {rows && rows.length > 0 && (

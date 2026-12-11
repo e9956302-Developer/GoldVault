@@ -5,6 +5,7 @@ import { focusField, formEnterChain, usePageShortcuts } from '@/components/use-p
 import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
+import { SummaryStrip } from '@/components/summary-strip';
 import {
   ActionButton, ActionStack, ConfirmAction, DeletedBadge, DetailsDialog,
   InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle,
@@ -53,6 +54,10 @@ interface Session {
 // run several counters at once.
 export default function CountersPage() {
   const [rows, setRows] = useState<Counter[] | null>(null);
+  // Summary strip figures always describe the live counters, even while
+  // the table shows deleted ones, so both lists are kept from each load.
+  const [liveCounters, setLiveCounters] = useState<Counter[] | null>(null);
+  const [deletedCount, setDeletedCount] = useState(0);
   const [sessions, setSessions] = useState<Session[] | null>(null);
   const [verifyForm, setVerifyForm] = useState<Record<string, { note: string; reason: string }>>({});
   const [branches, setBranches] = useState<{ id: string; name: string }[]>([]);
@@ -84,12 +89,15 @@ export default function CountersPage() {
 
   const load = useCallback(async (del = false) => {
     try {
-      const [counters, profile, sessionRows] = await Promise.all([
-        api<Counter[]>(`/counters${del ? '?deleted=1' : ''}`),
+      const [live, deleted, profile, sessionRows] = await Promise.all([
+        api<Counter[]>('/counters'),
+        api<Counter[]>('/counters?deleted=1'),
         api<Profile>('/company/profile'),
         api<Session[]>('/counters/sessions'),
       ]);
-      setRows(counters);
+      setRows(del ? deleted : live);
+      setLiveCounters(live);
+      setDeletedCount(deleted.length);
       setSessions(sessionRows);
       setBranches(profile.branches);
       setNewBranch((b) => b || profile.branches[0]?.id || '');
@@ -221,6 +229,66 @@ export default function CountersPage() {
   };
   const panelInput: React.CSSProperties = { padding: '0.5rem 0.6rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%' };
 
+  function switchDeleted(next: boolean) {
+    setShowDeleted(next);
+    setDeletingId(null);
+    setDelReason('');
+    setRenamingId(null);
+    setDetailsId(null);
+    setPanelId(null);
+  }
+
+  // Summary strip (Existing tab): whole live-counter set, never the
+  // current page/search. In-hand figures are null on closed counters,
+  // so the totals sum the open counters only. Deleted joins the strip
+  // only while Show-deleted is on and the count is non-zero.
+  const summaryCounters = liveCounters ?? [];
+  const openNow = summaryCounters.filter((c) => c.open_session_id).length;
+  const cashInHand = summaryCounters.reduce(
+    (sum, c) => sum + (c.cash_in_hand !== null && c.cash_in_hand !== undefined ? Number(c.cash_in_hand) : 0), 0);
+  const goldInHand = summaryCounters.reduce(
+    (sum, c) => sum + (c.gold_in_hand !== null && c.gold_in_hand !== undefined ? Number(c.gold_in_hand) : 0), 0);
+  const counterSummary = [
+    {
+      label: 'Counters', value: summaryCounters.length,
+      onClick: () => { switchDeleted(false); pager.setQuery(''); },
+      active: !showDeleted && pager.query === '',
+    },
+    {
+      label: 'Open sessions now', value: openNow, tone: 'openSession',
+      onClick: () => { switchDeleted(false); pager.setQuery('Open'); },
+      active: !showDeleted && pager.query === 'Open',
+    },
+    { label: 'Cash in hand (Rs)', value: cashInHand.toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), tone: 'pay' },
+    { label: 'Gold in hand (g)', value: goldInHand.toLocaleString('en-PK', { minimumFractionDigits: 3, maximumFractionDigits: 3 }), tone: 'updateRate' },
+    ...(showDeleted && deletedCount > 0
+      ? [{ label: 'Deleted', value: deletedCount, tone: 'delete', onClick: () => switchDeleted(false), active: true }]
+      : []),
+  ];
+  const summarySessions = sessions ?? [];
+  const sessionSummary = [
+    {
+      label: 'Sessions', value: summarySessions.length,
+      onClick: () => pager2.setQuery(''),
+      active: pager2.query === '',
+    },
+    {
+      label: 'Open', value: summarySessions.filter((s) => s.state === 'open').length, tone: 'openSession',
+      onClick: () => pager2.setQuery('open'),
+      active: pager2.query === 'open',
+    },
+    {
+      label: 'Pending verification', value: summarySessions.filter((s) => s.state === 'pending_verification').length, tone: 'suspend',
+      onClick: () => pager2.setQuery('pending_verification'),
+      active: pager2.query === 'pending_verification',
+    },
+    {
+      label: 'Verified', value: summarySessions.filter((s) => s.state === 'verified').length, tone: 'verify',
+      onClick: () => pager2.setQuery('verified'),
+      active: pager2.query === 'verified',
+    },
+  ];
+
   async function restore(id: string) {
     setBusy(true); setError(''); setNotice('');
     try {
@@ -329,16 +397,10 @@ export default function CountersPage() {
         <ShowDeletedToggle
           showDeleted={showDeleted}
           noun="counters"
-          onToggle={() => {
-            setShowDeleted((value) => !value);
-            setDeletingId(null);
-            setDelReason('');
-            setRenamingId(null);
-            setDetailsId(null);
-            setPanelId(null);
-          }}
+          onToggle={() => switchDeleted(!showDeleted)}
         />
       </div>
+      {(!error || liveCounters) && <SummaryStrip items={counterSummary} loading={!liveCounters} />}
       {!rows && <ListLoading />}
       {rows && rows.length === 0 && <ListEmpty>{showDeleted ? 'No deleted counters.' : 'No counters yet.'}</ListEmpty>}
       {rows && rows.length > 0 && (
@@ -460,6 +522,7 @@ export default function CountersPage() {
       )}
 
       <h2 style={{ margin: '1.5rem 0 0.75rem' }}>Sessions</h2>
+      {(!error || sessions) && <SummaryStrip items={sessionSummary} loading={!sessions} />}
       {!sessions && <ListLoading />}
       {sessions && sessions.length === 0 && <ListEmpty>No sessions yet.</ListEmpty>}
       {sessions && sessions.length > 0 && (

@@ -5,6 +5,7 @@ import { focusField, formEnterChain, usePageShortcuts } from '@/components/use-p
 import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
+import { SummaryStrip } from '@/components/summary-strip';
 import {
   ActionButton, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsDialog,
   InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle,
@@ -81,7 +82,8 @@ export default function CompanyStaffPage() {
   const pager = useRecordPager(rows ?? [], (s) => [
     s.full_name, s.login_email ?? '', s.roles.map((r) => r.name).join(' '),
     s.branches.map((b) => b.name).join(' '), branchName(s.home_branch_id),
-    showDeleted ? 'Deleted' : s.is_active ? 'Active' : 'Inactive', s.delete_reason ?? '',
+    showDeleted ? 'Deleted' : s.is_active ? 'Active staff-active' : 'Inactive staff-inactive',
+    s.totp_enrolled ? 'totp-enrolled' : 'totp-not-enrolled', s.delete_reason ?? '',
   ].join(' '));
   const toggleIn = (list: string[], id: string, apply: (v: string[]) => void) =>
     apply(list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
@@ -377,6 +379,21 @@ export default function CompanyStaffPage() {
           }}
         />
       </div>
+      {(!error || rows) && (
+        <SummaryStrip
+          loading={!rows}
+          items={showDeleted ? [
+            { label: 'Deleted employees', value: rows?.length ?? 0, tone: 'delete', onClick: () => pager.setQuery(''), active: pager.query === '' },
+            { label: 'Roles', value: roles.length, tone: 'permissions' },
+          ] : [
+            { label: 'Total staff', value: rows?.length ?? 0, onClick: () => pager.setQuery(''), active: pager.query === '' },
+            { label: 'Active', value: (rows ?? []).filter((s) => s.is_active).length, tone: 'activate', onClick: () => pager.setQuery('staff-active'), active: pager.query === 'staff-active' },
+            { label: 'Inactive', value: (rows ?? []).filter((s) => !s.is_active).length, tone: 'deactivate', onClick: () => pager.setQuery('staff-inactive'), active: pager.query === 'staff-inactive' },
+            { label: 'Authenticator enrolled', value: (rows ?? []).filter((s) => s.totp_enrolled).length, tone: 'verify', onClick: () => pager.setQuery('totp-enrolled'), active: pager.query === 'totp-enrolled' },
+            { label: 'Roles', value: roles.length, tone: 'permissions' },
+          ]}
+        />
+      )}
       {!rows && <ListLoading />}
       {rows && rows.length === 0 && <ListEmpty>{showDeleted ? 'No deleted employees.' : 'No staff accounts found.'}</ListEmpty>}
       {rows && rows.length > 0 && (

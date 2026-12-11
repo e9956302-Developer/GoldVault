@@ -6,6 +6,7 @@ import { formEnterChain, usePageShortcuts } from '@/components/use-page-shortcut
 import { ShortcutStrip, type StripKey } from '@/components/shortcut-strip';
 import { useCompanyPages, sectionVisible } from '@/components/use-company-pages';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
+import { SummaryStrip, type SummaryItem } from '@/components/summary-strip';
 import {
   ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsDialog,
   InlineDeleteConfirm, ListEmpty, ListLoading,
@@ -351,13 +352,14 @@ export default function HrPage() {
   const [advDetailsId, setAdvDetailsId] = useState<string | null>(null);
   const [advDeleteReason, setAdvDeleteReason] = useState('');
 
+  // Whole set loaded once; the status filter applies client-side so the
+  // summary strip always shows whole-set totals (plan section 3).
   const loadAdvances = useCallback(async () => {
     try {
-      const qs = advStatusFilter ? `?status=${encodeURIComponent(advStatusFilter)}` : '';
-      setAdvRows(await api<AdvanceRow[]>(`/hr/advances${qs}`));
+      setAdvRows(await api<AdvanceRow[]>('/hr/advances'));
     } catch (err: any) { fail(err.message); }
     try { setOutstanding(await api<OutstandingRow[]>('/hr/advances/outstanding')); } catch (err: any) { fail(err.message); }
-  }, [advStatusFilter, fail]);
+  }, [fail]);
   const loadAdvDeleted = useCallback(async () => {
     try { setAdvDeleted(await api<AdvanceRow[]>('/hr/advances?deleted=1')); } catch (err: any) { fail(err.message); }
   }, [fail]);
@@ -550,12 +552,12 @@ export default function HrPage() {
   const [finaliseConfirm, setFinaliseConfirm] = useState(false);
   const [unfinaliseConfirm, setUnfinaliseConfirm] = useState(false);
 
+  // Whole set loaded once; status filter client-side (summary strip totals).
   const loadPayrolls = useCallback(async () => {
     try {
-      const qs = payStatusFilter ? `?status=${encodeURIComponent(payStatusFilter)}` : '';
-      setPayRows(await api<PayrollRow[]>(`/payroll${qs}`));
+      setPayRows(await api<PayrollRow[]>('/payroll'));
     } catch (err: any) { fail(err.message); }
-  }, [payStatusFilter, fail]);
+  }, [fail]);
   const loadPayDeleted = useCallback(async () => {
     try { setPayDeleted(await api<PayrollRow[]>('/payroll?deleted=1')); } catch (err: any) { fail(err.message); }
   }, [fail]);
@@ -755,7 +757,7 @@ export default function HrPage() {
     d.company_doc_no ?? '', d.branch_serial_no ?? '', fmtDate(d.doc_date), d.employee_name,
     d.amount, d.reason ?? '', d.status, d.delete_reason ?? '',
   ].join(' '), []);
-  const advShown = advShowDeleted ? advDeleted : advRows;
+  const advShown = advShowDeleted ? advDeleted : advStatusFilter ? (advRows ? advRows.filter((d) => d.status === advStatusFilter) : null) : advRows;
   const advPager = useRecordPager(advShown ?? [], advText);
   const bonusText = useCallback((d: BonusRow) => [
     fmtDate(d.bonus_date), d.employee_name, d.occasion ?? '', d.amount,
@@ -768,8 +770,66 @@ export default function HrPage() {
     d.company_doc_no ?? '', d.branch_serial_no ?? '', d.branch_name, monthLabel(d.month),
     d.total_gross, d.total_bonuses, d.total_deductions, d.total_net, d.status, d.delete_reason ?? '',
   ].join(' '), []);
-  const payShown = payShowDeleted ? payDeleted : payRows;
+  const payShown = payShowDeleted ? payDeleted : payStatusFilter ? (payRows ? payRows.filter((d) => d.status === payStatusFilter) : null) : payRows;
   const payPager = useRecordPager(payShown ?? [], payText);
+
+  // Summary strips (plan sections 2-3): one per Existing list, figures from
+  // the whole loaded set (deleted excluded unless Show-deleted is on, when
+  // the Deleted card replaces the last card), click-to-filter where a card
+  // maps to a list state. HR headline figures live on their own lists:
+  // employees + present today on Attendance, advances outstanding on
+  // Advances, payroll this month on Payroll.
+  const salSummaryItems: SummaryItem[] = [
+    { label: 'Salary entries', value: salHistory?.length ?? 0 },
+    { label: 'Current salary (Rs)', value: currentSalary ? fmtRs(currentSalary.monthly_salary) : '—' },
+    { label: 'Future entries', value: (salHistory ?? []).filter((r) => String(r.effective_from).slice(0, 10) > today()).length },
+  ];
+  const attIsThisMonth = attMonth === thisMonth();
+  const attTodayCount = (statuses: string[]) =>
+    (attDaily ?? []).filter((r) => String(r.att_date).slice(0, 10) === today() && statuses.includes(r.status)).length;
+  const attMonthSum = (pick: (r: AttSummaryRow) => number) =>
+    (attSummary ?? []).reduce((s, r) => s + pick(r), 0);
+  const attDailyFilter = (q: string) => () => { setShowDaily(true); attDailyPager.setQuery(q); };
+  const attSummaryItems: SummaryItem[] = attIsThisMonth ? [
+    { label: 'Employees', value: attSummary?.length ?? 0, onClick: () => attDailyPager.setQuery(''), active: attDailyPager.query === '' },
+    { label: 'Present today', value: attTodayCount(['present']), onClick: attDailyFilter('Present'), active: showDaily && attDailyPager.query === 'Present' },
+    { label: 'Absent today', value: attTodayCount(['absent']), onClick: attDailyFilter('Absent'), active: showDaily && attDailyPager.query === 'Absent' },
+    { label: 'On leave today', value: attTodayCount(['leave_paid', 'leave_unpaid']), onClick: attDailyFilter('leave'), active: showDaily && attDailyPager.query === 'leave' },
+    { label: 'Half day today', value: attTodayCount(['half_day']), onClick: attDailyFilter('Half day'), active: showDaily && attDailyPager.query === 'Half day' },
+  ] : [
+    { label: 'Employees', value: attSummary?.length ?? 0 },
+    { label: 'Present (month)', value: attMonthSum((r) => r.present) },
+    { label: 'Absent (month)', value: attMonthSum((r) => r.absent) },
+    { label: 'On leave (month)', value: attMonthSum((r) => r.leavePaid + r.leaveUnpaid) },
+    { label: 'Half days (month)', value: attMonthSum((r) => r.halfDays) },
+  ];
+  const advSummaryItems: SummaryItem[] = [
+    { label: 'Advances', value: advRows?.length ?? 0, onClick: () => { setAdvShowDeleted(false); setAdvStatusFilter(''); }, active: !advShowDeleted && advStatusFilter === '' },
+    { label: 'Draft', value: (advRows ?? []).filter((d) => d.status === 'draft').length, onClick: () => { setAdvShowDeleted(false); setAdvStatusFilter('draft'); }, active: !advShowDeleted && advStatusFilter === 'draft' },
+    { label: 'Posted', value: (advRows ?? []).filter((d) => d.status === 'posted').length, tone: 'post', onClick: () => { setAdvShowDeleted(false); setAdvStatusFilter('posted'); }, active: !advShowDeleted && advStatusFilter === 'posted' },
+    { label: 'Outstanding (Rs)', value: fmtRs((outstanding ?? []).reduce((s, r) => s + Number(r.outstanding), 0)) },
+    advShowDeleted
+      ? { label: 'Deleted', value: advDeleted?.length ?? 0, tone: 'delete' }
+      : { label: 'Employees owing', value: outstanding?.length ?? 0 },
+  ];
+  const bonusSummaryItems: SummaryItem[] = [
+    { label: 'Bonuses', value: bonusRows?.length ?? 0, onClick: () => { setBonusShowDeleted(false); bonusPager.setQuery(''); }, active: !bonusShowDeleted && bonusPager.query === '' },
+    { label: 'Unpaid', value: (bonusRows ?? []).filter((d) => !d.is_posted).length, onClick: () => { setBonusShowDeleted(false); bonusPager.setQuery('Unpaid'); }, active: !bonusShowDeleted && bonusPager.query === 'Unpaid' },
+    { label: 'Paid / locked', value: (bonusRows ?? []).filter((d) => d.is_posted).length, tone: 'pay', onClick: () => { setBonusShowDeleted(false); bonusPager.setQuery('Paid / locked'); }, active: !bonusShowDeleted && bonusPager.query === 'Paid / locked' },
+    bonusShowDeleted
+      ? { label: 'Deleted', value: bonusDeleted?.length ?? 0, tone: 'delete' }
+      : { label: 'Unpaid (Rs)', value: fmtRs((bonusRows ?? []).filter((d) => !d.is_posted).reduce((s, d) => s + Number(d.amount), 0)) },
+  ];
+  const payThisMonth = (payRows ?? []).filter((d) => String(d.month).slice(0, 7) === thisMonth());
+  const paySummaryItems: SummaryItem[] = [
+    { label: 'Payrolls', value: payRows?.length ?? 0, onClick: () => { setPayShowDeleted(false); setPayStatusFilter(''); }, active: !payShowDeleted && payStatusFilter === '' },
+    { label: 'Draft', value: (payRows ?? []).filter((d) => d.status === 'draft').length, onClick: () => { setPayShowDeleted(false); setPayStatusFilter('draft'); }, active: !payShowDeleted && payStatusFilter === 'draft' },
+    { label: 'Finalised', value: (payRows ?? []).filter((d) => d.status === 'finalised').length, tone: 'post', onClick: () => { setPayShowDeleted(false); setPayStatusFilter('finalised'); }, active: !payShowDeleted && payStatusFilter === 'finalised' },
+    payShowDeleted
+      ? { label: 'Deleted', value: payDeleted?.length ?? 0, tone: 'delete' }
+      : { label: 'Payrolls this month', value: payThisMonth.length },
+    { label: 'Net this month (Rs)', value: fmtRs(payThisMonth.reduce((s, d) => s + Number(d.total_net), 0)), tone: 'pay' },
+  ];
 
   // Each record's action set (Details excluded), rendered identically
   // in the table row and in the Details pop-up footer. Salary entries
@@ -879,6 +939,7 @@ export default function HrPage() {
             />
             {salTab === 'existing' && (
             <>
+            <SummaryStrip items={salSummaryItems} loading={salHistory === null} />
             <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
               <h3 style={{ margin: 0 }}>Existing salary entries</h3>
             </div>
@@ -990,6 +1051,7 @@ export default function HrPage() {
 
       {attTab === 'existing' && (
       <>
+      <SummaryStrip items={attSummaryItems} loading={attSummary === null || (attIsThisMonth && attDaily === null)} />
       {attSummary === null && <p className="gv-muted">Loading…</p>}
       {attSummary !== null && attSummary.length === 0 && <p className="gv-muted">No active employees in this branch yet.</p>}
       {attSummary !== null && attSummary.length > 0 && (
@@ -1129,6 +1191,7 @@ export default function HrPage() {
       />
       {advTab === 'existing' && (
       <>
+      <SummaryStrip items={advSummaryItems} loading={advRows === null || outstanding === null || (advShowDeleted && advDeleted === null)} />
       {outstanding !== null && outstanding.length > 0 && (
         <>
         <RecordPagerBar pager={outstandingPager} noun="employees" />
@@ -1392,6 +1455,7 @@ export default function HrPage() {
 
       {bonusTab === 'existing' && (
       <>
+      <SummaryStrip items={bonusSummaryItems} loading={bonusRows === null || (bonusShowDeleted && bonusDeleted === null)} />
       <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
         <h3 style={{ margin: 0 }}>{bonusShowDeleted ? 'Deleted bonuses' : 'Existing bonuses'}</h3>
         <span style={{ flex: 1 }} />
@@ -1502,6 +1566,7 @@ export default function HrPage() {
       )}
       {payTab === 'existing' && (
       <>
+      <SummaryStrip items={paySummaryItems} loading={payRows === null || (payShowDeleted && payDeleted === null)} />
       <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
         <h3 style={{ margin: 0 }}>{payShowDeleted ? 'Deleted payrolls' : 'Existing payrolls'}</h3>
         <span style={{ flex: 1 }} />

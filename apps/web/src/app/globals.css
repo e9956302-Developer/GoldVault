@@ -1357,3 +1357,65 @@ html[data-gv-theme="midnight"] .gv-action-btn:not(.gv-action-btn-confirm) {
 html[data-gv-theme="midnight"] .gv-action-btn:not(.gv-action-btn-confirm):hover:not(:disabled) {
   background: color-mix(in srgb, var(--gv-action) 32%, transparent);
 }
+
+/* ——— Summary strip (owner, 11 Dec 2026): mini-dashboard stat cards
+   at the top of every Existing tab (summary-strip.tsx). One row,
+   wraps on narrow screens (Rule 12 — never page scroll); relative
+   sizing only. Tone arrives as --gv-summary (registry colour or
+   hex), defaulting to the theme accent; the figure is darkened
+   toward black for contrast on light themes and lightened toward
+   white on Midnight, mirroring .gv-action-btn. Clickable cards are
+   filter shortcuts: hover deepens the tint, the applied filter
+   (.is-active) carries a ring in the tone colour. ——— */
+.gv-summary-strip {
+  display: flex; flex-wrap: wrap; gap: 0.6rem;
+  margin-bottom: 0.75rem;
+}
+.gv-summary-card {
+  --gv-summary: var(--gv-accent);
+  flex: 1 1 9rem; min-width: min(9rem, 100%);
+  display: flex; flex-direction: column; gap: 0.1rem;
+  background: var(--gv-surface);
+  border: 1px solid var(--gv-line);
+  border-top: 2px solid var(--gv-summary);
+  border-radius: var(--gv-radius);
+  padding: 0.55rem 0.75rem;
+  box-shadow: 0 1px 2px rgba(31, 36, 48, 0.05);
+}
+.gv-summary-label {
+  font-size: 0.78rem; font-weight: 600; letter-spacing: 0.02em;
+  color: var(--gv-muted); line-height: 1.25;
+}
+.gv-summary-value {
+  font-size: 1.25rem; font-weight: 600; line-height: 1.2;
+  font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+  color: color-mix(in srgb, var(--gv-summary) 80%, black);
+}
+html[data-gv-theme="midnight"] .gv-summary-value {
+  color: color-mix(in srgb, var(--gv-summary) 45%, white);
+}
+.gv-summary-card-btn {
+  font: inherit; text-align: left; cursor: pointer; width: auto;
+  transition: background 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
+}
+.gv-summary-card-btn:hover {
+  background: color-mix(in srgb, var(--gv-summary) 8%, var(--gv-surface));
+  border-color: var(--gv-summary);
+}
+.gv-summary-card-btn:focus-visible {
+  outline: 2px solid var(--gv-summary); outline-offset: 2px;
+}
+.gv-summary-card.is-active {
+  border-color: var(--gv-summary);
+  background: color-mix(in srgb, var(--gv-summary) 10%, var(--gv-surface));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--gv-summary) 35%, transparent);
+}
+.gv-summary-placeholder {
+  display: block; width: 3.5rem; max-width: 100%; height: 1.25rem;
+  border-radius: var(--gv-radius); background: var(--gv-surface-2);
+  animation: gv-summary-pulse 1.2s ease-in-out infinite;
+}
+@keyframes gv-summary-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}

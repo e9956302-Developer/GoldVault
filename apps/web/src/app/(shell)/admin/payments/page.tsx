@@ -7,6 +7,7 @@ import {
   ActionButton, ConfirmAction, DetailsDialog,
   InlineDeleteConfirm, ListEmpty, ListLoading, ToneBadge,
 } from '@/components/record-actions';
+import { SummaryStrip } from '@/components/summary-strip';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 
@@ -90,6 +91,16 @@ function fmtDate(v: string | null | undefined) {
 function today(): string {
   return new Date().toISOString().slice(0, 10);
 }
+function localToday(): string {
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+function isThisMonth(iso: string | null, dateOnly: string): boolean {
+  const d = iso ? new Date(iso) : new Date(`${dateOnly.slice(0, 10)}T00:00:00`);
+  const now = new Date();
+  return !Number.isNaN(d.getTime()) && d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth();
+}
 
 interface EvidenceView {
   paymentId: string;
@@ -106,6 +117,11 @@ interface EvidenceView {
 export default function AdminPaymentsPage() {
   const [queue, setQueue] = useState<PaymentRow[] | null>(null);
   const [ledger, setLedger] = useState<PaymentRow[] | null>(null);
+  // Unfiltered sets for the summary strip: the ledger above is
+  // server-filtered, so whole-set figures need their own load.
+  const [summaryLedger, setSummaryLedger] = useState<PaymentRow[] | null>(null);
+  const [summaryInvoices, setSummaryInvoices] = useState<InvoiceRow[] | null>(null);
+  const [summaryFailed, setSummaryFailed] = useState(false);
   const [companies, setCompanies] = useState<CompanyRow[]>([]);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -162,7 +178,22 @@ export default function AdminPaymentsPage() {
     }
   }, [fCompanyId, fStatus, fMethod, fFrom, fTo]);
 
+  const loadSummary = useCallback(async () => {
+    try {
+      const [payments, invoices] = await Promise.all([
+        api<PaymentRow[]>('/admin/payments'),
+        api<InvoiceRow[]>('/admin/invoices'),
+      ]);
+      setSummaryLedger(payments);
+      setSummaryInvoices(invoices);
+      setSummaryFailed(false);
+    } catch {
+      setSummaryFailed(true);
+    }
+  }, []);
+
   useEffect(() => { loadQueue(); }, [loadQueue]);
+  useEffect(() => { void loadSummary(); }, [loadSummary]);
   useEffect(() => { loadLedger(); }, [loadLedger]);
   useEffect(() => {
     api<CompanyRow[]>('/admin/companies')
@@ -204,7 +235,7 @@ export default function AdminPaymentsPage() {
           : `Payment of ${fmtMoney(p.amount)} approved for ${p.company_name} and settled against invoice ${p.invoice_no}.`,
       );
       setDetails(null);
-      await Promise.all([loadQueue(), loadLedger()]);
+      await Promise.all([loadQueue(), loadLedger(), loadSummary()]);
     } catch (err: any) {
       setError(err.message);
     } finally {
@@ -224,7 +255,7 @@ export default function AdminPaymentsPage() {
       setRejectingId(null);
       setRejectReason('');
       setDetails(null);
-      await Promise.all([loadQueue(), loadLedger()]);
+      await Promise.all([loadQueue(), loadLedger(), loadSummary()]);
     } catch (err: any) {
       setError(err.message);
     } finally {
@@ -249,7 +280,7 @@ export default function AdminPaymentsPage() {
       setReversingId(null);
       setReverseReason('');
       setDetails(null);
-      await loadLedger();
+      await Promise.all([loadLedger(), loadSummary()]);
     } catch (err: any) {
       setError(err.message);
     } finally {
@@ -315,7 +346,7 @@ export default function AdminPaymentsPage() {
           (res.newPeriodEnd ? ` The subscription now runs until ${fmtDate(res.newPeriodEnd)}.` : ''),
       );
       setRecReference('');
-      await loadLedger();
+      await Promise.all([loadLedger(), loadSummary()]);
       if (recCompanyId) {
         const rows = await api<InvoiceRow[]>(`/admin/invoices?companyId=${recCompanyId}`);
         const payable = rows.filter((r) => ['unpaid', 'part_paid', 'overdue'].includes(r.status));
@@ -331,6 +362,21 @@ export default function AdminPaymentsPage() {
       setRecording(false);
     }
   }
+
+  // Summary figures (whole set, from the unfiltered loads above).
+  // Verified-this-month nets reversals in: a reversal is a negative
+  // verified row reviewed the day it is recorded.
+  const summaryPayments = summaryLedger ?? [];
+  const verifiedThisMonth = summaryPayments
+    .filter((p) => p.status === 'verified' && isThisMonth(p.reviewed_at, p.paid_on))
+    .reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+  const overdueInvoices = (summaryInvoices ?? []).filter((i) =>
+    ['unpaid', 'part_paid', 'overdue'].includes(i.status)
+    && Number(i.outstanding) > 0
+    && String(i.due_date).slice(0, 10) < localToday());
+  const overdueTotal = overdueInvoices.reduce((sum, i) => sum + (Number(i.outstanding) || 0), 0);
+  const pickStatus = (status: 'pending' | 'rejected') =>
+    setFStatus((current) => (current === status ? '' : status));
 
   const paymentText = (p: PaymentRow) => [
     p.company_name, p.branch_name ?? '', p.branch_code ?? '', p.invoice_no, fmtMoney(p.amount), methodLabel(p.method), p.reference ?? '',
@@ -472,6 +518,17 @@ export default function AdminPaymentsPage() {
 
       {tab === 'existing' && (
       <>
+      {!summaryFailed && (
+        <SummaryStrip
+          loading={summaryLedger === null || summaryInvoices === null}
+          items={[
+            { label: 'Pending review', value: summaryPayments.filter((p) => p.status === 'pending').length, tone: 'verify', onClick: () => pickStatus('pending'), active: fStatus === 'pending' },
+            { label: 'Verified this month', value: fmtMoney(verifiedThisMonth), tone: 'approve' },
+            { label: 'Rejected', value: summaryPayments.filter((p) => p.status === 'rejected').length, tone: 'reject', onClick: () => pickStatus('rejected'), active: fStatus === 'rejected' },
+            { label: 'Overdue invoices', value: `${overdueInvoices.length} · ${fmtMoney(overdueTotal)}`, tone: 'cancelSubscription' },
+          ]}
+        />
+      )}
       <h3>Approval queue</h3>
       {!queue && <ListLoading />}
       {queue && queue.length === 0 && <ListEmpty>No payments are waiting for verification.</ListEmpty>}

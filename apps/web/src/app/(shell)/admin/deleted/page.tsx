@@ -2,6 +2,7 @@
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import { SummaryStrip } from '@/components/summary-strip';
 import {
   ActionButton, ConfirmAction, DeletedBadge, DetailsDialog,
   ListEmpty, ListLoading,
@@ -51,7 +52,7 @@ function fmtWhen(iso: string) {
 export default function DeletedRecordsPage() {
   const [entity, setEntity] = useState('companies');
   const [records, setRecords] = useState<DeletedRow[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const [detailsId, setDetailsId] = useState<string | null>(null);
@@ -114,6 +115,20 @@ export default function DeletedRecordsPage() {
 
   const detailsRow = detailsId ? records.find((r) => r.id === detailsId) ?? null : null;
 
+  // Summary strip: figures over the loaded records of the selected
+  // type only (the API serves one entity per request, capped at the
+  // latest 200) — by-type totals would need a server aggregate.
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const weekAgo = now.getTime() - 7 * 24 * 60 * 60 * 1000;
+  const deletedAt = (r: DeletedRow) => new Date(r.deleted_at).getTime();
+  const summaryItems = [
+    { label: `${entityLabel} deleted`, value: records.length, tone: 'delete' },
+    { label: 'Deleted this week', value: records.filter((r) => deletedAt(r) >= weekAgo).length, tone: 'discard' },
+    { label: 'Deleted today', value: records.filter((r) => deletedAt(r) >= startOfToday).length, tone: 'reject' },
+    { label: 'With reason', value: records.filter((r) => r.delete_reason?.trim()).length, tone: 'history' },
+  ];
+
   return (
     <div>
       {error && <p className="gv-error">{error}</p>}
@@ -132,6 +147,8 @@ export default function DeletedRecordsPage() {
           ))}
         </select>
       </div>
+
+      {!error && <SummaryStrip loading={loading} items={summaryItems} />}
 
       {loading ? (
         <ListLoading />

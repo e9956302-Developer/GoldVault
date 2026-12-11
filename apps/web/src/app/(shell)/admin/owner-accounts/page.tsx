@@ -8,6 +8,7 @@ import {
   InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle, ToneBadge,
 } from '@/components/record-actions';
 import { CompanyPicker, type CompanyOption } from '@/components/company-picker';
+import { SummaryStrip } from '@/components/summary-strip';
 
 // SaaS Admin portal — Owner Accounts (owner plan, 11 Dec 2026): the
 // single home for company Owner (Company Admin) account work — add an
@@ -41,6 +42,13 @@ function fmtDate(v: string | null | undefined): string {
   return Number.isNaN(d.getTime()) ? String(v) : d.toLocaleDateString();
 }
 
+function isToday(iso: string | null) {
+  if (!iso) return false;
+  const d = new Date(iso);
+  const now = new Date();
+  return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+}
+
 function fmtDateTime(v: string | null | undefined): string {
   if (!v) return '—';
   const d = new Date(v);
@@ -70,6 +78,8 @@ export default function AdminOwnerAccountsPage() {
   // Company filter ('' = all companies), remembered in ?company=<id>.
   const [filterCompanyId, setFilterCompanyId] = useState('');
   const [showDeleted, setShowDeleted] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
+  const [deletedLoadFailed, setDeletedLoadFailed] = useState(false);
   const [detailsId, setDetailsId] = useState<string | null>(null);
 
   // Create form.
@@ -105,13 +115,17 @@ export default function AdminOwnerAccountsPage() {
   const loadDeleted = useCallback(async () => {
     try {
       setDeletedOwners(await api<OwnerAccount[]>('/admin/owner-accounts?deleted=1'));
+      setDeletedLoadFailed(false);
     } catch (err: any) {
       setError(err.message);
+      setDeletedLoadFailed(true);
     }
   }, []);
 
   useEffect(() => { void load(); }, [load]);
-  useEffect(() => { if (showDeleted) void loadDeleted(); }, [showDeleted, loadDeleted]);
+  // Deleted set loads up front so the summary strip's inactive/deleted
+  // figures are whole-set, not only known after toggling Show deleted.
+  useEffect(() => { void loadDeleted(); }, [loadDeleted]);
   useEffect(() => { setCreatePassword((v) => v || suggestPassword()); }, []);
 
   // Deep link: ?company=<id> preselects the filter (and the create form).
@@ -139,7 +153,18 @@ export default function AdminOwnerAccountsPage() {
     return filterCompanyId ? rows.filter((o) => o.companyId === filterCompanyId) : rows;
   }, [showDeleted, deletedOwners, owners, filterCompanyId]);
 
-  const pager = useRecordPager(shownOwners ?? [], (o) => [
+  // Summary figures scope to the company filter, same as the table.
+  const scopedLive = (owners ?? []).filter((o) => !filterCompanyId || o.companyId === filterCompanyId);
+  const scopedDeleted = (deletedOwners ?? []).filter((o) => !filterCompanyId || o.companyId === filterCompanyId);
+  const filteredRows = (shownOwners ?? []).filter((o) =>
+    showDeleted || statusFilter === 'all' ? true : statusFilter === 'active' ? o.isActive : !o.isActive);
+  const pickStatus = (f: 'all' | 'active' | 'inactive') => {
+    setStatusFilter(f !== 'all' && statusFilter === f ? 'all' : f);
+    setShowDeleted(false);
+    setDetailsId(null);
+  };
+
+  const pager = useRecordPager(filteredRows, (o) => [
     o.name, o.email ?? '', o.companyName,
     o.isActive ? 'Active' : 'Inactive',
     o.totpEnrolled ? 'authenticator enrolled' : 'authenticator not enrolled',
@@ -148,7 +173,7 @@ export default function AdminOwnerAccountsPage() {
 
   async function refresh() {
     await load();
-    if (showDeleted) await loadDeleted();
+    await loadDeleted();
   }
 
   function openAction(kind: OwnerActionKind, owner: OwnerAccount) {
@@ -428,15 +453,31 @@ export default function AdminOwnerAccountsPage() {
             <ShowDeletedToggle
               showDeleted={showDeleted}
               noun="Owner accounts"
-              onToggle={() => { setShowDeleted((v) => !v); setDetailsId(null); }}
+              onToggle={() => { setShowDeleted((v) => !v); setStatusFilter('all'); setDetailsId(null); }}
             />
           </div>
 
-          {shownOwners === null && <ListLoading />}
-          {shownOwners !== null && shownOwners.length === 0 && (
-            <ListEmpty>{showDeleted ? 'No deleted Owner accounts.' : 'No Owner accounts.'}</ListEmpty>
+          {!(deletedLoadFailed || (error && owners === null)) && (
+            <SummaryStrip
+              loading={owners === null || deletedOwners === null}
+              items={[
+                { label: 'Total accounts', value: scopedLive.length, tone: 'details', onClick: () => pickStatus('all'), active: statusFilter === 'all' && !showDeleted },
+                { label: 'Active', value: scopedLive.filter((o) => o.isActive).length, tone: 'activate', onClick: () => pickStatus('active'), active: statusFilter === 'active' },
+                { label: 'Inactive', value: scopedLive.filter((o) => !o.isActive).length, tone: 'suspend', onClick: () => pickStatus('inactive'), active: statusFilter === 'inactive' },
+                { label: 'Authenticator enrolled', value: scopedLive.filter((o) => o.totpEnrolled).length, tone: 'permissions' },
+                { label: 'Last login today', value: scopedLive.filter((o) => isToday(o.lastLoginAt)).length, tone: 'history' },
+                ...(showDeleted && scopedDeleted.length > 0
+                  ? [{ label: 'Deleted', value: scopedDeleted.length, tone: 'delete' as const }]
+                  : []),
+              ]}
+            />
           )}
-          {shownOwners !== null && shownOwners.length > 0 && (
+
+          {shownOwners === null && <ListLoading />}
+          {shownOwners !== null && filteredRows.length === 0 && (
+            <ListEmpty>{showDeleted ? 'No deleted Owner accounts.' : statusFilter === 'active' ? 'No active Owner accounts.' : statusFilter === 'inactive' ? 'No inactive Owner accounts.' : 'No Owner accounts.'}</ListEmpty>
+          )}
+          {shownOwners !== null && filteredRows.length > 0 && (
             <>
               <RecordPagerBar pager={pager} noun="Owner accounts" />
               <div className="gv-table-wrap">

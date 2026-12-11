@@ -4,6 +4,7 @@ import { api } from '@/lib/api';
 import { focusField, formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import { SummaryStrip } from '@/components/summary-strip';
 import {
   ActionButton, ActionStack, ConfirmAction, DetailsDialog,
   ListEmpty, ListLoading, StatusSwitch, ToneBadge,
@@ -165,7 +166,8 @@ export default function CompanyBranchesPage() {
 
   const pager = useRecordPager(rows ?? [], (b) => [
     b.name, b.code, b.plan_name ?? '', b.subscription_status ?? '', b.is_opened ? 'Opened' : 'Not opened',
-    b.is_active ? 'Active' : 'Inactive',
+    b.is_active ? 'Active branch-active' : 'Inactive branch-inactive',
+    currentRates[b.id] ? 'rate-set' : 'rate-not-set',
     currentRates[b.id]?.rate ?? '',
   ].join(' '));
   const pager2 = useRecordPager(historyRows ?? [], (h) => [
@@ -242,6 +244,18 @@ export default function CompanyBranchesPage() {
 
       <>
       <h3>Existing branches{rows ? ` (${rows.length})` : ''}</h3>
+      {(!error || rows) && (
+        <SummaryStrip
+          loading={!rows || (canViewRate && !(rows ?? []).every((b) => b.id in currentRates))}
+          items={[
+            { label: 'Total branches', value: rows?.length ?? 0, onClick: () => pager.setQuery(''), active: pager.query === '' },
+            { label: 'Active', value: (rows ?? []).filter((b) => b.is_active).length, tone: 'activate', onClick: () => pager.setQuery('branch-active'), active: pager.query === 'branch-active' },
+            ...(canViewRate ? [{ label: 'Gold rate set', value: (rows ?? []).filter((b) => currentRates[b.id]).length, tone: 'updateRate' as const, onClick: () => pager.setQuery('rate-set'), active: pager.query === 'rate-set' }] : []),
+            { label: 'Counters', value: (rows ?? []).reduce((n, b) => n + (b.counter_count ?? 0), 0), tone: 'open' },
+            { label: 'Staff', value: (rows ?? []).reduce((n, b) => n + (b.staff_count ?? 0), 0), tone: 'details' },
+          ]}
+        />
+      )}
       {!rows && <ListLoading />}
       {rows && rows.length === 0 && <ListEmpty>'No branches found.'</ListEmpty>}
       {rows && rows.length > 0 && (

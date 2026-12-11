@@ -2,6 +2,7 @@
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import { SummaryStrip } from '@/components/summary-strip';
 import {
   ActionButton, ConfirmAction, DeletedBadge, DetailsDialog,
   InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle, ToneBadge,
@@ -47,6 +48,11 @@ function statusBadge(r: TrialRequest) {
 
 export default function TrialRequestsPage() {
   const [rows, setRows] = useState<TrialRequest[] | null>(null);
+  // Summary strip figures come from the whole live set, fetched
+  // unfiltered: the list itself is server-filtered by status, so
+  // counting `rows` would collapse the strip to the applied filter.
+  const [summary, setSummary] = useState<TrialRequest[] | null>(null);
+  const [summaryError, setSummaryError] = useState(false);
   const [plans, setPlans] = useState<Plan[]>([]);
   const [filter, setFilter] = useState<string>('');
   const [showDeleted, setShowDeleted] = useState(false);
@@ -64,7 +70,15 @@ export default function TrialRequestsPage() {
   const [pendingConfirm, setPendingConfirm] = useState<{ kind: 'dismiss' | 'restore'; row: TrialRequest } | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
 
+  const loadSummary = useCallback(async () => {
+    try {
+      setSummary(await api<TrialRequest[]>('/admin/trial-requests'));
+      setSummaryError(false);
+    } catch { setSummaryError(true); }
+  }, []);
+
   const load = useCallback(async () => {
+    void loadSummary();
     try {
       const qs = new URLSearchParams();
       if (filter) qs.set('status', filter);
@@ -72,7 +86,7 @@ export default function TrialRequestsPage() {
       const all = await api<TrialRequest[]>(`/admin/trial-requests${qs.toString() ? `?${qs}` : ''}`);
       setRows(showDeleted ? all.filter((r) => r.deleted_at) : all);
     } catch (e) { setError(e instanceof Error ? e.message : 'Could not load trial requests'); }
-  }, [filter, showDeleted]);
+  }, [filter, showDeleted, loadSummary]);
 
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
@@ -203,6 +217,17 @@ export default function TrialRequestsPage() {
 
   const expansionRow = expansion ? (rows ?? []).find((r) => r.id === expansion.id) ?? null : null;
 
+  const countByStatus = (status: TrialRequest['status']) =>
+    (summary ?? []).filter((r) => r.status === status).length;
+  const pickStatus = (status: string) => { setFilter(status); setShowDeleted(false); };
+  const summaryItems = [
+    { label: 'All requests', value: summary?.length ?? 0, tone: 'details', onClick: () => pickStatus(''), active: filter === '' && !showDeleted },
+    { label: 'New', value: countByStatus('new'), tone: 'activate', onClick: () => pickStatus('new'), active: filter === 'new' && !showDeleted },
+    { label: 'Contacted', value: countByStatus('contacted'), tone: 'markContacted', onClick: () => pickStatus('contacted'), active: filter === 'contacted' && !showDeleted },
+    { label: 'Converted', value: countByStatus('converted'), tone: 'convert', onClick: () => pickStatus('converted'), active: filter === 'converted' && !showDeleted },
+    { label: 'Dismissed', value: countByStatus('dismissed'), tone: 'dismiss', onClick: () => pickStatus('dismissed'), active: filter === 'dismissed' && !showDeleted },
+  ];
+
   return (
     <div>
       <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'center', marginBottom: '1rem' }}>
@@ -230,6 +255,9 @@ export default function TrialRequestsPage() {
       </div>
       {error && <p role="alert" style={{ color: 'var(--gv-danger, #b3261e)' }}>{error}</p>}
       {notice && <p role="status" style={{ color: 'var(--gv-gold, #8a6d1f)' }}>{notice}</p>}
+      {!summaryError && !(error && rows === null) && (
+        <SummaryStrip loading={summary === null} items={summaryItems} />
+      )}
       {rows === null && <ListLoading />}
       {rows && rows.length === 0 && !error && (
         <ListEmpty>{showDeleted ? 'No deleted trial requests.' : 'No trial requests yet. New requests from the landing page form appear here.'}</ListEmpty>

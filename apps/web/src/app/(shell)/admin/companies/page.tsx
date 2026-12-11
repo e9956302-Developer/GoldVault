@@ -9,6 +9,7 @@ import {
   ShowDeletedToggle, StatusSwitch, ToneBadge,
 } from '@/components/record-actions';
 import { useSuggestedCode } from '@/components/suggested-code';
+import { SummaryStrip } from '@/components/summary-strip';
 
 interface Company {
   id: string;
@@ -120,6 +121,9 @@ export default function AdminCompaniesPage() {
   // confirmation, Edit tab. Module/page access is granted only through the
   // Plans page — there is no per-company module editor here any more.
   const [showDeleted, setShowDeleted] = useState(false);
+  // Summary-strip click filter (owner, 11 Dec 2026): 'suspended' is the
+  // blocked status the table's StatusSwitch shows as Inactive.
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'suspended'>('all');
   const [deletedCompanies, setDeletedCompanies] = useState<Company[] | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteReason, setDeleteReason] = useState('');
@@ -172,7 +176,11 @@ export default function AdminCompaniesPage() {
   useEffect(() => { if (showDeleted) loadDeleted(); }, [showDeleted, loadDeleted]);
 
   const shownCompanies = showDeleted ? deletedCompanies : companies;
-  const pager = useRecordPager(shownCompanies ?? [], (c) => [
+  const filteredCompanies = (shownCompanies ?? []).filter((c) =>
+    statusFilter === 'all' ? true
+    : statusFilter === 'active' ? c.status === 'active'
+    : c.status === 'blocked' || c.status === 'suspended');
+  const pager = useRecordPager(filteredCompanies, (c) => [
     c.name, c.status, `${c.branch_count} branches`, new Date(c.created_at).toLocaleDateString(),
     c.delete_reason ?? '',
   ].join(' '));
@@ -627,6 +635,7 @@ export default function AdminCompaniesPage() {
           noun="companies"
           onToggle={() => {
             setShowDeleted((value) => !value);
+            setStatusFilter('all');
             setDetailsOpen(false);
             setManageId(null);
             setDetail(null);
@@ -637,11 +646,27 @@ export default function AdminCompaniesPage() {
           }}
         />
       </div>
-      {shownCompanies === null && <ListLoading />}
-      {shownCompanies !== null && shownCompanies.length === 0 && (
-        <ListEmpty>{showDeleted ? 'No deleted companies.' : 'No companies yet.'}</ListEmpty>
+      {!(error && shownCompanies === null) && (
+        <SummaryStrip
+          loading={shownCompanies === null}
+          items={[
+            { label: 'Total companies', value: shownCompanies?.length ?? 0, tone: 'details', active: statusFilter === 'all', onClick: () => setStatusFilter('all') },
+            { label: 'Active', value: (shownCompanies ?? []).filter((c) => c.status === 'active').length, tone: 'reactivate', active: statusFilter === 'active', onClick: () => setStatusFilter('active') },
+            { label: 'Suspended', value: (shownCompanies ?? []).filter((c) => c.status === 'blocked' || c.status === 'suspended').length, tone: 'suspend', active: statusFilter === 'suspended', onClick: () => setStatusFilter('suspended') },
+            // Trial end dates are not in the companies list response, so
+            // this figure cannot be computed from loaded data (needs an
+            // API field/aggregate) — shown as a dash, never invented.
+            { label: 'Trial ending ≤7 days', value: '—', tone: 'extend' },
+            { label: 'Branches', value: (shownCompanies ?? []).reduce((sum, c) => sum + (Number(c.branch_count) || 0), 0), tone: 'open' },
+            ...(showDeleted ? [{ label: 'Deleted', value: shownCompanies?.length ?? 0, tone: 'delete' as const }] : []),
+          ]}
+        />
       )}
-      {shownCompanies !== null && shownCompanies.length > 0 && (
+      {shownCompanies === null && <ListLoading />}
+      {shownCompanies !== null && filteredCompanies.length === 0 && (
+        <ListEmpty>{statusFilter !== 'all' ? 'No matching companies.' : showDeleted ? 'No deleted companies.' : 'No companies yet.'}</ListEmpty>
+      )}
+      {shownCompanies !== null && filteredCompanies.length > 0 && (
         <>
           <RecordPagerBar pager={pager} noun="companies" />
           <div className="gv-table-wrap">

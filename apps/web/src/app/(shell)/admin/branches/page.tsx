@@ -10,6 +10,7 @@ import {
 } from '@/components/record-actions';
 import { useSuggestedCode } from '@/components/suggested-code';
 import { CompanyPicker, type CompanyOption } from '@/components/company-picker';
+import { SummaryStrip } from '@/components/summary-strip';
 
 // SaaS Admin portal — Branches (owner plan, 11 Dec 2026): the single
 // home for adding/editing/deleting/suspending a branch against a
@@ -79,6 +80,24 @@ function statusTone(status: string): 'ok' | 'muted' | 'danger' {
   return 'muted';
 }
 
+// Summary strip (owner, 11 Dec 2026): a live subscription (the same
+// trialing/active/grace set the API counts as active branches) whose
+// effective end — trial end while trialing, else period end — falls
+// today through 7 days out.
+function isExpiringSoon(b: AdminBranch): boolean {
+  const sub = b.subscription;
+  if (!sub || !['trialing', 'active', 'grace'].includes(sub.status)) return false;
+  const end = (sub.status === 'trialing' && sub.trialEndsOn ? sub.trialEndsOn : sub.periodEnd)?.slice(0, 10);
+  if (!end) return false;
+  const now = new Date();
+  const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return end >= iso(now) && end <= iso(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 7));
+}
+
+function isLiveSubscription(b: AdminBranch): boolean {
+  return !!b.subscription && ['trialing', 'active', 'grace'].includes(b.subscription.status);
+}
+
 export default function AdminBranchesPage() {
   const [tab, setTab] = useState<RecordTabKey>('existing');
   const [branches, setBranches] = useState<AdminBranch[] | null>(null);
@@ -92,6 +111,9 @@ export default function AdminBranchesPage() {
   // Company filter ('' = all companies), remembered in ?company=<id>.
   const [filterCompanyId, setFilterCompanyId] = useState('');
   const [showDeleted, setShowDeleted] = useState(false);
+  // Summary-strip click filter; figures stay scoped by the company
+  // filter (shownBranches) and are not narrowed by this filter.
+  const [summaryFilter, setSummaryFilter] = useState<'all' | 'active' | 'expiring' | 'suspendedExpired' | 'noPlan'>('all');
   const [detailsId, setDetailsId] = useState<string | null>(null);
 
   // Create form.
@@ -183,7 +205,13 @@ export default function AdminBranchesPage() {
     return filterCompanyId ? rows.filter((b) => b.companyId === filterCompanyId) : rows;
   }, [showDeleted, deletedBranches, branches, filterCompanyId]);
 
-  const pager = useRecordPager(shownBranches ?? [], (b) => [
+  const filteredBranches = (shownBranches ?? []).filter((b) =>
+    summaryFilter === 'all' ? true
+    : summaryFilter === 'active' ? isLiveSubscription(b)
+    : summaryFilter === 'expiring' ? isExpiringSoon(b)
+    : summaryFilter === 'suspendedExpired' ? !!b.subscription && ['suspended', 'expired'].includes(b.subscription.status)
+    : !b.subscription?.planId);
+  const pager = useRecordPager(filteredBranches, (b) => [
     b.name, b.code, b.companyName, b.subscription?.planName ?? 'No plan',
     b.subscription?.status ?? 'none', b.isActive ? 'Active' : 'Inactive',
     b.isOpened ? 'Opened' : 'Not opened', b.deleteReason ?? '',
@@ -506,15 +534,28 @@ export default function AdminBranchesPage() {
             <ShowDeletedToggle
               showDeleted={showDeleted}
               noun="branches"
-              onToggle={() => { setShowDeleted((v) => !v); setDetailsId(null); }}
+              onToggle={() => { setShowDeleted((v) => !v); setDetailsId(null); setSummaryFilter('all'); }}
             />
           </div>
 
-          {shownBranches === null && <ListLoading />}
-          {shownBranches !== null && shownBranches.length === 0 && (
-            <ListEmpty>{showDeleted ? 'No deleted branches.' : 'No branches.'}</ListEmpty>
+          {!(error && shownBranches === null) && (
+            <SummaryStrip
+              loading={shownBranches === null}
+              items={[
+                { label: 'Total branches', value: shownBranches?.length ?? 0, tone: 'details', active: summaryFilter === 'all', onClick: () => setSummaryFilter('all') },
+                { label: 'Active subscriptions', value: (shownBranches ?? []).filter(isLiveSubscription).length, tone: 'reactivate', active: summaryFilter === 'active', onClick: () => setSummaryFilter('active') },
+                { label: 'Expiring ≤7 days', value: (shownBranches ?? []).filter(isExpiringSoon).length, tone: 'extend', active: summaryFilter === 'expiring', onClick: () => setSummaryFilter('expiring') },
+                { label: 'Suspended / expired', value: (shownBranches ?? []).filter((b) => !!b.subscription && ['suspended', 'expired'].includes(b.subscription.status)).length, tone: 'suspend', active: summaryFilter === 'suspendedExpired', onClick: () => setSummaryFilter('suspendedExpired') },
+                { label: 'No plan', value: (shownBranches ?? []).filter((b) => !b.subscription?.planId).length, tone: 'assignPlan', active: summaryFilter === 'noPlan', onClick: () => setSummaryFilter('noPlan') },
+                ...(showDeleted ? [{ label: 'Deleted', value: shownBranches?.length ?? 0, tone: 'delete' as const }] : []),
+              ]}
+            />
           )}
-          {shownBranches !== null && shownBranches.length > 0 && (
+          {shownBranches === null && <ListLoading />}
+          {shownBranches !== null && filteredBranches.length === 0 && (
+            <ListEmpty>{summaryFilter !== 'all' ? 'No matching branches.' : showDeleted ? 'No deleted branches.' : 'No branches.'}</ListEmpty>
+          )}
+          {shownBranches !== null && filteredBranches.length > 0 && (
             <>
               <RecordPagerBar pager={pager} noun="branches" />
               <div className="gv-table-wrap">

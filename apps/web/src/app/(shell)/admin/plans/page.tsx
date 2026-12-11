@@ -8,6 +8,7 @@ import {
   ActionButton, ConfirmAction, DeletedBadge, DetailsDialog, ToneBadge,
   InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle, StatusSwitch,
 } from '@/components/record-actions';
+import { SummaryStrip } from '@/components/summary-strip';
 
 // Page placement map (owner, 10 Dec 2026): the plan form and Details draw
 // one box per group, and every page is assigned to exactly one box in a
@@ -224,6 +225,8 @@ export default function AdminPlansPage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [tab, setTab] = useState<RecordTabKey>('existing');
+  // Summary-strip click filter; figures use the whole loaded set.
+  const [summaryFilter, setSummaryFilter] = useState<'all' | 'active'>('all');
 
   const [form, setForm] = useState<PlanForm>(emptyForm);
   const [selectedPages, setSelectedPages] = useState<string[]>([]);
@@ -476,7 +479,10 @@ export default function AdminPlansPage() {
     }).length;
   };
 
-  const pager = useRecordPager(plans ?? [], (p) => [
+  const filteredPlans = (plans ?? []).filter((p) => summaryFilter === 'all' || p.is_active);
+  const mostUsedPlan = (plans ?? []).reduce<SubscriptionPlan | null>(
+    (best, p) => ((p.active_branch_count ?? 0) > (best?.active_branch_count ?? 0) ? p : best), null);
+  const pager = useRecordPager(filteredPlans, (p) => [
     p.name, `${p.duration_months} months`, formatPrice(p.price),
     p.deleted_at ? 'Deleted' : p.is_active ? 'Active' : 'Inactive',
     `${p.counter_limit ?? 'No limit'} counters per branch`, p.employee_limit === null ? 'No limit' : `${p.employee_limit} employees`,
@@ -682,6 +688,7 @@ export default function AdminPlansPage() {
           noun="plans"
           onToggle={() => {
             setShowDeleted((value) => !value);
+            setSummaryFilter('all');
             setDeletingId(null);
             setDeleteReason('');
             setStatusConfirmId(null);
@@ -692,12 +699,24 @@ export default function AdminPlansPage() {
         />
       </div>
 
+      {!(error && !plans) && (
+        <SummaryStrip
+          loading={!plans}
+          items={[
+            { label: 'Total plans', value: plans?.length ?? 0, tone: 'details', active: summaryFilter === 'all', onClick: () => setSummaryFilter('all') },
+            { label: 'Active', value: (plans ?? []).filter((p) => p.is_active).length, tone: 'activate', active: summaryFilter === 'active', onClick: () => setSummaryFilter('active') },
+            { label: 'Branches on plans', value: (plans ?? []).reduce((sum, p) => sum + (p.active_branch_count ?? 0), 0), tone: 'open' },
+            { label: 'Most-used plan', value: mostUsedPlan ? `${mostUsedPlan.name} (${mostUsedPlan.active_branch_count})` : '—', tone: 'assignPlan' },
+            ...(showDeleted ? [{ label: 'Deleted', value: plans?.length ?? 0, tone: 'delete' as const }] : []),
+          ]}
+        />
+      )}
       {!plans && <ListLoading />}
-      {plans && plans.length === 0 && (
-        <ListEmpty>{showDeleted ? 'No deleted plans.' : 'No plans yet.'}</ListEmpty>
+      {plans && filteredPlans.length === 0 && (
+        <ListEmpty>{summaryFilter !== 'all' ? 'No matching plans.' : showDeleted ? 'No deleted plans.' : 'No plans yet.'}</ListEmpty>
       )}
 
-      {plans && plans.length > 0 && (
+      {plans && filteredPlans.length > 0 && (
         <>
           <RecordPagerBar pager={pager} noun="plans" />
           <div className="gv-table-wrap">

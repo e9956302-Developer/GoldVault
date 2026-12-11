@@ -2,6 +2,7 @@
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import { SummaryStrip } from '@/components/summary-strip';
 import {
   ActionButton, DetailsDialog, ListEmpty, ListLoading, ToneBadge,
 } from '@/components/record-actions';
@@ -20,12 +21,24 @@ interface LoginLog {
 
 const inputStyle: React.CSSProperties = { width: '100%' };
 
+function localDateString(d: Date) {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
 function fmtWhen(iso: string) {
   return new Date(iso).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
 }
 
 export default function LoginLogsPage() {
   const [rows, setRows] = useState<LoginLog[] | null>(null);
+  // Summary strip figures come from an unfiltered fetch (the list is
+  // server-filtered by email/outcome/dates, so counting `rows` would
+  // collapse the strip to the applied filter). The API caps the list
+  // at the latest 500 attempts, newest first — figures cover that
+  // loaded set; a true all-time total needs a server aggregate.
+  const [summary, setSummary] = useState<LoginLog[] | null>(null);
+  const [summaryError, setSummaryError] = useState(false);
   const [email, setEmail] = useState('');
   const [outcome, setOutcome] = useState('');
   const [from, setFrom] = useState('');
@@ -49,6 +62,11 @@ export default function LoginLogsPage() {
   }, [email, outcome, from, to]);
 
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    api<LoginLog[]>('/admin/login-logs?limit=500')
+      .then((logs) => { setSummary(logs); setSummaryError(false); })
+      .catch(() => setSummaryError(true));
+  }, []);
 
   const pager = useRecordPager(rows ?? [], (r) => [
     r.email_attempted, r.employee_name ?? '', r.company_name ?? '',
@@ -56,6 +74,34 @@ export default function LoginLogsPage() {
   ].join(' '));
 
   const detailsLog = detailsId !== null ? (rows ?? []).find((r) => r.id === detailsId) ?? null : null;
+
+  const today = localDateString(new Date());
+  const todayLogs = (summary ?? []).filter((r) => localDateString(new Date(r.created_at)) === today);
+  const pickOutcomeToday = (value: string) => {
+    const day = localDateString(new Date());
+    setEmail(''); setOutcome(value); setFrom(day); setTo(day);
+  };
+  const summaryItems = [
+    {
+      label: 'Attempts (latest 500)', value: summary?.length ?? 0, tone: 'history',
+      onClick: () => { setEmail(''); setOutcome(''); setFrom(''); setTo(''); },
+      active: !email && !outcome && !from && !to,
+    },
+    {
+      label: 'Failed today', value: todayLogs.filter((r) => !r.success).length, tone: 'reject',
+      onClick: () => pickOutcomeToday('false'),
+      active: !email && outcome === 'false' && from === today && to === today,
+    },
+    {
+      label: 'Signed in today', value: todayLogs.filter((r) => r.success).length, tone: 'openSession',
+      onClick: () => pickOutcomeToday('true'),
+      active: !email && outcome === 'true' && from === today && to === today,
+    },
+    {
+      label: 'Accounts today', tone: 'details',
+      value: new Set(todayLogs.map((r) => r.email_attempted.toLowerCase())).size,
+    },
+  ];
 
   return (
     <div>
@@ -85,6 +131,9 @@ export default function LoginLogsPage() {
         </div>
       </div>
 
+      {!summaryError && !(error && rows === null) && (
+        <SummaryStrip loading={summary === null} items={summaryItems} />
+      )}
       {busy && rows === null && <ListLoading />}
       {rows && rows.length === 0 && <ListEmpty>No login attempts match these filters.</ListEmpty>}
       {rows && rows.length > 0 && (

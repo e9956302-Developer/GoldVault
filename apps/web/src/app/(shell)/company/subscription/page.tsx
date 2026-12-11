@@ -3,6 +3,7 @@ import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { listAttachments, uploadAttachment } from '@/components/attachments';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import { SummaryStrip } from '@/components/summary-strip';
 import {
   ActionButton, ActionStack, DetailsDialog, ListEmpty, ListLoading,
 } from '@/components/record-actions';
@@ -330,6 +331,8 @@ export default function CompanySubscriptionPage() {
 
   const branchesPager = useRecordPager(view?.branches ?? [], (b) => [
     b.branch_name, b.branch_code, b.plan_name ?? '', statusLabel(b.derived_status ?? b.status ?? ''),
+    (b.derived_status ?? b.status) === 'active' ? 'sub-active' : 'sub-not-active',
+    b.days_remaining !== null && b.days_remaining !== undefined && b.days_remaining >= 0 && b.days_remaining <= 7 ? 'expiring-soon' : '',
     fmtDate(b.current_period_end), fmtDate(b.trial_ends_on), fmtDate(b.grace_ends_on),
   ].join(' '));
   const invoicesPager = useRecordPager(shownInvoices, (inv) => [
@@ -366,7 +369,18 @@ export default function CompanySubscriptionPage() {
       {notice && <p style={{ color: 'var(--gv-accent)', margin: '0.5rem 0' }}>{notice}</p>}
 
       {viewError && <p className="gv-error">Could not load the subscription summary: {viewError}</p>}
-      {!view && !viewError && <ListLoading />}
+      {!view && !viewError && (
+        <>
+          <SummaryStrip loading items={[
+            { label: 'Total branches', value: 0 },
+            { label: 'Active', value: 0, tone: 'activate' },
+            { label: 'Expiring ≤7 days', value: 0, tone: 'suspend' },
+            { label: 'Open invoices', value: 0, tone: 'viewInvoices' },
+            { label: 'Outstanding', value: 'Rs 0', tone: 'pay' },
+          ]} />
+          <ListLoading />
+        </>
+      )}
       {view && (
         <>
           <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.75rem', flexWrap: 'wrap' }}>
@@ -379,6 +393,16 @@ export default function CompanySubscriptionPage() {
               </strong>
             </span>
           </div>
+          <SummaryStrip
+            loading={!invoices}
+            items={[
+              { label: 'Total branches', value: view.branches.length, onClick: () => branchesPager.setQuery(''), active: branchesPager.query === '' },
+              { label: 'Active', value: view.branches.filter((b) => (b.derived_status ?? b.status) === 'active').length, tone: 'activate', onClick: () => branchesPager.setQuery('sub-active'), active: branchesPager.query === 'sub-active' },
+              { label: 'Expiring ≤7 days', value: view.branches.filter((b) => b.days_remaining !== null && b.days_remaining !== undefined && b.days_remaining >= 0 && b.days_remaining <= 7).length, tone: 'suspend', onClick: () => branchesPager.setQuery('expiring-soon'), active: branchesPager.query === 'expiring-soon' },
+              { label: 'Open invoices', value: (invoices ?? []).filter(payable).length, tone: 'viewInvoices', onClick: () => { setBranchFilter(null); document.getElementById('gv-invoices')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); } },
+              { label: 'Outstanding', value: fmtMoney((invoices ?? []).filter(payable).reduce((n, inv) => n + Number(inv.outstanding), 0)), tone: 'pay', onClick: () => { setBranchFilter(null); document.getElementById('gv-invoices')?.scrollIntoView({ behavior: 'smooth', block: 'start' }); } },
+            ]}
+          />
           {view.branches.length === 0 && <ListEmpty>No branches yet.</ListEmpty>}
           {view.branches.length > 0 && (
             <>

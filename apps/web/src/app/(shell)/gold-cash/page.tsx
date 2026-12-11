@@ -10,6 +10,7 @@ import {
   ShowDeletedToggle, ToneBadge,
 } from '@/components/record-actions';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
+import { SummaryStrip } from '@/components/summary-strip';
 
 // Gold / Cash Receive & Payment (spec sections 4/5A; conversion decision 21).
 // Documents are header-only: two gold/cash legs plus an optional conversion
@@ -614,6 +615,21 @@ export default function GoldCashPage() {
 
       {/* ================= EXISTING TAB ================= */}
       <div style={{ display: tab === 'existing' ? undefined : 'none' }}>
+        {(() => {
+          const rows = docs ?? [];
+          const t = new Date().toLocaleDateString('en-CA'); const m = t.slice(0, 7);
+          const live = rows.filter((r) => r.status !== 'draft');
+          const isToday = (r: any) => String(r.doc_date).slice(0, 10) === t;
+          const sum = (list: any[], f: (r: any) => number) => list.reduce((a, r) => a + (Number(f(r)) || 0), 0);
+          return <SummaryStrip loading={docs === null} items={[
+            { label: 'Today documents', value: live.filter(isToday).length },
+            { label: 'Received today', value: live.filter((r) => isToday(r) && r.kind === 'receive').length, tone: 'receive' },
+            { label: 'Paid today', value: live.filter((r) => isToday(r) && r.kind === 'payment').length, tone: 'pay' },
+            { label: 'Drafts pending', value: rows.filter((r) => r.status === 'draft').length, tone: 'edit', onClick: () => setStatusFilter('draft') },
+            { label: 'This month', value: live.filter((r) => String(r.doc_date).slice(0, 7) === m).length },
+            ...(showDeleted && deletedDocs?.length ? [{ label: 'Deleted', value: deletedDocs.length, tone: 'delete' as const }] : []),
+          ]} />;
+        })()}
         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
           <h3 style={{ margin: 0 }}>{showDeleted ? `Deleted ${'Gold / Cash'} documents` : `Existing ${'Gold / Cash'} documents`}</h3>
           <span style={{ flex: 1 }} />

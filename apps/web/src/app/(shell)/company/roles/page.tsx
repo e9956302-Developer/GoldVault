@@ -3,6 +3,7 @@ import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
+import { SummaryStrip } from '@/components/summary-strip';
 import {
   ActionButton, ActionStack, ConfirmAction, DeletedBadge, DetailsDialog,
   InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle, ToneBadge,
@@ -123,7 +124,8 @@ export default function CompanyRolesPage() {
 
   const shownRoles = showDeleted ? deletedRoles : roles;
   const pager = useRecordPager(shownRoles ?? [], (r) => [
-    r.name, String(r.employee_count), r.rights.join(' '), r.delete_reason ?? '',
+    r.name, String(r.employee_count), r.rights.join(' '),
+    r.rights.length === 0 ? 'no-rights' : 'has-rights', r.delete_reason ?? '',
   ].join(' '));
   const modulesCovered = (r: Role) =>
     new Set(r.rights.filter((k) => k !== '*').map((k) => k.split('.')[0])).size;
@@ -248,6 +250,20 @@ export default function CompanyRolesPage() {
               }}
             />
           </div>
+          {(!error || roles) && (
+            <SummaryStrip
+              loading={!roles || (showDeleted && !deletedRoles)}
+              items={[
+                { label: 'Total roles', value: roles?.length ?? 0, onClick: () => { setShowDeleted(false); pager.setQuery(''); }, active: !showDeleted && pager.query === '' },
+                { label: 'Members', value: (roles ?? []).reduce((n, r) => n + r.employee_count, 0), tone: 'details' },
+                { label: 'Rights assigned', value: (roles ?? []).reduce((n, r) => n + r.rights.length, 0), tone: 'permissions' },
+                { label: 'No rights', value: (roles ?? []).filter((r) => r.rights.length === 0).length, tone: 'dismiss', onClick: () => { setShowDeleted(false); pager.setQuery('no-rights'); }, active: !showDeleted && pager.query === 'no-rights' },
+                ...(showDeleted && (deletedRoles?.length ?? 0) > 0
+                  ? [{ label: 'Deleted', value: deletedRoles!.length, tone: 'delete' as const, onClick: () => pager.setQuery(''), active: pager.query === '' }]
+                  : []),
+              ]}
+            />
+          )}
           {!shownRoles && <ListLoading />}
           {shownRoles && shownRoles.length === 0 && <ListEmpty>{showDeleted ? 'No deleted roles.' : 'No roles yet.'}</ListEmpty>}
           {shownRoles && shownRoles.length > 0 && (

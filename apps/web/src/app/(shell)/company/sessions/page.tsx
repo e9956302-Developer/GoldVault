@@ -3,6 +3,7 @@ import { Fragment, useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { api, setToken } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import { SummaryStrip } from '@/components/summary-strip';
 import {
   ActionButton, ConfirmAction, DetailsDialog,
   ListEmpty, ListLoading, ToneBadge,
@@ -50,7 +51,7 @@ export default function SessionsPage() {
 
   const pager = useRecordPager(rows ?? [], (r) => [
     r.device_label ?? 'Unnamed device', r.ip_address ?? '', r.user_agent ?? '',
-    r.current ? 'This device' : '',
+    r.current ? 'This device' : 'Other device',
   ].join(' '));
 
   async function revoke(row: SessionRow) {
@@ -88,6 +89,16 @@ export default function SessionsPage() {
       </p>
       {error && <p className="gv-error">{error}</p>}
       {notice && <p className="gv-muted">{notice}</p>}
+      {(!error || rows) && (
+        <SummaryStrip
+          loading={rows === null}
+          items={[
+            { label: 'Active sessions', value: rows?.length ?? 0, onClick: () => pager.setQuery(''), active: pager.query === '' },
+            { label: 'This device', value: (rows ?? []).filter((r) => r.current).length, tone: 'verify', onClick: () => pager.setQuery('This device'), active: pager.query === 'This device' },
+            { label: 'Other devices', value: (rows ?? []).filter((r) => !r.current).length, tone: 'history', onClick: () => pager.setQuery('Other device'), active: pager.query === 'Other device' },
+          ]}
+        />
+      )}
       {rows === null && <ListLoading />}
       {rows !== null && rows.length === 0 && <ListEmpty>No active sessions.</ListEmpty>}
       {rows !== null && rows.length > 0 && (
