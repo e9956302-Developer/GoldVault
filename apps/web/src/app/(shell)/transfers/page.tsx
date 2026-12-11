@@ -895,7 +895,7 @@ export default function TransfersPage() {
           <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
             Dispatching cannot be undone — a mistake is corrected with the paired Return (TRR).
           </p>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem', justifyContent: 'flex-end' }}>
+          <div className="gv-dialog-actions" style={{ marginTop: '0.75rem' }}>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setDispatchConfirm(null)}>Cancel</button>
             <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doDispatch}>{busy ? 'Dispatching…' : 'Confirm dispatch'}</button>
           </div>
@@ -1210,7 +1210,7 @@ export default function TransfersPage() {
           <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
             A posted counter transfer cannot be edited or returned — correct it with a new transfer back.
           </p>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem', justifyContent: 'flex-end' }}>
+          <div className="gv-dialog-actions" style={{ marginTop: '0.75rem' }}>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setCtPostConfirm(null)}>Cancel</button>
             <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doCtPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
           </div>

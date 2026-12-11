@@ -665,7 +665,7 @@ export default function GoldConversionsPage() {
           <p className="gv-muted" style={{ margin: '0 0 0.9rem' }}>
             Posting cannot be undone — a mistake is corrected with the paired Return (CVR).
           </p>
-          <div style={{ display: 'flex', gap: '0.6rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+          <div className="gv-dialog-actions">
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setPostConfirm(null)}>Cancel</button>
             <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
           </div>

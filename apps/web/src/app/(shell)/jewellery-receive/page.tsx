@@ -1265,7 +1265,7 @@ export default function JewelleryReceivePage() {
               Balance effect: gold {postConfirmEffect.dGold >= 0 ? '+' : ''}{fmtGold(postConfirmEffect.dGold)} g · cash
               {postConfirmEffect.dAmount >= 0 ? ' +' : ' '}Rs {fmtRs(postConfirmEffect.dAmount)}. Posting cannot be undone — a mistake is corrected with the paired Return (JRR).
             </p>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.9rem', justifyContent: 'flex-end' }}>
+            <div className="gv-dialog-actions" style={{ marginTop: '0.9rem' }}>
               <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
               <button className="gv-btn-secondary" disabled={busy} onClick={() => setPostConfirm(null)}>Cancel</button>
             </div>

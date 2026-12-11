@@ -359,7 +359,7 @@ export function ConfirmDialog({ title, onCancel, children }: {
           border: '1px solid var(--gv-line)',
           borderRadius: 'calc(var(--gv-radius) * 2)',
           boxShadow: '0 1.5rem 3rem rgba(0, 0, 0, 0.35)',
-          width: 'min(26rem, 100%)',
+          width: 'fit-content', minWidth: 'min(26rem, 100%)', maxWidth: '100%',
           maxHeight: 'calc(100dvh - 2rem)',
           overflowY: 'auto',
           padding: '1.1rem 1.25rem 1.25rem',
@@ -420,7 +420,7 @@ export function DetailsDialog({ title, badge, onClose, actions, wide, children }
           border: '1px solid var(--gv-line)',
           borderRadius: 'calc(var(--gv-radius) * 2)',
           boxShadow: '0 1.5rem 3rem rgba(0, 0, 0, 0.35)',
-          width: wide ? 'min(62rem, 100%)' : 'min(46rem, 100%)',
+          width: 'fit-content', minWidth: wide ? 'min(62rem, 100%)' : 'min(46rem, 100%)', maxWidth: '100%',
           maxHeight: 'calc(100dvh - 2rem)',
           display: 'flex',
           flexDirection: 'column',
@@ -453,7 +453,7 @@ export function DetailsDialog({ title, badge, onClose, actions, wide, children }
           {children}
         </div>
         <div
-          className="gv-action-stack gv-details-dialog-actions"
+          className="gv-dialog-actions"
           style={{ padding: '0.85rem 1.25rem 1rem', borderTop: '1px solid var(--gv-line)' }}
         >
           {actions}
@@ -491,7 +491,7 @@ export function InlineDeleteConfirm({ impact, reason, onReasonChange, onConfirm,
         aria-label={reasonLabel}
         style={{ width: '100%', marginBottom: '0.9rem' }}
       />
-      <div style={{ display: 'flex', gap: '0.6rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+      <div className="gv-dialog-actions">
         <ActionButton action="cancel" onClick={onCancel}>
           Cancel
         </ActionButton>
@@ -520,7 +520,7 @@ export function ConfirmAction({ title, impact, confirmLabel = 'Confirm', busyLab
   return (
     <ConfirmDialog title={title} onCancel={onCancel}>
       <p style={{ margin: '0 0 0.9rem' }}>{impact}</p>
-      <div style={{ display: 'flex', gap: '0.6rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+      <div className="gv-dialog-actions">
         <ActionButton action="cancel" onClick={onCancel}>
           Cancel
         </ActionButton>

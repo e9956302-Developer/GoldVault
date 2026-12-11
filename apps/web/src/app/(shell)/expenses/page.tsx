@@ -970,7 +970,7 @@ export default function ExpensesPage() {
           <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
             Posting cannot be undone — a mistake is corrected with the paired Return ({RETURN_LABEL[kind]}).
           </p>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem', justifyContent: 'flex-end' }}>
+          <div className="gv-dialog-actions" style={{ marginTop: '0.75rem' }}>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setPostConfirm(null)}>Cancel</button>
             {/* data-hotkey keeps the shell's F2 = click Confirm post behaviour */}
             <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>

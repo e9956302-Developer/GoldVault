@@ -983,7 +983,7 @@ export default function AdminCompaniesPage() {
                                 <label>Reason (recorded in the audit log)</label>
                                 <input value={extendReason} onChange={(e) => setExtendReason(e.target.value)} placeholder="e.g. Goodwill extension" />
                               </div>
-                              <div style={{ display: 'flex', gap: '0.6rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                              <div className="gv-dialog-actions">
                                 <ActionButton action="cancel" onClick={() => setExtendOpen(false)}>
                                   Cancel
                                 </ActionButton>

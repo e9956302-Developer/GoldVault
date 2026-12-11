@@ -1296,7 +1296,7 @@ export default function HrPage() {
           <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
             A posted advance cannot be edited or returned — it is settled by payroll deductions.
           </p>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
+          <div className="gv-dialog-actions" style={{ marginTop: '0.75rem' }}>
             <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doAdvPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setAdvPostConfirm(null)}>Cancel</button>
           </div>
@@ -1787,7 +1787,7 @@ export default function HrPage() {
             attendance. It can be undone only with the HR override right while the same counter session
             is still open.
           </p>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem', justifyContent: 'flex-end' }}>
+          <div className="gv-dialog-actions" style={{ marginTop: '0.75rem' }}>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setFinaliseConfirm(false)}>Cancel</button>
             <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={() => { setFinaliseConfirm(false); void doFinalise(); }}>{busy ? 'Finalising…' : 'Confirm finalise'}</button>
           </div>

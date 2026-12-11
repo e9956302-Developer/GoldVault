@@ -242,7 +242,7 @@ export default function AdminAccountsPage() {
                             <input type="checkbox" checked={resetForm.resetTotp} onChange={(e) => setResetForm({ ...resetForm, resetTotp: e.target.checked })} />
                             Reset authenticator
                           </label>
-                          <div style={{ display: 'flex', gap: '0.6rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                          <div className="gv-dialog-actions">
                             <ActionButton action="cancel" onClick={() => setResetId(null)}>
                               Cancel
                             </ActionButton>

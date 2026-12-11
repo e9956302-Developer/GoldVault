@@ -737,7 +737,7 @@ export default function AdminBranchesPage() {
               <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Payment overdue" />
             </div>
           )}
-          <div style={{ display: 'flex', gap: '0.6rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+          <div className="gv-dialog-actions">
             <ActionButton action="cancel" onClick={() => setAction(null)}>Cancel</ActionButton>
             <ActionButton
               action={action.kind === 'assignAll' ? 'assignAll' : action.kind === 'assign' ? (action.branch?.subscription ? 'changePlan' : 'assignPlan') : action.kind === 'renew' ? 'renew' : action.kind === 'extend' ? 'extend' : action.kind === 'suspend' ? 'suspend' : 'cancelSubscription'}

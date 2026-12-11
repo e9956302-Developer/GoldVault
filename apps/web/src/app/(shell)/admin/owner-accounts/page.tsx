@@ -581,7 +581,7 @@ export default function AdminOwnerAccountsPage() {
             <input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Left the company" />
           </div>
           {actionError && <p className="gv-error" style={{ margin: '0 0 0.7rem' }}>{actionError}</p>}
-          <div style={{ display: 'flex', gap: '0.6rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+          <div className="gv-dialog-actions">
             <ActionButton action="cancel" onClick={() => setAction(null)}>Cancel</ActionButton>
             <ActionButton action="suspend" disabled={busy} onClick={() => void doAction()}>
               {busy ? 'Suspending…' : 'Suspend account'}
@@ -599,7 +599,7 @@ export default function AdminOwnerAccountsPage() {
               </span>
             ))}
           </div>
-          <div style={{ display: 'flex', gap: '0.6rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+          <div className="gv-dialog-actions">
             <ActionButton action="confirm" onClick={() => setResult(null)}>Done</ActionButton>
           </div>
         </ConfirmDialog>

@@ -1134,15 +1134,22 @@ html[data-landing-mode="night"] .gv-lp-mode-icon-moon { display: flex; }
 }
 .gv-details-shell .gv-mod-bands { min-width: 0; }
 
-/* Details pop-up footer (owner, 11 Dec 2026): the record's action
-   buttons 2 per row inside the dialog (odd last spans full width via
-   the shared stack rule). Unlike the table column, the dialog cannot
-   widen past the viewport, so footer buttons may wrap their label
-   instead of clipping at narrow widths. */
-.gv-details-dialog-actions > button {
-  min-width: 0;
-  white-space: normal;
-  overflow-wrap: anywhere;
+/* Pop-up footer action bar (owner, 11 Dec 2026): on EVERY pop-up
+   screen (Details, Rule 14 confirmations, result/convert/rate-history
+   dialogs) the buttons sit in a SINGLE row, right-aligned, each sized
+   to its icon + label + padding — never stretched to fill the pop-up
+   width, labels never truncated or wrapped. The dialog widens within
+   its guardrails (fit-content, capped by the viewport — Rule 12) so
+   the widest set (Branches Details, 8 buttons) fits one row on
+   desktop; on small screens the row wraps as whole buttons. Table
+   action columns keep their 2-per-row grid, untouched. */
+.gv-dialog-actions {
+  display: flex; flex-wrap: wrap; gap: 0.5rem;
+  justify-content: flex-end; align-items: center;
+}
+.gv-dialog-actions > button {
+  flex: 0 0 auto; width: auto; min-width: max-content;
+  white-space: nowrap;
 }
 @media (max-width: 48rem) {
   .gv-band { flex-wrap: wrap; }

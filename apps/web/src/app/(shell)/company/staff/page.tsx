@@ -511,7 +511,7 @@ export default function CompanyStaffPage() {
             <p style={{ margin: '0 0 0.7rem' }}>New password for {s.full_name}.</p>
             <input autoFocus type="password" aria-label={`New password for ${s.full_name}`} placeholder="New password (min 8)" value={resetPassword} onChange={(e) => setResetPassword(e.target.value)} style={{ ...inputStyle, width: '100%', marginBottom: '0.9rem' }} />
             {error && <p className="gv-error" style={{ margin: '0 0 0.7rem' }}>{error}</p>}
-            <div style={{ display: 'flex', gap: '0.6rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+            <div className="gv-dialog-actions">
               <ActionButton action="cancel" onClick={() => { setResetId(null); setResetPassword(''); }}>
                 
                 Cancel
