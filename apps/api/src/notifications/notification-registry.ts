@@ -73,6 +73,12 @@ export const NOTIFICATION_TYPES: NotificationType[] = [
   T('crm_reminders_due', 'CRM reminders due', 'company_admins', 'info', '/crm'),
   T('employee_created', 'Employee created', 'company_admins', 'info', '/company/staff'),
   T('employee_authenticator_reset', 'Authenticator reset', 'company_admins', 'attention', '/company/staff'),
+  T('owner_account_created', 'Owner account created', 'company_admins', 'attention', '/home'),
+  T('owner_account_suspended', 'Owner account suspended', 'company_admins', 'urgent', '/home'),
+  T('owner_account_reactivated', 'Owner account reactivated', 'company_admins', 'info', '/home'),
+  T('owner_account_deleted', 'Owner account deleted', 'company_admins', 'urgent', '/home'),
+  T('owner_account_password_reset', 'Owner password reset', 'company_admins', 'attention', '/home'),
+  T('owner_account_authenticator_reset', 'Owner authenticator reset', 'company_admins', 'attention', '/home'),
 
   // ---- Employee panel (plan 2.3) ----
   // No repair_jobs.view right exists (list is ungated; writes are

@@ -1,4 +1,5 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { randomBytes } from 'crypto';
 import * as bcrypt from 'bcryptjs';
 import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
@@ -487,5 +488,332 @@ export class AdminLifecycleService {
       });
       return { ok: true, branchLimitOverride: value };
     });
+  }
+
+  // ---------------- Owner accounts register (11 Dec 2026) ----------------
+  // The SaaS Admin Owner Accounts page is the single home for company
+  // Owner (Company Admin) accounts: register, add an Owner to an
+  // existing company, edit, suspend/reactivate, delete/restore, and the
+  // two explicit recovery actions. The old company-scoped reset endpoint
+  // above keeps working until Batch 2 slims Companies Details.
+
+  private generateTemporaryPassword(): string {
+    return `GV-${randomBytes(6).toString('base64url')}`;
+  }
+
+  /** Load one Owner account (any state) or throw. */
+  private async loadOwnerAccount(client: any, id: string) {
+    const res = await client.query(
+      `SELECT e.id, e.full_name, e.login_email, e.is_active, e.created_at,
+              e.deleted_at, e.deleted_by, e.delete_reason, e.last_login_at,
+              (e.totp_secret IS NOT NULL) AS totp_enrolled,
+              c.id AS company_id, c.name AS company_name
+         FROM employees e
+         JOIN companies c ON c.id = e.company_id AND c.deleted_at IS NULL
+         JOIN employee_roles er ON er.employee_id = e.id
+         JOIN roles r ON r.id = er.role_id AND r.company_id = e.company_id AND r.name = 'Owner'
+        WHERE e.id = $1`,
+      [id],
+    );
+    if (!res.rows[0]) throw new NotFoundException('Owner account not found');
+    return res.rows[0];
+  }
+
+  /** Guard rail: a company must keep at least one active Owner. */
+  private async assertNotLastActiveOwner(client: any, owner: any, verb: string) {
+    if (!owner.is_active || owner.deleted_at) return;
+    const others = await client.query(
+      `SELECT COUNT(*)::int AS n FROM employees e
+         JOIN employee_roles er ON er.employee_id = e.id
+         JOIN roles r ON r.id = er.role_id AND r.company_id = e.company_id AND r.name = 'Owner'
+        WHERE e.company_id = $1 AND e.id <> $2 AND e.is_active AND e.deleted_at IS NULL`,
+      [owner.company_id, owner.id],
+    );
+    if ((others.rows[0]?.n ?? 0) < 1) {
+      throw new BadRequestException(
+        `This is the last active Owner account of ${owner.company_name} — it cannot be ${verb}. Create or reactivate another Owner first.`,
+      );
+    }
+  }
+
+  private async notifyOwners(
+    client: any, type: string, owner: any, title: string, body: string,
+  ): Promise<NotificationRow[]> {
+    return this.notifications.notify(client, type, {
+      title, body,
+      companyId: owner.company_id,
+      entityTable: 'employees',
+      entityId: owner.id,
+      excludeEmployeeId: owner.id,
+    });
+  }
+
+  /** Platform-wide Owner register, ordered company name then created. */
+  async listOwnerAccounts(user: AuthedUser, opts: { companyId?: string; deleted?: boolean } = {}) {
+    this.requirePlatform(user);
+    const companyId = opts.companyId?.trim() || null;
+    if (companyId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(companyId)) {
+      throw new BadRequestException('companyId is not a valid company id');
+    }
+    const rows = await this.db.platformQuery(
+      `SELECT e.id, e.full_name, e.login_email, e.is_active, e.created_at,
+              e.deleted_at, e.deleted_by, e.delete_reason, e.last_login_at,
+              (e.totp_secret IS NOT NULL) AS totp_enrolled,
+              c.id AS company_id, c.name AS company_name,
+              (SELECT COUNT(*)::int FROM sessions s
+                WHERE s.employee_id = e.id AND s.revoked_at IS NULL) AS sessions_count
+         FROM employees e
+         JOIN companies c ON c.id = e.company_id AND c.deleted_at IS NULL
+         JOIN employee_roles er ON er.employee_id = e.id
+         JOIN roles r ON r.id = er.role_id AND r.company_id = e.company_id AND r.name = 'Owner'
+        WHERE (CASE WHEN $2 THEN e.deleted_at IS NOT NULL ELSE e.deleted_at IS NULL END)
+          AND ($1::uuid IS NULL OR e.company_id = $1)
+        ORDER BY c.name, e.created_at, e.id`,
+      [companyId, !!opts.deleted],
+    );
+    return rows.map((r: any) => ({
+      id: r.id,
+      name: r.full_name,
+      email: r.login_email,
+      companyId: r.company_id,
+      companyName: r.company_name,
+      isActive: r.is_active,
+      totpEnrolled: r.totp_enrolled,
+      lastLoginAt: r.last_login_at,
+      createdAt: r.created_at,
+      deletedAt: r.deleted_at,
+      deletedBy: r.deleted_by,
+      deleteReason: r.delete_reason,
+      sessionsCount: r.sessions_count,
+    }));
+  }
+
+  /**
+   * Add an Owner to an existing company. Follows create-company owner
+   * mechanics (home branch = first branch, Owner role with '*' right,
+   * global email uniqueness). No forced-change flag exists in the schema
+   * (plan: no migration), so the temporary password is returned once for
+   * the SaaS Admin to hand over, exactly like the reset flow.
+   */
+  async createOwnerAccount(
+    user: AuthedUser, companyId: string,
+    dto: { name: string; email: string; temporaryPassword?: string },
+  ) {
+    this.requirePlatform(user);
+    const name = dto.name?.trim();
+    const email = dto.email?.trim().toLowerCase();
+    if (!name) throw new BadRequestException('A name is required');
+    if (!email) throw new BadRequestException('An email is required');
+    const temporaryPassword = dto.temporaryPassword?.trim() || this.generateTemporaryPassword();
+    if (temporaryPassword.length < 8) throw new BadRequestException('Temporary password must be at least 8 characters');
+    const taken = await this.db.platformQuery(
+      'SELECT id FROM employees WHERE lower(login_email) = lower($1) AND deleted_at IS NULL', [email]);
+    if (taken[0]) throw new ConflictException('A login account with this email already exists.');
+    const passwordHash = await bcrypt.hash(temporaryPassword, 12);
+    let noteRows: NotificationRow[] = [];
+    const result = await this.db.withTransaction(async (client) => {
+      const comp = await client.query(
+        'SELECT id, name FROM companies WHERE id = $1 AND deleted_at IS NULL', [companyId]);
+      if (!comp.rows[0]) throw new NotFoundException('Company not found');
+      const branch = await client.query(
+        `SELECT id FROM branches WHERE company_id = $1 AND deleted_at IS NULL
+          ORDER BY created_at, id LIMIT 1`, [companyId]);
+      const emp = await client.query(
+        `INSERT INTO employees (company_id, branch_id, full_name, login_email, password_hash)
+         VALUES ($1,$2,$3,$4,$5) RETURNING id`,
+        [companyId, branch.rows[0]?.id ?? null, name, email, passwordHash]);
+      let role = await client.query(
+        `SELECT id FROM roles WHERE company_id = $1 AND name = 'Owner'`, [companyId]);
+      if (!role.rows[0]) {
+        role = await client.query(
+          `INSERT INTO roles (company_id, name) VALUES ($1, 'Owner') RETURNING id`, [companyId]);
+        await client.query(
+          `INSERT INTO role_rights (role_id, right_key) VALUES ($1, '*') ON CONFLICT DO NOTHING`,
+          [role.rows[0].id]);
+      }
+      await client.query(
+        'INSERT INTO employee_roles (employee_id, role_id) VALUES ($1,$2)',
+        [emp.rows[0].id, role.rows[0].id]);
+      await this.audit.log(client, {
+        companyId, employeeId: user.employeeId, entityTable: 'employees', entityId: emp.rows[0].id,
+        action: 'create', newValue: `Owner account ${email} created by SaaS Admin`,
+      });
+      noteRows = await this.notifyOwners(client, 'owner_account_created',
+        { id: emp.rows[0].id, company_id: companyId },
+        'Owner account created', `${name} (${email}) · ${comp.rows[0].name}`);
+      return {
+        id: emp.rows[0].id, name, email,
+        companyId, companyName: comp.rows[0].name, temporaryPassword,
+      };
+    });
+    await this.notifications.emit(noteRows);
+    return result;
+  }
+
+  /** Edit name/email; company never changes. Audit old -> new. */
+  async updateOwnerAccount(user: AuthedUser, id: string, dto: { name?: string; email?: string }) {
+    this.requirePlatform(user);
+    return this.db.withTransaction(async (client) => {
+      const owner = await this.loadOwnerAccount(client, id);
+      const name = dto.name !== undefined ? dto.name.trim() : owner.full_name;
+      const email = dto.email !== undefined ? dto.email.trim().toLowerCase() : owner.login_email;
+      if (!name) throw new BadRequestException('A name is required');
+      if (!email) throw new BadRequestException('An email is required');
+      if (email !== owner.login_email) {
+        const taken = await client.query(
+          'SELECT id FROM employees WHERE lower(login_email) = lower($1) AND deleted_at IS NULL AND id <> $2',
+          [email, id]);
+        if (taken.rows[0]) throw new ConflictException('A login account with this email already exists.');
+      }
+      await client.query(
+        'UPDATE employees SET full_name = $2, login_email = $3 WHERE id = $1', [id, name, email]);
+      await this.audit.logDiff(client,
+        { companyId: owner.company_id, employeeId: user.employeeId, entityTable: 'employees', entityId: id },
+        { full_name: owner.full_name, login_email: owner.login_email },
+        { full_name: name, login_email: email },
+        ['full_name', 'login_email']);
+      return { id, name, email, companyId: owner.company_id, companyName: owner.company_name };
+    });
+  }
+
+  /** Suspend account: inactive + every live session revoked. */
+  async suspendOwnerAccount(user: AuthedUser, id: string, dto: { reason?: string } = {}) {
+    this.requirePlatform(user);
+    let noteRows: NotificationRow[] = [];
+    const result = await this.db.withTransaction(async (client) => {
+      const owner = await this.loadOwnerAccount(client, id);
+      if (owner.deleted_at) throw new BadRequestException('This Owner account is deleted — restore it first');
+      await this.assertNotLastActiveOwner(client, owner, 'suspended');
+      await client.query('UPDATE employees SET is_active = false WHERE id = $1', [id]);
+      const revoked = await client.query(
+        'UPDATE sessions SET revoked_at = now() WHERE employee_id = $1 AND revoked_at IS NULL RETURNING id', [id]);
+      await this.audit.log(client, {
+        companyId: owner.company_id, employeeId: user.employeeId, entityTable: 'employees', entityId: id,
+        action: 'suspend', fieldName: 'is_active', oldValue: String(owner.is_active), newValue: 'false',
+        reason: dto.reason?.trim() || null,
+      });
+      noteRows = await this.notifyOwners(client, 'owner_account_suspended', owner,
+        'Owner account suspended', `${owner.full_name} (${owner.login_email}) · ${owner.company_name}`);
+      return { ok: true, id, isActive: false, sessionsRevoked: revoked.rowCount ?? 0 };
+    });
+    await this.notifications.emit(noteRows);
+    return result;
+  }
+
+  async reactivateOwnerAccount(user: AuthedUser, id: string) {
+    this.requirePlatform(user);
+    let noteRows: NotificationRow[] = [];
+    const result = await this.db.withTransaction(async (client) => {
+      const owner = await this.loadOwnerAccount(client, id);
+      if (owner.deleted_at) throw new BadRequestException('This Owner account is deleted — restore it first');
+      await client.query('UPDATE employees SET is_active = true WHERE id = $1', [id]);
+      await this.audit.log(client, {
+        companyId: owner.company_id, employeeId: user.employeeId, entityTable: 'employees', entityId: id,
+        action: 'reactivate', fieldName: 'is_active', oldValue: String(owner.is_active), newValue: 'true',
+      });
+      noteRows = await this.notifyOwners(client, 'owner_account_reactivated', owner,
+        'Owner account reactivated', `${owner.full_name} (${owner.login_email}) · ${owner.company_name}`);
+      return { ok: true, id, isActive: true };
+    });
+    await this.notifications.emit(noteRows);
+    return result;
+  }
+
+  /** Soft delete with mandatory reason; sessions revoked. */
+  async deleteOwnerAccount(user: AuthedUser, id: string, dto: { reason: string }) {
+    this.requirePlatform(user);
+    const reason = dto.reason?.trim();
+    if (!reason) throw new BadRequestException('A reason is required to delete an Owner account');
+    let noteRows: NotificationRow[] = [];
+    const result = await this.db.withTransaction(async (client) => {
+      const owner = await this.loadOwnerAccount(client, id);
+      if (owner.deleted_at) throw new BadRequestException('This Owner account is already deleted');
+      await this.assertNotLastActiveOwner(client, owner, 'deleted');
+      await client.query(
+        'UPDATE employees SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1',
+        [id, user.employeeId, reason]);
+      const revoked = await client.query(
+        'UPDATE sessions SET revoked_at = now() WHERE employee_id = $1 AND revoked_at IS NULL RETURNING id', [id]);
+      await this.audit.log(client, {
+        companyId: owner.company_id, employeeId: user.employeeId, entityTable: 'employees', entityId: id,
+        action: 'delete', newValue: reason, reason,
+      });
+      noteRows = await this.notifyOwners(client, 'owner_account_deleted', owner,
+        'Owner account deleted', `${owner.full_name} (${owner.login_email}) · ${owner.company_name} · ${reason}`);
+      return { ok: true, id, sessionsRevoked: revoked.rowCount ?? 0 };
+    });
+    await this.notifications.emit(noteRows);
+    return result;
+  }
+
+  /** Restore a deleted Owner; active state is left exactly as it was. */
+  async restoreOwnerAccount(user: AuthedUser, id: string) {
+    this.requirePlatform(user);
+    return this.db.withTransaction(async (client) => {
+      const owner = await this.loadOwnerAccount(client, id);
+      if (!owner.deleted_at) throw new BadRequestException('This Owner account is not deleted');
+      await client.query(
+        'UPDATE employees SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1', [id]);
+      await this.audit.log(client, {
+        companyId: owner.company_id, employeeId: user.employeeId, entityTable: 'employees', entityId: id,
+        action: 'restore',
+      });
+      return { ok: true, id, isActive: owner.is_active };
+    });
+  }
+
+  /**
+   * Reset password (explicit recovery action): generates a temporary
+   * password, returns it ONCE, revokes sessions, audit-logs the fact
+   * (never the password). TOTP is untouched — that is the separate
+   * reset-authenticator action.
+   */
+  async resetOwnerAccountPassword(user: AuthedUser, id: string) {
+    this.requirePlatform(user);
+    const temporaryPassword = this.generateTemporaryPassword();
+    const passwordHash = await bcrypt.hash(temporaryPassword, 12);
+    let noteRows: NotificationRow[] = [];
+    const result = await this.db.withTransaction(async (client) => {
+      const owner = await this.loadOwnerAccount(client, id);
+      if (owner.deleted_at) throw new BadRequestException('This Owner account is deleted — restore it first');
+      await client.query('UPDATE employees SET password_hash = $2 WHERE id = $1', [id, passwordHash]);
+      const revoked = await client.query(
+        'UPDATE sessions SET revoked_at = now() WHERE employee_id = $1 AND revoked_at IS NULL RETURNING id', [id]);
+      await this.audit.log(client, {
+        companyId: owner.company_id, employeeId: user.employeeId, entityTable: 'employees', entityId: id,
+        action: 'reset_password',
+        newValue: `password reset by SaaS Admin; ${revoked.rowCount ?? 0} session(s) revoked`,
+      });
+      noteRows = await this.notifyOwners(client, 'owner_account_password_reset', owner,
+        'Owner password reset', `${owner.full_name} (${owner.login_email}) · ${owner.company_name}`);
+      return { id, temporaryPassword, sessionsRevoked: revoked.rowCount ?? 0 };
+    });
+    await this.notifications.emit(noteRows);
+    return result;
+  }
+
+  /** Reset authenticator: clears TOTP + unused recovery codes only. */
+  async resetOwnerAccountAuthenticator(user: AuthedUser, id: string) {
+    this.requirePlatform(user);
+    let noteRows: NotificationRow[] = [];
+    const result = await this.db.withTransaction(async (client) => {
+      const owner = await this.loadOwnerAccount(client, id);
+      if (owner.deleted_at) throw new BadRequestException('This Owner account is deleted — restore it first');
+      await client.query('UPDATE employees SET totp_secret = NULL WHERE id = $1', [id]);
+      await client.query(
+        'DELETE FROM totp_recovery_codes WHERE employee_id = $1 AND used_at IS NULL', [id]);
+      const revoked = await client.query(
+        'UPDATE sessions SET revoked_at = now() WHERE employee_id = $1 AND revoked_at IS NULL RETURNING id', [id]);
+      await this.audit.log(client, {
+        companyId: owner.company_id, employeeId: user.employeeId, entityTable: 'employees', entityId: id,
+        action: 'reset_authenticator',
+        newValue: `TOTP cleared by SaaS Admin for re-enrollment; ${revoked.rowCount ?? 0} session(s) revoked`,
+      });
+      noteRows = await this.notifyOwners(client, 'owner_account_authenticator_reset', owner,
+        'Owner authenticator reset', `${owner.full_name} (${owner.login_email}) · ${owner.company_name}`);
+      return { ok: true, id, totpReset: true, sessionsRevoked: revoked.rowCount ?? 0 };
+    });
+    await this.notifications.emit(noteRows);
+    return result;
   }
 }

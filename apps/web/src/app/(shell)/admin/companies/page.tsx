@@ -100,60 +100,6 @@ function fmtMoney(v: string | number | null | undefined): string {
 // a tenant company (with its first branch and Owner admin account) and grants
 // the modules in its subscription. Access is enforced server-side
 // (platform-only endpoints); this page is simply the working surface.
-/** Owner password reset (lockout recovery from the SaaS side).
- *  Opens in the confirmation pop-up window (rule 14). */
-function OwnerReset({ companyId, owner }: { companyId: string; owner: DetailOwner }) {
-  const [open, setOpen] = useState(false);
-  const [pw, setPw] = useState('');
-  const [totp, setTotp] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState('');
-  const [error, setError] = useState('');
-
-  async function submit() {
-    setBusy(true); setError('');
-    try {
-      const res = await api<{ sessionsRevoked: number }>(
-        `/admin/companies/${companyId}/owners/${owner.id}/reset-password`,
-        { method: 'POST', body: JSON.stringify({ newPassword: pw, resetTotp: totp }) },
-      );
-      setDone(`Password reset. The owner signs in with the new password${totp ? ' and re-enrols their authenticator' : ''}. ${res.sessionsRevoked} live session(s) were signed out.`);
-      setOpen(false); setPw('');
-    } catch (err: any) { setError(err.message); } finally { setBusy(false); }
-  }
-
-  if (done) return <span className="gv-muted"> · {done}</span>;
-  if (!open) return <> · <button type="button" className="gv-btn-secondary" onClick={() => setOpen(true)}>Reset password</button></>;
-  return (
-    <ConfirmDialog title={`Reset password — ${owner.full_name}`} onCancel={() => setOpen(false)}>
-      <p style={{ margin: '0 0 0.7rem' }}>
-        Set a new password for {owner.full_name}{owner.login_email ? ` (${owner.login_email})` : ''}. All live sessions for this owner are signed out.
-      </p>
-      <input
-        type="password"
-        minLength={8}
-        placeholder="New password (min 8)"
-        aria-label={`New password for ${owner.full_name}`}
-        value={pw}
-        onChange={(e) => setPw(e.target.value)}
-        style={{ width: '100%', marginBottom: '0.45rem' }}
-      />
-      <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', marginBottom: '0.9rem' }}>
-        <input type="checkbox" checked={totp} onChange={(e) => setTotp(e.target.checked)} /> also reset authenticator (TOTP)
-      </label>
-      {error && <p className="gv-error" style={{ margin: '0 0 0.7rem' }}>{error}</p>}
-      <div style={{ display: 'flex', gap: '0.6rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-        <ActionButton action="cancel" onClick={() => setOpen(false)}>
-          Cancel
-        </ActionButton>
-        <ActionButton action="resetPassword" disabled={busy || pw.length < 8} onClick={() => void submit()}>
-          {busy ? 'Resetting…' : 'Confirm reset'}
-        </ActionButton>
-      </div>
-    </ConfirmDialog>
-  );
-}
-
 export default function AdminCompaniesPage() {
   const [tab, setTab] = useState<RecordTabKey>('existing');
   const [companies, setCompanies] = useState<Company[] | null>(null);
@@ -905,13 +851,30 @@ export default function AdminCompaniesPage() {
                           </div>
                         )}
 
-                        <h4 style={{ margin: '1rem 0 0.25rem' }}>Admin (Owner) accounts</h4>
+                        <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap', margin: '1rem 0 0.25rem' }}>
+                          <h4 style={{ margin: 0 }}>Admin (Owner) accounts</h4>
+                          <span style={{ flex: 1 }} />
+                          {!showDeleted && (
+                            <a
+                              className="gv-action-btn"
+                              href={`/admin/owner-accounts?company=${detail.company.id}`}
+                              style={{
+                                // @ts-expect-error CSS custom property
+                                '--gv-action': ACTION_REGISTRY.open.color,
+                                borderRadius: 'var(--gv-radius)', padding: '0.38rem 0.65rem', fontSize: '0.85rem',
+                                lineHeight: 1.2, textDecoration: 'none', whiteSpace: 'nowrap', fontWeight: 600,
+                              }}
+                            >
+                              {ACTION_REGISTRY.open.icon} Open in Owner Accounts
+                            </a>
+                          )}
+                        </div>
                         {detail.owners.length === 0 && <p className="gv-muted">No Owner accounts.</p>}
                         {detail.owners.length > 0 && (
                           <div className="gv-table-wrap">
                             <table className="gv-table" style={{ width: '100%' }}>
                               <thead>
-                                <tr><th>Owner</th><th>Status</th><th>Action</th></tr>
+                                <tr><th>Owner</th><th>Status</th></tr>
                               </thead>
                               <tbody>
                                 {detail.owners.map((o) => (
@@ -925,9 +888,6 @@ export default function AdminCompaniesPage() {
                                       {o.is_active
                                         ? <ToneBadge tone="ok">Active</ToneBadge>
                                         : <ToneBadge tone="muted">Inactive</ToneBadge>}
-                                    </td>
-                                    <td>
-                                      <OwnerReset companyId={detail.company.id} owner={o} />
                                     </td>
                                   </tr>
                                 ))}
