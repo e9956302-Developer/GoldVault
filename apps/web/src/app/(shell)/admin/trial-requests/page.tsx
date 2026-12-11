@@ -3,7 +3,7 @@ import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import {
-  ACTION_COLORS, ActionButton, ActionStack, ConfirmAction, DeletedBadge, DetailsRow, IconCheck, IconEye, IconRestore, IconTrash, IconX,
+  ActionButton, ActionStack, ConfirmAction, DeletedBadge, DetailsRow,
   InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle, ToneBadge, useEscapeClose,
 } from '@/components/record-actions';
 
@@ -226,43 +226,43 @@ export default function TrialRequestsPage() {
                       ) : (
                         <>
                           <ActionButton
-                            color={ACTION_COLORS.details}
+                            action="details"
                             onClick={() => setExpansion(expansion?.id === r.id && expansion.kind === 'details' ? null : { id: r.id, kind: 'details' })}
                           >
-                            <IconEye />
+                            
                             {expansion?.id === r.id && expansion.kind === 'details' ? 'Close' : 'Details'}
                           </ActionButton>
                           {!r.deleted_at && r.status !== 'converted' && (
                             <>
-                              <ActionButton color={ACTION_COLORS.positive} onClick={() => startConvert(r)}>
-                                <IconCheck />
+                              <ActionButton action="convert" onClick={() => startConvert(r)}>
+                                
                                 Convert to trial
                               </ActionButton>
                               {r.status === 'new' && (
-                                <ActionButton color={ACTION_COLORS.neutral} onClick={() => void setStatus(r, 'contacted')}>
+                                <ActionButton action="markContacted" onClick={() => void setStatus(r, 'contacted')}>
                                   Mark contacted
                                 </ActionButton>
                               )}
                               {r.status !== 'dismissed' && (
-                                <ActionButton color={ACTION_COLORS.neutral} onClick={() => setPendingConfirm({ kind: 'dismiss', row: r })}>
-                                  <IconX />
+                                <ActionButton action="dismiss" onClick={() => setPendingConfirm({ kind: 'dismiss', row: r })}>
+                                  
                                   Dismiss
                                 </ActionButton>
                               )}
                               {r.status === 'dismissed' && (
-                                <ActionButton color={ACTION_COLORS.neutral} onClick={() => void setStatus(r, 'new')}>
+                                <ActionButton action="reopen" onClick={() => void setStatus(r, 'new')}>
                                   Reopen
                                 </ActionButton>
                               )}
-                              <ActionButton color={ACTION_COLORS.delete} onClick={() => { setDeleteId(r.id); setDeleteReason(''); }}>
-                                <IconTrash />
+                              <ActionButton action="delete" onClick={() => { setDeleteId(r.id); setDeleteReason(''); }}>
+                                
                                 Delete
                               </ActionButton>
                             </>
                           )}
                           {r.deleted_at && (
-                            <ActionButton color={ACTION_COLORS.restore} onClick={() => setPendingConfirm({ kind: 'restore', row: r })}>
-                              <IconRestore />
+                            <ActionButton action="restore" onClick={() => setPendingConfirm({ kind: 'restore', row: r })}>
+                              
                               Restore
                             </ActionButton>
                           )}
@@ -317,10 +317,10 @@ export default function TrialRequestsPage() {
                           <input type="password" value={adminPassword} onChange={(e) => setAdminPassword(e.target.value)} style={input} autoComplete="new-password" />
                         </label>
                         <ActionStack>
-                          <ActionButton color={ACTION_COLORS.confirm} disabled={busy} onClick={() => void convert(r)}>
+                          <ActionButton action="convert" disabled={busy} onClick={() => void convert(r)}>
                             {busy ? 'Creating…' : 'Create trial company'}
                           </ActionButton>
-                          <ActionButton color={ACTION_COLORS.cancel} onClick={() => setExpansion(null)}>
+                          <ActionButton action="cancel" onClick={() => setExpansion(null)}>
                             Cancel
                           </ActionButton>
                         </ActionStack>
@@ -345,7 +345,6 @@ export default function TrialRequestsPage() {
           }
           confirmLabel={pendingConfirm.kind === 'dismiss' ? 'Confirm dismiss' : 'Confirm restore'}
           busyLabel={pendingConfirm.kind === 'dismiss' ? 'Dismissing…' : 'Restoring…'}
-          confirmColor={pendingConfirm.kind === 'dismiss' ? ACTION_COLORS.neutral : ACTION_COLORS.confirm}
           busy={confirmBusy}
           onConfirm={() => void runPendingConfirm()}
           onCancel={() => setPendingConfirm(null)}

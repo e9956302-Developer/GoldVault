@@ -1258,3 +1258,42 @@ html[data-landing-mode="night"] .gv-lp-mode-icon-moon { display: flex; }
   color: var(--gv-accent-strong); font-weight: 600; font-size: 0.92rem;
 }
 .gv-notif-footer:hover { background: var(--gv-surface-2); }
+
+/* ——— Action buttons (owner, 11 Dec 2026): distinct colour + icon
+   per action from ACTION_REGISTRY (record-actions.tsx sets
+   --gv-action). One consistent shape: tinted background, 1px border,
+   icon + label in the action colour, hover deepens the tint, focus
+   ring in the action colour. Confirm is solid green fill, white
+   text; Cancel arrives as the neutral grey registry entry. Midnight
+   (the dark theme) lightens the action colour toward white so text
+   stays readable on the dark surface. The two-per-row grid above
+   overrides display inside action cells. ——— */
+.gv-action-btn {
+  display: inline-flex; align-items: center; gap: 0.35rem;
+  /* text darkened toward black for readable contrast on the tint
+     (amber/orange registry hues); border keeps the pure colour */
+  color: color-mix(in srgb, var(--gv-action) 80%, black);
+  background: color-mix(in srgb, var(--gv-action) 10%, transparent);
+  border: 1px solid var(--gv-action);
+  font: inherit; font-weight: 600;
+}
+.gv-action-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--gv-action) 22%, transparent);
+}
+.gv-action-btn:focus-visible {
+  outline: 2px solid var(--gv-action); outline-offset: 2px;
+}
+.gv-action-btn-confirm {
+  color: #fff; background: var(--gv-action); border-color: var(--gv-action);
+}
+.gv-action-btn-confirm:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--gv-action) 85%, black);
+}
+html[data-gv-theme="midnight"] .gv-action-btn:not(.gv-action-btn-confirm) {
+  color: color-mix(in srgb, var(--gv-action) 45%, white);
+  border-color: color-mix(in srgb, var(--gv-action) 65%, white);
+  background: color-mix(in srgb, var(--gv-action) 18%, transparent);
+}
+html[data-gv-theme="midnight"] .gv-action-btn:not(.gv-action-btn-confirm):hover:not(:disabled) {
+  background: color-mix(in srgb, var(--gv-action) 32%, transparent);
+}

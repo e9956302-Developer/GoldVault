@@ -6,8 +6,8 @@ import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ACTION_COLORS, ActionButton, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow, IconCheck, IconEye, IconPencil,
-  IconRestore, IconTrash, IconX, InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle,
+  ActionButton, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow,
+  InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle,
   StatusSwitch, ToneBadge, useEscapeClose,
 } from '@/components/record-actions';
 
@@ -390,33 +390,33 @@ export default function CompanyStaffPage() {
                     />
                   ) : (
                     <>
-                      <ActionButton color={ACTION_COLORS.details} onClick={() => void toggleDetails(s)}>
-                        <IconEye />
+                      <ActionButton action="details" onClick={() => void toggleDetails(s)}>
+                        
                         {detailsId === s.id ? 'Close' : 'Details'}
                       </ActionButton>
                       {!showDeleted && (
                         <>
-                          <ActionButton color={ACTION_COLORS.edit} onClick={() => void startEdit(s)}>
-                            <IconPencil />
+                          <ActionButton action="edit" onClick={() => void startEdit(s)}>
+                            
                             Edit
                           </ActionButton>
-                          <ActionButton color={ACTION_COLORS.modify} onClick={() => { setResetId(s.id); setResetPassword(''); }}>
-                            <IconPencil />
+                          <ActionButton action="resetPassword" onClick={() => { setResetId(s.id); setResetPassword(''); }}>
+                            
                             Reset password
                           </ActionButton>
-                          <ActionButton color={ACTION_COLORS.modify} onClick={() => setResetTotpId(s.id)}>
-                            <IconPencil />
+                          <ActionButton action="resetAuthenticator" onClick={() => setResetTotpId(s.id)}>
+                            
                             Reset authenticator
                           </ActionButton>
-                          <ActionButton color={ACTION_COLORS.delete} onClick={() => { setDeletingId(s.id); setDeleteReason(''); }}>
-                            <IconTrash />
+                          <ActionButton action="delete" onClick={() => { setDeletingId(s.id); setDeleteReason(''); }}>
+                            
                             Delete
                           </ActionButton>
                         </>
                       )}
                       {showDeleted && (
-                        <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setConfirmRestore(s)}>
-                          <IconRestore />
+                        <ActionButton action="restore" disabled={busy} onClick={() => setConfirmRestore(s)}>
+                          
                           Restore
                         </ActionButton>
                       )}
@@ -459,7 +459,6 @@ export default function CompanyStaffPage() {
           impact={`${confirmToggle.full_name} will be set to ${confirmToggle.is_active ? 'Inactive' : 'Active'}.`}
           confirmLabel={confirmToggle.is_active ? 'Deactivate' : 'Activate'}
           busyLabel="Working…"
-          confirmColor={confirmToggle.is_active ? ACTION_COLORS.modify : ACTION_COLORS.confirm}
           busy={busy}
           onConfirm={async () => { await toggleActive(confirmToggle); setConfirmToggle(null); }}
           onCancel={() => setConfirmToggle(null)}
@@ -471,7 +470,6 @@ export default function CompanyStaffPage() {
           impact={`${confirmRestore.full_name} returns to the staff list.`}
           confirmLabel="Restore"
           busyLabel="Working…"
-          confirmColor={ACTION_COLORS.restore}
           busy={busy}
           onConfirm={async () => { await restore(confirmRestore.id); setConfirmRestore(null); }}
           onCancel={() => setConfirmRestore(null)}
@@ -501,12 +499,12 @@ export default function CompanyStaffPage() {
             <input autoFocus type="password" aria-label={`New password for ${s.full_name}`} placeholder="New password (min 8)" value={resetPassword} onChange={(e) => setResetPassword(e.target.value)} style={{ ...inputStyle, width: '100%', marginBottom: '0.9rem' }} />
             {error && <p className="gv-error" style={{ margin: '0 0 0.7rem' }}>{error}</p>}
             <div style={{ display: 'flex', gap: '0.6rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-              <ActionButton color={ACTION_COLORS.cancel} onClick={() => { setResetId(null); setResetPassword(''); }}>
-                <IconX />
+              <ActionButton action="cancel" onClick={() => { setResetId(null); setResetPassword(''); }}>
+                
                 Cancel
               </ActionButton>
-              <ActionButton color={ACTION_COLORS.confirm} disabled={busy} onClick={() => void doReset(s.id)}>
-                <IconCheck />
+              <ActionButton action="confirm" disabled={busy} onClick={() => void doReset(s.id)}>
+                
                 {busy ? 'Saving…' : 'Save password'}
               </ActionButton>
             </div>

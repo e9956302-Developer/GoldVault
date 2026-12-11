@@ -5,8 +5,8 @@ import { focusField, formEnterChain, usePageShortcuts } from '@/components/use-p
 import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import {
-  ACTION_COLORS, ActionButton, ActionStack, ConfirmAction, DetailsRow, IconCheck, IconEye, IconPencil,
-  IconX, ListEmpty, ListLoading, StatusSwitch, ToneBadge, useEscapeClose,
+  ActionButton, ActionStack, ConfirmAction, DetailsRow,
+  ListEmpty, ListLoading, StatusSwitch, ToneBadge, useEscapeClose,
 } from '@/components/record-actions';
 
 interface Branch {
@@ -274,37 +274,37 @@ export default function CompanyBranchesPage() {
                     <div style={{ minWidth: 'min(14rem, 70vw)', whiteSpace: 'normal' }}>
                       <input autoFocus inputMode="decimal" aria-label={`New gold rate for ${b.name}, rupees per gram`} placeholder="Rs per gram" value={rateInput} onChange={(e) => setRateInput(e.target.value)} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%', marginBottom: '0.45rem' }} />
                       <ActionStack>
-                        <ActionButton color={ACTION_COLORS.confirm} disabled={busy} onClick={() => void saveRate(b.id)}>
-                          <IconCheck />
+                        <ActionButton action="confirm" disabled={busy} onClick={() => void saveRate(b.id)}>
+                          
                           {busy ? 'Saving…' : 'Save rate'}
                         </ActionButton>
-                        <ActionButton color={ACTION_COLORS.cancel} onClick={() => setRateFormBranch(null)}>
-                          <IconX />
+                        <ActionButton action="cancel" onClick={() => setRateFormBranch(null)}>
+                          
                           Cancel
                         </ActionButton>
                       </ActionStack>
                     </div>
                   ) : (
                     <>
-                      <ActionButton color={ACTION_COLORS.details} onClick={() => setDetailsId(detailsId === b.id ? null : b.id)}>
-                        <IconEye />
+                      <ActionButton action="details" onClick={() => setDetailsId(detailsId === b.id ? null : b.id)}>
+                        
                         {detailsId === b.id ? 'Close' : 'Details'}
                       </ActionButton>
                       {(
-                        <ActionButton color={ACTION_COLORS.edit} onClick={() => { setEditingId(b.id); setForm({ name: b.name, code: b.code }); }}>
-                          <IconPencil />
+                        <ActionButton action="edit" onClick={() => { setEditingId(b.id); setForm({ name: b.name, code: b.code }); }}>
+                          
                           Edit
                         </ActionButton>
                       )}
                       {canSetRate && (
-                        <ActionButton color={ACTION_COLORS.modify} onClick={() => { setRateFormBranch(b.id); setRateInput(''); }}>
-                          <IconPencil />
+                        <ActionButton action="updateRate" onClick={() => { setRateFormBranch(b.id); setRateInput(''); }}>
+                          
                           Update rate
                         </ActionButton>
                       )}
                       {canViewRate && (
-                        <ActionButton color={ACTION_COLORS.neutral} onClick={() => openHistory(b)}>
-                          <IconEye />
+                        <ActionButton action="history" onClick={() => openHistory(b)}>
+                          
                           Rate history
                         </ActionButton>
                       )}
@@ -389,7 +389,6 @@ export default function CompanyBranchesPage() {
           impact={`${confirmToggle.name} (${confirmToggle.code}) will be set to ${confirmToggle.is_active ? 'Inactive' : 'Active'}.`}
           confirmLabel={confirmToggle.is_active ? 'Deactivate' : 'Activate'}
           busyLabel="Working…"
-          confirmColor={confirmToggle.is_active ? ACTION_COLORS.modify : ACTION_COLORS.confirm}
           busy={busy}
           onConfirm={async () => { await toggle(confirmToggle); setConfirmToggle(null); }}
           onCancel={() => setConfirmToggle(null)}

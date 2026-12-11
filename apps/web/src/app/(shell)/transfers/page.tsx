@@ -6,8 +6,8 @@ import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, type StripKey } from '@/components/shortcut-strip';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ACTION_COLORS, ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow, IconCheck, IconEye,
-  IconPencil, IconRestore, IconTrash, InlineDeleteConfirm, ListEmpty, ListLoading,
+  ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow,
+  InlineDeleteConfirm, ListEmpty, ListLoading,
   ShowDeletedToggle, ToneBadge, useEscapeClose,
 } from '@/components/record-actions';
 
@@ -728,41 +728,41 @@ export default function TransfersPage() {
                           />
                         ) : (
                           <ActionStack>
-                            <ActionButton color={ACTION_COLORS.details} onClick={() => void toggleDetails(d)}>
-                              <IconEye />
+                            <ActionButton action="details" onClick={() => void toggleDetails(d)}>
+                              
                               {detailsId === d.id ? 'Close' : 'Details'}
                             </ActionButton>
                             {!showDeleted && d.status === 'draft' && !d.is_return && (
                               <>
-                                <ActionButton color={ACTION_COLORS.edit} onClick={() => void openEdit(d)}>
-                                  <IconPencil />
+                                <ActionButton action="edit" onClick={() => void openEdit(d)}>
+                                  
                                   Edit
                                 </ActionButton>
-                                <ActionButton color={ACTION_COLORS.positive} disabled={busy} onClick={() => { setDispatchConfirm(d); setView(null); setReceiveFor(null); setReturnFor(null); }}>
-                                  <IconCheck />
+                                <ActionButton action="dispatch" disabled={busy} onClick={() => { setDispatchConfirm(d); setView(null); setReceiveFor(null); setReturnFor(null); }}>
+                                  
                                   Dispatch
                                 </ActionButton>
-                                <ActionButton color={ACTION_COLORS.delete} onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
-                                  <IconTrash />
+                                <ActionButton action="delete" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
+                                  
                                   Delete
                                 </ActionButton>
                               </>
                             )}
                             {!showDeleted && d.status === 'in_transit' && !d.is_return && (
-                              <ActionButton color={ACTION_COLORS.positive} onClick={() => void openReceive(d)}>
-                                <IconCheck />
+                              <ActionButton action="receive" onClick={() => void openReceive(d)}>
+                                
                                 Receive
                               </ActionButton>
                             )}
                             {!showDeleted && (d.status === 'in_transit' || d.status === 'received') && !d.is_return && (
-                              <ActionButton color={ACTION_COLORS.modify} onClick={() => openReturn(d)}>
-                                <IconRestore />
+                              <ActionButton action="return" onClick={() => openReturn(d)}>
+                                
                                 Return
                               </ActionButton>
                             )}
                             {showDeleted && (
-                              <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setRestoreConfirm(d)}>
-                                <IconRestore />
+                              <ActionButton action="restore" disabled={busy} onClick={() => setRestoreConfirm(d)}>
+                                
                                 Restore
                               </ActionButton>
                             )}
@@ -861,7 +861,6 @@ export default function TransfersPage() {
           )}
           confirmLabel="Restore"
           busyLabel="Restoring…"
-          confirmColor={ACTION_COLORS.restore}
           busy={busy}
           onConfirm={() => { void (async () => { await restore(restoreConfirm.id); setRestoreConfirm(null); })(); }}
           onCancel={() => setRestoreConfirm(null)}
@@ -1093,35 +1092,35 @@ export default function TransfersPage() {
                           />
                         ) : (
                           <ActionStack>
-                            <ActionButton color={ACTION_COLORS.details} onClick={() => { if (ctDetailsId === d.id) { setCtDetailsId(null); } else { setCtDetailsId(d.id); setCtView(d); setCtPostConfirm(null); } }}>
-                              <IconEye />
+                            <ActionButton action="details" onClick={() => { if (ctDetailsId === d.id) { setCtDetailsId(null); } else { setCtDetailsId(d.id); setCtView(d); setCtPostConfirm(null); } }}>
+                              
                               {ctDetailsId === d.id ? 'Close' : 'Details'}
                             </ActionButton>
                             {!ctShowDeleted && d.status === 'draft' && (
                               <>
-                                <ActionButton color={ACTION_COLORS.edit} onClick={() => openCtEdit(d)}>
-                                  <IconPencil />
+                                <ActionButton action="edit" onClick={() => openCtEdit(d)}>
+                                  
                                   Edit
                                 </ActionButton>
-                                <ActionButton color={ACTION_COLORS.positive} disabled={busy} onClick={() => { setCtPostConfirm(d); setCtView(null); }}>
-                                  <IconCheck />
+                                <ActionButton action="post" disabled={busy} onClick={() => { setCtPostConfirm(d); setCtView(null); }}>
+                                  
                                   Post
                                 </ActionButton>
-                                <ActionButton color={ACTION_COLORS.delete} onClick={() => { setCtDeletingId(d.id); setCtDeleteReason(''); }}>
-                                  <IconTrash />
+                                <ActionButton action="delete" onClick={() => { setCtDeletingId(d.id); setCtDeleteReason(''); }}>
+                                  
                                   Delete
                                 </ActionButton>
                               </>
                             )}
                             {!ctShowDeleted && d.status === 'posted' && (
-                              <ActionButton color={ACTION_COLORS.modify} onClick={() => openTransferBack(d)}>
-                                <IconRestore />
+                              <ActionButton action="transferBack" onClick={() => openTransferBack(d)}>
+                                
                                 Transfer back
                               </ActionButton>
                             )}
                             {ctShowDeleted && (
-                              <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setCtRestoreConfirm(d)}>
-                                <IconRestore />
+                              <ActionButton action="restore" disabled={busy} onClick={() => setCtRestoreConfirm(d)}>
+                                
                                 Restore
                               </ActionButton>
                             )}
@@ -1195,7 +1194,6 @@ export default function TransfersPage() {
           )}
           confirmLabel="Restore"
           busyLabel="Restoring…"
-          confirmColor={ACTION_COLORS.restore}
           busy={busy}
           onConfirm={() => { void (async () => { await restoreCt(ctRestoreConfirm.id); setCtRestoreConfirm(null); })(); }}
           onCancel={() => setCtRestoreConfirm(null)}

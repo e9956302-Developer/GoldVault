@@ -6,7 +6,7 @@ import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ACTION_COLORS, ActionButton, ConfirmAction, DeletedBadge, DetailsRow, IconEye, IconPencil, IconRestore, IconTrash,
+  ActionButton, ConfirmAction, DeletedBadge, DetailsRow,
   InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle, useEscapeClose,
 } from '@/components/record-actions';
 
@@ -269,29 +269,29 @@ export default function PartiesPage() {
                     />
                   ) : (
                     <>
-                      <ActionButton color={ACTION_COLORS.details} onClick={() => setDetailsId(detailsId === p.id ? null : p.id)}>
-                        <IconEye />
+                      <ActionButton action="details" onClick={() => setDetailsId(detailsId === p.id ? null : p.id)}>
+                        
                         {detailsId === p.id ? 'Close' : 'Details'}
                       </ActionButton>
                       {!showDeleted && (
                         <>
-                          <ActionButton color={ACTION_COLORS.edit} onClick={() => edit(p)}>
-                            <IconPencil />
+                          <ActionButton action="edit" onClick={() => edit(p)}>
+                            
                             Edit
                           </ActionButton>
-                          <ActionButton color={ACTION_COLORS.neutral} onClick={() => { window.location.href = `/reports?party=${p.id}`; }}>
-                            <IconEye />
+                          <ActionButton action="ledger" onClick={() => { window.location.href = `/reports?party=${p.id}`; }}>
+                            
                             Ledger
                           </ActionButton>
-                          <ActionButton color={ACTION_COLORS.delete} onClick={() => { setDeletingId(p.id); setDeleteReason(''); }}>
-                            <IconTrash />
+                          <ActionButton action="delete" onClick={() => { setDeletingId(p.id); setDeleteReason(''); }}>
+                            
                             Delete
                           </ActionButton>
                         </>
                       )}
                       {showDeleted && (
-                        <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setRestoring(p)}>
-                          <IconRestore />
+                        <ActionButton action="restore" disabled={busy} onClick={() => setRestoring(p)}>
+                          
                           Restore
                         </ActionButton>
                       )}
@@ -329,7 +329,6 @@ export default function PartiesPage() {
           impact={`${restoring.name} returns to pickers and lists with balances on record: ${Number(restoring.gold_balance).toFixed(3)} g gold, Rs ${Number(restoring.amount_balance).toLocaleString('en-PK', { minimumFractionDigits: 2 })}.`}
           confirmLabel="Restore"
           busyLabel="Restoring…"
-          confirmColor={ACTION_COLORS.restore}
           busy={busy}
           onConfirm={() => { const id = restoring.id; setRestoring(null); void restore(id); }}
           onCancel={() => setRestoring(null)}

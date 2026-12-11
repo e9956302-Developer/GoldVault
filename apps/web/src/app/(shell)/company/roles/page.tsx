@@ -4,8 +4,8 @@ import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ACTION_COLORS, ActionButton, ActionStack, ConfirmAction, DetailsRow, IconCheck, IconEye, IconPencil, IconRestore,
-  IconTrash, IconX, InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle, useEscapeClose,
+  ActionButton, ActionStack, ConfirmAction, DetailsRow,
+  InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle, useEscapeClose,
 } from '@/components/record-actions';
 
 interface Role { id: string; name: string; rights: string[]; employee_count: number; deleted_at?: string | null; delete_reason?: string | null }
@@ -253,40 +253,40 @@ export default function CompanyRolesPage() {
                         />
                       ) : renamingId === r.id ? (
                         <ActionStack>
-                          <ActionButton color={ACTION_COLORS.confirm} disabled={busy} onClick={() => void rename(r.id)}>
-                            <IconCheck />
+                          <ActionButton action="confirm" disabled={busy} onClick={() => void rename(r.id)}>
+                            
                             {busy ? 'Saving…' : 'Save name'}
                           </ActionButton>
-                          <ActionButton color={ACTION_COLORS.cancel} onClick={() => setRenamingId(null)}>
-                            <IconX />
+                          <ActionButton action="cancel" onClick={() => setRenamingId(null)}>
+                            
                             Cancel
                           </ActionButton>
                         </ActionStack>
                       ) : (
                         <>
-                          <ActionButton color={ACTION_COLORS.details} onClick={() => setDetailsId(detailsId === r.id ? null : r.id)}>
-                            <IconEye />
+                          <ActionButton action="details" onClick={() => setDetailsId(detailsId === r.id ? null : r.id)}>
+                            
                             {detailsId === r.id ? 'Close' : 'Details'}
                           </ActionButton>
                           {!showDeleted && (
                             <>
-                              <ActionButton color={ACTION_COLORS.edit} onClick={() => { setRenamingId(r.id); setRenameText(r.name); }}>
-                                <IconPencil />
+                              <ActionButton action="rename" onClick={() => { setRenamingId(r.id); setRenameText(r.name); }}>
+                                
                                 Rename
                               </ActionButton>
-                              <ActionButton color={ACTION_COLORS.modify} onClick={() => void openRights(r)}>
-                                <IconPencil />
+                              <ActionButton action="permissions" onClick={() => void openRights(r)}>
+                                
                                 Permissions
                               </ActionButton>
-                              <ActionButton color={ACTION_COLORS.delete} onClick={() => { setDeletingId(r.id); setDeleteReason(''); }}>
-                                <IconTrash />
+                              <ActionButton action="delete" onClick={() => { setDeletingId(r.id); setDeleteReason(''); }}>
+                                
                                 Delete
                               </ActionButton>
                             </>
                           )}
                           {showDeleted && (
-                            <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setConfirmRestore(r)}>
-                              <IconRestore />
+                            <ActionButton action="restore" disabled={busy} onClick={() => setConfirmRestore(r)}>
+                              
                               Restore
                             </ActionButton>
                           )}
@@ -331,7 +331,6 @@ export default function CompanyRolesPage() {
           impact={`${confirmRestore.name} returns to the role list with its ${confirmRestore.rights.length} right(s).`}
           confirmLabel="Restore"
           busyLabel="Working…"
-          confirmColor={ACTION_COLORS.restore}
           busy={busy}
           onConfirm={async () => { await restore(confirmRestore.id); setConfirmRestore(null); }}
           onCancel={() => setConfirmRestore(null)}

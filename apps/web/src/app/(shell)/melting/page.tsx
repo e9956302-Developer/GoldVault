@@ -6,8 +6,8 @@ import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, type StripKey } from '@/components/shortcut-strip';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ACTION_COLORS, ActionButton, ActionStack, ConfirmAction, DeletedBadge, DetailsRow, IconCheck, IconEye,
-  IconPencil, IconRestore, IconTrash, InlineDeleteConfirm, ListEmpty, ListLoading,
+  ActionButton, ActionStack, ConfirmAction, DeletedBadge, DetailsRow,
+  InlineDeleteConfirm, ListEmpty, ListLoading,
   ShowDeletedToggle, ToneBadge, useEscapeClose,
 } from '@/components/record-actions';
 
@@ -703,35 +703,35 @@ export default function MeltingPage() {
                           />
                         ) : (
                           <ActionStack>
-                            <ActionButton color={ACTION_COLORS.details} onClick={() => void toggleDetails(j)}>
-                              <IconEye />
+                            <ActionButton action="details" onClick={() => void toggleDetails(j)}>
+                              
                               {detailsId === j.id ? 'Close' : 'Details'}
                             </ActionButton>
                             {!showDeleted && j.status === 'draft' && !j.is_return && (
                               <>
-                                <ActionButton color={ACTION_COLORS.edit} onClick={() => void openEdit(j)}>
-                                  <IconPencil />
+                                <ActionButton action="edit" onClick={() => void openEdit(j)}>
+                                  
                                   Edit
                                 </ActionButton>
-                                <ActionButton color={ACTION_COLORS.positive} disabled={busy} onClick={() => { setIssueConfirm(j); setReturnFor(null); }}>
-                                  <IconCheck />
+                                <ActionButton action="post" disabled={busy} onClick={() => { setIssueConfirm(j); setReturnFor(null); }}>
+                                  
                                   Issue
                                 </ActionButton>
-                                <ActionButton color={ACTION_COLORS.delete} onClick={() => { setDeletingId(j.id); setDeleteReason(''); }}>
-                                  <IconTrash />
+                                <ActionButton action="delete" onClick={() => { setDeletingId(j.id); setDeleteReason(''); }}>
+                                  
                                   Delete
                                 </ActionButton>
                               </>
                             )}
                             {!showDeleted && (j.status === 'open' || j.status === 'partially_received') && !j.is_return && (
-                              <ActionButton color={ACTION_COLORS.modify} onClick={() => openReturn(j)}>
-                                <IconRestore />
+                              <ActionButton action="return" onClick={() => openReturn(j)}>
+                                
                                 Return
                               </ActionButton>
                             )}
                             {showDeleted && (
-                              <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setRestoreConfirm(j)}>
-                                <IconRestore />
+                              <ActionButton action="restore" disabled={busy} onClick={() => setRestoreConfirm(j)}>
+                                
                                 Restore
                               </ActionButton>
                             )}
@@ -972,7 +972,6 @@ export default function MeltingPage() {
           )}
           confirmLabel="Confirm issue"
           busyLabel="Issuing…"
-          confirmColor={ACTION_COLORS.positive}
           onConfirm={() => void doIssue()}
           onCancel={() => setIssueConfirm(null)}
           busy={busy}
@@ -991,7 +990,6 @@ export default function MeltingPage() {
           )}
           confirmLabel="Restore"
           busyLabel="Restoring…"
-          confirmColor={ACTION_COLORS.restore}
           onConfirm={() => void restore(restoreConfirm.id)}
           onCancel={() => setRestoreConfirm(null)}
           busy={busy}

@@ -5,8 +5,8 @@ import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
 import {
-  ACTION_COLORS, ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow, IconCheck, IconEye,
-  IconPencil, IconRestore, IconTrash, InlineDeleteConfirm, ListEmpty, ListLoading,
+  ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow,
+  InlineDeleteConfirm, ListEmpty, ListLoading,
   ShowDeletedToggle, ToneBadge, useEscapeClose,
 } from '@/components/record-actions';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
@@ -656,35 +656,35 @@ export default function GoldCashPage() {
                             />
                           ) : (
                             <ActionStack>
-                              <ActionButton color={ACTION_COLORS.details} onClick={() => void toggleDetails(d)}>
-                                <IconEye />
+                              <ActionButton action="details" onClick={() => void toggleDetails(d)}>
+                                
                                 {detailsId === d.id ? 'Close' : 'Details'}
                               </ActionButton>
                               {!showDeleted && d.status === 'draft' && !d.is_return && (
                                 <>
-                                  <ActionButton color={ACTION_COLORS.edit} onClick={() => openEdit(d)}>
-                                    <IconPencil />
+                                  <ActionButton action="edit" onClick={() => openEdit(d)}>
+                                    
                                     Edit
                                   </ActionButton>
-                                  <ActionButton color={ACTION_COLORS.positive} disabled={busy} onClick={() => { setPostConfirm(d); setView(null); setReturnFor(null); }}>
-                                    <IconCheck />
+                                  <ActionButton action="post" disabled={busy} onClick={() => { setPostConfirm(d); setView(null); setReturnFor(null); }}>
+                                    
                                     Post
                                   </ActionButton>
-                                  <ActionButton color={ACTION_COLORS.delete} onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
-                                    <IconTrash />
+                                  <ActionButton action="delete" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
+                                    
                                     Delete
                                   </ActionButton>
                                 </>
                               )}
                               {!showDeleted && d.status === 'posted' && !d.is_return && (
-                                <ActionButton color={ACTION_COLORS.modify} onClick={() => void openReturn(d)}>
-                                  <IconRestore />
+                                <ActionButton action="return" onClick={() => void openReturn(d)}>
+                                  
                                   Return
                                 </ActionButton>
                               )}
                               {showDeleted && (
-                                <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setRestoring(d)}>
-                                  <IconRestore />
+                                <ActionButton action="restore" disabled={busy} onClick={() => setRestoring(d)}>
+                                  
                                   Restore
                                 </ActionButton>
                               )}
@@ -771,7 +771,6 @@ export default function GoldCashPage() {
           impact={`Restore the deleted ${restoring.kind === 'receive' ? 'Receive' : 'Payment'} draft for ${restoring.party_name} dated ${fmtDate(restoring.doc_date)} — gold ${fmtGold(legGoldTotal(restoring))} g, cash Rs ${fmtRs(legAmountTotal(restoring))}. It returns to the Existing list as a draft; no balances change.`}
           confirmLabel="Restore"
           busyLabel="Restoring…"
-          confirmColor={ACTION_COLORS.restore}
           busy={busy}
           onConfirm={() => void restore(restoring.id)}
           onCancel={() => setRestoring(null)}

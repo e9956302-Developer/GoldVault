@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation';
 import { api, setToken } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import {
-  ACTION_COLORS, ActionButton, ConfirmAction, DetailsRow, IconEye, IconX,
+  ActionButton, ConfirmAction, DetailsRow,
   ListEmpty, ListLoading, ToneBadge, useEscapeClose,
 } from '@/components/record-actions';
 
@@ -101,12 +101,12 @@ export default function SessionsPage() {
                 <td style={{ whiteSpace: 'nowrap' }}>{fmt(r.created_at)}</td>
                 <td style={{ whiteSpace: 'nowrap' }}>{fmt(r.last_seen_at)}</td>
                 <td style={{ whiteSpace: 'nowrap' }}>
-                  <ActionButton color={ACTION_COLORS.details} onClick={() => setDetailsId(detailsId === r.id ? null : r.id)}>
-                    <IconEye />
+                  <ActionButton action="details" onClick={() => setDetailsId(detailsId === r.id ? null : r.id)}>
+                    
                     {detailsId === r.id ? 'Close' : 'Details'}
                   </ActionButton>
-                  <ActionButton color={ACTION_COLORS.destructive} onClick={() => setRevokingId(r.id)}>
-                    <IconX />
+                  <ActionButton action="revoke" onClick={() => setRevokingId(r.id)}>
+                    
                     {r.current ? 'Sign out' : 'Revoke'}
                   </ActionButton>
                 </td>

@@ -4,8 +4,8 @@ import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ACTION_COLORS, ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow,
-  IconCheck, IconEye, IconPencil, IconRestore, IconTrash, InlineDeleteConfirm, ListEmpty, ListLoading,
+  ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow,
+  InlineDeleteConfirm, ListEmpty, ListLoading,
   ShowDeletedToggle, ToneBadge, useEscapeClose,
 } from '@/components/record-actions';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
@@ -772,19 +772,19 @@ export default function SalesPage() {
                           />
                         ) : (
                           <ActionStack>
-                            <ActionButton color={ACTION_COLORS.details} onClick={() => setItemDetailsId(itemDetailsId === i.id ? null : i.id)}>
-                              <IconEye />
+                            <ActionButton action="details" onClick={() => setItemDetailsId(itemDetailsId === i.id ? null : i.id)}>
+                              
                               {itemDetailsId === i.id ? 'Close' : 'Details'}
                             </ActionButton>
                             {!showDeletedItems && i.status === 'in_stock' && (
-                              <ActionButton color={ACTION_COLORS.delete} disabled={busy} onClick={() => { setItemDeletingId(i.id); setItemDeleteReason(''); }}>
-                                <IconTrash />
+                              <ActionButton action="delete" disabled={busy} onClick={() => { setItemDeletingId(i.id); setItemDeleteReason(''); }}>
+                                
                                 Delete
                               </ActionButton>
                             )}
                             {showDeletedItems && (
-                              <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setItemRestoring(i)}>
-                                <IconRestore />
+                              <ActionButton action="restore" disabled={busy} onClick={() => setItemRestoring(i)}>
+                                
                                 Restore
                               </ActionButton>
                             )}
@@ -1064,35 +1064,35 @@ export default function SalesPage() {
                           />
                         ) : (
                           <ActionStack>
-                            <ActionButton color={ACTION_COLORS.details} onClick={() => void toggleDetails(d)}>
-                              <IconEye />
+                            <ActionButton action="details" onClick={() => void toggleDetails(d)}>
+                              
                               {detailsId === d.id ? 'Close' : 'Details'}
                             </ActionButton>
                             {!showDeleted && d.status === 'draft' && !d.is_return && (
                               <>
-                                <ActionButton color={ACTION_COLORS.edit} onClick={() => void openEdit(d)}>
-                                  <IconPencil />
+                                <ActionButton action="edit" onClick={() => void openEdit(d)}>
+                                  
                                   Edit
                                 </ActionButton>
-                                <ActionButton color={ACTION_COLORS.positive} disabled={busy} onClick={() => void openPostConfirm(d)}>
-                                  <IconCheck />
+                                <ActionButton action="post" disabled={busy} onClick={() => void openPostConfirm(d)}>
+                                  
                                   Post
                                 </ActionButton>
-                                <ActionButton color={ACTION_COLORS.delete} onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
-                                  <IconTrash />
+                                <ActionButton action="delete" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
+                                  
                                   Delete
                                 </ActionButton>
                               </>
                             )}
                             {!showDeleted && d.status === 'posted' && !d.is_return && (
-                              <ActionButton color={ACTION_COLORS.modify} onClick={() => void openReturn(d)}>
-                                <IconRestore />
+                              <ActionButton action="return" onClick={() => void openReturn(d)}>
+                                
                                 Return
                               </ActionButton>
                             )}
                             {showDeleted && (
-                              <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setRestoring(d)}>
-                                <IconRestore />
+                              <ActionButton action="restore" disabled={busy} onClick={() => setRestoring(d)}>
+                                
                                 Restore
                               </ActionButton>
                             )}
@@ -1198,7 +1198,7 @@ export default function SalesPage() {
             Posting cannot be undone — a mistake is corrected with the paired Return (SLR).
           </p>
           <div style={{ display: 'flex', gap: '0.6rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-            <ActionButton color={ACTION_COLORS.cancel} disabled={busy} onClick={closePostConfirm}>Cancel</ActionButton>
+            <ActionButton action="cancel" disabled={busy} onClick={closePostConfirm}>Cancel</ActionButton>
             <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
           </div>
         </ConfirmDialog>
@@ -1258,7 +1258,6 @@ export default function SalesPage() {
           impact={`Restore tag ${itemRestoring.tag_no} — ${itemRestoring.product_name}, net ${fmtGold(itemRestoring.net_weight)} g, gross ${fmtGold(itemRestoring.gross_weight)} g, labour Rs ${fmtRs(itemRestoring.labour)}. Its stock is back in the branch.`}
           confirmLabel="Restore"
           busyLabel="Restoring…"
-          confirmColor={ACTION_COLORS.restore}
           busy={busy}
           onConfirm={() => void restoreItem(itemRestoring.id)}
           onCancel={closeItemRestoring}
@@ -1270,7 +1269,6 @@ export default function SalesPage() {
           impact={`Restore ${restoring.company_doc_no ?? 'this draft'} — ${customerLabel(restoring)}, ${fmtDate(restoring.doc_date)}, ${restoring.line_count} item(s), total Rs ${fmtRs(restoring.total_amount)}, received Rs ${fmtRs(restoring.received_amount)}.`}
           confirmLabel="Restore"
           busyLabel="Restoring…"
-          confirmColor={ACTION_COLORS.restore}
           busy={busy}
           onConfirm={() => void restore(restoring.id)}
           onCancel={closeRestoring}
@@ -1290,7 +1288,6 @@ export default function SalesPage() {
           </>}
           confirmLabel="Confirm — post the Return"
           busyLabel="Posting return…"
-          confirmColor={ACTION_COLORS.modify}
           busy={busy}
           onConfirm={() => void doReturn()}
           onCancel={closeReturnConfirm}

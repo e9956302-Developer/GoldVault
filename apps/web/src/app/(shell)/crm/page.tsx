@@ -5,7 +5,7 @@ import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { useCompanyPages, sectionVisible } from '@/components/use-company-pages';
 import {
-  ACTION_COLORS, ActionButton, ActionStack, ConfirmAction, DetailsRow, IconCheck, IconEye, IconPencil,
+  ActionButton, ActionStack, ConfirmAction, DetailsRow, IconCheck,
   ListEmpty, ListLoading, ToneBadge, useEscapeClose,
 } from '@/components/record-actions';
 
@@ -85,7 +85,7 @@ export default function CrmPage() {
   // the pop-up window first.
   const [pendingConfirm, setPendingConfirm] = useState<{
     title: string; impact: React.ReactNode; confirmLabel: string; busyLabel: string;
-    confirmColor: string; run: () => void;
+    run: () => void;
   } | null>(null);
   const channelLabel = (key: string) => CHANNELS.find((c) => c.key === key)?.label ?? key;
 
@@ -363,22 +363,21 @@ export default function CrmPage() {
                       <td style={{ whiteSpace: 'pre-wrap', maxWidth: '30rem' }}>{t.body}</td>
                       <td>
                         <ActionStack>
-                          <ActionButton color={ACTION_COLORS.details} onClick={() => setTplDetailsId(tplDetailsId === t.id ? null : t.id)}>
-                            <IconEye />
+                          <ActionButton action="details" onClick={() => setTplDetailsId(tplDetailsId === t.id ? null : t.id)}>
+                            
                             {tplDetailsId === t.id ? 'Close' : 'Details'}
                           </ActionButton>
-                          <ActionButton color={ACTION_COLORS.edit} onClick={() => { setTplKind(t.kind); setTplBody(t.body); setTplEditing(true); setTplTab('create'); }}>
-                            <IconPencil />
+                          <ActionButton action="edit" onClick={() => { setTplKind(t.kind); setTplBody(t.body); setTplEditing(true); setTplTab('create'); }}>
+                            
                             Edit as new version
                           </ActionButton>
-                          <ActionButton color={t.is_active ? ACTION_COLORS.modify : ACTION_COLORS.positive} disabled={tplBusy} onClick={() => setPendingConfirm({
+                          <ActionButton action={t.is_active ? 'switchOff' : 'switchOn'} disabled={tplBusy} onClick={() => setPendingConfirm({
                             title: t.is_active ? 'Switch this template off?' : 'Switch this template on?',
                             impact: t.is_active
                               ? `${kindLabel(t.kind)} template saved ${new Date(t.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}${inUse ? ' — this is the version currently in use; switching it off leaves the next active version, if any, in use' : ''}.`
                               : `${kindLabel(t.kind)} template saved ${new Date(t.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })} becomes active; the newest active version of this type is the one in use.`,
                             confirmLabel: t.is_active ? 'Switch off' : 'Switch on',
                             busyLabel: 'Working…',
-                            confirmColor: t.is_active ? ACTION_COLORS.modify : ACTION_COLORS.positive,
                             run: () => void toggleTemplate(t),
                           })}>
                             <IconCheck />
@@ -442,15 +441,14 @@ export default function CrmPage() {
                           onChange={(e) => setFuChannel((m) => ({ ...m, [f.id]: e.target.value }))}>
                           {CHANNELS.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
                         </select>
-                        <ActionButton color={ACTION_COLORS.positive} disabled={fuBusyId === f.id} onClick={() => setPendingConfirm({
+                        <ActionButton action="sendMessage" disabled={fuBusyId === f.id} onClick={() => setPendingConfirm({
                           title: 'Send this balance reminder?',
                           impact: `Balance follow-up to ${f.name}${f.mobile ? ` (${f.mobile})` : ''} by ${channelLabel(fuChannel[f.id] ?? 'whatsapp')} — balance on record: ${Number(f.gold_balance).toFixed(3)} g gold, Rs ${fmtRs(f.amount_balance)}, last movement ${fmtDate(f.last_movement)}.`,
                           confirmLabel: 'Send reminder',
                           busyLabel: 'Sending…',
-                          confirmColor: ACTION_COLORS.positive,
                           run: () => void sendFollowup(f),
                         })}>
-                          <IconCheck />
+                          
                           {fuBusyId === f.id ? 'Sending…' : 'Send reminder'}
                         </ActionButton>
                       </div>
@@ -498,16 +496,15 @@ export default function CrmPage() {
                           onChange={(e) => setOccChannel((m) => ({ ...m, [rowKey]: e.target.value }))}>
                           {CHANNELS.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
                         </select>
-                        <ActionButton color={ACTION_COLORS.positive} disabled={occBusyId === rowKey}
+                        <ActionButton action="sendMessage" disabled={occBusyId === rowKey}
                           onClick={() => setPendingConfirm({
                             title: 'Send this greeting?',
                             impact: `${o.occasion === 'birthday' ? 'Birthday' : 'Anniversary'} greeting to ${o.name}${o.mobile ? ` (${o.mobile})` : ''} by ${channelLabel(occChannel[rowKey] ?? 'whatsapp')}.`,
                             confirmLabel: 'Send greeting',
                             busyLabel: 'Sending…',
-                            confirmColor: ACTION_COLORS.positive,
                             run: () => void sendOccasion(o, rowKey),
                           })}>
-                          <IconCheck />
+                          
                           {occBusyId === rowKey ? 'Sending…' : 'Send greeting'}
                         </ActionButton>
                       </div>
@@ -552,15 +549,14 @@ export default function CrmPage() {
                         onChange={(e) => setRpChannel((m) => ({ ...m, [r.id]: e.target.value }))}>
                         {CHANNELS.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
                       </select>
-                      <ActionButton color={ACTION_COLORS.positive} disabled={rpBusyId === r.id} onClick={() => setPendingConfirm({
+                      <ActionButton action="sendMessage" disabled={rpBusyId === r.id} onClick={() => setPendingConfirm({
                         title: 'Send this “ready” message?',
                         impact: `Repair-ready message to ${r.customer_name} for job ${r.company_doc_no ?? '—'} (${r.item_description}) by ${channelLabel(rpChannel[r.id] ?? 'whatsapp')}.`,
                         confirmLabel: 'Send “ready” message',
                         busyLabel: 'Sending…',
-                        confirmColor: ACTION_COLORS.positive,
                         run: () => void sendReady(r),
                       })}>
-                        <IconCheck />
+                        
                         {rpBusyId === r.id ? 'Sending…' : 'Send “ready” message'}
                       </ActionButton>
                     </div>
@@ -627,7 +623,6 @@ export default function CrmPage() {
                 impact: `Owner daily summary for ${branches.find((b) => b.id === sumBranch)?.name ?? 'the chosen branch'}, ${fmtDate(sumDate)}, to ${sumRecipient} by ${channelLabel(sumChannel)} — sales ${summary?.sales?.n ?? 0} bills · Rs ${fmtRs(summary?.sales?.amount)}, cash in hand Rs ${fmtRs(summary?.cashInHand?.cash)}, gold in hand ${Number(summary?.cashInHand?.gold ?? 0).toFixed(3)} g.`,
                 confirmLabel: 'Queue summary message',
                 busyLabel: 'Sending…',
-                confirmColor: ACTION_COLORS.positive,
                 run: () => void sendSummary(),
               })}>
                 {sumBusy ? 'Sending…' : 'Queue summary message'}
@@ -666,8 +661,8 @@ export default function CrmPage() {
                       <td style={{ whiteSpace: 'pre-wrap', maxWidth: '26rem' }}>{m.body}</td>
                       <td>
                         <ActionStack>
-                          <ActionButton color={ACTION_COLORS.details} onClick={() => setLogDetailsId(logDetailsId === m.id ? null : m.id)}>
-                            <IconEye />
+                          <ActionButton action="details" onClick={() => setLogDetailsId(logDetailsId === m.id ? null : m.id)}>
+                            
                             {logDetailsId === m.id ? 'Close' : 'Details'}
                           </ActionButton>
                         </ActionStack>
@@ -701,7 +696,6 @@ export default function CrmPage() {
           impact={pendingConfirm.impact}
           confirmLabel={pendingConfirm.confirmLabel}
           busyLabel={pendingConfirm.busyLabel}
-          confirmColor={pendingConfirm.confirmColor}
           busy={tplBusy || fuBusyId !== null || occBusyId !== null || rpBusyId !== null || sumBusy}
           onConfirm={() => { const run = pendingConfirm.run; setPendingConfirm(null); run(); }}
           onCancel={() => setPendingConfirm(null)}

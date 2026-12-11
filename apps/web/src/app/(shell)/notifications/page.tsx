@@ -12,8 +12,8 @@ import { useRouter } from 'next/navigation';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import {
-  ACTION_COLORS, ActionButton, ActionStack, ConfirmAction, DeletedBadge,
-  IconCheck, IconEye, IconRestore, IconTrash, IconX, InlineDeleteConfirm,
+  ActionButton, ActionStack, ConfirmAction, DeletedBadge,
+  InlineDeleteConfirm,
   ListEmpty, ListLoading, ShowDeletedToggle, ToneBadge, useEscapeClose,
 } from '@/components/record-actions';
 import { toneColor, toneWord, type NotificationItem } from '@/components/notification-bell';
@@ -209,28 +209,27 @@ export default function NotificationsPage() {
                       <td>
                         <ActionStack>
                           {showDeleted ? (
-                            <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setRestoring(n)}>
-                              <IconRestore />
+                            <ActionButton action="restore" disabled={busy} onClick={() => setRestoring(n)}>
+                              
                               Restore
                             </ActionButton>
                           ) : (
                             <>
                               {n.link_path && (
-                                <ActionButton color={ACTION_COLORS.details} disabled={busy} onClick={() => void openItem(n)}>
-                                  <IconEye />
+                                <ActionButton action="open" disabled={busy} onClick={() => void openItem(n)}>
+                                  
                                   Open
                                 </ActionButton>
                               )}
-                              <ActionButton color={ACTION_COLORS.neutral} disabled={busy} onClick={() => void toggleRead(n)}>
-                                {n.read_at ? <IconX /> : <IconCheck />}
-                                {n.read_at ? 'Mark unread' : 'Mark read'}
+                              <ActionButton action={n.read_at ? 'markUnread' : 'markRead'} disabled={busy} onClick={() => void toggleRead(n)}>
+                                                                {n.read_at ? 'Mark unread' : 'Mark read'}
                               </ActionButton>
                               <ActionButton
-                                color={ACTION_COLORS.delete}
+                                action="delete"
                                 disabled={busy}
                                 onClick={() => { setDeleting(n); setDeleteReason(''); }}
                               >
-                                <IconTrash />
+                                
                                 Delete
                               </ActionButton>
                             </>

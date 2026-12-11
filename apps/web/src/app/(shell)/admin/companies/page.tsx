@@ -4,8 +4,8 @@ import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ACTION_COLORS, ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow,
-  IconEye, IconPencil, IconRestore, IconTrash, InlineDeleteConfirm, ListEmpty, ListLoading,
+  ACTION_REGISTRY, ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow,
+  InlineDeleteConfirm, ListEmpty, ListLoading,
   ShowDeletedToggle, StatusSwitch, ToneBadge, useEscapeClose,
 } from '@/components/record-actions';
 import { useSuggestedCode } from '@/components/suggested-code';
@@ -143,10 +143,10 @@ function OwnerReset({ companyId, owner }: { companyId: string; owner: DetailOwne
       </label>
       {error && <p className="gv-error" style={{ margin: '0 0 0.7rem' }}>{error}</p>}
       <div style={{ display: 'flex', gap: '0.6rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-        <ActionButton color={ACTION_COLORS.cancel} onClick={() => setOpen(false)}>
+        <ActionButton action="cancel" onClick={() => setOpen(false)}>
           Cancel
         </ActionButton>
-        <ActionButton color={ACTION_COLORS.confirm} disabled={busy || pw.length < 8} onClick={() => void submit()}>
+        <ActionButton action="resetPassword" disabled={busy || pw.length < 8} onClick={() => void submit()}>
           {busy ? 'Resetting…' : 'Confirm reset'}
         </ActionButton>
       </div>
@@ -717,25 +717,25 @@ export default function AdminCompaniesPage() {
                           />
                         ) : (
                           <ActionStack>
-                            <ActionButton color={ACTION_COLORS.details} onClick={() => void openManage(c.id)}>
-                              <IconEye />
+                            <ActionButton action="details" onClick={() => void openManage(c.id)}>
+                              
                               {manageId === c.id ? 'Close' : 'Details'}
                             </ActionButton>
                             {!showDeleted && (
                               <>
-                                <ActionButton color={ACTION_COLORS.edit} onClick={() => void openEdit(c.id)}>
-                                  <IconPencil />
+                                <ActionButton action="edit" onClick={() => void openEdit(c.id)}>
+                                  
                                   Edit
                                 </ActionButton>
-                                <ActionButton color={ACTION_COLORS.delete} onClick={() => { setDeletingId(c.id); setDeleteReason(''); }}>
-                                  <IconTrash />
+                                <ActionButton action="delete" onClick={() => { setDeletingId(c.id); setDeleteReason(''); }}>
+                                  
                                   Delete
                                 </ActionButton>
                               </>
                             )}
                             {showDeleted && (
-                              <ActionButton color={ACTION_COLORS.restore} disabled={manageBusy} onClick={() => setRestoreId(c.id)}>
-                                <IconRestore />
+                              <ActionButton action="restore" disabled={manageBusy} onClick={() => setRestoreId(c.id)}>
+                                
                                 Restore
                               </ActionButton>
                             )}
@@ -758,7 +758,6 @@ export default function AdminCompaniesPage() {
                             impact={`Restore company “${c.name}” (${c.branch_count} branch(es), status ${c.status}) — it returns to Existing Companies.`}
                             confirmLabel="Restore"
                             busyLabel="Restoring…"
-                            confirmColor={ACTION_COLORS.restore}
                             busy={manageBusy}
                             onConfirm={() => void doRestoreCompany(c)}
                             onCancel={() => setRestoreId(null)}
@@ -798,14 +797,16 @@ export default function AdminCompaniesPage() {
                               <span style={{ flex: 1 }} />
                               {!showDeleted && (
                                 <a
+                                  className="gv-action-btn"
                                   href={`/admin/branches?company=${detail.company.id}`}
                                   style={{
-                                    alignItems: 'center', gap: '0.35rem', background: ACTION_COLORS.details, color: '#fff',
+                                    // @ts-expect-error CSS custom property
+                                    '--gv-action': ACTION_REGISTRY.open.color,
                                     borderRadius: 'var(--gv-radius)', padding: '0.38rem 0.65rem', fontSize: '0.85rem',
-                                    lineHeight: 1.2, textDecoration: 'none', whiteSpace: 'nowrap',
+                                    lineHeight: 1.2, textDecoration: 'none', whiteSpace: 'nowrap', fontWeight: 600,
                                   }}
                                 >
-                                  Open in Branches
+                                  {ACTION_REGISTRY.open.icon} Open in Branches
                                 </a>
                               )}
                             </div>
@@ -985,11 +986,11 @@ export default function AdminCompaniesPage() {
                                     <input value={extendReason} onChange={(e) => setExtendReason(e.target.value)} placeholder="e.g. Goodwill extension" />
                                   </div>
                                   <div style={{ display: 'flex', gap: '0.6rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-                                    <ActionButton color={ACTION_COLORS.cancel} onClick={() => setExtendOpen(false)}>
+                                    <ActionButton action="cancel" onClick={() => setExtendOpen(false)}>
                                       Cancel
                                     </ActionButton>
                                     <ActionButton
-                                      color={ACTION_COLORS.confirm}
+                                      action="extend"
                                       disabled={manageBusy || !Number.isInteger(Number(extendDays)) || Number(extendDays) < 1 || Number(extendDays) > 366}
                                       onClick={() => void doExtend()}
                                     >

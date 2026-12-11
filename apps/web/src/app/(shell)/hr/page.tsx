@@ -7,8 +7,8 @@ import { ShortcutStrip, type StripKey } from '@/components/shortcut-strip';
 import { useCompanyPages, sectionVisible } from '@/components/use-company-pages';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ACTION_COLORS, ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow, IconCheck, IconEye,
-  IconPencil, IconRestore, IconTrash, InlineDeleteConfirm, ListEmpty, ListLoading,
+  ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow,
+  InlineDeleteConfirm, ListEmpty, ListLoading,
   ShowDeletedToggle, ToneBadge, useEscapeClose,
 } from '@/components/record-actions';
 
@@ -831,8 +831,8 @@ export default function HrPage() {
                           <td>{r.note ?? '—'}</td>
                           <td>
                             <ActionStack>
-                              <ActionButton color={ACTION_COLORS.details} onClick={() => setSalDetailsId(salDetailsId === r.id ? null : r.id)}>
-                                <IconEye />
+                              <ActionButton action="details" onClick={() => setSalDetailsId(salDetailsId === r.id ? null : r.id)}>
+                                
                                 {salDetailsId === r.id ? 'Close' : 'Details'}
                               </ActionButton>
                             </ActionStack>
@@ -1180,29 +1180,29 @@ export default function HrPage() {
                           />
                         ) : (
                           <ActionStack>
-                            <ActionButton color={ACTION_COLORS.details} onClick={() => setAdvDetailsId(advDetailsId === d.id ? null : d.id)}>
-                              <IconEye />
+                            <ActionButton action="details" onClick={() => setAdvDetailsId(advDetailsId === d.id ? null : d.id)}>
+                              
                               {advDetailsId === d.id ? 'Close' : 'Details'}
                             </ActionButton>
                             {!advShowDeleted && d.status === 'draft' && (
                               <>
-                                <ActionButton color={ACTION_COLORS.edit} onClick={() => openAdvEdit(d)}>
-                                  <IconPencil />
+                                <ActionButton action="edit" onClick={() => openAdvEdit(d)}>
+                                  
                                   Edit
                                 </ActionButton>
-                                <ActionButton color={ACTION_COLORS.positive} disabled={busy} onClick={() => setAdvPostConfirm(d)}>
-                                  <IconCheck />
+                                <ActionButton action="post" disabled={busy} onClick={() => setAdvPostConfirm(d)}>
+                                  
                                   Post
                                 </ActionButton>
-                                <ActionButton color={ACTION_COLORS.delete} onClick={() => { setAdvDeletingId(d.id); setAdvDeleteReason(''); }}>
-                                  <IconTrash />
+                                <ActionButton action="delete" onClick={() => { setAdvDeletingId(d.id); setAdvDeleteReason(''); }}>
+                                  
                                   Delete
                                 </ActionButton>
                               </>
                             )}
                             {advShowDeleted && (
-                              <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setRestoringAdv(d)}>
-                                <IconRestore />
+                              <ActionButton action="restore" disabled={busy} onClick={() => setRestoringAdv(d)}>
+                                
                                 Restore
                               </ActionButton>
                             )}
@@ -1250,7 +1250,6 @@ export default function HrPage() {
           impact={`Advance for ${restoringAdv.employee_name} · ${fmtDate(restoringAdv.doc_date)} · Rs ${fmtRs(restoringAdv.amount)} returns to the list as a draft.`}
           confirmLabel="Restore"
           busyLabel="Restoring…"
-          confirmColor={ACTION_COLORS.restore}
           busy={busy}
           onConfirm={() => { const id = restoringAdv.id; setRestoringAdv(null); void restoreAdvance(id); }}
           onCancel={() => setRestoringAdv(null)}
@@ -1380,25 +1379,25 @@ export default function HrPage() {
                           />
                         ) : (
                           <ActionStack>
-                            <ActionButton color={ACTION_COLORS.details} onClick={() => setBonusDetailsId(bonusDetailsId === d.id ? null : d.id)}>
-                              <IconEye />
+                            <ActionButton action="details" onClick={() => setBonusDetailsId(bonusDetailsId === d.id ? null : d.id)}>
+                              
                               {bonusDetailsId === d.id ? 'Close' : 'Details'}
                             </ActionButton>
                             {!bonusShowDeleted && !d.is_posted && (
                               <>
-                                <ActionButton color={ACTION_COLORS.edit} onClick={() => openBonusEdit(d)}>
-                                  <IconPencil />
+                                <ActionButton action="edit" onClick={() => openBonusEdit(d)}>
+                                  
                                   Edit
                                 </ActionButton>
-                                <ActionButton color={ACTION_COLORS.delete} onClick={() => { setBonusDeletingId(d.id); setBonusDeleteReason(''); }}>
-                                  <IconTrash />
+                                <ActionButton action="delete" onClick={() => { setBonusDeletingId(d.id); setBonusDeleteReason(''); }}>
+                                  
                                   Delete
                                 </ActionButton>
                               </>
                             )}
                             {bonusShowDeleted && (
-                              <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setRestoringBonus(d)}>
-                                <IconRestore />
+                              <ActionButton action="restore" disabled={busy} onClick={() => setRestoringBonus(d)}>
+                                
                                 Restore
                               </ActionButton>
                             )}
@@ -1511,21 +1510,21 @@ export default function HrPage() {
                         ) : (
                           <ActionStack>
                             <ActionButton
-                              color={ACTION_COLORS.details}
+                              action="details"
                               onClick={() => { if (payShowDeleted) setPayDetailsId(payDetailsId === d.id ? null : d.id); else void openPayroll(d.id); }}
                             >
-                              <IconEye />
+                              
                               {payShowDeleted ? (payDetailsId === d.id ? 'Close' : 'Details') : d.status === 'draft' ? 'Open / edit lines' : 'Details'}
                             </ActionButton>
                             {!payShowDeleted && d.status === 'draft' && (
-                              <ActionButton color={ACTION_COLORS.delete} onClick={() => { setPayDeletingId(d.id); setPayDeleteReason(''); }}>
-                                <IconTrash />
+                              <ActionButton action="delete" onClick={() => { setPayDeletingId(d.id); setPayDeleteReason(''); }}>
+                                
                                 Delete draft
                               </ActionButton>
                             )}
                             {payShowDeleted && (
-                              <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setRestoringPay(d)}>
-                                <IconRestore />
+                              <ActionButton action="restore" disabled={busy} onClick={() => setRestoringPay(d)}>
+                                
                                 Restore
                               </ActionButton>
                             )}
@@ -1708,7 +1707,6 @@ export default function HrPage() {
             : `${monthLabel(attMonth)} attendance for ${branchName(attBranchId)} will be unlocked (override recorded in the audit log). Unlocking requires the HR override right.`}
           confirmLabel={pendingLock ? 'Lock this month' : 'Unlock (override)'}
           busyLabel="Working…"
-          confirmColor={pendingLock ? ACTION_COLORS.modify : ACTION_COLORS.positive}
           busy={busy}
           onConfirm={() => { const locked = pendingLock; setPendingLock(null); void setLock(locked); }}
           onCancel={() => setPendingLock(null)}
@@ -1720,7 +1718,6 @@ export default function HrPage() {
           impact={`Bonus for ${restoringBonus.employee_name} · ${fmtDate(restoringBonus.bonus_date)} · Rs ${fmtRs(restoringBonus.amount)} (${restoringBonus.pay_mode === 'immediate' ? 'Immediate' : 'With salary'}) returns to the list.`}
           confirmLabel="Restore"
           busyLabel="Restoring…"
-          confirmColor={ACTION_COLORS.restore}
           busy={busy}
           onConfirm={() => { const id = restoringBonus.id; setRestoringBonus(null); void restoreBonus(id); }}
           onCancel={() => setRestoringBonus(null)}
@@ -1732,7 +1729,6 @@ export default function HrPage() {
           impact={`Draft payroll — ${restoringPay.branch_name}, ${monthLabel(restoringPay.month)}, gross Rs ${fmtRs(restoringPay.total_gross)}, net Rs ${fmtRs(restoringPay.total_net)} — returns to the list as a draft.`}
           confirmLabel="Restore"
           busyLabel="Restoring…"
-          confirmColor={ACTION_COLORS.restore}
           busy={busy}
           onConfirm={() => { const id = restoringPay.id; setRestoringPay(null); void restorePayroll(id); }}
           onCancel={() => setRestoringPay(null)}
@@ -1762,7 +1758,6 @@ export default function HrPage() {
           impact={`${branchName(payDetail.branch_id)} · ${monthLabel(payDetail.month)} · Total net Rs ${fmtRs(payDetail.total_net)}${payDetail.company_doc_no ? ` · ${payDetail.company_doc_no}` : ''}. Unfinalising makes it a draft again, reverses the counter payment, releases bonuses and unlocks the month. It needs the HR override right and the original counter session still open; the server enforces both.`}
           confirmLabel="Unfinalise"
           busyLabel="Unfinalising…"
-          confirmColor={ACTION_COLORS.modify}
           busy={busy}
           onConfirm={() => { setUnfinaliseConfirm(false); void doUnfinalise(); }}
           onCancel={() => setUnfinaliseConfirm(false)}

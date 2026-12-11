@@ -3,8 +3,8 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { api } from '@/lib/api';
 import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
 import {
-  ACTION_COLORS, ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow, IconCheck, IconEye,
-  IconPencil, IconRestore, IconTrash, InlineDeleteConfirm, ListEmpty, ListLoading,
+  ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow,
+  InlineDeleteConfirm, ListEmpty, ListLoading,
   ShowDeletedToggle, ToneBadge, useEscapeClose,
 } from '@/components/record-actions';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
@@ -627,35 +627,35 @@ export default function StockConversionsPage() {
                             />
                           ) : (
                             <ActionStack>
-                              <ActionButton color={ACTION_COLORS.details} onClick={() => void toggleDetails(d)}>
-                                <IconEye />
+                              <ActionButton action="details" onClick={() => void toggleDetails(d)}>
+                                
                                 {detailsId === d.id ? 'Close' : 'Details'}
                               </ActionButton>
                               {!showDeleted && d.status === 'draft' && !d.is_return && (
                                 <>
-                                  <ActionButton color={ACTION_COLORS.edit} onClick={() => openEdit(d)}>
-                                    <IconPencil />
+                                  <ActionButton action="edit" onClick={() => openEdit(d)}>
+                                    
                                     Edit
                                   </ActionButton>
-                                  <ActionButton color={ACTION_COLORS.positive} disabled={busy} onClick={() => void openPostConfirm(d)}>
-                                    <IconCheck />
+                                  <ActionButton action="post" disabled={busy} onClick={() => void openPostConfirm(d)}>
+                                    
                                     Post
                                   </ActionButton>
-                                  <ActionButton color={ACTION_COLORS.delete} onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
-                                    <IconTrash />
+                                  <ActionButton action="delete" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
+                                    
                                     Delete
                                   </ActionButton>
                                 </>
                               )}
                               {!showDeleted && d.status === 'posted' && !d.is_return && (
-                                <ActionButton color={ACTION_COLORS.modify} onClick={() => void openReturn(d)}>
-                                  <IconRestore />
+                                <ActionButton action="return" onClick={() => void openReturn(d)}>
+                                  
                                   Return
                                 </ActionButton>
                               )}
                               {showDeleted && (
-                                <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setRestoring(d)}>
-                                  <IconRestore />
+                                <ActionButton action="restore" disabled={busy} onClick={() => setRestoring(d)}>
+                                  
                                   Restore
                                 </ActionButton>
                               )}
@@ -752,7 +752,6 @@ export default function StockConversionsPage() {
           impact={<>{restoring.company_doc_no ?? 'Draft'} · {fmtDate(restoring.doc_date)} · {branchName(restoring.branch_id)} — out {fmtGold(restoring.out_weight ?? 0)} g, in {fmtGold(restoring.in_weight ?? 0)} g.</>}
           confirmLabel="Restore"
           busyLabel="Restoring…"
-          confirmColor={ACTION_COLORS.restore}
           busy={busy}
           onConfirm={() => { const id = restoring.id; void restore(id).then(() => setRestoring(null)); }}
           onCancel={() => { if (!busy) setRestoring(null); }}
@@ -764,7 +763,6 @@ export default function StockConversionsPage() {
           title={editingId ? 'Discard changes?' : 'Discard this Stock Conversion?'}
           impact={<>OUT {fmtGold(outTotals.weight)} g · IN {fmtGold(inTotals.weight)} g</>}
           confirmLabel="Discard"
-          confirmColor={ACTION_COLORS.destructive}
           onConfirm={() => { setCancelFormConfirm(false); cancelForm(); }}
           onCancel={() => setCancelFormConfirm(false)}
         />

@@ -4,7 +4,7 @@ import { api, getToken } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ACTION_COLORS, ActionButton, ConfirmAction, DetailsRow, IconCheck, IconEye, IconPencil, IconX,
+  ActionButton, ConfirmAction, DetailsRow,
   InlineDeleteConfirm, ListEmpty, ListLoading, ToneBadge, useEscapeClose,
 } from '@/components/record-actions';
 
@@ -461,22 +461,22 @@ export default function AdminPaymentsPage() {
                         />
                       ) : (
                         <>
-                          <ActionButton color={ACTION_COLORS.details} onClick={() => setDetailsId(detailsId === p.id ? null : p.id)}>
-                            <IconEye />
+                          <ActionButton action="details" onClick={() => setDetailsId(detailsId === p.id ? null : p.id)}>
+                            
                             {detailsId === p.id ? 'Close' : 'Details'}
                           </ActionButton>
-                          <ActionButton color={ACTION_COLORS.positive} disabled={busyId === p.id} onClick={() => setApprovingId(p.id)}>
-                            <IconCheck />
+                          <ActionButton action="approve" disabled={busyId === p.id} onClick={() => setApprovingId(p.id)}>
+                            
                             Approve
                           </ActionButton>
                           <ActionButton
-                            color={ACTION_COLORS.destructive}
+                            action="reject"
                             onClick={() => {
                               setRejectingId(p.id);
                               setRejectReason('');
                             }}
                           >
-                            <IconX />
+                            
                             Reject
                           </ActionButton>
                         </>
@@ -620,19 +620,19 @@ export default function AdminPaymentsPage() {
                         />
                       ) : (
                         <>
-                          <ActionButton color={ACTION_COLORS.details} onClick={() => setDetailsId(detailsId === p.id ? null : p.id)}>
-                            <IconEye />
+                          <ActionButton action="details" onClick={() => setDetailsId(detailsId === p.id ? null : p.id)}>
+                            
                             {detailsId === p.id ? 'Close' : 'Details'}
                           </ActionButton>
                           {p.status === 'verified' && !p.is_reversal && (
                             <ActionButton
-                              color={ACTION_COLORS.modify}
+                              action="reverse"
                               onClick={() => {
                                 setReversingId(p.id);
                                 setReverseReason('');
                               }}
                             >
-                              <IconPencil />
+                              
                               Reverse
                             </ActionButton>
                           )}

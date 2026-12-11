@@ -4,7 +4,7 @@ import { api } from '@/lib/api';
 import { listAttachments, uploadAttachment } from '@/components/attachments';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import {
-  ACTION_COLORS, ActionButton, ActionStack, DetailsRow, IconCheck, IconEye, ListEmpty, ListLoading, useEscapeClose,
+  ActionButton, ActionStack, DetailsRow, ListEmpty, ListLoading, useEscapeClose,
 } from '@/components/record-actions';
 
 interface BranchSub {
@@ -396,17 +396,17 @@ export default function CompanySubscriptionPage() {
                             <td>{fmtDate(b.trial_ends_on)}</td>
                             <td>
                               <ActionStack>
-                                <ActionButton color={ACTION_COLORS.details} onClick={() => setDetailsId(detailsId === b.branch_id ? null : b.branch_id)}>
-                                  <IconEye />
+                                <ActionButton action="details" onClick={() => setDetailsId(detailsId === b.branch_id ? null : b.branch_id)}>
+                                  
                                   {detailsId === b.branch_id ? 'Close' : 'Details'}
                                 </ActionButton>
-                                <ActionButton color={ACTION_COLORS.neutral} onClick={() => viewBranchInvoices(b.branch_id, false)}>
-                                  <IconEye />
+                                <ActionButton action="viewInvoices" onClick={() => viewBranchInvoices(b.branch_id, false)}>
+                                  
                                   View invoices
                                 </ActionButton>
                                 {open.length > 0 && (
-                                  <ActionButton color={ACTION_COLORS.positive} onClick={() => viewBranchInvoices(b.branch_id, true)}>
-                                    <IconCheck />
+                                  <ActionButton action="pay" onClick={() => viewBranchInvoices(b.branch_id, true)}>
+                                    
                                     Pay {fmtMoney(outstanding)}
                                   </ActionButton>
                                 )}

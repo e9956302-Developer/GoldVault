@@ -7,8 +7,8 @@ import { formEnterChain, usePageShortcuts } from '@/components/use-page-shortcut
 import { ShortcutStrip, type StripKey } from '@/components/shortcut-strip';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ACTION_COLORS, ActionButton, ActionStack, ConfirmAction, DeletedBadge, DetailsRow, IconCheck, IconEye,
-  IconRestore, ListEmpty, ListLoading, ShowDeletedToggle, ToneBadge, useEscapeClose,
+  ActionButton, ActionStack, ConfirmAction, DeletedBadge, DetailsRow,
+  ListEmpty, ListLoading, ShowDeletedToggle, ToneBadge, useEscapeClose,
 } from '@/components/record-actions';
 
 // Repair Jobs (spec section 9.7) + Return (section 5A) — RP / RPR.
@@ -525,37 +525,37 @@ export default function RepairsPage() {
                       </td>
                       <td>
                         <ActionStack>
-                          <ActionButton color={ACTION_COLORS.details} onClick={() => void toggleDetails(j)}>
-                            <IconEye />
+                          <ActionButton action="details" onClick={() => void toggleDetails(j)}>
+                            
                             {detailsId === j.id ? 'Close' : 'Details'}
                           </ActionButton>
                           {!showDeleted && !j.is_return && j.status === 'received' && (
-                            <ActionButton color={ACTION_COLORS.positive} disabled={busy} onClick={() => setStatusConfirm({ job: j, status: 'in_workshop', label: 'Start work' })}>
-                              <IconCheck />
+                            <ActionButton action="startWork" disabled={busy} onClick={() => setStatusConfirm({ job: j, status: 'in_workshop', label: 'Start work' })}>
+                              
                               Start work
                             </ActionButton>
                           )}
                           {!showDeleted && !j.is_return && j.status === 'in_workshop' && (
-                            <ActionButton color={ACTION_COLORS.positive} disabled={busy} onClick={() => setStatusConfirm({ job: j, status: 'ready', label: 'Mark ready' })}>
-                              <IconCheck />
+                            <ActionButton action="markReady" disabled={busy} onClick={() => setStatusConfirm({ job: j, status: 'ready', label: 'Mark ready' })}>
+                              
                               Mark ready
                             </ActionButton>
                           )}
                           {!showDeleted && !j.is_return && j.status === 'ready' && (
                             <>
-                              <ActionButton color={ACTION_COLORS.positive} disabled={busy} onClick={() => openDeliver(j)}>
-                                <IconCheck />
+                              <ActionButton action="deliver" disabled={busy} onClick={() => openDeliver(j)}>
+                                
                                 Deliver
                               </ActionButton>
-                              <ActionButton color={ACTION_COLORS.neutral} disabled={busy} onClick={() => setStatusConfirm({ job: j, status: 'in_workshop', label: 'Back to workshop' })}>
-                                <IconRestore />
+                              <ActionButton action="backToWorkshop" disabled={busy} onClick={() => setStatusConfirm({ job: j, status: 'in_workshop', label: 'Back to workshop' })}>
+                                
                                 Back to workshop
                               </ActionButton>
                             </>
                           )}
                           {!showDeleted && canReturn(j) && (
-                            <ActionButton color={ACTION_COLORS.modify} onClick={() => openReturn(j)}>
-                              <IconRestore />
+                            <ActionButton action="return" onClick={() => openReturn(j)}>
+                              
                               Cancel job (Return)
                             </ActionButton>
                           )}
@@ -768,7 +768,6 @@ export default function RepairsPage() {
         <ConfirmAction
           title={`${statusConfirm.label}?`}
           confirmLabel={statusConfirm.label}
-          confirmColor={statusConfirm.label === 'Back to workshop' ? ACTION_COLORS.neutral : ACTION_COLORS.positive}
           busy={busy}
           onConfirm={() => void doStatus(statusConfirm.job, statusConfirm.status)}
           onCancel={() => { if (!busy) setStatusConfirm(null); }}
@@ -787,7 +786,6 @@ export default function RepairsPage() {
           title="Confirm delivery"
           confirmLabel="Confirm delivery"
           busyLabel="Delivering…"
-          confirmColor={ACTION_COLORS.positive}
           busy={busy}
           onConfirm={() => void doDeliver()}
           onCancel={() => { if (!busy) setDeliverConfirm(false); }}
@@ -808,7 +806,6 @@ export default function RepairsPage() {
           title={`Cancel job ${returnFor.company_doc_no ?? ''} with its Return (RPR)?`}
           confirmLabel="Confirm — cancel the job"
           busyLabel="Posting return…"
-          confirmColor={ACTION_COLORS.modify}
           busy={busy}
           onConfirm={() => void doReturn()}
           onCancel={() => { if (!busy) setReturnConfirm(false); }}

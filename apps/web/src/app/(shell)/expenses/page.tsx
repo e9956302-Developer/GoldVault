@@ -5,8 +5,8 @@ import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
 import {
-  ACTION_COLORS, ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow, IconCheck, IconEye,
-  IconPencil, IconRestore, IconTrash, IconX, InlineDeleteConfirm, ListEmpty, ListLoading,
+  ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow,
+  InlineDeleteConfirm, ListEmpty, ListLoading,
   ShowDeletedToggle, ToneBadge, useEscapeClose,
 } from '@/components/record-actions';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
@@ -678,35 +678,35 @@ export default function ExpensesPage() {
                             />
                           ) : (
                             <ActionStack>
-                              <ActionButton color={ACTION_COLORS.details} onClick={() => void toggleDetails(d)}>
-                                <IconEye />
+                              <ActionButton action="details" onClick={() => void toggleDetails(d)}>
+                                
                                 {detailsId === d.id ? 'Close' : 'Details'}
                               </ActionButton>
                               {!showDeleted && d.status === 'draft' && !d.is_return && (
                                 <>
-                                  <ActionButton color={ACTION_COLORS.edit} onClick={() => openEdit(d)}>
-                                    <IconPencil />
+                                  <ActionButton action="edit" onClick={() => openEdit(d)}>
+                                    
                                     Edit
                                   </ActionButton>
-                                  <ActionButton color={ACTION_COLORS.positive} disabled={busy} onClick={() => { setPostConfirm(d); setView(null); setReturnFor(null); }}>
-                                    <IconCheck />
+                                  <ActionButton action="post" disabled={busy} onClick={() => { setPostConfirm(d); setView(null); setReturnFor(null); }}>
+                                    
                                     Post
                                   </ActionButton>
-                                  <ActionButton color={ACTION_COLORS.delete} onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
-                                    <IconTrash />
+                                  <ActionButton action="delete" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
+                                    
                                     Delete
                                   </ActionButton>
                                 </>
                               )}
                               {!showDeleted && d.status === 'posted' && !d.is_return && (
-                                <ActionButton color={ACTION_COLORS.modify} onClick={() => void openReturn(d)}>
-                                  <IconRestore />
+                                <ActionButton action="return" onClick={() => void openReturn(d)}>
+                                  
                                   Return
                                 </ActionButton>
                               )}
                               {showDeleted && (
-                                <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setRestoreConfirm(d)}>
-                                  <IconRestore />
+                                <ActionButton action="restore" disabled={busy} onClick={() => setRestoreConfirm(d)}>
+                                  
                                   Restore
                                 </ActionButton>
                               )}
@@ -854,36 +854,36 @@ export default function ExpensesPage() {
                             />
                           ) : renamingType === t.id ? (
                             <ActionStack>
-                              <ActionButton color={ACTION_COLORS.confirm} disabled={busy} onClick={() => void renameType(t.id)}>
-                                <IconCheck />
+                              <ActionButton action="confirm" disabled={busy} onClick={() => void renameType(t.id)}>
+                                
                                 Save
                               </ActionButton>
-                              <ActionButton color={ACTION_COLORS.cancel} onClick={() => setRenamingType(null)}>
-                                <IconX />
+                              <ActionButton action="cancel" onClick={() => setRenamingType(null)}>
+                                
                                 Cancel
                               </ActionButton>
                             </ActionStack>
                           ) : (
                             <ActionStack>
-                              <ActionButton color={ACTION_COLORS.details} onClick={() => setDetailsTypeId(detailsTypeId === t.id ? null : t.id)}>
-                                <IconEye />
+                              <ActionButton action="details" onClick={() => setDetailsTypeId(detailsTypeId === t.id ? null : t.id)}>
+                                
                                 {detailsTypeId === t.id ? 'Close' : 'Details'}
                               </ActionButton>
                               {!showDeletedTypes && (
                                 <>
-                                  <ActionButton color={ACTION_COLORS.edit} onClick={() => { setRenamingType(t.id); setRenameTypeText(t.name); }}>
-                                    <IconPencil />
+                                  <ActionButton action="rename" onClick={() => { setRenamingType(t.id); setRenameTypeText(t.name); }}>
+                                    
                                     Rename
                                   </ActionButton>
-                                  <ActionButton color={ACTION_COLORS.delete} onClick={() => { setDeletingType(t.id); setTypeReason(''); }}>
-                                    <IconTrash />
+                                  <ActionButton action="delete" onClick={() => { setDeletingType(t.id); setTypeReason(''); }}>
+                                    
                                     Delete
                                   </ActionButton>
                                 </>
                               )}
                               {showDeletedTypes && (
-                                <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setRestoreTypeConfirm(t)}>
-                                  <IconRestore />
+                                <ActionButton action="restore" disabled={busy} onClick={() => setRestoreTypeConfirm(t)}>
+                                  
                                   Restore
                                 </ActionButton>
                               )}
@@ -960,7 +960,6 @@ export default function ExpensesPage() {
           </>}
           confirmLabel="Restore"
           busyLabel="Restoring…"
-          confirmColor={ACTION_COLORS.restore}
           busy={busy}
           onConfirm={() => void (async () => { await restore(restoreConfirm.id); setRestoreConfirm(null); })()}
           onCancel={() => setRestoreConfirm(null)}
@@ -973,7 +972,6 @@ export default function ExpensesPage() {
           impact={<>Expense type: <strong>{restoreTypeConfirm.name}</strong>{restoreTypeConfirm.delete_reason && <> · Delete reason: <strong>{restoreTypeConfirm.delete_reason}</strong></>}</>}
           confirmLabel="Restore"
           busyLabel="Restoring…"
-          confirmColor={ACTION_COLORS.restore}
           busy={busy}
           onConfirm={() => void (async () => { await restoreType(restoreTypeConfirm.id); setRestoreTypeConfirm(null); })()}
           onCancel={() => setRestoreTypeConfirm(null)}
@@ -991,7 +989,6 @@ export default function ExpensesPage() {
             {fDescription.trim() && <> · Description: <strong>{fDescription.trim()}</strong></>}
           </>}
           confirmLabel="Discard"
-          confirmColor={ACTION_COLORS.destructive}
           busy={busy}
           onConfirm={() => { setDiscardConfirm(false); resetForm(); setTab('existing'); }}
           onCancel={() => setDiscardConfirm(false)}

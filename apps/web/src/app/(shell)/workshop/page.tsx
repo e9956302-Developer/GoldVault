@@ -6,8 +6,8 @@ import { formEnterChain, usePageShortcuts } from '@/components/use-page-shortcut
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ACTION_COLORS, ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow, IconCheck, IconEye,
-  IconPencil, IconRestore, IconTrash, IconX, InlineDeleteConfirm, ListEmpty, ListLoading,
+  ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow,
+  InlineDeleteConfirm, ListEmpty, ListLoading,
   ShowDeletedToggle, ToneBadge, useEscapeClose,
 } from '@/components/record-actions';
 import { useCompanyPages, sectionVisible } from '@/components/use-company-pages';
@@ -806,41 +806,41 @@ export default function WorkshopPage() {
                             />
                           ) : (
                             <ActionStack>
-                              <ActionButton color={ACTION_COLORS.details} onClick={() => void toggleDetails(d)}>
-                                <IconEye />
+                              <ActionButton action="details" onClick={() => void toggleDetails(d)}>
+                                
                                 {detailsId === d.id ? 'Close' : 'Details'}
                               </ActionButton>
                               {!showDeleted && d.status === 'draft' && (
                                 <>
-                                  <ActionButton color={ACTION_COLORS.edit} onClick={() => void openEdit(d)}>
-                                    <IconPencil />
+                                  <ActionButton action="edit" onClick={() => void openEdit(d)}>
+                                    
                                     Edit
                                   </ActionButton>
-                                  <ActionButton color={ACTION_COLORS.positive} disabled={busy} onClick={() => { setPostConfirm(d); setView(null); setReturnFor(null); setCloseFor(null); }}>
-                                    <IconCheck />
+                                  <ActionButton action="post" disabled={busy} onClick={() => { setPostConfirm(d); setView(null); setReturnFor(null); setCloseFor(null); }}>
+                                    
                                     Issue (Post)
                                   </ActionButton>
-                                  <ActionButton color={ACTION_COLORS.delete} onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
-                                    <IconTrash />
+                                  <ActionButton action="delete" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
+                                    
                                     Delete
                                   </ActionButton>
                                 </>
                               )}
                               {!showDeleted && (d.status === 'open' || d.status === 'partially_returned') && (
                                 <>
-                                  <ActionButton color={ACTION_COLORS.positive} onClick={() => void openReturn(d)}>
-                                    <IconRestore />
+                                  <ActionButton action="return" onClick={() => void openReturn(d)}>
+                                    
                                     Add return
                                   </ActionButton>
-                                  <ActionButton color={ACTION_COLORS.modify} onClick={() => void openClose(d)}>
-                                    <IconX />
+                                  <ActionButton action="closeJob" onClick={() => void openClose(d)}>
+                                    
                                     Close job
                                   </ActionButton>
                                 </>
                               )}
                               {showDeleted && (
-                                <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setRestoring(d)}>
-                                  <IconRestore />
+                                <ActionButton action="restore" disabled={busy} onClick={() => setRestoring(d)}>
+                                  
                                   Restore
                                 </ActionButton>
                               )}
@@ -970,7 +970,6 @@ export default function WorkshopPage() {
           impact={`Draft job card for ${karigarName(restoring)} · Date ${fmtDate(restoring.doc_date)} · Issued ${fmtGold(restoring.total_issued)} g returns to the list as a draft. Nothing has been issued yet, so no balances change.`}
           confirmLabel="Restore"
           busyLabel="Restoring…"
-          confirmColor={ACTION_COLORS.restore}
           busy={busy}
           onConfirm={() => { const id = restoring.id; setRestoring(null); void restore(id); }}
           onCancel={() => setRestoring(null)}

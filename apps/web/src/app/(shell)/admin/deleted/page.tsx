@@ -3,7 +3,7 @@ import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import {
-  ACTION_COLORS, ActionButton, ConfirmAction, DetailsRow, IconEye, IconRestore,
+  ActionButton, ConfirmAction, DetailsRow,
   ListEmpty, ListLoading, useEscapeClose,
 } from '@/components/record-actions';
 
@@ -160,12 +160,12 @@ export default function DeletedRecordsPage() {
                       : <span className="gv-muted">—</span>}
                   </td>
                   <td style={{ whiteSpace: 'nowrap' }}>
-                    <ActionButton color={ACTION_COLORS.details} onClick={() => setDetailsId(detailsId === row.id ? null : row.id)}>
-                      <IconEye />
+                    <ActionButton action="details" onClick={() => setDetailsId(detailsId === row.id ? null : row.id)}>
+                      
                       {detailsId === row.id ? 'Close' : 'Details'}
                     </ActionButton>
-                    <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setConfirmId(row.id)}>
-                      <IconRestore />
+                    <ActionButton action="restore" disabled={busy} onClick={() => setConfirmId(row.id)}>
+                      
                       Restore
                     </ActionButton>
                   </td>

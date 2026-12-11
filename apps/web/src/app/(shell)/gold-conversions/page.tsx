@@ -3,8 +3,8 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { api } from '@/lib/api';
 import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
 import {
-  ACTION_COLORS, ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow, IconCheck, IconEye,
-  IconPencil, IconRestore, IconTrash, InlineDeleteConfirm, ListEmpty, ListLoading,
+  ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow,
+  InlineDeleteConfirm, ListEmpty, ListLoading,
   ShowDeletedToggle, ToneBadge, useEscapeClose,
 } from '@/components/record-actions';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
@@ -546,35 +546,35 @@ export default function GoldConversionsPage() {
                             />
                           ) : (
                             <ActionStack>
-                              <ActionButton color={ACTION_COLORS.details} onClick={() => void toggleDetails(d)}>
-                                <IconEye />
+                              <ActionButton action="details" onClick={() => void toggleDetails(d)}>
+                                
                                 {detailsId === d.id ? 'Close' : 'Details'}
                               </ActionButton>
                               {!showDeleted && d.status === 'draft' && !d.is_return && (
                                 <>
-                                  <ActionButton color={ACTION_COLORS.edit} onClick={() => openEdit(d)}>
-                                    <IconPencil />
+                                  <ActionButton action="edit" onClick={() => openEdit(d)}>
+                                    
                                     Edit
                                   </ActionButton>
-                                  <ActionButton color={ACTION_COLORS.positive} disabled={busy} onClick={() => { setPostConfirm(d); setView(null); setReturnFor(null); setReturnConfirm(false); }}>
-                                    <IconCheck />
+                                  <ActionButton action="post" disabled={busy} onClick={() => { setPostConfirm(d); setView(null); setReturnFor(null); setReturnConfirm(false); }}>
+                                    
                                     Post
                                   </ActionButton>
-                                  <ActionButton color={ACTION_COLORS.delete} onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
-                                    <IconTrash />
+                                  <ActionButton action="delete" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
+                                    
                                     Delete
                                   </ActionButton>
                                 </>
                               )}
                               {!showDeleted && d.status === 'posted' && !d.is_return && (
-                                <ActionButton color={ACTION_COLORS.modify} onClick={() => void openReturn(d)}>
-                                  <IconRestore />
+                                <ActionButton action="return" onClick={() => void openReturn(d)}>
+                                  
                                   Return
                                 </ActionButton>
                               )}
                               {showDeleted && (
-                                <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setRestoreConfirm(d)}>
-                                  <IconRestore />
+                                <ActionButton action="restore" disabled={busy} onClick={() => setRestoreConfirm(d)}>
+                                  
                                   Restore
                                 </ActionButton>
                               )}
@@ -658,7 +658,6 @@ export default function GoldConversionsPage() {
           impact={`${partyName(restoreConfirm.party_id)} · ${fmtDate(restoreConfirm.doc_date)} · ${DIR_LABEL[restoreConfirm.direction]} — ${fmtGold(restoreConfirm.conv_gold)} g for Rs ${fmtRs(restoreConfirm.conv_amount)} @ Rs ${fmtRs(restoreConfirm.gold_rate)}/g${restoreConfirm.delete_reason ? ` · Delete reason: ${restoreConfirm.delete_reason}` : ''}`}
           confirmLabel="Restore"
           busyLabel="Restoring…"
-          confirmColor={ACTION_COLORS.restore}
           busy={busy}
           onConfirm={() => void restore(restoreConfirm.id)}
           onCancel={() => setRestoreConfirm(null)}

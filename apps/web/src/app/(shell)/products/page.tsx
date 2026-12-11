@@ -8,8 +8,8 @@ import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { useCompanyPages, sectionVisible } from '@/components/use-company-pages';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ACTION_COLORS, ActionButton, ActionStack, ConfirmAction, DeletedBadge, DetailsRow, IconCheck, IconEye, IconPencil,
-  IconRestore, IconTrash, IconX, InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle,
+  ActionButton, ActionStack, ConfirmAction, DeletedBadge, DetailsRow,
+  InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle,
   useEscapeClose,
 } from '@/components/record-actions';
 
@@ -321,36 +321,36 @@ export default function ProductsPage() {
                       />
                     ) : renamingCat === c.id ? (
                       <ActionStack>
-                        <ActionButton color={ACTION_COLORS.confirm} disabled={busy} onClick={() => void renameCategory(c.id)}>
-                          <IconCheck />
+                        <ActionButton action="confirm" disabled={busy} onClick={() => void renameCategory(c.id)}>
+                          
                           {busy ? 'Saving…' : 'Save name'}
                         </ActionButton>
-                        <ActionButton color={ACTION_COLORS.cancel} onClick={() => setRenamingCat(null)}>
-                          <IconX />
+                        <ActionButton action="cancel" onClick={() => setRenamingCat(null)}>
+                          
                           Cancel
                         </ActionButton>
                       </ActionStack>
                     ) : (
                       <>
-                        <ActionButton color={ACTION_COLORS.details} onClick={() => setCatDetailsId(catDetailsId === c.id ? null : c.id)}>
-                          <IconEye />
+                        <ActionButton action="details" onClick={() => setCatDetailsId(catDetailsId === c.id ? null : c.id)}>
+                          
                           {catDetailsId === c.id ? 'Close' : 'Details'}
                         </ActionButton>
                         {!showDeletedCats && (
                           <>
-                            <ActionButton color={ACTION_COLORS.edit} onClick={() => { setRenamingCat(c.id); setRenameText(c.name); }}>
-                              <IconPencil />
+                            <ActionButton action="rename" onClick={() => { setRenamingCat(c.id); setRenameText(c.name); }}>
+                              
                               Rename
                             </ActionButton>
-                            <ActionButton color={ACTION_COLORS.delete} onClick={() => { setDeletingCat(c.id); setCatReason(''); }}>
-                              <IconTrash />
+                            <ActionButton action="delete" onClick={() => { setDeletingCat(c.id); setCatReason(''); }}>
+                              
                               Delete
                             </ActionButton>
                           </>
                         )}
                         {showDeletedCats && (
-                          <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setRestoringCat(c)}>
-                            <IconRestore />
+                          <ActionButton action="restore" disabled={busy} onClick={() => setRestoringCat(c)}>
+                            
                             Restore
                           </ActionButton>
                         )}
@@ -476,25 +476,25 @@ export default function ProductsPage() {
                     />
                   ) : (
                     <>
-                      <ActionButton color={ACTION_COLORS.details} onClick={() => setProdDetailsId(prodDetailsId === p.id ? null : p.id)}>
-                        <IconEye />
+                      <ActionButton action="details" onClick={() => setProdDetailsId(prodDetailsId === p.id ? null : p.id)}>
+                        
                         {prodDetailsId === p.id ? 'Close' : 'Details'}
                       </ActionButton>
                       {!showDeleted && (
                         <>
-                          <ActionButton color={ACTION_COLORS.edit} onClick={() => edit(p)}>
-                            <IconPencil />
+                          <ActionButton action="edit" onClick={() => edit(p)}>
+                            
                             Edit
                           </ActionButton>
-                          <ActionButton color={ACTION_COLORS.delete} onClick={() => { setDeletingId(p.id); setDeleteReason(''); }}>
-                            <IconTrash />
+                          <ActionButton action="delete" onClick={() => { setDeletingId(p.id); setDeleteReason(''); }}>
+                            
                             Delete
                           </ActionButton>
                         </>
                       )}
                       {showDeleted && (
-                        <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setRestoring(p)}>
-                          <IconRestore />
+                        <ActionButton action="restore" disabled={busy} onClick={() => setRestoring(p)}>
+                          
                           Restore
                         </ActionButton>
                       )}
@@ -535,7 +535,6 @@ export default function ProductsPage() {
           impact={`${restoringCat.name} returns to the category list. Products uncategorised at deletion stay uncategorised.`}
           confirmLabel="Restore"
           busyLabel="Restoring…"
-          confirmColor={ACTION_COLORS.restore}
           busy={busy}
           onConfirm={() => { const id = restoringCat.id; setRestoringCat(null); void restoreCategory(id); }}
           onCancel={() => setRestoringCat(null)}
@@ -547,7 +546,6 @@ export default function ProductsPage() {
           impact={`${restoring.name} returns to product pickers. Stock on record: ${num(restoring.stock_qty, 3)} qty / ${num(restoring.stock_weight, 3)} g.`}
           confirmLabel="Restore"
           busyLabel="Restoring…"
-          confirmColor={ACTION_COLORS.restore}
           busy={busy}
           onConfirm={() => { const id = restoring.id; setRestoring(null); void restore(id); }}
           onCancel={() => setRestoring(null)}

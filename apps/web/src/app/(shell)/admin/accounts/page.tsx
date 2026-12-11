@@ -4,8 +4,8 @@ import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ACTION_COLORS, ActionButton, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow, IconEye,
-  IconPencil, IconRestore, IconTrash, InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle,
+  ActionButton, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow,
+  InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle,
   StatusSwitch, useEscapeClose,
 } from '@/components/record-actions';
 
@@ -221,35 +221,35 @@ export default function AdminAccountsPage() {
                             Reset authenticator
                           </label>
                           <div style={{ display: 'flex', gap: '0.6rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-                            <ActionButton color={ACTION_COLORS.cancel} onClick={() => setResetId(null)}>
+                            <ActionButton action="cancel" onClick={() => setResetId(null)}>
                               Cancel
                             </ActionButton>
-                            <ActionButton color={ACTION_COLORS.confirm} disabled={busy || resetForm.newPassword.length < 8} onClick={() => void resetPassword(a.id)}>
+                            <ActionButton action="resetPassword" disabled={busy || resetForm.newPassword.length < 8} onClick={() => void resetPassword(a.id)}>
                               {busy ? 'Resetting…' : 'Confirm'}
                             </ActionButton>
                           </div>
                         </ConfirmDialog>
                       ) : (
                         <>
-                          <ActionButton color={ACTION_COLORS.details} onClick={() => setDetailsId(detailsId === a.id ? null : a.id)}>
-                            <IconEye />
+                          <ActionButton action="details" onClick={() => setDetailsId(detailsId === a.id ? null : a.id)}>
+                            
                             {detailsId === a.id ? 'Close' : 'Details'}
                           </ActionButton>
                           {!a.deleted_at && (
                             <>
-                              <ActionButton color={ACTION_COLORS.edit} disabled={busy} onClick={() => { setResetId(a.id); setResetForm({ newPassword: '', resetTotp: false }); setDeleteId(null); }}>
-                                <IconPencil />
+                              <ActionButton action="resetPassword" disabled={busy} onClick={() => { setResetId(a.id); setResetForm({ newPassword: '', resetTotp: false }); setDeleteId(null); }}>
+                                
                                 Reset password
                               </ActionButton>
-                              <ActionButton color={ACTION_COLORS.delete} disabled={busy} onClick={() => { setDeleteId(a.id); setDeleteReason(''); setResetId(null); }}>
-                                <IconTrash />
+                              <ActionButton action="deactivate" disabled={busy} onClick={() => { setDeleteId(a.id); setDeleteReason(''); setResetId(null); }}>
+                                
                                 Deactivate
                               </ActionButton>
                             </>
                           )}
                           {a.deleted_at && (
-                            <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setRestoreId(a.id)}>
-                              <IconRestore />
+                            <ActionButton action="restore" disabled={busy} onClick={() => setRestoreId(a.id)}>
+                              
                               Restore
                             </ActionButton>
                           )}
@@ -259,7 +259,6 @@ export default function AdminAccountsPage() {
                               impact={`Restore ${a.full_name} (${a.login_email}) — deleted ${fmtWhen(a.deleted_at)}. This SaaS Admin sign-in works again.`}
                               confirmLabel="Restore"
                               busyLabel="Restoring…"
-                              confirmColor={ACTION_COLORS.restore}
                               busy={busy}
                               onConfirm={() => void restore(a.id)}
                               onCancel={() => setRestoreId(null)}

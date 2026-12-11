@@ -3,7 +3,7 @@ import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import {
-  ACTION_COLORS, ActionButton, DetailsRow, IconEye, ListEmpty, ListLoading, ToneBadge, useEscapeClose,
+  ActionButton, DetailsRow, ListEmpty, ListLoading, ToneBadge, useEscapeClose,
 } from '@/components/record-actions';
 
 // Login Logs (three-part structure Part 1; REQ-141): the platform's
@@ -110,8 +110,8 @@ export default function LoginLogsPage() {
                     <td>{r.company_name ?? <span className="gv-muted">—</span>}</td>
                     <td style={{ whiteSpace: 'nowrap' }}>{fmtWhen(r.created_at)}</td>
                     <td style={{ whiteSpace: 'nowrap' }}>
-                      <ActionButton color={ACTION_COLORS.details} onClick={() => setDetailsId(detailsId === r.id ? null : r.id)}>
-                        <IconEye />
+                      <ActionButton action="details" onClick={() => setDetailsId(detailsId === r.id ? null : r.id)}>
+                        
                         {detailsId === r.id ? 'Close' : 'Details'}
                       </ActionButton>
                     </td>

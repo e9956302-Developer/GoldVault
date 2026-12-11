@@ -6,8 +6,8 @@ import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ACTION_COLORS, ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow, IconCheck, IconEye,
-  IconPencil, IconRestore, IconTrash, InlineDeleteConfirm, ListEmpty, ListLoading,
+  ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow,
+  InlineDeleteConfirm, ListEmpty, ListLoading,
   ShowDeletedToggle, ToneBadge, useEscapeClose,
 } from '@/components/record-actions';
 
@@ -1091,35 +1091,35 @@ export default function OldGoldPurchasePage() {
                             />
                           ) : (
                             <ActionStack>
-                              <ActionButton color={ACTION_COLORS.details} onClick={() => void toggleDetails(d)}>
-                                <IconEye />
+                              <ActionButton action="details" onClick={() => void toggleDetails(d)}>
+                                
                                 {detailsId === d.id ? 'Close' : 'Details'}
                               </ActionButton>
                               {!showDeleted && d.status === 'draft' && !d.is_return && (
                                 <>
-                                  <ActionButton color={ACTION_COLORS.edit} onClick={() => openEdit(d)}>
-                                    <IconPencil />
+                                  <ActionButton action="edit" onClick={() => openEdit(d)}>
+                                    
                                     Edit
                                   </ActionButton>
-                                  <ActionButton color={ACTION_COLORS.positive} disabled={busy} onClick={() => void openPostConfirm(d)}>
-                                    <IconCheck />
+                                  <ActionButton action="post" disabled={busy} onClick={() => void openPostConfirm(d)}>
+                                    
                                     Post
                                   </ActionButton>
-                                  <ActionButton color={ACTION_COLORS.delete} onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
-                                    <IconTrash />
+                                  <ActionButton action="delete" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
+                                    
                                     Delete
                                   </ActionButton>
                                 </>
                               )}
                               {!showDeleted && d.status === 'posted' && !d.is_return && (
-                                <ActionButton color={ACTION_COLORS.modify} onClick={() => void openReturn(d)}>
-                                  <IconRestore />
+                                <ActionButton action="return" onClick={() => void openReturn(d)}>
+                                  
                                   Return
                                 </ActionButton>
                               )}
                               {showDeleted && (
-                                <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setRestoring(d)}>
-                                  <IconRestore />
+                                <ActionButton action="restore" disabled={busy} onClick={() => setRestoring(d)}>
+                                  
                                   Restore
                                 </ActionButton>
                               )}
@@ -1234,7 +1234,6 @@ export default function OldGoldPurchasePage() {
             impact={`Restore the deleted draft for ${sellerLabel(restoring)} dated ${fmtDate(restoring.doc_date)} — pure ${fmtGold(restoring.total_pure_weight)} g, price Rs ${fmtRs(restoring.total_amount)}. It returns to the Existing list as a draft; no balances change.`}
             confirmLabel="Restore"
             busyLabel="Restoring…"
-            confirmColor={ACTION_COLORS.restore}
             busy={busy}
             onConfirm={() => void restore(restoring.id)}
             onCancel={() => setRestoring(null)}

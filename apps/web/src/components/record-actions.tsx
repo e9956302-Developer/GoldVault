@@ -3,102 +3,127 @@
 // Record actions (owner pattern, 10 Dec 2026 — Existing Plans is the
 // reference): the shared anatomy of every "Existing" panel, extracted
 // from the Subscription Plans page in Batch 0 of the Existing-panels
-// rollout so no page re-implements it. One colour language app-wide —
-// Details blue, Edit amber, Delete red, Restore/Confirm green, Cancel
-// neutral — inline SVG icons plus text labels, never emoji. The
+// rollout so no page re-implements it. Distinct colour + icon per
+// action app-wide (ACTION_REGISTRY below) — inline SVG icons plus
+// text labels, never emoji. The
 // two-per-row grid itself is the shared table CSS (last-cell buttons
 // and .gv-action-stack; owner, 11 Dec 2026); ActionStack wraps
 // grouped buttons in the action cell.
 import { useEffect, useRef } from 'react';
 
-export const ACTION_COLORS = {
-  details: '#2563eb',
-  edit: '#d97706',
-  delete: '#dc2626',
-  restore: '#16a34a',
-  confirm: '#16a34a',
-  cancel: '#6b7280',
-  // Page-specific actions join the same language: constructive/forward
-  // actions green (Approve, Convert, Receive, Deliver), record-changing
-  // actions amber (Return, Reverse), destructive actions red (Reject,
-  // Revoke), neutral actions grey (Print, Mark contacted, Dismiss).
-  positive: '#16a34a',
-  modify: '#d97706',
-  destructive: '#dc2626',
-  neutral: '#6b7280',
+// Distinct colour + icon per action (owner, 11 Dec 2026): every
+// distinct action in the application has its own registry entry —
+// colour and inline SVG icon — used identically on every page and
+// panel. The old shared buckets (positive/modify/destructive/neutral)
+// are deleted; an unregistered action falls back to neutral grey with
+// a developer warning, never to a look-alike colour. Button design is
+// one consistent shape (tinted background, 1px border, icon + label in
+// the action colour, hover deepens, focus ring in the action colour —
+// .gv-action-btn in globals.css, which also lightens the colour on
+// the Midnight dark theme). Two deliberate exceptions: Confirm is a
+// solid green fill with white text (the committing action in every
+// pop-up); Cancel is quiet neutral grey outline. Colour is never the
+// only signal — icon plus text label remain on every button.
+function actionIcon(paths: string[]) {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
+      {paths.map((d) => (
+        <path key={d} d={d} />
+      ))}
+    </svg>
+  );
+}
+
+export const ACTION_REGISTRY = {
+  // Viewing / plan work — blues and violets
+  details: { color: '#2563eb', icon: actionIcon(['M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z', 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z']) },
+  open: { color: '#0284c7', icon: actionIcon(['M7 17 17 7', 'M8 7h9v9']) },
+  history: { color: '#4f46e5', icon: actionIcon(['M3 12a9 9 0 1 0 3-6.7L3 8', 'M3 3v5h5', 'M12 7v5l3 2']) },
+  print: { color: '#475569', icon: actionIcon(['M6 9V3h12v6', 'M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2', 'M6 14h12v7H6Z']) },
+  ledger: { color: '#1e3a8a', icon: actionIcon(['M4 19.5A2.5 2.5 0 0 1 6.5 17H20V2H6.5A2.5 2.5 0 0 0 4 4.5v15Z', 'M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5']) },
+  viewInvoices: { color: '#155e75', icon: actionIcon(['M5 2h14v20l-2-1.5L15 22l-3-1.5L9 22l-2-1.5L5 22Z', 'M9 7h6', 'M9 11h6']) },
+  permissions: { color: '#5b21b6', icon: actionIcon(['M12 22s8-3.6 8-10V5l-8-3-8 3v7c0 6.4 8 10 8 10Z', 'M9 12l2 2 4-4']) },
+  assignPlan: { color: '#7c3aed', icon: actionIcon(['m12 2 9 5-9 5-9-5 9-5Z', 'm3 12 9 5 9-5', 'm3 17 9 5 9-5']) },
+  assignAll: { color: '#6d28d9', icon: actionIcon(['m12 2 9 5-9 5-9-5 9-5Z', 'm3 12 9 5 9-5', 'M12 22v-5']) },
+  changePlan: { color: '#9333ea', icon: actionIcon(['M8 3 4 7l4 4', 'M4 7h16', 'm16 21 4-4-4-4', 'M20 17H4']) },
+  convert: { color: '#c026d3', icon: actionIcon(['M12 3v3', 'M12 18v3', 'M3 12h3', 'M18 12h3', 'm5.6 5.6 2.1 2.1', 'm16.3 16.3 2.1 2.1', 'm18.4 5.6-2.1 2.1', 'm7.7 16.3-2.1 2.1']) },
+  resetAuthenticator: { color: '#86198f', icon: actionIcon(['m21 2-2 2m-7.6 7.6a5.5 5.5 0 1 1-7.78 7.78 5.5 5.5 0 0 1 7.78-7.78zm0 0L19 3m-4 1 3 3']) },
+  resetPassword: { color: '#a21caf', icon: actionIcon(['M12 2a5 5 0 0 1 5 5v3H7V7a5 5 0 0 1 5-5Z', 'M5 10h14v11H5Z', 'M12 15v2']) },
+  // Record-changing — ambers and oranges
+  edit: { color: '#d97706', icon: actionIcon(['M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z', 'm15 5 4 4']) },
+  rename: { color: '#a16207', icon: actionIcon(['M12.6 2.6 21.4 11.4a2 2 0 0 1 0 2.8l-7.2 7.2a2 2 0 0 1-2.8 0L2.6 12.6A2 2 0 0 1 2 11.2V4a2 2 0 0 1 2-2h7.2a2 2 0 0 1 1.4.6Z', 'M7 7h.01']) },
+  return: { color: '#92400e', icon: actionIcon(['M9 14 4 9l5-5', 'M4 9h10.5a5.5 5.5 0 0 1 0 11H11']) },
+  transferBack: { color: '#b45309', icon: actionIcon(['M19 14 14 9l5-5', 'M14 9H3.5a5.5 5.5 0 0 0 0 11H13']) },
+  reverse: { color: '#9a3412', icon: actionIcon(['M9 14 4 9l5-5', 'M4 9h10.5a5.5 5.5 0 0 1 0 11H11', 'M15 14l-2 2 2 2']) },
+  updateRate: { color: '#ca8a04', icon: actionIcon(['M12 2v20', 'M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6']) },
+  closeJob: { color: '#78350f', icon: actionIcon(['M20 13V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7', 'M4 13h16v8H4Z', 'm9 17 2 2 4-4']) },
+  closeSession: { color: '#7c2d12', icon: actionIcon(['M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4', 'm16 17 5-5-5-5', 'M21 12H9']) },
+  switchOff: { color: '#c2410c', icon: actionIcon(['M8.5 5.6a8 8 0 1 0 7 0', 'M12 2v8']) },
+  lock: { color: '#713f12', icon: actionIcon(['M5 11h14v10H5Z', 'M8 11V7a4 4 0 0 1 8 0v4']) },
+  unfinalise: { color: '#9a6a12', icon: actionIcon(['M5 2h14v20l-2-1.5L15 22l-3-1.5L9 22l-2-1.5L5 22Z', 'm9 9 6 6', 'm15 9-6 6']) },
+  // Destructive — reds and roses
+  delete: { color: '#dc2626', icon: actionIcon(['M3 6h18', 'M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2', 'M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6']) },
+  reject: { color: '#e11d48', icon: actionIcon(['M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z', 'm15 9-6 6', 'm9 9 6 6']) },
+  revoke: { color: '#be185d', icon: actionIcon(['M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z', 'm5.6 5.6 12.8 12.8']) },
+  cancelSubscription: { color: '#881337', icon: actionIcon(['M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z', 'M8 12h8']) },
+  suspend: { color: '#ea580c', icon: actionIcon(['M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Z', 'M10 8v8', 'M14 8v8']) },
+  deactivate: { color: '#991b1b', icon: actionIcon(['M18.4 6.6a8 8 0 1 1-12.8 0', 'M12 2v8']) },
+  discard: { color: '#b91c1c', icon: actionIcon(['M3 6h18', 'M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2', 'm10 11 4 4', 'm14 11-4 4']) },
+  stopSharing: { color: '#9f1239', icon: actionIcon(['M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z', 'm4 4 16 16']) },
+  // Constructive — greens and teals
+  restore: { color: '#16a34a', icon: actionIcon(['M3 12a9 9 0 1 0 3-6.7L3 8', 'M3 3v5h5']) },
+  reactivate: { color: '#059669', icon: actionIcon(['m6 4 14 8-14 8Z']) },
+  activate: { color: '#047857', icon: actionIcon(['m6 4 14 8-14 8Z', 'M20 4v16']) },
+  switchOn: { color: '#65a30d', icon: actionIcon(['M18.4 6.6a8 8 0 1 1-12.8 0', 'M12 2v8']) },
+  unlock: { color: '#3f6212', icon: actionIcon(['M5 11h14v10H5Z', 'M8 11V7a4 4 0 0 1 7.5-2']) },
+  approve: { color: '#4d7c0f', icon: actionIcon(['M12 22s8-3.6 8-10V5l-8-3-8 3v7c0 6.4 8 10 8 10Z', 'm9 11.5 2 2 4-4.5']) },
+  deliver: { color: '#166534', icon: actionIcon(['M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z', 'm3.3 7 8.7 5 8.7-5', 'M12 22V12', 'm9 15 2 2 4-4']) },
+  receive: { color: '#115e59', icon: actionIcon(['M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z', 'M12 3v9', 'm8 8 4 4 4-4']) },
+  verify: { color: '#0f766e', icon: actionIcon(['M12 22s8-3.6 8-10V5l-8-3-8 3v7c0 6.4 8 10 8 10Z', 'm9 11.5 2 2 4-4.5', 'M12 2v20']) },
+  renew: { color: '#0e7490', icon: actionIcon(['M21 12a9 9 0 1 1-3-6.7L21 8', 'M21 3v5h-5']) },
+  extend: { color: '#1e40af', icon: actionIcon(['M8 2v4', 'M16 2v4', 'M3 10h18', 'M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z', 'M12 14v4', 'M10 16h4']) },
+  post: { color: '#1d4ed8', icon: actionIcon(['m22 2-7 20-4-9-9-4Z', 'M22 2 11 13']) },
+  dispatch: { color: '#3730a3', icon: actionIcon(['M5 12h14', 'm13 6 6 6-6 6']) },
+  openSession: { color: '#15803d', icon: actionIcon(['M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4', 'm10 17 5-5-5-5', 'M15 12H3']) },
+  startWork: { color: '#2f7d32', icon: actionIcon(['M14.7 6.3a4.5 4.5 0 0 0-6 6L3 18l3 3 5.7-5.7a4.5 4.5 0 0 0 6-6L14 13l-3-3 3.7-3.7Z']) },
+  markReady: { color: '#558b2f', icon: actionIcon(['M20 6 9 17l-5-5', 'M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9']) },
+  share: { color: '#00838f', icon: actionIcon(['M12 3a2 2 0 1 0 0 4 2 2 0 0 0 0-4Z', 'M6 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4Z', 'M18 17a2 2 0 1 0 0 4 2 2 0 0 0 0-4Z', 'm7.8 10.8 2.6-2.6', 'm7.8 13.2 8.4 4.6']) },
+  importCatalogue: { color: '#00695c', icon: actionIcon(['M12 3v12', 'm7 10 5 5 5-5', 'M4 21h16']) },
+  sendMessage: { color: '#0277bd', icon: actionIcon(['M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z']) },
+  reopen: { color: '#006064', icon: actionIcon(['M3 12a9 9 0 1 0 3-6.7L3 8', 'M3 3v5h5', 'm9 12 2 2 4-4']) },
+  backToWorkshop: { color: '#4e342e', icon: actionIcon(['M19 12H5', 'm11 18-6-6 6-6']) },
+  // Money / messages / quiet actions
+  pay: { color: '#854d0e', icon: actionIcon(['M21 12V7H5a2 2 0 0 1 0-4h14v4', 'M3 5v14a2 2 0 0 0 2 2h16v-5', 'M18 12a2 2 0 0 0 0 4h4v-4Z']) },
+  markRead: { color: '#0369a1', icon: actionIcon(['M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z', 'm9 12 2 2 4-4']) },
+  markUnread: { color: '#7e22ce', icon: actionIcon(['M4 6h16v12H4Z', 'm4 7 8 6 8-6']) },
+  dismiss: { color: '#71717a', icon: actionIcon(['M18 6 6 18', 'm6 6 12 12']) },
+  markContacted: { color: '#57534e', icon: actionIcon(['M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 2 .7 2.9a2 2 0 0 1-.5 2.1L8.1 10a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.9.5 2.9.7a2 2 0 0 1 1.6 1.9Z', 'm15 3 2 2 4-4']) },
+  // The two design exceptions
+  confirm: { color: '#16a34a', icon: actionIcon(['M20 6 9 17l-5-5']) },
+  cancel: { color: '#6b7280', icon: actionIcon(['M18 6 6 18', 'm6 6 12 12']) },
 } as const;
 
-export function IconEye() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
-      <circle cx="12" cy="12" r="3" />
-    </svg>
-  );
-}
+export type ActionKey = keyof typeof ACTION_REGISTRY;
 
-export function IconPencil() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
-      <path d="m15 5 4 4" />
-    </svg>
-  );
-}
-
-export function IconTrash() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M3 6h18" />
-      <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-      <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
-    </svg>
-  );
-}
-
-export function IconRestore() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
-      <path d="M3 3v5h5" />
-    </svg>
-  );
-}
-
-export function IconCheck() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M20 6 9 17l-5-5" />
-    </svg>
-  );
-}
-
-export function IconX() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M18 6 6 18" />
-      <path d="m6 6 12 12" />
-    </svg>
-  );
-}
-
-export function ActionButton({ color, onClick, disabled, children }: {
-  color: string;
+export function ActionButton({ action, onClick, disabled, children }: {
+  action: ActionKey | (string & {});
   onClick: () => void;
   disabled?: boolean;
   children: React.ReactNode;
 }) {
+  const entry = (ACTION_REGISTRY as Record<string, { color: string; icon: React.ReactNode }>)[action];
+  if (!entry) console.warn(`ActionButton: unregistered action "${action}" — add it to ACTION_REGISTRY`);
+  const color = entry?.color ?? '#6b7280';
   return (
     <button
       type="button"
+      data-action={action}
+      className={action === 'confirm' ? 'gv-action-btn gv-action-btn-confirm' : 'gv-action-btn'}
       onClick={onClick}
       disabled={disabled}
       style={{
-        alignItems: 'center',
-        gap: '0.35rem',
-        background: color,
-        color: '#fff',
-        border: 'none',
+        // @ts-expect-error CSS custom property
+        '--gv-action': color,
         borderRadius: 'var(--gv-radius)',
         padding: '0.38rem 0.65rem',
         fontSize: '0.85rem',
@@ -108,10 +133,49 @@ export function ActionButton({ color, onClick, disabled, children }: {
         whiteSpace: 'nowrap',
       }}
     >
+      {entry?.icon}
       {children}
     </button>
   );
 }
+
+// Pop-up commit buttons carry the action they commit: the key is
+// inferred from the confirm label unless the caller passes one, so a
+// Restore pop-up commits in Restore's colour, a Suspend pop-up in
+// Suspend's, and a plain Confirm stays the solid green Confirm.
+const CONFIRM_LABEL_ACTIONS: Record<string, ActionKey> = {
+  Restore: 'restore', 'Confirm restore': 'restore',
+  Reactivate: 'reactivate', 'Reactivate company': 'reactivate',
+  'Suspend company': 'suspend', 'Delete branch': 'delete',
+  Deactivate: 'deactivate', Discard: 'discard', Unfinalise: 'unfinalise',
+  'Cancel company': 'cancelSubscription',
+  'Confirm — post the Return': 'return', 'Confirm — cancel the job': 'return',
+  'Confirm reversal': 'reverse', 'Confirm reject': 'reject',
+  'Confirm issue': 'post', 'Confirm delivery': 'deliver',
+  'Confirm close': 'closeJob', 'Confirm approve': 'approve',
+  'Confirm reset': 'resetPassword', Verify: 'verify',
+  'Stop sharing in company': 'stopSharing', 'Stop cross-company': 'stopSharing',
+  'Share across companies': 'share',
+  'Send “ready” message': 'sendMessage', 'Send reminder': 'sendMessage',
+  'Send greeting': 'sendMessage', 'Queue summary message': 'sendMessage',
+  'Reject — re-open session': 'reject', 'Close session': 'closeSession',
+  'Switch on': 'switchOn', 'Switch off': 'switchOff',
+  Activate: 'activate', Lock: 'lock', Unlock: 'unlock',
+  'Mark ready': 'markReady', 'Start work': 'startWork',
+  'Back to workshop': 'backToWorkshop', Deliver: 'deliver',
+  'Confirm sign out': 'revoke', 'Confirm revoke': 'revoke',
+  'Confirm dismiss': 'dismiss', 'Open session': 'openSession',
+};
+
+
+// Legacy icon exports (non-button uses); ActionButton renders the
+// registry icon itself.
+export function IconEye() { return ACTION_REGISTRY.details.icon; }
+export function IconPencil() { return ACTION_REGISTRY.edit.icon; }
+export function IconTrash() { return ACTION_REGISTRY.delete.icon; }
+export function IconRestore() { return ACTION_REGISTRY.restore.icon; }
+export function IconCheck() { return ACTION_REGISTRY.confirm.icon; }
+export function IconX() { return ACTION_REGISTRY.cancel.icon; }
 
 export function ActionStack({ children }: { children: React.ReactNode }) {
   return <div className="gv-action-stack">{children}</div>;
@@ -300,10 +364,10 @@ export function InlineDeleteConfirm({ impact, reason, onReasonChange, onConfirm,
         style={{ width: '100%', marginBottom: '0.9rem' }}
       />
       <div style={{ display: 'flex', gap: '0.6rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-        <ActionButton color={ACTION_COLORS.cancel} onClick={onCancel}>
+        <ActionButton action="cancel" onClick={onCancel}>
           Cancel
         </ActionButton>
-        <ActionButton color={ACTION_COLORS.confirm} onClick={onConfirm} disabled={busy || reason.trim().length < 3}>
+        <ActionButton action={CONFIRM_LABEL_ACTIONS[confirmLabel] ?? 'confirm'} onClick={onConfirm} disabled={busy || reason.trim().length < 3}>
           {busy ? busyLabel : confirmLabel}
         </ActionButton>
       </div>
@@ -315,12 +379,12 @@ export function InlineDeleteConfirm({ impact, reason, onReasonChange, onConfirm,
 // with real figures and Confirm/Cancel, no reason field. For status
 // toggles, Post/Issue, Cancel, Restore and similar confirmatory
 // actions. Where a reason is required, use InlineDeleteConfirm.
-export function ConfirmAction({ title, impact, confirmLabel = 'Confirm', busyLabel, confirmColor = ACTION_COLORS.confirm, onConfirm, onCancel, busy }: {
+export function ConfirmAction({ title, impact, confirmLabel = 'Confirm', busyLabel, confirmAction, onConfirm, onCancel, busy }: {
   title: string;
   impact: React.ReactNode;
   confirmLabel?: string;
   busyLabel?: string;
-  confirmColor?: string;
+  confirmAction?: ActionKey;
   onConfirm: () => void;
   onCancel: () => void;
   busy?: boolean;
@@ -329,10 +393,10 @@ export function ConfirmAction({ title, impact, confirmLabel = 'Confirm', busyLab
     <ConfirmDialog title={title} onCancel={onCancel}>
       <p style={{ margin: '0 0 0.9rem' }}>{impact}</p>
       <div style={{ display: 'flex', gap: '0.6rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-        <ActionButton color={ACTION_COLORS.cancel} onClick={onCancel}>
+        <ActionButton action="cancel" onClick={onCancel}>
           Cancel
         </ActionButton>
-        <ActionButton color={confirmColor} onClick={onConfirm} disabled={busy}>
+        <ActionButton action={confirmAction ?? CONFIRM_LABEL_ACTIONS[confirmLabel] ?? 'confirm'} onClick={onConfirm} disabled={busy}>
           {busy ? (busyLabel ?? 'Working…') : confirmLabel}
         </ActionButton>
       </div>

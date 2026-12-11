@@ -4,8 +4,8 @@ import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ACTION_COLORS, ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow,
-  IconEye, IconPencil, IconRestore, IconTrash, InlineDeleteConfirm, ListEmpty, ListLoading,
+  ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow,
+  InlineDeleteConfirm, ListEmpty, ListLoading,
   ShowDeletedToggle, StatusSwitch, ToneBadge, useEscapeClose,
 } from '@/components/record-actions';
 import { useSuggestedCode } from '@/components/suggested-code';
@@ -532,7 +532,7 @@ export default function AdminBranchesPage() {
             )}
             <span style={{ flex: 1 }} />
             {filterCompany && !showDeleted && filterBranchCount > 0 && (
-              <ActionButton color={ACTION_COLORS.positive} disabled={busy} onClick={() => openAction('assignAll', null)}>
+              <ActionButton action="assignAll" disabled={busy} onClick={() => openAction('assignAll', null)}>
                 Assign plan to all branches
               </ActionButton>
             )}
@@ -594,44 +594,44 @@ export default function AdminBranchesPage() {
                           <td className="gv-num">{b.counterCount}</td>
                           <td>
                             <ActionStack>
-                              <ActionButton color={ACTION_COLORS.details} onClick={() => setDetailsId(detailsId === b.id ? null : b.id)}>
-                                <IconEye />
+                              <ActionButton action="details" onClick={() => setDetailsId(detailsId === b.id ? null : b.id)}>
+                                
                                 {detailsId === b.id ? 'Close' : 'Details'}
                               </ActionButton>
                               {!showDeleted && (
                                 <>
-                                  <ActionButton color={ACTION_COLORS.edit} disabled={busy} onClick={() => openEdit(b)}>
-                                    <IconPencil />
+                                  <ActionButton action="edit" disabled={busy} onClick={() => openEdit(b)}>
+                                    
                                     Edit
                                   </ActionButton>
-                                  <ActionButton color={ACTION_COLORS.modify} disabled={busy} onClick={() => openAction('assign', b)}>
+                                  <ActionButton action={b.subscription ? 'changePlan' : 'assignPlan'} disabled={busy} onClick={() => openAction('assign', b)}>
                                     {b.subscription ? 'Change plan' : 'Assign plan'}
                                   </ActionButton>
                                   {b.subscription && (
                                     <>
-                                      <ActionButton color={ACTION_COLORS.positive} disabled={busy} onClick={() => openAction('renew', b)}>Renew</ActionButton>
+                                      <ActionButton action="renew" disabled={busy} onClick={() => openAction('renew', b)}>Renew</ActionButton>
                                       {b.subscription.status !== 'cancelled' && (
-                                        <ActionButton color={ACTION_COLORS.neutral} disabled={busy} onClick={() => openAction('extend', b)}>Extend</ActionButton>
+                                        <ActionButton action="extend" disabled={busy} onClick={() => openAction('extend', b)}>Extend</ActionButton>
                                       )}
                                       {b.subscription.status === 'suspended'
-                                        ? <ActionButton color={ACTION_COLORS.positive} disabled={busy} onClick={() => openAction('reactivate', b)}>Reactivate</ActionButton>
+                                        ? <ActionButton action="reactivate" disabled={busy} onClick={() => openAction('reactivate', b)}>Reactivate</ActionButton>
                                         : b.subscription.status !== 'cancelled' && (
-                                          <ActionButton color={ACTION_COLORS.destructive} disabled={busy} onClick={() => openAction('suspend', b)}>Suspend</ActionButton>
+                                          <ActionButton action="suspend" disabled={busy} onClick={() => openAction('suspend', b)}>Suspend</ActionButton>
                                         )}
                                       {b.subscription.status !== 'cancelled' && (
-                                        <ActionButton color={ACTION_COLORS.delete} disabled={busy} onClick={() => openAction('cancel', b)}>Cancel subscription</ActionButton>
+                                        <ActionButton action="cancelSubscription" disabled={busy} onClick={() => openAction('cancel', b)}>Cancel subscription</ActionButton>
                                       )}
                                     </>
                                   )}
-                                  <ActionButton color={ACTION_COLORS.delete} disabled={busy} onClick={() => openAction('delete', b)}>
-                                    <IconTrash />
+                                  <ActionButton action="delete" disabled={busy} onClick={() => openAction('delete', b)}>
+                                    
                                     Delete branch
                                   </ActionButton>
                                 </>
                               )}
                               {showDeleted && (
-                                <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => openAction('restore', b)}>
-                                  <IconRestore />
+                                <ActionButton action="restore" disabled={busy} onClick={() => openAction('restore', b)}>
+                                  
                                   Restore
                                 </ActionButton>
                               )}
@@ -695,7 +695,6 @@ export default function AdminBranchesPage() {
           impact={`Restore ${action.branch.name} (${action.branch.code}) of ${action.branch.companyName} — it returns to Existing Branches with its subscription suspended; reactivate it explicitly to resume operations.`}
           confirmLabel="Restore"
           busyLabel="Restoring…"
-          confirmColor={ACTION_COLORS.restore}
           busy={busy}
           onConfirm={() => void doAction()}
           onCancel={() => setAction(null)}
@@ -797,9 +796,9 @@ export default function AdminBranchesPage() {
             </div>
           )}
           <div style={{ display: 'flex', gap: '0.6rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-            <ActionButton color={ACTION_COLORS.cancel} onClick={() => setAction(null)}>Cancel</ActionButton>
+            <ActionButton action="cancel" onClick={() => setAction(null)}>Cancel</ActionButton>
             <ActionButton
-              color={action.kind === 'suspend' || action.kind === 'cancel' ? ACTION_COLORS.delete : ACTION_COLORS.confirm}
+              action={action.kind === 'assignAll' ? 'assignAll' : action.kind === 'assign' ? (action.branch?.subscription ? 'changePlan' : 'assignPlan') : action.kind === 'renew' ? 'renew' : action.kind === 'extend' ? 'extend' : action.kind === 'suspend' ? 'suspend' : 'cancelSubscription'}
               disabled={busy
                 || ((action.kind === 'assign' || action.kind === 'renew' || action.kind === 'assignAll') && (!actionPlanId || previewBusy))
                 || ((action.kind === 'extend' || action.kind === 'suspend' || action.kind === 'cancel') && reason.trim().length < 3)

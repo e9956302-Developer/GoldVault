@@ -5,8 +5,8 @@ import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { ModuleAccessSwitch, type ModuleSwitchState } from '@/components/module-access-switch';
 import {
-  ACTION_COLORS, ActionButton, ConfirmAction, DeletedBadge, DetailsRow, IconEye, IconPencil, IconRestore,
-  IconTrash, InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle, StatusSwitch, useEscapeClose,
+  ActionButton, ConfirmAction, DeletedBadge, DetailsRow,
+  InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle, StatusSwitch, useEscapeClose,
 } from '@/components/record-actions';
 
 // Page placement map (owner, 10 Dec 2026): the plan form and Details draw
@@ -720,32 +720,32 @@ export default function AdminPlansPage() {
                           />
                         ) : (
                           <>
-                            <ActionButton color={ACTION_COLORS.details} onClick={() => void toggleDetails(plan)} disabled={detailsLoadingId === plan.id}>
-                              <IconEye />
+                            <ActionButton action="details" onClick={() => void toggleDetails(plan)} disabled={detailsLoadingId === plan.id}>
+                              
                               {detailsLoadingId === plan.id ? 'Loading…' : detailsId === plan.id ? 'Close' : 'Details'}
                             </ActionButton>
                             {!plan.deleted_at && (
                               <>
-                                <ActionButton color={ACTION_COLORS.edit} onClick={() => void openEdit(plan)} disabled={loadingPlanId === plan.id || busyPlanId === plan.id}>
-                                  <IconPencil />
+                                <ActionButton action="edit" onClick={() => void openEdit(plan)} disabled={loadingPlanId === plan.id || busyPlanId === plan.id}>
+                                  
                                   {loadingPlanId === plan.id ? 'Loading…' : 'Edit'}
                                 </ActionButton>
                                 <ActionButton
-                                  color={ACTION_COLORS.delete}
+                                  action="delete"
                                   onClick={() => {
                                     setDeletingId(plan.id);
                                     setDeleteReason('');
                                     setError('');
                                   }}
                                 >
-                                  <IconTrash />
+                                  
                                   Delete
                                 </ActionButton>
                               </>
                             )}
                             {plan.deleted_at && (
-                              <ActionButton color={ACTION_COLORS.restore} onClick={() => setRestoreConfirmId(plan.id)} disabled={busyPlanId === plan.id}>
-                                <IconRestore />
+                              <ActionButton action="restore" onClick={() => setRestoreConfirmId(plan.id)} disabled={busyPlanId === plan.id}>
+                                
                                 Restore
                               </ActionButton>
                             )}
@@ -768,7 +768,6 @@ export default function AdminPlansPage() {
                                 impact={`Restore “${plan.name}” (${plan.duration_months} month(s) · ${formatPrice(plan.price)}) — it returns to the live plans list${plan.is_active ? ' as Active' : ' as Inactive'}.`}
                                 confirmLabel="Restore"
                                 busyLabel="Restoring…"
-                                confirmColor={ACTION_COLORS.restore}
                                 busy={busyPlanId === plan.id}
                                 onConfirm={() => void restorePlan(plan)}
                                 onCancel={() => setRestoreConfirmId(null)}

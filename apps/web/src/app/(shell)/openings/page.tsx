@@ -6,8 +6,8 @@ import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
-  ACTION_COLORS, ActionButton, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow, IconCheck, IconEye, IconPencil, IconRestore,
-  IconTrash, InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle, ToneBadge, useEscapeClose,
+  ActionButton, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsRow,
+  InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle, ToneBadge, useEscapeClose,
 } from '@/components/record-actions';
 
 // Openings (spec 9.11, Gate 0): load a branch's starting position — party
@@ -647,29 +647,29 @@ function BalanceSection(props: SectionShared & {
                           />
                         ) : (
                           <>
-                            <ActionButton color={ACTION_COLORS.details} onClick={() => void toggleDetails(d)}>
-                              <IconEye />
+                            <ActionButton action="details" onClick={() => void toggleDetails(d)}>
+                              
                               {detailsId === d.id ? 'Close' : 'Details'}
                             </ActionButton>
                             {!props.showDeleted && d.status === 'draft' && (
                               <>
-                                <ActionButton color={ACTION_COLORS.edit} onClick={() => void openEdit(d)}>
-                                  <IconPencil />
+                                <ActionButton action="edit" onClick={() => void openEdit(d)}>
+                                  
                                   Edit
                                 </ActionButton>
-                                <ActionButton color={ACTION_COLORS.positive} disabled={busy} onClick={() => void openPostConfirm(d)}>
-                                  <IconCheck />
+                                <ActionButton action="post" disabled={busy} onClick={() => void openPostConfirm(d)}>
+                                  
                                   Post
                                 </ActionButton>
-                                <ActionButton color={ACTION_COLORS.delete} onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
-                                  <IconTrash />
+                                <ActionButton action="delete" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
+                                  
                                   Delete
                                 </ActionButton>
                               </>
                             )}
                             {props.showDeleted && (
-                              <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setRestoring(d)}>
-                                <IconRestore />
+                              <ActionButton action="restore" disabled={busy} onClick={() => setRestoring(d)}>
+                                
                                 Restore
                               </ActionButton>
                             )}
@@ -748,7 +748,6 @@ function BalanceSection(props: SectionShared & {
               impact={`${branch.name} (${branch.code}) · As-of date ${fmtDate(restoring.as_of_date)} · Lines: ${restoring.line_count}${restoring.is_adjustment ? ' · Adjustment' : ''}${restoring.total_gold !== undefined ? ` · Totals — Gold: ${fmtGold(restoring.total_gold)} g · Amount: Rs ${fmtRs(restoring.total_amount ?? 0)}` : ''}. The draft returns to the list, still unposted.`}
               confirmLabel="Restore"
               busyLabel="Restoring…"
-              confirmColor={ACTION_COLORS.restore}
               busy={busy}
               onConfirm={() => { const id = restoring.id; setRestoring(null); void restore(id); }}
               onCancel={() => setRestoring(null)}
@@ -1135,29 +1134,29 @@ function StockSection(props: SectionShared & {
                           />
                         ) : (
                           <>
-                            <ActionButton color={ACTION_COLORS.details} onClick={() => void toggleDetails(d)}>
-                              <IconEye />
+                            <ActionButton action="details" onClick={() => void toggleDetails(d)}>
+                              
                               {detailsId === d.id ? 'Close' : 'Details'}
                             </ActionButton>
                             {!props.showDeleted && d.status === 'draft' && (
                               <>
-                                <ActionButton color={ACTION_COLORS.edit} onClick={() => void openEdit(d)}>
-                                  <IconPencil />
+                                <ActionButton action="edit" onClick={() => void openEdit(d)}>
+                                  
                                   Edit
                                 </ActionButton>
-                                <ActionButton color={ACTION_COLORS.positive} disabled={busy} onClick={() => void openPostConfirm(d)}>
-                                  <IconCheck />
+                                <ActionButton action="post" disabled={busy} onClick={() => void openPostConfirm(d)}>
+                                  
                                   Post
                                 </ActionButton>
-                                <ActionButton color={ACTION_COLORS.delete} onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
-                                  <IconTrash />
+                                <ActionButton action="delete" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
+                                  
                                   Delete
                                 </ActionButton>
                               </>
                             )}
                             {props.showDeleted && (
-                              <ActionButton color={ACTION_COLORS.restore} disabled={busy} onClick={() => setRestoring(d)}>
-                                <IconRestore />
+                              <ActionButton action="restore" disabled={busy} onClick={() => setRestoring(d)}>
+                                
                                 Restore
                               </ActionButton>
                             )}
@@ -1236,7 +1235,6 @@ function StockSection(props: SectionShared & {
               impact={`${branch.name} (${branch.code}) · As-of date ${fmtDate(restoring.as_of_date)} · Lines: ${restoring.line_count}${restoring.is_adjustment ? ' · Adjustment' : ''}${restoring.total_qty !== undefined ? ` · Totals — Qty: ${fmtQty(restoring.total_qty)} · Weight: ${fmtGold(restoring.total_weight ?? 0)} g` : ''}. The draft returns to the list, still unposted.`}
               confirmLabel="Restore"
               busyLabel="Restoring…"
-              confirmColor={ACTION_COLORS.restore}
               busy={busy}
               onConfirm={() => { const id = restoring.id; setRestoring(null); void restore(id); }}
               onCancel={() => setRestoring(null)}
