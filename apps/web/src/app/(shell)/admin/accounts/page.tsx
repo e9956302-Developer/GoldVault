@@ -78,12 +78,12 @@ export default function AdminAccountsPage() {
   }
 
   async function deactivate(id: string) {
-    if (!deleteReason.trim()) { fail(new Error('A reason is required to deactivate an account.')); return; }
+    if (!deleteReason.trim()) { fail(new Error('A reason is required to deactivate a SaaS Admin account.')); return; }
     setBusy(true);
     try {
       await api(`/admin/accounts/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: deleteReason.trim() }) });
       setDeleteId(null); setDeleteReason(''); setDetailsId(null);
-      note('Account deactivated.');
+      note('SaaS Admin account deactivated.');
       await load();
     } catch (err: any) { fail(err); } finally { setBusy(false); }
   }
@@ -93,7 +93,7 @@ export default function AdminAccountsPage() {
     try {
       await api(`/admin/accounts/${id}/restore`, { method: 'POST', body: '{}' });
       setRestoreId(null); setDetailsId(null);
-      note('Account restored.');
+      note('SaaS Admin account restored.');
       await load();
     } catch (err: any) { fail(err); } finally { setBusy(false); }
   }
@@ -131,8 +131,8 @@ export default function AdminAccountsPage() {
       {notice && <p className="gv-notice">{notice}</p>}
 
       <RecordTabs
-        createLabel="Create New Account"
-        existingLabel={`Existing Accounts${accounts ? ` (${accounts.length})` : ''}`}
+        createLabel="Create New SaaS Admin Account"
+        existingLabel={`Existing SaaS Admin Accounts${accounts ? ` (${accounts.length})` : ''}`}
         active={tab}
         onChange={setTab}
       />
@@ -154,7 +154,7 @@ export default function AdminAccountsPage() {
           </div>
         </div>
         <button type="button" className="gv-btn" style={{ width: 'auto' }} disabled={busy || !form.name.trim() || !form.email.trim() || form.password.length < 8} onClick={() => void create()}>
-          Create account
+          Create SaaS Admin account
         </button>
       </div>
       )}
@@ -162,11 +162,11 @@ export default function AdminAccountsPage() {
       {tab === 'existing' && (
       <>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.75rem', flexWrap: 'wrap' }}>
-        <h3>{showDeleted ? 'Deleted accounts' : 'Existing accounts'}</h3>
+        <h3>{showDeleted ? 'Deleted SaaS Admin accounts' : 'Existing SaaS Admin accounts'}</h3>
         <span style={{ flex: 1 }} />
         <ShowDeletedToggle
           showDeleted={showDeleted}
-          noun="accounts"
+          noun="SaaS Admin accounts"
           onToggle={() => {
             setShowDeleted((value) => !value);
             setDeleteId(null);
@@ -180,15 +180,15 @@ export default function AdminAccountsPage() {
 
       {accounts === null && <ListLoading />}
       {accounts && accounts.length === 0 && (
-        <ListEmpty>{showDeleted ? 'No deleted accounts.' : 'No SaaS Admin accounts.'}</ListEmpty>
+        <ListEmpty>{showDeleted ? 'No deleted SaaS Admin accounts.' : 'No SaaS Admin accounts.'}</ListEmpty>
       )}
       {accounts && accounts.length > 0 && (
         <>
-        <RecordPagerBar pager={pager} noun="accounts" />
+        <RecordPagerBar pager={pager} noun="SaaS Admin accounts" />
         <div className="gv-table-wrap">
           <table className="gv-table" style={{ width: '100%' }}>
             <thead>
-              <tr><th>Account</th><th>Status</th><th>Authenticator</th><th>Last sign-in</th><th>Action</th></tr>
+              <tr><th>SaaS Admin Account</th><th>Status</th><th>Authenticator</th><th>Last sign-in</th><th>Action</th></tr>
             </thead>
             <tbody>
               {pager.pageRows.map((a) => (
@@ -223,7 +223,7 @@ export default function AdminAccountsPage() {
                           busy={busy}
                           confirmLabel="Deactivate"
                           busyLabel="Deactivating…"
-                          reasonLabel="Reason for deactivating this account"
+                          reasonLabel="Reason for deactivating this SaaS Admin account"
                         />
                       ) : resetId === a.id && !a.deleted_at ? (
                         <ConfirmDialog title={`Reset password — ${a.full_name}`} onCancel={() => setResetId(null)}>
@@ -259,7 +259,7 @@ export default function AdminAccountsPage() {
                           {accountActions(a)}
                           {restoreId === a.id && a.deleted_at && (
                             <ConfirmAction
-                              title="Restore account"
+                              title="Restore SaaS Admin account"
                               impact={`Restore ${a.full_name} (${a.login_email}) — deleted ${fmtWhen(a.deleted_at)}. This SaaS Admin sign-in works again.`}
                               confirmLabel="Restore"
                               busyLabel="Restoring…"
