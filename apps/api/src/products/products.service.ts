@@ -64,6 +64,31 @@ export class ProductsService {
     });
   }
 
+  /**
+   * Whole-set summary for the Existing-tab strip (11 Dec 2026): the list
+   * is capped, so counts and stock totals aggregate server-side over the
+   * tenant. Stock sums branch_stock for live products only (the list's
+   * per-row stock_qty/stock_weight definition); tagged_in_stock counts
+   * live stock_items still in stock — the figure the strip could not
+   * compute from loaded rows.
+   */
+  async summary(user: AuthedUser) {
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query(
+        `SELECT (SELECT COUNT(*)::int FROM products WHERE deleted_at IS NULL) AS products,
+                (SELECT COUNT(*)::int FROM products WHERE deleted_at IS NOT NULL) AS deleted,
+                (SELECT COUNT(*)::int FROM product_categories WHERE deleted_at IS NULL) AS categories,
+                (SELECT COALESCE(SUM(s.qty), 0) FROM branch_stock s
+                   JOIN products p ON p.id = s.product_id AND p.deleted_at IS NULL) AS stock_qty,
+                (SELECT COALESCE(SUM(s.weight), 0) FROM branch_stock s
+                   JOIN products p ON p.id = s.product_id AND p.deleted_at IS NULL) AS stock_weight,
+                (SELECT COUNT(*)::int FROM stock_items
+                  WHERE deleted_at IS NULL AND status = 'in_stock') AS tagged_in_stock`,
+      );
+      return res.rows[0];
+    });
+  }
+
   private async categoryName(client: any, categoryId: string | null | undefined): Promise<string | null> {
     if (!categoryId) return null;
     const res = await client.query('SELECT name FROM product_categories WHERE id = $1 AND deleted_at IS NULL', [categoryId]);

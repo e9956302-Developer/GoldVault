@@ -34,6 +34,10 @@ export class PartiesController {
   list(@CurrentUser() user: AuthedUser, @Query('search') search = '', @Query('limit') limit = '50', @Query('offset') offset = '0', @Query('deleted') deleted = '') {
     return this.parties.list(user, search, Math.min(Number(limit) || 50, 200), Number(offset) || 0, deleted === '1');
   }
+  @Get('summary')
+  summary(@CurrentUser() user: AuthedUser) {
+    return this.parties.summary(user);
+  }
   @Post()
   create(@CurrentUser() user: AuthedUser, @Body() dto: PartyDto) {
     return this.parties.create(user, dto as any);

@@ -56,6 +56,11 @@ export class TrialRequestsAdminController {
     return this.svc.list(user, status, includeDeleted === 'true');
   }
 
+  @Get('summary')
+  summary(@CurrentUser() user: AuthedUser) {
+    return this.svc.summary(user);
+  }
+
   @Patch(':id')
   updateStatus(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: UpdateStatusDto) {
     return this.svc.updateStatus(user, id, dto);

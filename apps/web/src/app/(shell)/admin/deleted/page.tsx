@@ -16,6 +16,14 @@ import {
 // Existing panel follows the Existing Plans pattern (owner, 10 Dec 2026);
 // this page IS the deleted view, so it carries no Show-deleted toggle.
 
+interface DeletedSummary {
+  by_type: Record<string, number | string> | { entity?: string; type?: string; count: number | string }[];
+  total: number | string;
+  deleted_this_week: number | string;
+  deleted_today: number | string;
+  with_reason: number | string;
+}
+
 interface DeletedRow {
   id: string;
   display_name: string;
@@ -58,6 +66,11 @@ export default function DeletedRecordsPage() {
   const [detailsId, setDetailsId] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  // Server aggregate (true totals past the list's 200 cap); null while
+  // loading or if the endpoint is unavailable — then the strip falls
+  // back to figures over the loaded records, as before.
+  const [agg, setAgg] = useState<DeletedSummary | null>(null);
+  const [aggFailed, setAggFailed] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -67,6 +80,9 @@ export default function DeletedRecordsPage() {
     try {
       const res = await api<{ entity: string; records: DeletedRow[] }>(`/admin/deleted?entity=${entity}`);
       setRecords(res.records);
+      api<DeletedSummary>('/admin/deleted/summary')
+        .then((s) => { setAgg(s); setAggFailed(false); })
+        .catch(() => { setAgg(null); setAggFailed(true); });
     } catch (err: any) {
       setError(err.message);
       setRecords([]);
@@ -115,19 +131,32 @@ export default function DeletedRecordsPage() {
 
   const detailsRow = detailsId ? records.find((r) => r.id === detailsId) ?? null : null;
 
-  // Summary strip: figures over the loaded records of the selected
-  // type only (the API serves one entity per request, capped at the
-  // latest 200) — by-type totals would need a server aggregate.
+  // Summary strip: server aggregate when available (selected-type
+  // count from by_type, the rest across all types); fallback is the
+  // previous figures over the loaded records of the selected type.
   const now = new Date();
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const weekAgo = now.getTime() - 7 * 24 * 60 * 60 * 1000;
   const deletedAt = (r: DeletedRow) => new Date(r.deleted_at).getTime();
-  const summaryItems = [
-    { label: `${entityLabel} deleted`, value: records.length, tone: 'delete' },
-    { label: 'Deleted this week', value: records.filter((r) => deletedAt(r) >= weekAgo).length, tone: 'discard' },
-    { label: 'Deleted today', value: records.filter((r) => deletedAt(r) >= startOfToday).length, tone: 'reject' },
-    { label: 'With reason', value: records.filter((r) => r.delete_reason?.trim()).length, tone: 'history' },
-  ];
+  const byTypeCount = agg
+    ? Array.isArray(agg.by_type)
+      ? Number(agg.by_type.find((x) => (x.entity ?? x.type) === entity)?.count ?? 0)
+      : Number(agg.by_type[entity] ?? 0)
+    : records.length;
+  const summaryItems = agg
+    ? [
+        { label: `${entityLabel} deleted`, value: byTypeCount, tone: 'delete' },
+        { label: 'Total deleted', value: Number(agg.total) || 0, tone: 'ledger' },
+        { label: 'Deleted this week', value: Number(agg.deleted_this_week) || 0, tone: 'discard' },
+        { label: 'Deleted today', value: Number(agg.deleted_today) || 0, tone: 'reject' },
+        { label: 'With reason', value: Number(agg.with_reason) || 0, tone: 'history' },
+      ]
+    : [
+        { label: `${entityLabel} deleted`, value: records.length, tone: 'delete' },
+        { label: 'Deleted this week', value: records.filter((r) => deletedAt(r) >= weekAgo).length, tone: 'discard' },
+        { label: 'Deleted today', value: records.filter((r) => deletedAt(r) >= startOfToday).length, tone: 'reject' },
+        { label: 'With reason', value: records.filter((r) => r.delete_reason?.trim()).length, tone: 'history' },
+      ];
 
   return (
     <div>
@@ -148,7 +177,7 @@ export default function DeletedRecordsPage() {
         </select>
       </div>
 
-      {!error && <SummaryStrip loading={loading} items={summaryItems} />}
+      {!error && <SummaryStrip loading={loading || (!agg && !aggFailed)} items={summaryItems} />}
 
       {loading ? (
         <ListLoading />

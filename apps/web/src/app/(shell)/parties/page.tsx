@@ -27,6 +27,8 @@ interface Party {
   delete_reason?: string | null;
 }
 
+interface PartySummary { total: number; customers: number; vendors: number; receivable_gold: string | number; receivable_amount: string | number; payable_gold: string | number; payable_amount: string | number }
+
 const EMPTY = { name: '', mobile: '', cnic: '', address: '', is_customer: true, is_vendor: false, is_refiner: false, is_bullion_dealer: false };
 
 // Parties — the ONE unified Party master (spec 9.4): a party can be customer,
@@ -38,6 +40,10 @@ export default function PartiesPage() {
   // still shows live totals while the deleted list is on screen
   // (the deleted view replaces `rows` with deleted parties only).
   const [liveRows, setLiveRows] = useState<Party[] | null>(null);
+  // Server-side true totals (whole live set, beyond the 500-row list
+  // cap); null until loaded / on failure, when the strip falls back
+  // to figures computed from the loaded rows.
+  const [partySummary, setPartySummary] = useState<PartySummary | null>(null);
   const [showDeleted, setShowDeleted] = useState(false);
   const [form, setForm] = useState({ ...EMPTY });
   const [opening, setOpening] = useState({ amount: '', gold: '', direction: 'party_owes' as 'party_owes' | 'we_owe' });
@@ -57,6 +63,10 @@ export default function PartiesPage() {
       const data = await api<Party[]>(`/parties?limit=500${del ? '&deleted=1' : ''}`);
       setRows(data);
       if (!del) setLiveRows(data);
+      // True totals for the summary strip; failure leaves the
+      // loaded-row figures as fallback, never blocks the list.
+      try { setPartySummary(await api<PartySummary>('/parties/summary')); }
+      catch { setPartySummary(null); }
     } catch (err: any) { setError(err.message); }
   }, []);
 
@@ -207,7 +217,8 @@ export default function PartiesPage() {
 
   const detailsParty = detailsId ? (rows ?? []).find((p) => p.id === detailsId) ?? null : null;
 
-  // Summary strip (Existing tab): whole live record set as loaded
+  // Summary strip (Existing tab): server true totals when available
+  // (whole live set beyond the list cap), else whole live record set as loaded
   // (not the search/page slice); deleted parties are excluded, and
   // while Show-deleted is on a Deleted card is added. Receivable =
   // positive balances (party owes the shop), payable = negative
@@ -229,32 +240,32 @@ export default function PartiesPage() {
   const summaryItems = [
     {
       label: 'Total parties',
-      value: summaryRows?.length ?? 0,
+      value: partySummary?.total ?? summaryRows?.length ?? 0,
       onClick: () => { setShowDeleted(false); pager.setQuery(''); },
       active: !showDeleted && pager.query === '',
     },
     {
       label: 'Customers',
-      value: (summaryRows ?? []).filter((p) => p.is_customer).length,
+      value: partySummary?.customers ?? (summaryRows ?? []).filter((p) => p.is_customer).length,
       tone: 'approve',
       onClick: () => filterRole('Customer'),
       active: !showDeleted && pager.query === 'Customer',
     },
     {
       label: 'Vendors',
-      value: (summaryRows ?? []).filter((p) => p.is_vendor).length,
+      value: partySummary?.vendors ?? (summaryRows ?? []).filter((p) => p.is_vendor).length,
       tone: 'dispatch',
       onClick: () => filterRole('Vendor'),
       active: !showDeleted && pager.query === 'Vendor',
     },
     {
       label: 'Receivable',
-      value: goldRs(sumPos((p) => p.gold_balance), sumPos((p) => p.amount_balance)),
+      value: partySummary ? goldRs(bal(String(partySummary.receivable_gold)), bal(String(partySummary.receivable_amount))) : goldRs(sumPos((p) => p.gold_balance), sumPos((p) => p.amount_balance)),
       tone: 'receive',
     },
     {
       label: 'Payable',
-      value: goldRs(sumNegAbs((p) => p.gold_balance), sumNegAbs((p) => p.amount_balance)),
+      value: partySummary ? goldRs(bal(String(partySummary.payable_gold)), bal(String(partySummary.payable_amount))) : goldRs(sumNegAbs((p) => p.gold_balance), sumNegAbs((p) => p.amount_balance)),
       tone: 'pay',
     },
     ...(showDeleted && rows && rows.length > 0
@@ -333,7 +344,7 @@ export default function PartiesPage() {
         />
       </div>
       {!(error && !summaryRows) && (
-        <SummaryStrip items={summaryItems} loading={!summaryRows} />
+        <SummaryStrip items={summaryItems} loading={!summaryRows && !partySummary} />
       )}
       {!rows && <ListLoading />}
       {rows && rows.length === 0 && <ListEmpty>{showDeleted ? 'No deleted parties.' : 'No parties found.'}</ListEmpty>}

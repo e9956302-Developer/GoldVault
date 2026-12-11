@@ -270,6 +270,42 @@ export class PaymentsService {
     );
   }
 
+  /**
+   * Whole-ledger summary for the strip (11 Dec 2026), replacing the
+   * page's unfiltered full-ledger + invoices loads. Definitions match
+   * the strip exactly: verified-this-month sums verified rows (reversal
+   * rows are negative and net in) by reviewed_at falling in the current
+   * calendar month, falling back to paid_on when reviewed_at is null;
+   * overdue invoices are payable statuses (unpaid/part_paid/overdue)
+   * whose due date has passed, outstanding = amount + adjustment -
+   * paid_amount. Month/day boundaries are the database CURRENT_DATE,
+   * consistent with the rest of the API.
+   */
+  async paymentsSummary(user: AuthedUser) {
+    this.requirePlatform(user);
+    const payRows = await this.db.platformQuery(
+      `SELECT COUNT(*) FILTER (WHERE status = 'pending')::int AS pending,
+              COALESCE(SUM(amount) FILTER (WHERE status = 'pending'), 0) AS pending_amount,
+              COUNT(*) FILTER (WHERE status = 'rejected')::int AS rejected,
+              COALESCE(SUM(amount) FILTER (
+                WHERE status = 'verified'
+                  AND COALESCE(reviewed_at::date, paid_on) >= date_trunc('month', CURRENT_DATE)::date
+                  AND COALESCE(reviewed_at::date, paid_on) < (date_trunc('month', CURRENT_DATE) + interval '1 month')::date
+              ), 0) AS verified_month_amount
+         FROM subscription_payments
+        WHERE deleted_at IS NULL`,
+    );
+    const invRows = await this.db.platformQuery(
+      `SELECT COUNT(*)::int AS overdue_count,
+              COALESCE(SUM(amount + adjustment - paid_amount), 0) AS overdue_amount
+         FROM subscription_invoices
+        WHERE deleted_at IS NULL
+          AND status IN ('unpaid', 'part_paid', 'overdue')
+          AND due_date < CURRENT_DATE`,
+    );
+    return { ...payRows[0], ...invRows[0] };
+  }
+
   async listPayments(
     user: AuthedUser,
     filters: { companyId?: string; status?: string; method?: string; from?: string; to?: string },

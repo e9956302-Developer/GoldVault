@@ -49,6 +49,11 @@ export class PaymentsController {
     return this.payments.paymentQueue(user);
   }
 
+  @Get('admin/payments/summary')
+  paymentsSummary(@CurrentUser() user: AuthedUser) {
+    return this.payments.paymentsSummary(user);
+  }
+
   @Get('admin/payments')
   listPayments(
     @CurrentUser() user: AuthedUser,

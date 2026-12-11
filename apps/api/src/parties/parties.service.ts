@@ -49,6 +49,31 @@ export class PartiesService {
     });
   }
 
+  /**
+   * Whole-set summary for the Existing-tab strip (11 Dec 2026): the list
+   * is capped, so totals are aggregated server-side over every live party
+   * in the tenant. Positive balance = party owes the shop (receivable);
+   * payable is the absolute value of the negative side. Gold and amount
+   * are summed independently, matching the strip's two-figure cards.
+   */
+  async summary(user: AuthedUser) {
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query(
+        `SELECT COUNT(*) FILTER (WHERE p.deleted_at IS NULL)::int AS total,
+                COUNT(*) FILTER (WHERE p.deleted_at IS NULL AND p.is_customer)::int AS customers,
+                COUNT(*) FILTER (WHERE p.deleted_at IS NULL AND p.is_vendor)::int AS vendors,
+                COUNT(*) FILTER (WHERE p.deleted_at IS NOT NULL)::int AS deleted,
+                COALESCE(SUM(b.gold_balance) FILTER (WHERE p.deleted_at IS NULL AND b.gold_balance > 0), 0) AS receivable_gold,
+                COALESCE(SUM(b.amount_balance) FILTER (WHERE p.deleted_at IS NULL AND b.amount_balance > 0), 0) AS receivable_amount,
+                COALESCE(-SUM(b.gold_balance) FILTER (WHERE p.deleted_at IS NULL AND b.gold_balance < 0), 0) AS payable_gold,
+                COALESCE(-SUM(b.amount_balance) FILTER (WHERE p.deleted_at IS NULL AND b.amount_balance < 0), 0) AS payable_amount
+           FROM parties p
+           LEFT JOIN party_balances b ON b.party_id = p.id`,
+      );
+      return res.rows[0];
+    });
+  }
+
   /** REQ-125 master checks: name required/<=80, mobile + CNIC formats. */
   private validateParty(dto: Record<string, any>, partial: boolean) {
     if (!partial || dto.name !== undefined) vText(dto.name, 'Name', { required: true, max: 80 });

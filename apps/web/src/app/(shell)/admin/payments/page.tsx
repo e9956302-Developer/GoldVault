@@ -53,6 +53,14 @@ interface InvoiceRow {
   outstanding: string;
 }
 
+interface PaymentsSummary {
+  pending: number | string;
+  verified_month_amount: number | string;
+  rejected: number | string;
+  overdue_count: number | string;
+  overdue_amount: number | string;
+}
+
 interface CompanyRow {
   id: string;
   name: string;
@@ -122,6 +130,7 @@ export default function AdminPaymentsPage() {
   const [summaryLedger, setSummaryLedger] = useState<PaymentRow[] | null>(null);
   const [summaryInvoices, setSummaryInvoices] = useState<InvoiceRow[] | null>(null);
   const [summaryFailed, setSummaryFailed] = useState(false);
+  const [agg, setAgg] = useState<PaymentsSummary | null>(null);
   const [companies, setCompanies] = useState<CompanyRow[]>([]);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -179,6 +188,13 @@ export default function AdminPaymentsPage() {
   }, [fCompanyId, fStatus, fMethod, fFrom, fTo]);
 
   const loadSummary = useCallback(async () => {
+    // Server aggregate first; on failure fall back to computing the
+    // figures from unfiltered ledger + invoice loads, as before.
+    try {
+      setAgg(await api<PaymentsSummary>('/admin/payments/summary'));
+      setSummaryFailed(false);
+      return;
+    } catch { setAgg(null); }
     try {
       const [payments, invoices] = await Promise.all([
         api<PaymentRow[]>('/admin/payments'),
@@ -520,12 +536,12 @@ export default function AdminPaymentsPage() {
       <>
       {!summaryFailed && (
         <SummaryStrip
-          loading={summaryLedger === null || summaryInvoices === null}
+          loading={!agg && (summaryLedger === null || summaryInvoices === null)}
           items={[
-            { label: 'Pending review', value: summaryPayments.filter((p) => p.status === 'pending').length, tone: 'verify', onClick: () => pickStatus('pending'), active: fStatus === 'pending' },
-            { label: 'Verified this month', value: fmtMoney(verifiedThisMonth), tone: 'approve' },
-            { label: 'Rejected', value: summaryPayments.filter((p) => p.status === 'rejected').length, tone: 'reject', onClick: () => pickStatus('rejected'), active: fStatus === 'rejected' },
-            { label: 'Overdue invoices', value: `${overdueInvoices.length} · ${fmtMoney(overdueTotal)}`, tone: 'cancelSubscription' },
+            { label: 'Pending review', value: agg ? Number(agg.pending) || 0 : summaryPayments.filter((p) => p.status === 'pending').length, tone: 'verify', onClick: () => pickStatus('pending'), active: fStatus === 'pending' },
+            { label: 'Verified this month', value: fmtMoney(agg ? agg.verified_month_amount : verifiedThisMonth), tone: 'approve' },
+            { label: 'Rejected', value: agg ? Number(agg.rejected) || 0 : summaryPayments.filter((p) => p.status === 'rejected').length, tone: 'reject', onClick: () => pickStatus('rejected'), active: fStatus === 'rejected' },
+            { label: 'Overdue invoices', value: agg ? `${Number(agg.overdue_count) || 0} · ${fmtMoney(agg.overdue_amount)}` : `${overdueInvoices.length} · ${fmtMoney(overdueTotal)}`, tone: 'cancelSubscription' },
           ]}
         />
       )}

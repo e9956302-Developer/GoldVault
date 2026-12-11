@@ -105,6 +105,26 @@ export class TrialRequestsService {
     );
   }
 
+  /**
+   * Status counts for the strip (11 Dec 2026), replacing the page's
+   * separate unfiltered fetch. Live rows only, matching the list's
+   * default (includeDeleted=false) view.
+   */
+  async summary(user: AuthedUser) {
+    this.requirePlatform(user);
+    const rows = await this.db.platformQuery(
+      `SELECT COUNT(*)::int AS total,
+              COUNT(*) FILTER (WHERE status = 'new')::int AS new,
+              COUNT(*) FILTER (WHERE status = 'contacted')::int AS contacted,
+              COUNT(*) FILTER (WHERE status = 'converted')::int AS converted,
+              COUNT(*) FILTER (WHERE status = 'dismissed')::int AS dismissed,
+              (SELECT COUNT(*)::int FROM trial_requests WHERE deleted_at IS NOT NULL) AS deleted
+         FROM trial_requests
+        WHERE deleted_at IS NULL`,
+    );
+    return rows[0] ?? { total: 0, new: 0, contacted: 0, converted: 0, dismissed: 0, deleted: 0 };
+  }
+
   async updateStatus(user: AuthedUser, id: string, dto: { status?: string; notes?: string }) {
     this.requirePlatform(user);
     if (dto.status && !(STATUSES as readonly string[]).includes(dto.status)) {

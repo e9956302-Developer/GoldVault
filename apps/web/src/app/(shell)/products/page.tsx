@@ -31,6 +31,7 @@ interface Product {
   stock_qty: string;
   stock_weight: string;
 }
+interface ProductSummary { products: number; categories: number; stock_qty: string | number; stock_weight: string | number; tagged_in_stock: number }
 interface Category { id: string; name: string; product_count: number; delete_reason?: string | null }
 
 const EMPTY = { name: '', sku: '', waste: '', impurity: '', div_factor: '', mul_factor: '', per_gram_lab: '', labour_jeweller: '', is_scrap: false, category_id: '' };
@@ -48,6 +49,10 @@ export default function ProductsPage() {
   // strip shows whole-set figures while a category filter or the
   // deleted list is on screen (`rows` then holds only that slice).
   const [summaryRows, setSummaryRows] = useState<Product[] | null>(null);
+  // Server-side true totals (whole live set, beyond the 500-row list
+  // cap); null until loaded / on failure, when the strip falls back
+  // to figures computed from the loaded rows.
+  const [productSummary, setProductSummary] = useState<ProductSummary | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
   const [categoriesLoaded, setCategoriesLoaded] = useState(false);
   const [categoriesFailed, setCategoriesFailed] = useState(false);
@@ -91,6 +96,11 @@ export default function ProductsPage() {
       const data = await api<Product[]>(`/products?${qs.toString()}`);
       setRows(data);
       if (!cat && !del) setSummaryRows(data);
+      // True totals for the summary strip (whole live set, unscoped
+      // by the category filter, as the strip has always been);
+      // failure leaves loaded-row figures as fallback.
+      try { setProductSummary(await api<ProductSummary>('/products/summary')); }
+      catch { setProductSummary(null); }
     } catch (err: any) { setError(err.message); }
   }, []);
 
@@ -348,8 +358,8 @@ export default function ProductsPage() {
   // Summary strips (Existing tabs): whole live record set as loaded
   // (not the search/page/category-filter slice); deleted records are
   // excluded, and while a Show-deleted toggle is on a Deleted card
-  // is added. Tagged-item stock is not loaded on this page, so the
-  // stock figure is the products' own stock_qty total.
+  // is added. Server true totals (incl. tagged in stock) when
+  // available; else loaded-row figures and no tagged card.
   const stockNum = (v: string) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
   const stockQty = (summaryRows ?? []).reduce((s, p) => s + stockNum(p.stock_qty), 0);
   const stockWeight = (summaryRows ?? []).reduce((s, p) => s + stockNum(p.stock_weight), 0);
@@ -382,21 +392,24 @@ export default function ProductsPage() {
   const prodSummaryItems = [
     {
       label: 'Products',
-      value: summaryRows?.length ?? 0,
+      value: productSummary?.products ?? summaryRows?.length ?? 0,
       onClick: () => { setShowDeleted(false); setCatFilter(''); pager.setQuery(''); },
       active: !showDeleted && catFilter === '' && pager.query === '',
     },
-    { label: 'Categories', value: categoriesFailed ? '—' : categories.length, tone: 'dispatch' },
+    { label: 'Categories', value: productSummary?.categories ?? (categoriesFailed ? '—' : categories.length), tone: 'dispatch' },
     {
       label: 'Stock qty',
-      value: stockQty.toLocaleString('en-PK', { maximumFractionDigits: 3 }),
+      value: (productSummary ? stockNum(String(productSummary.stock_qty)) : stockQty).toLocaleString('en-PK', { maximumFractionDigits: 3 }),
       tone: 'receive',
     },
     {
       label: 'Stock gold weight',
-      value: `${stockWeight.toFixed(3)} g`,
+      value: `${(productSummary ? stockNum(String(productSummary.stock_weight)) : stockWeight).toFixed(3)} g`,
       tone: 'updateRate',
     },
+    ...(productSummary
+      ? [{ label: 'Tagged in stock', value: productSummary.tagged_in_stock, tone: 'approve' }]
+      : []),
     ...(showDeleted && rows && rows.length > 0
       ? [{ label: 'Deleted', value: rows.length, tone: 'delete' }]
       : []),
@@ -569,7 +582,7 @@ export default function ProductsPage() {
         />
       </div>
       {!(error && !summaryRows) && (
-        <SummaryStrip items={prodSummaryItems} loading={!summaryRows || (!categoriesLoaded && !categoriesFailed)} />
+        <SummaryStrip items={prodSummaryItems} loading={(!summaryRows && !productSummary) || (!categoriesLoaded && !categoriesFailed && !productSummary)} />
       )}
       {!rows && <ListLoading />}
       {rows && rows.length === 0 && <ListEmpty>{showDeleted ? 'No deleted products.' : 'No products found.'}</ListEmpty>}

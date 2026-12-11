@@ -32,6 +32,14 @@ interface TrialRequest {
   deleted_at: string | null;
 }
 
+interface TrialSummary {
+  total: number | string;
+  new: number | string;
+  contacted: number | string;
+  converted: number | string;
+  dismissed: number | string;
+}
+
 interface Plan { id: string; name: string; duration_months: number; trial_days: number; is_active: boolean }
 
 const STATUS_LABEL: Record<string, string> = {
@@ -52,6 +60,7 @@ export default function TrialRequestsPage() {
   // unfiltered: the list itself is server-filtered by status, so
   // counting `rows` would collapse the strip to the applied filter.
   const [summary, setSummary] = useState<TrialRequest[] | null>(null);
+  const [agg, setAgg] = useState<TrialSummary | null>(null);
   const [summaryError, setSummaryError] = useState(false);
   const [plans, setPlans] = useState<Plan[]>([]);
   const [filter, setFilter] = useState<string>('');
@@ -71,6 +80,13 @@ export default function TrialRequestsPage() {
   const [confirmBusy, setConfirmBusy] = useState(false);
 
   const loadSummary = useCallback(async () => {
+    // Server status counts first; on failure fall back to counting
+    // the unfiltered live set, as before.
+    try {
+      setAgg(await api<TrialSummary>('/admin/trial-requests/summary'));
+      setSummaryError(false);
+      return;
+    } catch { setAgg(null); }
     try {
       setSummary(await api<TrialRequest[]>('/admin/trial-requests'));
       setSummaryError(false);
@@ -218,10 +234,10 @@ export default function TrialRequestsPage() {
   const expansionRow = expansion ? (rows ?? []).find((r) => r.id === expansion.id) ?? null : null;
 
   const countByStatus = (status: TrialRequest['status']) =>
-    (summary ?? []).filter((r) => r.status === status).length;
+    agg ? Number(agg[status]) || 0 : (summary ?? []).filter((r) => r.status === status).length;
   const pickStatus = (status: string) => { setFilter(status); setShowDeleted(false); };
   const summaryItems = [
-    { label: 'All requests', value: summary?.length ?? 0, tone: 'details', onClick: () => pickStatus(''), active: filter === '' && !showDeleted },
+    { label: 'All requests', value: agg ? Number(agg.total) || 0 : summary?.length ?? 0, tone: 'details', onClick: () => pickStatus(''), active: filter === '' && !showDeleted },
     { label: 'New', value: countByStatus('new'), tone: 'activate', onClick: () => pickStatus('new'), active: filter === 'new' && !showDeleted },
     { label: 'Contacted', value: countByStatus('contacted'), tone: 'markContacted', onClick: () => pickStatus('contacted'), active: filter === 'contacted' && !showDeleted },
     { label: 'Converted', value: countByStatus('converted'), tone: 'convert', onClick: () => pickStatus('converted'), active: filter === 'converted' && !showDeleted },
@@ -256,7 +272,7 @@ export default function TrialRequestsPage() {
       {error && <p role="alert" style={{ color: 'var(--gv-danger, #b3261e)' }}>{error}</p>}
       {notice && <p role="status" style={{ color: 'var(--gv-gold, #8a6d1f)' }}>{notice}</p>}
       {!summaryError && !(error && rows === null) && (
-        <SummaryStrip loading={summary === null} items={summaryItems} />
+        <SummaryStrip loading={!agg && summary === null} items={summaryItems} />
       )}
       {rows === null && <ListLoading />}
       {rows && rows.length === 0 && !error && (

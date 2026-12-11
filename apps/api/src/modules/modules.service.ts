@@ -91,10 +91,26 @@ export class ModulesService {
     // Existing Companies tabular redesign (owner, 10 Dec 2026): live
     // companies by default, ?deleted=1 returns soft-deleted ones for the
     // Show-deleted view, mirroring Plans/Accounts.
+    // trial_ends_on (summary-strip gap, 11 Dec 2026): nearest live branch
+    // trial end still in the future — a stored 'trialing' row whose trial
+    // date has passed is derived 'active' (subscription-status.ts), so it
+    // no longer counts as a trial. Null when no branch is trialling.
+    // trial_ending_7d is the same fact precomputed server-side so the
+    // strip count and the click filter can never disagree on day maths.
     return this.db.platformQuery(
       `SELECT c.id, c.name, c.code, c.status, c.created_at, c.deleted_at, c.delete_reason,
-              (SELECT COUNT(*) FROM branches b WHERE b.company_id = c.id AND b.deleted_at IS NULL) AS branch_count
+              (SELECT COUNT(*) FROM branches b WHERE b.company_id = c.id AND b.deleted_at IS NULL) AS branch_count,
+              t.trial_ends_on::text AS trial_ends_on,
+              (t.trial_ends_on IS NOT NULL AND t.trial_ends_on <= CURRENT_DATE + 7) AS trial_ending_7d
          FROM companies c
+         LEFT JOIN LATERAL (
+           SELECT MIN(COALESCE(bs.trial_ends_on, bs.current_period_end)) AS trial_ends_on
+             FROM branch_subscriptions bs
+             JOIN branches b ON b.id = bs.branch_id AND b.deleted_at IS NULL
+            WHERE bs.company_id = c.id AND bs.deleted_at IS NULL
+              AND bs.status = 'trialing'
+              AND COALESCE(bs.trial_ends_on, bs.current_period_end) >= CURRENT_DATE
+         ) t ON true
         WHERE ${deletedOnly ? 'c.deleted_at IS NOT NULL' : 'c.deleted_at IS NULL'}
         ORDER BY c.created_at DESC`,
     );

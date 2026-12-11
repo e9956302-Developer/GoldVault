@@ -18,6 +18,7 @@ interface Company {
   status: string;
   created_at: string;
   branch_count: string;
+  trial_ends_on?: string | null;
   deleted_at?: string | null;
   delete_reason?: string | null;
 }
@@ -123,7 +124,7 @@ export default function AdminCompaniesPage() {
   const [showDeleted, setShowDeleted] = useState(false);
   // Summary-strip click filter (owner, 11 Dec 2026): 'suspended' is the
   // blocked status the table's StatusSwitch shows as Inactive.
-  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'suspended'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'suspended' | 'trial'>('all');
   const [deletedCompanies, setDeletedCompanies] = useState<Company[] | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteReason, setDeleteReason] = useState('');
@@ -176,9 +177,23 @@ export default function AdminCompaniesPage() {
   useEffect(() => { if (showDeleted) loadDeleted(); }, [showDeleted, loadDeleted]);
 
   const shownCompanies = showDeleted ? deletedCompanies : companies;
+  // Trial ending within 7 days (inclusive of today), from the list
+  // row's trial_ends_on. Rows from an older API carry no such field:
+  // then the card stays a dash with no click filter, never invented.
+  const trialFieldPresent = (shownCompanies ?? []).some((c) => 'trial_ends_on' in c);
+  const trialEndingSoon = (c: Company) => {
+    if (!c.trial_ends_on) return false;
+    const end = new Date(`${String(c.trial_ends_on).slice(0, 10)}T00:00:00`);
+    if (Number.isNaN(end.getTime())) return false;
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const days = Math.round((end.getTime() - today.getTime()) / 86400000);
+    return days >= 0 && days <= 7;
+  };
   const filteredCompanies = (shownCompanies ?? []).filter((c) =>
     statusFilter === 'all' ? true
     : statusFilter === 'active' ? c.status === 'active'
+    : statusFilter === 'trial' ? trialEndingSoon(c)
     : c.status === 'blocked' || c.status === 'suspended');
   const pager = useRecordPager(filteredCompanies, (c) => [
     c.name, c.status, `${c.branch_count} branches`, new Date(c.created_at).toLocaleDateString(),
@@ -653,10 +668,9 @@ export default function AdminCompaniesPage() {
             { label: 'Total companies', value: shownCompanies?.length ?? 0, tone: 'details', active: statusFilter === 'all', onClick: () => setStatusFilter('all') },
             { label: 'Active', value: (shownCompanies ?? []).filter((c) => c.status === 'active').length, tone: 'reactivate', active: statusFilter === 'active', onClick: () => setStatusFilter('active') },
             { label: 'Suspended', value: (shownCompanies ?? []).filter((c) => c.status === 'blocked' || c.status === 'suspended').length, tone: 'suspend', active: statusFilter === 'suspended', onClick: () => setStatusFilter('suspended') },
-            // Trial end dates are not in the companies list response, so
-            // this figure cannot be computed from loaded data (needs an
-            // API field/aggregate) — shown as a dash, never invented.
-            { label: 'Trial ending ≤7 days', value: '—', tone: 'extend' },
+            trialFieldPresent
+              ? { label: 'Trial ending ≤7 days', value: (shownCompanies ?? []).filter(trialEndingSoon).length, tone: 'extend' as const, active: statusFilter === 'trial', onClick: () => setStatusFilter('trial') }
+              : { label: 'Trial ending ≤7 days', value: '—', tone: 'extend' as const },
             { label: 'Branches', value: (shownCompanies ?? []).reduce((sum, c) => sum + (Number(c.branch_count) || 0), 0), tone: 'open' },
             ...(showDeleted ? [{ label: 'Deleted', value: shownCompanies?.length ?? 0, tone: 'delete' as const }] : []),
           ]}

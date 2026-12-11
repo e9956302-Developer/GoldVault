@@ -38,6 +38,10 @@ export class ProductsController {
   ) {
     return this.products.list(user, search, Math.min(Number(limit) || 100, 200), Number(offset) || 0, categoryId, deleted === '1');
   }
+  @Get('summary')
+  summary(@CurrentUser() user: AuthedUser) {
+    return this.products.summary(user);
+  }
   @Post()
   create(@CurrentUser() user: AuthedUser, @Body() dto: ProductDto) {
     return this.products.create(user, dto as any);

@@ -13,6 +13,13 @@ import {
 // Existing panel follows the Existing Plans pattern (owner, 10 Dec 2026);
 // logs are append-only, so Details is the only action.
 
+interface LoginSummary {
+  total: number | string;
+  failed_today: number | string;
+  signed_in_today: number | string;
+  accounts_today: number | string;
+}
+
 interface LoginLog {
   id: number; created_at: string; email_attempted: string; success: boolean;
   reason: string | null; ip_address: string | null; user_agent: string | null;
@@ -38,6 +45,8 @@ export default function LoginLogsPage() {
   // at the latest 500 attempts, newest first — figures cover that
   // loaded set; a true all-time total needs a server aggregate.
   const [summary, setSummary] = useState<LoginLog[] | null>(null);
+  const [agg, setAgg] = useState<LoginSummary | null>(null);
+  const [aggSettled, setAggSettled] = useState(false);
   const [summaryError, setSummaryError] = useState(false);
   const [email, setEmail] = useState('');
   const [outcome, setOutcome] = useState('');
@@ -63,9 +72,16 @@ export default function LoginLogsPage() {
 
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
-    api<LoginLog[]>('/admin/login-logs?limit=500')
-      .then((logs) => { setSummary(logs); setSummaryError(false); })
-      .catch(() => setSummaryError(true));
+    // Server aggregate first (true all-time total, cap-proof today
+    // counts); on failure fall back to the previous latest-500 fetch.
+    api<LoginSummary>('/admin/login-logs/summary')
+      .then((s) => { setAgg(s); setAggSettled(true); setSummaryError(false); })
+      .catch(() => {
+        setAggSettled(true);
+        api<LoginLog[]>('/admin/login-logs?limit=500')
+          .then((logs) => { setSummary(logs); setSummaryError(false); })
+          .catch(() => setSummaryError(true));
+      });
   }, []);
 
   const pager = useRecordPager(rows ?? [], (r) => [
@@ -83,23 +99,23 @@ export default function LoginLogsPage() {
   };
   const summaryItems = [
     {
-      label: 'Attempts (latest 500)', value: summary?.length ?? 0, tone: 'history',
+      label: agg ? 'Attempts' : 'Attempts (latest 500)', value: agg ? Number(agg.total) || 0 : summary?.length ?? 0, tone: 'history',
       onClick: () => { setEmail(''); setOutcome(''); setFrom(''); setTo(''); },
       active: !email && !outcome && !from && !to,
     },
     {
-      label: 'Failed today', value: todayLogs.filter((r) => !r.success).length, tone: 'reject',
+      label: 'Failed today', value: agg ? Number(agg.failed_today) || 0 : todayLogs.filter((r) => !r.success).length, tone: 'reject',
       onClick: () => pickOutcomeToday('false'),
       active: !email && outcome === 'false' && from === today && to === today,
     },
     {
-      label: 'Signed in today', value: todayLogs.filter((r) => r.success).length, tone: 'openSession',
+      label: 'Signed in today', value: agg ? Number(agg.signed_in_today) || 0 : todayLogs.filter((r) => r.success).length, tone: 'openSession',
       onClick: () => pickOutcomeToday('true'),
       active: !email && outcome === 'true' && from === today && to === today,
     },
     {
       label: 'Accounts today', tone: 'details',
-      value: new Set(todayLogs.map((r) => r.email_attempted.toLowerCase())).size,
+      value: agg ? Number(agg.accounts_today) || 0 : new Set(todayLogs.map((r) => r.email_attempted.toLowerCase())).size,
     },
   ];
 
@@ -132,7 +148,7 @@ export default function LoginLogsPage() {
       </div>
 
       {!summaryError && !(error && rows === null) && (
-        <SummaryStrip loading={summary === null} items={summaryItems} />
+        <SummaryStrip loading={!aggSettled || (!agg && summary === null)} items={summaryItems} />
       )}
       {busy && rows === null && <ListLoading />}
       {rows && rows.length === 0 && <ListEmpty>No login attempts match these filters.</ListEmpty>}

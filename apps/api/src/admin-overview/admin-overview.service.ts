@@ -180,6 +180,72 @@ export class AdminOverviewService {
     );
   }
 
+  /**
+   * Whole-table login summary for the strip (11 Dec 2026): the list is
+   * capped at the latest 500, so totals aggregate server-side. "Today"
+   * is the database CURRENT_DATE — the same day boundary the list's
+   * from/to filters use (created_at::date) and the rest of the API's
+   * date maths; there is no per-company timezone in the schema.
+   */
+  async loginLogsSummary(user: AuthedUser) {
+    this.requirePlatform(user);
+    const rows = await this.db.platformQuery(
+      `SELECT COUNT(*)::int AS total,
+              COUNT(*) FILTER (WHERE NOT success AND created_at::date = CURRENT_DATE)::int AS failed_today,
+              COUNT(*) FILTER (WHERE success AND created_at::date = CURRENT_DATE)::int AS signed_in_today,
+              COUNT(DISTINCT lower(email_attempted)) FILTER (WHERE created_at::date = CURRENT_DATE)::int AS accounts_today
+         FROM login_logs`,
+    );
+    return rows[0] ?? { total: 0, failed_today: 0, signed_in_today: 0, accounts_today: 0 };
+  }
+
+  /**
+   * Deleted-records summary across every allowlisted entity (11 Dec
+   * 2026): by-type counts plus today/this-week/with-reason totals,
+   * aggregated server-side so the strip escapes the list's 200-row cap.
+   * Table names come only from DELETED_ENTITIES. Optional companyId
+   * scopes company-owned entities the same way listDeleted does
+   * (companies/plans have no owning company and stay platform-wide).
+   */
+  async deletedSummary(user: AuthedUser, companyId?: string) {
+    this.requirePlatform(user);
+    const byType: Record<string, number> = {};
+    let total = 0;
+    let deletedToday = 0;
+    let deletedThisWeek = 0;
+    let withReason = 0;
+    for (const [entity, def] of Object.entries(DELETED_ENTITIES)) {
+      const params: any[] = [];
+      let companyFilter = '';
+      if (companyId && def.companyScoped) {
+        params.push(companyId);
+        companyFilter = ` AND t.company_id = $${params.length}`;
+      }
+      const rows = await this.db.platformQuery<{ total: number; today: number; week: number; reason: number }>(
+        `SELECT COUNT(*)::int AS total,
+                COUNT(*) FILTER (WHERE t.deleted_at::date = CURRENT_DATE)::int AS today,
+                COUNT(*) FILTER (WHERE t.deleted_at >= now() - interval '7 days')::int AS week,
+                COUNT(*) FILTER (WHERE t.delete_reason IS NOT NULL AND t.delete_reason <> '')::int AS reason
+           FROM ${def.table} t
+          WHERE t.deleted_at IS NOT NULL${companyFilter}`,
+        params,
+      );
+      const row = rows[0] ?? { total: 0, today: 0, week: 0, reason: 0 };
+      byType[entity] = row.total;
+      total += row.total;
+      deletedToday += row.today;
+      deletedThisWeek += row.week;
+      withReason += row.reason;
+    }
+    return {
+      by_type: byType,
+      total,
+      deleted_today: deletedToday,
+      deleted_this_week: deletedThisWeek,
+      with_reason: withReason,
+    };
+  }
+
   async listDeleted(user: AuthedUser, entity: string, companyId?: string) {
     this.requirePlatform(user);
     const def = this.entityDef(entity);
