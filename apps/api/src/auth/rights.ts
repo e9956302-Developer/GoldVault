@@ -76,10 +76,45 @@ export function isManagementOnlyAccount(user: AuthedUser): boolean {
  *  applies even to '*' holders. It disengages only when the company has
  *  no module rows at all — the platform company and legacy/grandfathered
  *  companies (SB2 posture). */
+/** Effective permissions (owner plan 15 Dec 2026):
+ *  (any role grants OR individually granted) AND NOT individually
+ *  revoked — revoke wins over role, grant and '*'. */
+export function computeEffectiveRights(
+  roleRights: string[],
+  overrides: { right_key: string; effect: string }[],
+): { rights: string[]; revokedRights: string[] } {
+  const revoked = [...new Set(overrides.filter((o) => o.effect === 'revoke').map((o) => o.right_key))];
+  const rights = [...new Set([
+    ...roleRights,
+    ...overrides.filter((o) => o.effect === 'grant').map((o) => o.right_key),
+  ])].filter((k) => k === '*' || !revoked.includes(k));
+  return { rights, revokedRights: revoked };
+}
+
 export function hasRight(user: AuthedUser, right: string): boolean {
   if (right === '*') return user.rights.includes('*');
+  if ((user.revokedRights ?? []).includes(right)) return false;
   if (isOperationRight(right) && isManagementOnlyAccount(user)) return false;
-  const granted = user.rights.includes(right)
+  const [prefix, suffix] = right.split('.');
+  // Manage implies Use (D3): x.manage also grants x.create/.view/.use.
+  const manageImplies = ['create', 'view', 'use'].includes(suffix)
+    && user.rights.includes(`${prefix}.manage`)
+    && !(user.revokedRights ?? []).includes(`${prefix}.manage`);
+  // Action-based permissions (owner, 15 Dec 2026): <page>.add/edit/
+  // delete/print/view/post/return/restore/approve/export ticked
+  // separately. Legacy coarse rights keep working: .create implies
+  // add/edit/view/post/print/return; .manage implies every action.
+  // An explicit action revoke (checked above) beats both.
+  const ACTIONS = ['add','edit','delete','print','view','post','return','restore','approve','export'];
+  const legacyImplies = ACTIONS.includes(suffix) && (
+    (user.rights.includes(`${prefix}.manage`) && !(user.revokedRights ?? []).includes(`${prefix}.manage`))
+    || (['add','edit','view','post','print','return'].includes(suffix)
+        && user.rights.includes(`${prefix}.create`)
+        && !(user.revokedRights ?? []).includes(`${prefix}.create`))
+  );
+  const viewImplies = suffix === 'view'
+    && user.rights.some((k) => k.startsWith(`${prefix}.`) && !(user.revokedRights ?? []).includes(k));
+  const granted = user.rights.includes(right) || manageImplies || legacyImplies || viewImplies
     || (user.rights.includes('*') && (isManagementRight(right) || user.isPlatform));
   if (!granted) return false;
   const mod = moduleForRight(right);
@@ -191,4 +226,56 @@ export function assertPanelAccess(user: AuthedUser, method: string, rawPath: str
   }
   // Unknown route: fail closed for the management-only account.
   if (owner) refuseOperation();
+}
+
+/** Route -> action right enforcement, run by AuthGuard per request.
+ *  Only mapped operation families; management/shared/platform routes
+ *  keep their existing gates. Action derived from method + suffix. */
+const ROUTE_RIGHT_PREFIX: Record<string, string> = {
+  'gold-cast': 'gold_cast', 'gold-cast-jewellery': 'gold_cast_jewellery',
+  'jewellery-order': 'jewellery_order', 'jewellery-receive': 'jewellery_receive',
+  'old-gold-purchase': 'old_gold_purchase', 'gold-cash': 'gold_cash',
+  sales: 'ready_made_sales', 'stock-items': 'products',
+  expenses: 'expenses', 'gold-expenses': 'gold_expense', 'expense-types': 'expenses',
+  'gold-conversions': 'gold_conversion', 'stock-conversions': 'stock_conversion',
+  transfers: 'inter_branch_transfer', 'counter-transfers': 'counter_transfer',
+  melting: 'melting_refining', repairs: 'repair_jobs', workshop: 'workshop',
+  parties: 'parties', products: 'products', 'product-categories': 'products',
+  counters: 'counters', openings: 'openings', sharing: 'sharing',
+  crm: 'crm', // attachments gated in service (attachments.upload)
+};
+export function actionForRoute(method: string, rawPath: string): string | null {
+  const path = rawPath.replace(/^\/api\//, '').replace(/^\//, '').split('?')[0];
+  const verb = (method || 'GET').toUpperCase();
+  if (path.startsWith('print/voucher/') || path.startsWith('print/data/')) {
+    const doc = path.split('/')[2] ?? '';
+    return doc ? `${doc}.print` : null;
+  }
+  const head = path.split('/')[0];
+  const prefix = ROUTE_RIGHT_PREFIX[head];
+  if (!prefix) return null;
+  if (verb === 'GET') return `${prefix}.view`;
+  if (verb === 'DELETE') return `${prefix}.delete`;
+  if (verb === 'PATCH' || verb === 'PUT') return `${prefix}.edit`;
+  if (verb === 'POST') {
+    if (/\/(post|issue|dispatch|deliver|close|receive|finalise|finalize)$/.test(path)) return `${prefix}.post`;
+    if (/\/return$/.test(path)) return `${prefix}.return`;
+    if (/\/restore$/.test(path)) return `${prefix}.restore`;
+    if (/\/(approve|verify)$/.test(path)) return `${prefix}.approve`;
+    if (/\/export$/.test(path)) return `${prefix}.export`;
+    if (/\/print$/.test(path)) return `${prefix}.print`;
+    return `${prefix}.add`;
+  }
+  return null;
+}
+export function assertActionAccess(user: AuthedUser, method: string, rawPath: string): void {
+  if (user.isPlatform) return;
+  const right = actionForRoute(method, rawPath);
+  if (!right) return;
+  // Owner viewing parties/products (D3) and reports stay allowed;
+  // panel gate already refused Owner operations.
+  if (isManagementOnlyAccount(user)) return;
+  if (!hasRight(user, right)) {
+    throw new ForbiddenException(`Missing right: ${right}`);
+  }
 }

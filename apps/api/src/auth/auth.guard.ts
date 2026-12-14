@@ -5,7 +5,7 @@ import { DbService } from '../db/db.service';
 import { IS_PUBLIC_KEY } from './decorators';
 import { AuthedUser } from './auth.types';
 import { snapshotModules, snapshotPages } from '../subscriptions/branch-plan-terms';
-import { assertPanelAccess } from './rights';
+import { assertActionAccess, assertPanelAccess, computeEffectiveRights } from './rights';
 
 const TOTP_ALLOWED_PATHS = ['/api/auth/me', '/api/auth/logout', '/api/auth/totp/enroll', '/api/auth/totp/confirm', '/api/auth/totp/recovery-codes'];
 
@@ -92,19 +92,16 @@ export class AuthGuard implements CanActivate {
 
     // Three-tier RBAC (adoption A2): role rights, then per-user overrides —
     // 'grant' adds a right, 'revoke' removes a role-granted right. Overrides
-    // adjust the explicit right set; the Owner role's '*' is not reducible
-    // per-user (change the role instead). employee_rights arrives with
+    // Revoke wins over role, grant and '*' (owner plan 15 Dec 2026).
+    // employee_rights arrives with
     // migration 0025; until it exists the override load is skipped.
-    let effectiveRights = rightRows.map((r) => r.right_key);
+    let { rights: effectiveRights, revokedRights } = computeEffectiveRights(rightRows.map((r) => r.right_key), []);
     try {
       const overrides = await this.db.platformQuery<{ right_key: string; effect: string }>(
         'SELECT right_key, effect FROM employee_rights WHERE employee_id = $1',
         [payload.sub],
       );
-      for (const o of overrides) {
-        if (o.effect === 'grant' && !effectiveRights.includes(o.right_key)) effectiveRights.push(o.right_key);
-        if (o.effect === 'revoke') effectiveRights = effectiveRights.filter((k) => k !== o.right_key);
-      }
+      ({ rights: effectiveRights, revokedRights } = computeEffectiveRights(rightRows.map((r) => r.right_key), overrides));
     } catch {
       // employee_rights table not present yet (pre-0025 database): role rights only.
     }
@@ -157,6 +154,7 @@ export class AuthGuard implements CanActivate {
         && roleRows.some((r) => r.company_id === null && r.name === 'SaaS Admin'),
       roles: roleNames,
       rights: effectiveRights,
+      revokedRights,
       modules,
       pages,
       totpPending: !!payload.totpPending,
@@ -169,6 +167,7 @@ export class AuthGuard implements CanActivate {
     // Company Admin = management only (owner, 14/15 Dec 2026): panel
     // separation enforced server-side on every route, reads included.
     assertPanelAccess(user, req.method, req.path);
+    assertActionAccess(user, req.method, req.path);
     return true;
   }
 }

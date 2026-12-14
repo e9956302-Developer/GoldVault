@@ -325,7 +325,7 @@ export default function CountersPage() {
               </ActionButton>
             )}
             {!c.open_session_id && (
-              <ActionButton action="delete" onClick={() => { setDeletingId(c.id); setDelReason(''); }}>
+              <ActionButton action="delete" pageKey="counter_transfer" onClick={() => { setDeletingId(c.id); setDelReason(''); }}>
                 
                 Delete
               </ActionButton>

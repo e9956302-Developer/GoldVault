@@ -700,7 +700,7 @@ export default function GoldCastPage() {
       
           Post
         </ActionButton>
-        <ActionButton action="delete" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
+        <ActionButton action="delete" pageKey="gold_cast" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
       
           Delete
         </ActionButton>

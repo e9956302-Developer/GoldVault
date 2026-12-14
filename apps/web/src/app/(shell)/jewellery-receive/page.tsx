@@ -762,7 +762,7 @@ export default function JewelleryReceivePage() {
             <ActionButton action="post" disabled={busy} onClick={() => void openPostConfirm(d)}>
               Post
             </ActionButton>
-            <ActionButton action="delete" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
+            <ActionButton action="delete" pageKey="jewellery_receive" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
               Delete
             </ActionButton>
           </>

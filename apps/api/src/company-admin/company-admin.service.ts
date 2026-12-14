@@ -3,7 +3,7 @@ import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthService } from '../auth/auth.service';
 import { AuthedUser } from '../auth/auth.types';
-import { requireRight } from '../auth/rights';
+import { requireRight, moduleForRight, computeEffectiveRights } from '../auth/rights';
 import { NotificationsService, NotificationRow } from '../notifications/notifications.service';
 import { deriveBranchStatus, BranchSubRow } from '../subscriptions/subscription-status';
 
@@ -90,14 +90,13 @@ export class CompanyAdminService {
   private async assertPackageCut(client: any, companyId: string, rightKeys: string[]) {
     const res = await client.query('SELECT module_key FROM company_modules WHERE company_id = $1', [companyId]);
     const granted = new Set<string>(res.rows.map((r: any) => r.module_key));
-    const reg = await client.query('SELECT module_key FROM module_registry');
-    const registry = new Set<string>(reg.rows.map((r: any) => r.module_key));
+    if (granted.size === 0) return; // legacy/grandfathered, same posture as requireRight
     const bad = [
       ...new Set(
         rightKeys.filter((k) => {
           if (k === '*') return false;
-          const prefix = k.split('.')[0];
-          return registry.has(prefix) && !granted.has(prefix);
+          const mod = moduleForRight(k);
+          return mod !== null && !granted.has(mod);
         }),
       ),
     ];
@@ -455,6 +454,57 @@ export class CompanyAdminService {
     });
   }
 
+  /** Employee Permissions screen data: assigned roles, individual
+   *  grant/revoke overrides, and the effective result per right with
+   *  its source (plan §2). Effective = (role OR grant) AND NOT revoke. */
+  async getStaffPermissions(user: AuthedUser, id: string) {
+    requireRight(user, MANAGE);
+    return this.db.withTenant(user.companyId, async (client) => {
+      const emp = await client.query('SELECT id, full_name FROM employees WHERE id = $1 AND company_id = $2', [id, user.companyId]);
+      if (!emp.rows[0]) throw new NotFoundException('Staff member not found');
+      const roles = await client.query(
+        `SELECT r.id, r.name FROM employee_roles er JOIN roles r ON r.id = er.role_id
+          WHERE er.employee_id = $1 AND r.company_id = $2 AND r.deleted_at IS NULL ORDER BY r.name`,
+        [id, user.companyId],
+      );
+      const roleRights = await client.query(
+        `SELECT rr.right_key, r.name AS role_name FROM employee_roles er
+           JOIN roles r ON r.id = er.role_id JOIN role_rights rr ON rr.role_id = er.role_id
+          WHERE er.employee_id = $1 AND r.company_id = $2 AND r.deleted_at IS NULL`,
+        [id, user.companyId],
+      );
+      const overrides = await client.query(
+        'SELECT right_key, effect, granted_by, created_at FROM employee_rights WHERE employee_id = $1 ORDER BY right_key',
+        [id],
+      );
+      const { rights: effective, revokedRights } = computeEffectiveRights(
+        roleRights.rows.map((r: any) => r.right_key), overrides.rows,
+      );
+      const sources = new Map<string, { right_key: string; allowed: boolean; source: string; state: string }>();
+      for (const r of roleRights.rows) {
+        if (!sources.has(r.right_key)) {
+          sources.set(r.right_key, { right_key: r.right_key, allowed: effective.includes(r.right_key), source: `Role: ${r.role_name}`, state: 'role' });
+        }
+      }
+      for (const o of overrides.rows) {
+        sources.set(o.right_key, {
+          right_key: o.right_key,
+          allowed: o.effect === 'grant' && effective.includes(o.right_key),
+          source: o.effect === 'grant' ? 'Granted individually' : 'Revoked individually',
+          state: o.effect === 'grant' ? 'granted' : 'revoked',
+        });
+      }
+      return {
+        employee: emp.rows[0],
+        roles: roles.rows,
+        overrides: overrides.rows,
+        effective_rights: effective,
+        revoked_rights: revokedRights,
+        permissions: [...sources.values()].sort((a, b) => a.right_key.localeCompare(b.right_key)),
+      };
+    });
+  }
+
   async setStaffRights(user: AuthedUser, id: string, rights: { right_key: string; effect: string }[]) {
     requireRight(user, MANAGE);
     return this.db.withTenant(user.companyId, async (client) => {
@@ -468,9 +518,13 @@ export class CompanyAdminService {
           throw new BadRequestException("The '*' right cannot be set as a per-user override — it belongs to the Owner role only");
         }
       }
-      await this.assertPackageCut(client, user.companyId, rights.map((r) => r.right_key));
+      const deduped = [...new Map(rights.map((r) => [r.right_key, r])).values()];
+      // Package ceiling bounds GRANTS (role or individual); revoking an
+      // out-of-package right is always allowed.
+      await this.assertPackageCut(client, user.companyId, deduped.filter((r) => r.effect === 'grant').map((r) => r.right_key));
+      const before = await client.query('SELECT right_key, effect FROM employee_rights WHERE employee_id = $1 ORDER BY right_key', [id]);
       await client.query('DELETE FROM employee_rights WHERE employee_id = $1', [id]);
-      for (const r of rights) {
+      for (const r of deduped) {
         await client.query(
           `INSERT INTO employee_rights (employee_id, right_key, effect, granted_by) VALUES ($1,$2,$3,$4)
            ON CONFLICT (employee_id, right_key) DO UPDATE SET effect = EXCLUDED.effect, granted_by = EXCLUDED.granted_by`,
@@ -479,9 +533,10 @@ export class CompanyAdminService {
       }
       await this.audit.log(client, {
         ...this.ctx(user, 'employee_rights'), entityId: id, action: 'edit', fieldName: 'rights',
-        newValue: rights.map((r) => `${r.effect}:${r.right_key}`).join(','),
+        oldValue: before.rows.map((r: any) => `${r.effect}:${r.right_key}`).join(','),
+        newValue: deduped.map((r) => `${r.effect}:${r.right_key}`).join(','),
       });
-      return { ok: true, count: rights.length };
+      return { ok: true, count: deduped.length };
     });
   }
 

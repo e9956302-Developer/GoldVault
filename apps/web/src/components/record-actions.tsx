@@ -10,6 +10,7 @@
 // and .gv-action-stack; owner, 11 Dec 2026); ActionStack wraps
 // grouped buttons in the action cell.
 import { useEffect, useRef, useState } from 'react';
+import { hasActionRight, useMyRights } from './permission-matrix';
 
 // Distinct colour + icon per action (owner, 11 Dec 2026): every
 // distinct action in the application has its own registry entry —
@@ -105,12 +106,17 @@ export const ACTION_REGISTRY = {
 
 export type ActionKey = keyof typeof ACTION_REGISTRY;
 
-export function ActionButton({ action, onClick, disabled, children }: {
+export function ActionButton({ action, onClick, disabled, children, pageKey }: {
   action: ActionKey | (string & {});
   onClick: () => void;
   disabled?: boolean;
   children: React.ReactNode;
+  // When set, the button is hidden if that action permission is not
+  // granted for the page (owner, 15 Dec 2026).
+  pageKey?: string;
 }) {
+  const myRights = useMyRights();
+  if (pageKey && !hasActionRight(myRights, pageKey, String(action))) return null;
   const entry = (ACTION_REGISTRY as Record<string, { color: string; icon: React.ReactNode }>)[action];
   if (!entry) console.warn(`ActionButton: unregistered action "${action}" — add it to ACTION_REGISTRY`);
   const color = entry?.color ?? '#6b7280';

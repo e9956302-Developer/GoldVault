@@ -514,7 +514,7 @@ export default function MeltingPage() {
             <ActionButton action="post" disabled={busy} onClick={() => { setIssueConfirm(j); setReturnFor(null); }}>
               Issue
             </ActionButton>
-            <ActionButton action="delete" onClick={() => { setDeletingId(j.id); setDeleteReason(''); }}>
+            <ActionButton action="delete" pageKey="melting_refining" onClick={() => { setDeletingId(j.id); setDeleteReason(''); }}>
               Delete
             </ActionButton>
           </>

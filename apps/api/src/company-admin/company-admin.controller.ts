@@ -120,6 +120,10 @@ export class CompanyAdminController {
   getStaffRights(@CurrentUser() user: AuthedUser, @Param('id') id: string) {
     return this.admin.getStaffRights(user, id);
   }
+  @Get('staff/:id/permissions')
+  getStaffPermissions(@CurrentUser() user: AuthedUser, @Param('id') id: string) {
+    return this.admin.getStaffPermissions(user, id);
+  }
   @Put('staff/:id/rights')
   setStaffRights(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: SetStaffRightsDto) {
     return this.admin.setStaffRights(user, id, dto.rights);

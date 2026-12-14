@@ -473,7 +473,7 @@ export default function ExpensesPage() {
               
               Post
             </ActionButton>
-            <ActionButton action="delete" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
+            <ActionButton action="delete" pageKey="expenses" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
               
               Delete
             </ActionButton>
@@ -504,7 +504,7 @@ export default function ExpensesPage() {
               
               Rename
             </ActionButton>
-            <ActionButton action="delete" onClick={() => { setDeletingType(t.id); setTypeReason(''); }}>
+            <ActionButton action="delete" pageKey="expenses" onClick={() => { setDeletingType(t.id); setTypeReason(''); }}>
               
               Delete
             </ActionButton>

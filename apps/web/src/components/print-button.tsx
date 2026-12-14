@@ -11,6 +11,7 @@
 // (GET /print/voucher/:docType/:id), covering every transaction
 // family including expenses, conversions and transfers.
 import { ActionButton } from './record-actions';
+import { hasActionRight, useMyRights } from './permission-matrix';
 
 export const PRINT_DOC_TYPES = {
   goldCast: 'gold_cast',
@@ -39,11 +40,26 @@ export function printHref(docType: string, id: string): string {
   return `/print/${encodeURIComponent(docType)}/${encodeURIComponent(id)}`;
 }
 
+const DOC_PAGE_KEY: Record<string, string> = {
+  gold_cast: 'gold_cast', gold_cast_jewellery: 'gold_cast_jewellery',
+  jewellery_order: 'jewellery_order', jewellery_receive: 'jewellery_receive',
+  gold_cash: 'gold_cash', old_gold_purchase: 'old_gold_purchase',
+  ready_made_sale: 'ready_made_sales.counter', repair_job: 'repair_jobs',
+  workshop_job: 'workshop.job_cards', workshop_return: 'workshop.job_cards',
+  melting: 'melting_refining', expense: 'expenses', gold_expense: 'expenses',
+  gold_conversion: 'gold_conversion', stock_conversion: 'stock_conversion',
+  inter_branch_transfer: 'inter_branch_transfer', counter_transfer: 'counter_transfer',
+  payslip: 'hr_payroll.payroll',
+};
+
 export function PrintButton({ docType, id, disabled }: {
   docType: PrintDocType | string;
   id: string;
   disabled?: boolean;
 }) {
+  const rights = useMyRights();
+  // Hidden when the Print action is not granted for this page.
+  if (!hasActionRight(rights, DOC_PAGE_KEY[docType] ?? docType, 'print')) return null;
   return (
     <ActionButton
       action="print"

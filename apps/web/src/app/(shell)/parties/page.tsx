@@ -199,7 +199,7 @@ export default function PartiesPage() {
               
               Ledger
             </ActionButton>
-            <ActionButton action="delete" onClick={() => { setDeletingId(p.id); setDeleteReason(''); }}>
+            <ActionButton action="delete" pageKey="party_accounts" onClick={() => { setDeletingId(p.id); setDeleteReason(''); }}>
               
               Delete
             </ActionButton>

@@ -610,7 +610,7 @@ export default function SalesPage() {
     return (
       <>
         {!showDeletedItems && i.status === 'in_stock' && (
-          <ActionButton action="delete" disabled={busy} onClick={() => { setItemDeletingId(i.id); setItemDeleteReason(''); }}>
+          <ActionButton action="delete" pageKey="ready_made_sales.counter" disabled={busy} onClick={() => { setItemDeletingId(i.id); setItemDeleteReason(''); }}>
             Delete
           </ActionButton>
         )}
@@ -635,7 +635,7 @@ export default function SalesPage() {
             <ActionButton action="post" disabled={busy} onClick={() => void openPostConfirm(d)}>
               Post
             </ActionButton>
-            <ActionButton action="delete" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
+            <ActionButton action="delete" pageKey="ready_made_sales.counter" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
               Delete
             </ActionButton>
           </>

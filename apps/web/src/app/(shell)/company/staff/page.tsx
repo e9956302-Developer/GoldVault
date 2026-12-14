@@ -6,6 +6,7 @@ import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { SummaryStrip } from '@/components/summary-strip';
+import { PermissionMatrix, type MatrixModule } from '@/components/permission-matrix';
 import {
   ActionButton, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsDialog,
   InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle,
@@ -26,7 +27,8 @@ interface Staff {
   last_login_at?: string | null;
   delete_reason?: string | null;
 }
-interface Role { id: string; name: string }
+interface Role { id: string; name: string; rights?: string[] }
+type ModuleRow = MatrixModule;
 interface Branch { id: string; name: string; code: string }
 interface Override { right_key: string; effect: string }
 
@@ -39,6 +41,7 @@ export default function CompanyStaffPage() {
   const [tab, setTab] = useState<RecordTabKey>('existing');
   const [rows, setRows] = useState<Staff[] | null>(null);
   const [roles, setRoles] = useState<Role[]>([]);
+  const [modules, setModules] = useState<ModuleRow[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [showDeleted, setShowDeleted] = useState(false);
   const [form, setForm] = useState({ name: '', loginEmail: '', password: '', homeBranchId: '' });
@@ -66,12 +69,14 @@ export default function CompanyStaffPage() {
 
   const load = useCallback(async (del = false) => {
     try {
-      const [staff, r, b] = await Promise.all([
+      const [staff, r, b, m] = await Promise.all([
         api<Staff[]>(`/company/staff${del ? '?deleted=1' : ''}`),
         api<Role[]>('/company/roles'),
         api<Branch[]>('/company/branches'),
+        api<ModuleRow[]>('/modules').catch(() => [] as ModuleRow[]),
       ]);
       setRows(staff); setRoles(r); setBranches(b);
+      setModules(m);
       // Drop stale branch selections that are not in this company's
       // branch list (e.g. picked before the list was company-scoped).
       const own = new Set(b.map((x) => x.id));
@@ -153,7 +158,7 @@ export default function CompanyStaffPage() {
     setBusy(true); setError(''); setNotice('');
     try {
       await api(`/company/staff/${editing.id}/rights`, { method: 'PUT', body: JSON.stringify({ rights: overrides }) });
-      setNotice('Rights overrides saved.');
+      setNotice('Permissions saved.');
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
@@ -232,6 +237,22 @@ export default function CompanyStaffPage() {
           : undefined,
   });
 
+  // Individual permissions (plan §2): role rights from the roles
+  // currently ticked above; the matrix shows From role / Granted /
+  // Revoked per action with the effective result and its source.
+  const roleRightsMap = new Map<string, string[]>();
+  for (const r of roles) {
+    if (!editRoles.includes(r.id)) continue;
+    for (const key of r.rights ?? []) roleRightsMap.set(key, [...(roleRightsMap.get(key) ?? []), r.name]);
+  }
+  const setOverride = (key: string, state: 'role' | 'grant' | 'revoke') =>
+    setOverrides((prev) => {
+      const rest = prev.filter((o) => o.right_key !== key);
+      return state === 'role' ? rest : [...rest, { right_key: key, effect: state }];
+    });
+  const moduleKeys = new Set(modules.filter((m) => m.granted_to_company).map((m) => m.module_key));
+  const otherOverrides = overrides.filter((o) => !moduleKeys.has(o.right_key.split('.')[0]));
+
   const checkRow = (checked: boolean, onChange: () => void, label: string) => (
     <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
       <input type="checkbox" checked={checked} onChange={onChange} /> {label}
@@ -247,6 +268,9 @@ export default function CompanyStaffPage() {
           <>
             <ActionButton action="edit" onClick={() => void startEdit(s)}>
               Edit
+            </ActionButton>
+            <ActionButton action="permissions" onClick={() => void startEdit(s).then(() => document.getElementById('gv-permissions')?.scrollIntoView({ behavior: 'smooth' }))}>
+              Permissions
             </ActionButton>
             <ActionButton action="resetPassword" onClick={() => { setResetId(s.id); setResetPassword(''); }}>
               Reset password
@@ -315,26 +339,28 @@ export default function CompanyStaffPage() {
             </div>
           </form>
 
-          <h4 style={{ marginBottom: '0.4rem' }}>Individual rights overrides (on top of the roles)</h4>
-          <p className="gv-muted" style={{ marginTop: 0 }}>Only rights inside the company&apos;s package are accepted.</p>
-          {overrides.map((o, i) => (
-            <div key={i} style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', marginBottom: '0.4rem', flexWrap: 'wrap' }}>
-              <input value={o.right_key} onChange={(e) => setOverrides(overrides.map((x, j) => (j === i ? { ...x, right_key: e.target.value } : x)))} style={{ ...inputStyle, flex: '1 1 14rem' }} placeholder="e.g. gold_cash.use" />
-              <select value={o.effect} onChange={(e) => setOverrides(overrides.map((x, j) => (j === i ? { ...x, effect: e.target.value } : x)))} style={inputStyle}>
-                <option value="grant">grant</option>
-                <option value="revoke">revoke</option>
-              </select>
-              <button className="gv-btn-secondary" onClick={() => setOverrides(overrides.filter((_, j) => j !== i))}>Remove</button>
+          <h4 id="gv-permissions" style={{ marginBottom: '0.4rem' }}>Permissions — {editing.full_name}</h4>
+          <PermissionMatrix mode="individual" modules={modules} roleRights={roleRightsMap} overrides={overrides} onChange={setOverrides} />
+          {otherOverrides.length > 0 && (
+            <div style={{ marginTop: '0.75rem' }}>
+              <p style={{ margin: '0 0 0.4rem' }}><strong>Other individual permissions</strong></p>
+              {otherOverrides.map((o) => (
+                <div key={o.right_key} style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '0.4rem' }}>
+                  <span>{o.right_key}</span>
+                  <ToneBadge tone={o.effect === 'grant' ? 'ok' : 'muted'}>{o.effect === 'grant' ? 'Granted' : 'Revoked'}</ToneBadge>
+                  <button className="gv-btn-secondary" onClick={() => setOverride(o.right_key, 'role')}>From role</button>
+                </div>
+              ))}
             </div>
-          ))}
-          <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
-            <input value={newOverride.right_key} onChange={(e) => setNewOverride({ ...newOverride, right_key: e.target.value })} style={{ ...inputStyle, flex: '1 1 14rem' }} placeholder="Right key, e.g. workshop.charge_loss" />
+          )}
+          <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginTop: '0.75rem' }}>
+            <input value={newOverride.right_key} onChange={(e) => setNewOverride({ ...newOverride, right_key: e.target.value })} style={{ ...inputStyle, flex: '1 1 14rem' }} placeholder="Specific permission, e.g. workshop.charge_loss" />
             <select value={newOverride.effect} onChange={(e) => setNewOverride({ ...newOverride, effect: e.target.value })} style={inputStyle}>
-              <option value="grant">grant</option>
-              <option value="revoke">revoke</option>
+              <option value="grant">Granted</option>
+              <option value="revoke">Revoked</option>
             </select>
-            <button className="gv-btn-secondary" onClick={() => { if (newOverride.right_key.trim()) { setOverrides([...overrides, { right_key: newOverride.right_key.trim(), effect: newOverride.effect }]); setNewOverride({ right_key: '', effect: 'grant' }); } }}>Add override</button>
-            <button className="gv-btn-secondary" disabled={busy} onClick={saveOverrides}>Save overrides</button>
+            <button className="gv-btn-secondary" onClick={() => { if (newOverride.right_key.trim()) { setOverride(newOverride.right_key.trim(), newOverride.effect as 'grant' | 'revoke'); setNewOverride({ right_key: '', effect: 'grant' }); } }}>Add</button>
+            <button className="gv-btn" disabled={busy} onClick={saveOverrides} style={{ width: 'auto' }}>{busy ? 'Saving…' : 'Save permissions'}</button>
           </div>
         </div>
       ) : (
@@ -480,7 +506,7 @@ export default function CompanyStaffPage() {
                   <span><span className="gv-muted">Authenticator: </span>{detailsStaff.totp_enrolled ? 'Enrolled' : 'Not enrolled'}</span>
                   <span><span className="gv-muted">Last sign-in: </span>{detailsStaff.last_login_at ? new Date(detailsStaff.last_login_at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : 'Never'}</span>
                   <span>
-                    <span className="gv-muted">Rights overrides: </span>
+                    <span className="gv-muted">Individual permissions: </span>
                     {detailsOverrides === null ? 'Loading…' : detailsOverrides.length === 0 ? 'None' : detailsOverrides.map((o) => `${o.effect} ${o.right_key}`).join(', ')}
                   </span>
                   {showDeleted && detailsStaff.delete_reason && <span><span className="gv-muted">Delete reason: </span>{detailsStaff.delete_reason}</span>}

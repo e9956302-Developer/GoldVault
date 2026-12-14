@@ -394,7 +394,7 @@ export default function GoldCashPage() {
             <ActionButton action="post" disabled={busy} onClick={() => { setPostConfirm(d); setReturnFor(null); }}>
               Post
             </ActionButton>
-            <ActionButton action="delete" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
+            <ActionButton action="delete" pageKey="gold_cash" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
               Delete
             </ActionButton>
           </>

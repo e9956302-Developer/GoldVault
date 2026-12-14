@@ -682,7 +682,7 @@ export default function OldGoldPurchasePage() {
             <ActionButton action="post" disabled={busy} onClick={() => void openPostConfirm(d)}>
               Post
             </ActionButton>
-            <ActionButton action="delete" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
+            <ActionButton action="delete" pageKey="old_gold_purchase" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
               Delete
             </ActionButton>
           </>

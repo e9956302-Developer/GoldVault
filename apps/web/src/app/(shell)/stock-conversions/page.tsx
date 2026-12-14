@@ -435,7 +435,7 @@ export default function StockConversionsPage() {
             <ActionButton action="post" disabled={busy} onClick={() => void openPostConfirm(d)}>
               Post
             </ActionButton>
-            <ActionButton action="delete" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
+            <ActionButton action="delete" pageKey="stock_conversion" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
               Delete
             </ActionButton>
           </>

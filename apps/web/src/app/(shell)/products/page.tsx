@@ -311,7 +311,7 @@ export default function ProductsPage() {
               
               Rename
             </ActionButton>
-            <ActionButton action="delete" onClick={() => { setDeletingCat(c.id); setCatReason(''); }}>
+            <ActionButton action="delete" pageKey="products.products" onClick={() => { setDeletingCat(c.id); setCatReason(''); }}>
               
               Delete
             </ActionButton>
@@ -336,7 +336,7 @@ export default function ProductsPage() {
               
               Edit
             </ActionButton>
-            <ActionButton action="delete" onClick={() => { setDeletingId(p.id); setDeleteReason(''); }}>
+            <ActionButton action="delete" pageKey="products.products" onClick={() => { setDeletingId(p.id); setDeleteReason(''); }}>
               
               Delete
             </ActionButton>

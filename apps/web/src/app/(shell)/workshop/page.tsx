@@ -613,7 +613,7 @@ export default function WorkshopPage() {
             <ActionButton action="post" disabled={busy} onClick={() => { setPostConfirm(d); setReturnFor(null); setCloseFor(null); }}>
               Issue (Post)
             </ActionButton>
-            <ActionButton action="delete" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
+            <ActionButton action="delete" pageKey="workshop.job_cards" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
               Delete
             </ActionButton>
           </>

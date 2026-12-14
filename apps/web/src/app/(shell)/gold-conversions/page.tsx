@@ -378,7 +378,7 @@ export default function GoldConversionsPage() {
             <ActionButton action="post" disabled={busy} onClick={() => { setPostConfirm(d); setReturnFor(null); setReturnConfirm(false); }}>
               Post
             </ActionButton>
-            <ActionButton action="delete" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
+            <ActionButton action="delete" pageKey="gold_conversion" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
               Delete
             </ActionButton>
           </>

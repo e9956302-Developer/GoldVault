@@ -508,7 +508,7 @@ function BalanceSection(props: SectionShared & {
               
               Post
             </ActionButton>
-            <ActionButton action="delete" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
+            <ActionButton action="delete" pageKey="expenses" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
               
               Delete
             </ActionButton>
@@ -1048,7 +1048,7 @@ function StockSection(props: SectionShared & {
               
               Post
             </ActionButton>
-            <ActionButton action="delete" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
+            <ActionButton action="delete" pageKey="expenses" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
               
               Delete
             </ActionButton>

@@ -863,7 +863,7 @@ export default function HrPage() {
             <ActionButton action="post" disabled={busy} onClick={() => setAdvPostConfirm(d)}>
               Post
             </ActionButton>
-            <ActionButton action="delete" onClick={() => { setAdvDeletingId(d.id); setAdvDeleteReason(''); }}>
+            <ActionButton action="delete" pageKey="hr_payroll.payroll" onClick={() => { setAdvDeletingId(d.id); setAdvDeleteReason(''); }}>
               Delete
             </ActionButton>
           </>
@@ -885,7 +885,7 @@ export default function HrPage() {
             <ActionButton action="edit" onClick={() => openBonusEdit(d)}>
               Edit
             </ActionButton>
-            <ActionButton action="delete" onClick={() => { setBonusDeletingId(d.id); setBonusDeleteReason(''); }}>
+            <ActionButton action="delete" pageKey="hr_payroll.payroll" onClick={() => { setBonusDeletingId(d.id); setBonusDeleteReason(''); }}>
               Delete
             </ActionButton>
           </>
@@ -903,7 +903,7 @@ export default function HrPage() {
     return (
       <>
         {!payShowDeleted && d.status === 'draft' && (
-          <ActionButton action="delete" onClick={() => { setPayDeletingId(d.id); setPayDeleteReason(''); }}>
+          <ActionButton action="delete" pageKey="hr_payroll.payroll" onClick={() => { setPayDeletingId(d.id); setPayDeleteReason(''); }}>
             Delete draft
           </ActionButton>
         )}

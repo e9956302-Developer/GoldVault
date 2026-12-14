@@ -595,7 +595,7 @@ export default function TransfersPage() {
             <ActionButton action="dispatch" disabled={busy} onClick={() => { setDispatchConfirm(d); setReceiveFor(null); setReturnFor(null); }}>
               Dispatch
             </ActionButton>
-            <ActionButton action="delete" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
+            <ActionButton action="delete" pageKey="inter_branch_transfer" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
               Delete
             </ActionButton>
           </>
@@ -631,7 +631,7 @@ export default function TransfersPage() {
             <ActionButton action="post" disabled={busy} onClick={() => setCtPostConfirm(d)}>
               Post
             </ActionButton>
-            <ActionButton action="delete" onClick={() => { setCtDeletingId(d.id); setCtDeleteReason(''); }}>
+            <ActionButton action="delete" pageKey="inter_branch_transfer" onClick={() => { setCtDeletingId(d.id); setCtDeleteReason(''); }}>
               Delete
             </ActionButton>
           </>
