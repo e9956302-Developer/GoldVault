@@ -11,6 +11,7 @@ import {
 } from '@/components/record-actions';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { SummaryStrip } from '@/components/summary-strip';
+import { PrintButton } from '@/components/print-button';
 
 // Expenses (EXP / EXPR) and Gold Expenses (GE / GER) — spec section 5.
 // Expenses are shop costs: posting moves cash (and/or gold) OUT of the
@@ -461,6 +462,7 @@ export default function ExpensesPage() {
   function docActions(d: DocRow) {
     return (
       <>
+        {!showDeleted && <PrintButton docType={kind === 'gold' ? 'gold_expense' : 'expense'} id={d.id} />}
         {!showDeleted && d.status === 'draft' && !d.is_return && (
           <>
             <ActionButton action="edit" onClick={() => openEdit(d)}>

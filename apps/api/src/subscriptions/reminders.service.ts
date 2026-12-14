@@ -1,6 +1,6 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { DbService } from '../db/db.service';
-import { deriveBranchStatus, BranchSubRow } from './subscription-status';
+import { deriveBranchStatus, isoDay, BranchSubRow } from './subscription-status';
 import { NotificationsService, NotificationRow } from '../notifications/notifications.service';
 
 /**
@@ -41,7 +41,7 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
       );
       for (const row of rows) {
         const derived = deriveBranchStatus(row as BranchSubRow, today);
-        const periodEnd = String(row.current_period_end).slice(0, 10);
+        const periodEnd = isoDay(row.current_period_end);
         const daysLeft = Math.round(
           (new Date(`${periodEnd}T00:00:00Z`).getTime() - new Date(`${today}T00:00:00Z`).getTime()) / 86400000,
         );
@@ -88,7 +88,7 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
       );
       for (const row of subs) {
         const derived = deriveBranchStatus(row as BranchSubRow, today);
-        const periodEnd = String(row.current_period_end).slice(0, 10);
+        const periodEnd = isoDay(row.current_period_end);
         const daysLeft = Math.round(
           (new Date(`${periodEnd}T00:00:00Z`).getTime() - new Date(`${today}T00:00:00Z`).getTime()) / 86400000,
         );

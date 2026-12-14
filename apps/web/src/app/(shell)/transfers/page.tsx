@@ -6,6 +6,7 @@ import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, type StripKey } from '@/components/shortcut-strip';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { SummaryStrip } from '@/components/summary-strip';
+import { PrintButton } from '@/components/print-button';
 import {
   ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsDialog,
   InlineDeleteConfirm, ListEmpty, ListLoading,
@@ -585,6 +586,7 @@ export default function TransfersPage() {
   function docActions(d: TransferRow) {
     return (
       <>
+        {!showDeleted && <PrintButton docType="inter_branch_transfer" id={d.id} />}
         {!showDeleted && d.status === 'draft' && !d.is_return && (
           <>
             <ActionButton action="edit" onClick={() => void openEdit(d)}>
@@ -620,6 +622,7 @@ export default function TransfersPage() {
   function ctActions(d: CTRow) {
     return (
       <>
+        {!ctShowDeleted && <PrintButton docType="counter_transfer" id={d.id} />}
         {!ctShowDeleted && d.status === 'draft' && (
           <>
             <ActionButton action="edit" onClick={() => openCtEdit(d)}>

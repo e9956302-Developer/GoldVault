@@ -6,6 +6,7 @@ import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { SummaryStrip } from '@/components/summary-strip';
+import { PrintButton } from '@/components/print-button';
 import {
   ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsDialog,
   InlineDeleteConfirm, ListEmpty, ListLoading,
@@ -707,6 +708,7 @@ export default function JewelleryOrderPage() {
   function docActions(d: DocRow) {
     return (
       <>
+        {!showDeleted && <PrintButton docType="jewellery_order" id={d.id} />}
         {!showDeleted && d.status === 'draft' && !d.is_return && (
           <>
             <ActionButton action="edit" onClick={() => openEdit(d)}>

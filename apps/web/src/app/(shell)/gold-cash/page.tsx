@@ -11,6 +11,7 @@ import {
 } from '@/components/record-actions';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { SummaryStrip } from '@/components/summary-strip';
+import { PrintButton } from '@/components/print-button';
 
 // Gold / Cash Receive & Payment (spec sections 4/5A; conversion decision 21).
 // Documents are header-only: two gold/cash legs plus an optional conversion
@@ -384,6 +385,7 @@ export default function GoldCashPage() {
   function docActions(d: DocRow) {
     return (
       <>
+        {!showDeleted && <PrintButton docType="gold_cash" id={d.id} />}
         {!showDeleted && d.status === 'draft' && !d.is_return && (
           <>
             <ActionButton action="edit" onClick={() => openEdit(d)}>

@@ -4,6 +4,7 @@ import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { SummaryStrip } from '@/components/summary-strip';
+import { PrintButton } from '@/components/print-button';
 import {
   ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsDialog,
   InlineDeleteConfirm, ListEmpty, ListLoading,
@@ -625,6 +626,7 @@ export default function SalesPage() {
   function docActions(d: DocRow) {
     return (
       <>
+        {!showDeleted && <PrintButton docType="ready_made_sale" id={d.id} />}
         {!showDeleted && d.status === 'draft' && !d.is_return && (
           <>
             <ActionButton action="edit" onClick={() => void openEdit(d)}>

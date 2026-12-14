@@ -30,7 +30,10 @@ export class SubscriptionsOpsService {
   async companySubscriptions(user: AuthedUser, companyId: string) {
     this.requirePlatform(user);
     const rows = await this.db.platformQuery(
-      `SELECT bs.*, b.name AS branch_name, b.code AS branch_code
+      `SELECT bs.*, bs.starts_on::text AS starts_on, bs.trial_ends_on::text AS trial_ends_on,
+              bs.current_period_start::text AS current_period_start,
+              bs.current_period_end::text AS current_period_end, bs.grace_ends_on::text AS grace_ends_on,
+              b.name AS branch_name, b.code AS branch_code
          FROM branch_subscriptions bs JOIN branches b ON b.id = bs.branch_id
         WHERE bs.company_id = $1 AND bs.deleted_at IS NULL ORDER BY b.name`,
       [companyId],
@@ -124,7 +127,10 @@ export class SubscriptionsOpsService {
     // Per-branch packages (Batch 3): EVERY branch, with its own plan —
     // a branch with no subscription yet still lists (plan/status null).
     const branches = await this.db.platformQuery(
-      `SELECT bs.*, b.id AS branch_id, b.name AS branch_name, b.code AS branch_code,
+      `SELECT bs.*, bs.starts_on::text AS starts_on, bs.trial_ends_on::text AS trial_ends_on,
+              bs.current_period_start::text AS current_period_start,
+              bs.current_period_end::text AS current_period_end, bs.grace_ends_on::text AS grace_ends_on,
+              b.id AS branch_id, b.name AS branch_name, b.code AS branch_code,
               COALESCE(bs.snapshot->>'plan_name', p.name) AS plan_name
          FROM branches b
          LEFT JOIN branch_subscriptions bs ON bs.branch_id = b.id AND bs.deleted_at IS NULL

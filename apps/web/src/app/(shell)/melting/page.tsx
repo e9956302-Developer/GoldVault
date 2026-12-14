@@ -6,6 +6,7 @@ import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, type StripKey } from '@/components/shortcut-strip';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { SummaryStrip } from '@/components/summary-strip';
+import { PrintButton } from '@/components/print-button';
 import {
   ActionButton, ActionStack, ConfirmAction, DeletedBadge, DetailsDialog,
   InlineDeleteConfirm, ListEmpty, ListLoading,
@@ -504,6 +505,7 @@ export default function MeltingPage() {
   function jobActions(j: JobRow) {
     return (
       <>
+        {!showDeleted && <PrintButton docType="melting" id={j.id} />}
         {!showDeleted && j.status === 'draft' && !j.is_return && (
           <>
             <ActionButton action="edit" onClick={() => void openEdit(j)}>

@@ -9,6 +9,7 @@ import {
 } from '@/components/record-actions';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { SummaryStrip } from '@/components/summary-strip';
+import { PrintButton } from '@/components/print-button';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
 
@@ -368,6 +369,7 @@ export default function GoldConversionsPage() {
   function docActions(d: DocRow) {
     return (
       <>
+        {!showDeleted && <PrintButton docType="gold_conversion" id={d.id} />}
         {!showDeleted && d.status === 'draft' && !d.is_return && (
           <>
             <ActionButton action="edit" onClick={() => openEdit(d)}>

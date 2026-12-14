@@ -53,7 +53,16 @@ function fmtSetAt(iso: string): string {
   return `${date}, ${time}`;
 }
 function fmtRs(v: string | number): string {
-  return Number(v).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+  const n = Number(v);
+  return Number.isFinite(n) ? n.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 }) : '—';
+}
+// API null (no rate) arrives as {} through the JSON client — only an
+// entry with a real positive rate counts as set; anything else is the
+// clear empty state, never NaN.
+function validRate(e: RateEntry | null | undefined): RateEntry | null {
+  if (!e) return null;
+  const n = Number((e as RateEntry).rate);
+  return Number.isFinite(n) && n > 0 ? e : null;
 }
 
 // Branches & Outlets (Company Admin): edit branch details only — branches
@@ -95,7 +104,7 @@ export default function CompanyBranchesPage() {
   const loadRates = useCallback(async (list: Branch[]) => {
     const out: Record<string, RateEntry | null> = {};
     await Promise.all(list.map(async (b) => {
-      try { out[b.id] = await api<RateEntry | null>(`/gold-rates/current?branchId=${b.id}`); }
+      try { out[b.id] = validRate(await api<RateEntry | null>(`/gold-rates/current?branchId=${b.id}`)); }
       catch { out[b.id] = null; }
     }));
     setCurrentRates(out);
@@ -261,8 +270,8 @@ export default function CompanyBranchesPage() {
       {rows && rows.length > 0 && (
         <>
         <RecordPagerBar pager={pager} noun="branches" />
-        <div className="gv-table-wrap">
-        <table className="gv-table" style={{ width: '100%' }}>
+        <div className="gv-table-wrap gv-branches-wrap">
+        <table className="gv-table gv-branches-table" style={{ width: '100%' }}>
           <thead><tr><th>Branch</th><th>Status</th><th>Opened</th><th>Plan</th><th>Gold rate (Rs / g)</th><th className="gv-num">Counters</th><th className="gv-num">Staff</th><th>Action</th></tr></thead>
           <tbody>
             {pager.pageRows.map((b) => (
@@ -272,7 +281,7 @@ export default function CompanyBranchesPage() {
                   <strong>{b.name}</strong>
                   <div className="gv-muted">{b.code}</div>
                 </td>
-                <td style={{ whiteSpace: 'nowrap' }}>
+                <td>
                   {(
                     <StatusSwitch
                       checked={b.is_active}
@@ -282,10 +291,10 @@ export default function CompanyBranchesPage() {
                     />
                   )}
                 </td>
-                <td style={{ whiteSpace: 'nowrap' }}>
+                <td>
                   {b.is_opened ? <ToneBadge tone="ok">Opened</ToneBadge> : <ToneBadge tone="muted">Not opened</ToneBadge>}
                 </td>
-                <td style={{ whiteSpace: 'nowrap' }}>
+                <td>
                   {b.plan_name ? (
                     <>
                       {b.plan_name}
@@ -307,7 +316,7 @@ export default function CompanyBranchesPage() {
                 </td>
                 <td className="gv-num">{b.counter_count ?? '—'}</td>
                 <td className="gv-num">{b.staff_count ?? '—'}</td>
-                <td style={{ whiteSpace: 'nowrap' }}>
+                <td>
                   {rateFormBranch === b.id ? (
                     <div style={{ minWidth: 'min(14rem, 70vw)', whiteSpace: 'normal' }}>
                       <input autoFocus inputMode="decimal" aria-label={`New gold rate for ${b.name}, rupees per gram`} placeholder="Rs per gram" value={rateInput} onChange={(e) => setRateInput(e.target.value)} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%', marginBottom: '0.45rem' }} />
@@ -323,12 +332,12 @@ export default function CompanyBranchesPage() {
                       </ActionStack>
                     </div>
                   ) : (
-                    <>
+                    <ActionStack>
                       <ActionButton action="details" onClick={() => setDetailsId(b.id)}>
                         Details
                       </ActionButton>
                       {branchActions(b)}
-                    </>
+                    </ActionStack>
                   )}
                 </td>
               </tr>

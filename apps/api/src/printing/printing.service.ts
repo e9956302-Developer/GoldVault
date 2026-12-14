@@ -30,20 +30,49 @@ interface VoucherCfg {
   /** How a line names its product: direct product_id (default), via the
    *  sold stock item (sales), or not at all (old-gold lines). */
   linesProduct?: 'direct' | 'stock_item' | null;
+  /** Right that gates viewing/printing this family (same as page view). */
+  right: string;
+  /** Branch column on head when not branch_id (inter-branch: from_branch). */
+  branchCol?: string;
+  /** Extra named joins (expense type, from/to branch/counter, target). */
+  extraSelect?: string; extraJoins?: string;
+  /** Second line set (stock conversion IN lines) exposed as in_lines. */
+  inLines?: string;
 }
 const VOUCHER_TABLES: Record<string, VoucherCfg> = {
-  gold_cast: { head: 'gold_cast_documents', lines: 'gold_cast_lines', linesFk: 'document_id' },
-  gold_cast_jewellery: { head: 'gold_cast_jewellery_documents', lines: 'gold_cast_jewellery_lines', linesFk: 'document_id' },
-  jewellery_order: { head: 'jewellery_order_documents', lines: 'jewellery_order_lines', linesFk: 'document_id' },
-  jewellery_receive: { head: 'jewellery_receive_documents', lines: 'jewellery_receive_lines', linesFk: 'document_id' },
-  gold_cash: { head: 'gold_cash_documents' },
-  old_gold_purchase: { head: 'old_gold_purchase_documents', lines: 'old_gold_purchase_lines', linesFk: 'document_id', linesProduct: null },
-  ready_made_sale: { head: 'sales_documents', lines: 'sales_lines', linesFk: 'document_id', linesProduct: 'stock_item' },
-  repair_job: { head: 'repair_documents' },
-  workshop_job: { head: 'workshop_documents', lines: 'workshop_issue_lines', linesFk: 'document_id', party: false, karigar: true },
-  workshop_return: { head: 'workshop_returns', lines: 'workshop_return_lines', linesFk: 'return_id', party: false, branchViaJob: true },
-  melting: { head: 'melting_documents', lines: 'melting_issue_lines', linesFk: 'document_id' },
+  gold_cast: { right: 'gold_cast.create', head: 'gold_cast_documents', lines: 'gold_cast_lines', linesFk: 'document_id' },
+  gold_cast_jewellery: { right: 'gold_cast_jewellery.create', head: 'gold_cast_jewellery_documents', lines: 'gold_cast_jewellery_lines', linesFk: 'document_id' },
+  jewellery_order: { right: 'jewellery_order.create', head: 'jewellery_order_documents', lines: 'jewellery_order_lines', linesFk: 'document_id' },
+  jewellery_receive: { right: 'jewellery_receive.create', head: 'jewellery_receive_documents', lines: 'jewellery_receive_lines', linesFk: 'document_id' },
+  gold_cash: { right: 'gold_cash.create', head: 'gold_cash_documents' },
+  old_gold_purchase: { right: 'old_gold_purchase.create', head: 'old_gold_purchase_documents', lines: 'old_gold_purchase_lines', linesFk: 'document_id', linesProduct: null },
+  ready_made_sale: { right: 'ready_made_sales.create', head: 'sales_documents', lines: 'sales_lines', linesFk: 'document_id', linesProduct: 'stock_item' },
+  repair_job: { right: 'repair_jobs.create', head: 'repair_documents' },
+  workshop_job: { right: 'workshop.create', head: 'workshop_documents', lines: 'workshop_issue_lines', linesFk: 'document_id', party: false, karigar: true },
+  workshop_return: { right: 'workshop.return', head: 'workshop_returns', lines: 'workshop_return_lines', linesFk: 'return_id', party: false, branchViaJob: true },
+  melting: { right: 'melting_refining.create', head: 'melting_documents', lines: 'melting_issue_lines', linesFk: 'document_id' },
+  expense: { right: 'expenses.create', head: 'expense_documents', party: false,
+    extraSelect: 'et.name AS expense_type_name',
+    extraJoins: 'LEFT JOIN expense_types et ON et.id = d.expense_type_id AND et.company_id = $2' },
+  gold_expense: { right: 'expenses.create', head: 'gold_expense_documents', party: false,
+    extraSelect: 'et.name AS expense_type_name',
+    extraJoins: 'LEFT JOIN expense_types et ON et.id = d.expense_type_id AND et.company_id = $2' },
+  gold_conversion: { right: 'gold_conversion.create', head: 'conversion_documents' },
+  stock_conversion: { right: 'stock_conversion.create', head: 'stock_conversion_documents',
+    lines: 'stock_conversion_lines', linesFk: 'document_id', inLines: 'stock_conversion_in_lines', party: false,
+    extraSelect: 'tp.name AS target_product_name',
+    extraJoins: 'LEFT JOIN products tp ON tp.id = d.target_product_id AND tp.company_id = $2' },
+  inter_branch_transfer: { right: 'inter_branch_transfer.create', head: 'transfer_documents',
+    lines: 'transfer_lines', linesFk: 'document_id', party: false, branchCol: 'from_branch_id',
+    extraSelect: 'fb.name AS from_branch_name, tb.name AS to_branch_name',
+    extraJoins: 'LEFT JOIN branches fb ON fb.id = d.from_branch_id AND fb.company_id = $2 LEFT JOIN branches tb ON tb.id = d.to_branch_id AND tb.company_id = $2' },
+  counter_transfer: { right: 'counter_transfer.create', head: 'counter_transfer_documents', party: false,
+    extraSelect: 'fc.name AS from_counter_name, tc.name AS to_counter_name',
+    extraJoins: 'LEFT JOIN counter_sessions fs ON fs.id = d.from_session_id AND fs.company_id = $2 LEFT JOIN cash_counters fc ON fc.id = fs.counter_id AND fc.company_id = $2 LEFT JOIN counter_sessions ts ON ts.id = d.to_session_id AND ts.company_id = $2 LEFT JOIN cash_counters tc ON tc.id = ts.counter_id AND tc.company_id = $2' },
 };
+
+/** Print doc types the API serves (web print buttons key off these). */
+export const PRINT_DOC_TYPES = [...Object.keys(VOUCHER_TABLES), 'payslip'];
 
 @Injectable()
 export class PrintingService {
@@ -190,17 +219,17 @@ export class PrintingService {
       const branch = await client.query(
         `SELECT * FROM print_templates WHERE company_id = $1 AND branch_id = $2 AND doc_type = $3 AND is_active = true AND deleted_at IS NULL
           ORDER BY created_at DESC LIMIT 1`, [companyId, branchId, docType]);
-      if (branch.rows[0]) return branch.rows[0];
+      if (branch.rows[0]) return { ...branch.rows[0], _scope: 'branch' };
     }
     const own = await client.query(
       `SELECT * FROM print_templates WHERE company_id = $1 AND branch_id IS NULL AND doc_type = $2 AND is_active = true AND deleted_at IS NULL
         ORDER BY created_at DESC LIMIT 1`, [companyId, docType]);
-    if (own.rows[0]) return own.rows[0];
+    if (own.rows[0]) return { ...own.rows[0], _scope: 'company' };
     const platform = await client.query(
       `SELECT * FROM print_templates WHERE company_id IS NULL AND doc_type = $1 AND is_active = true AND deleted_at IS NULL
         ORDER BY created_at DESC LIMIT 1`, [docType]);
     if (!platform.rows[0]) throw new NotFoundException(`No print template for ${docType}`);
-    return platform.rows[0];
+    return { ...platform.rows[0], _scope: 'platform' };
   }
 
   // ---------------- Voucher data ----------------
@@ -223,13 +252,14 @@ export class PrintingService {
     const head = await client.query(
       `SELECT d.*,
               ${cfg.party === false ? 'NULL AS party_name, NULL AS party_mobile' : 'p.name AS party_name, p.mobile AS party_mobile'},
-              b.name AS branch_name${cfg.branchViaJob ? ', j.branch_id AS branch_id' : ''},
+              b.name AS branch_name${cfg.branchViaJob ? ', j.branch_id AS branch_id' : cfg.branchCol ? `, d.${cfg.branchCol} AS branch_id` : ''}${cfg.extraSelect ? `, ${cfg.extraSelect}` : ''},
               ${cfg.karigar ? 'ke.full_name AS karigar_name, kp.name AS karigar_party_name' : 'NULL AS karigar_name, NULL AS karigar_party_name'}
          FROM ${cfg.head} d
          ${cfg.party === false ? '' : 'LEFT JOIN parties p ON p.id = d.party_id AND p.company_id = $2'}
          ${cfg.branchViaJob
            ? 'LEFT JOIN workshop_documents j ON j.id = d.job_id AND j.company_id = $2 LEFT JOIN branches b ON b.id = j.branch_id AND b.company_id = $2'
-           : 'LEFT JOIN branches b ON b.id = d.branch_id AND b.company_id = $2'}
+           : `LEFT JOIN branches b ON b.id = d.${cfg.branchCol ?? 'branch_id'} AND b.company_id = $2`}
+         ${cfg.extraJoins ?? ''}
          ${cfg.karigar ? 'LEFT JOIN employees ke ON ke.id = d.karigar_employee_id AND ke.company_id = $2 LEFT JOIN parties kp ON kp.id = d.karigar_party_id AND kp.company_id = $2' : ''}
         WHERE d.id = $1 AND d.company_id = $2 AND d.deleted_at IS NULL`, [docId, companyId]);
     if (!head.rows[0]) throw new NotFoundException('Document not found');
@@ -252,6 +282,14 @@ export class PrintingService {
         cfg.linesProduct === null ? [docId] : [docId, companyId]);
       lines = lineRes.rows;
     }
+    let inLines: any[] = [];
+    if (cfg.inLines) {
+      const r = await client.query(
+        `SELECT l.*, pr.name AS product_name FROM ${cfg.inLines} l
+           LEFT JOIN products pr ON pr.id = l.product_id AND pr.company_id = $2
+          WHERE l.${cfg.linesFk} = $1 ORDER BY l.id`, [docId, companyId]);
+      inLines = r.rows;
+    }
     const h = head.rows[0];
     const data: any = {
       company_name: company.rows[0].name, company_code: company.rows[0].code,
@@ -259,7 +297,7 @@ export class PrintingService {
       company_software_name: company.rows[0].software_name,
       doc_no: h.company_doc_no, branch_serial: h.branch_serial_no,
       doc_date: h.doc_date ?? h.return_date,
-      ...h, lines,
+      ...h, lines, in_lines: inLines,
     };
     if (docType === 'gold_cast') {
       // REQ-138 print-data additions for the sample receipt design: line
@@ -282,7 +320,54 @@ export class PrintingService {
     return data;
   }
 
+  /** View/print gate: same right (and package module) as the family's
+   *  page view. Payslip rides payroll prepare. */
+  private assertPrintRight(user: AuthedUser, docType: string) {
+    if (docType === 'payslip') { requireRight(user, 'hr_payroll.prepare'); return; }
+    const cfg = VOUCHER_TABLES[docType];
+    if (!cfg) throw new BadRequestException(`Unknown voucher type: ${docType}`);
+    requireRight(user, cfg.right);
+  }
+
+  /** Print-data for the web print view: the saved record exactly as stored
+   *  (figures never recomputed) plus the resolved template — branch copy
+   *  first, company-wide fallback, platform default last. Resolution is
+   *  read-only: a customised branch template is never overwritten here. */
+  async printData(user: AuthedUser, docType: string, docId: string) {
+    this.assertPrintRight(user, docType);
+    return this.db.withTenant(user.companyId, async (client) => {
+      const record = await this.voucherData(client, user.companyId, docType, docId);
+      const t = await this.resolveTemplate(client, user.companyId, docType,
+        docType === 'payslip' ? null : (record as any).branch_id ?? null);
+      const body = renderTemplate(t.html_body, record);
+      return {
+        doc_type: docType,
+        record,
+        template: {
+          id: t.id, name: t.name, doc_type: t.doc_type, paper_size: t.paper_size,
+          html_body: t.html_body, css: t.css, scope: t._scope,
+          company_id: t.company_id, branch_id: t.branch_id ?? null,
+        },
+        html: wrapDocument(body, t.css, t.paper_size),
+      };
+    });
+  }
+
+  /** Single template view (own or platform default). */
+  async getTemplate(user: AuthedUser, id: string) {
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query(
+        `SELECT t.*, b.name AS branch_name FROM print_templates t
+           LEFT JOIN branches b ON b.id = t.branch_id AND b.company_id = t.company_id
+          WHERE t.id = $1 AND (t.company_id = $2 OR t.company_id IS NULL) AND t.deleted_at IS NULL`,
+        [id, user.companyId]);
+      if (!res.rows[0]) throw new NotFoundException('Template not found');
+      return res.rows[0];
+    });
+  }
+
   async renderVoucher(user: AuthedUser, docType: string, docId: string) {
+    this.assertPrintRight(user, docType);
     return this.db.withTenant(user.companyId, async (client) => {
       const data = await this.voucherData(client, user.companyId, docType, docId);
       const template = await this.resolveTemplate(client, user.companyId, docType,

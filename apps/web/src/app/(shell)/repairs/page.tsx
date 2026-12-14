@@ -7,6 +7,7 @@ import { formEnterChain, usePageShortcuts } from '@/components/use-page-shortcut
 import { ShortcutStrip, type StripKey } from '@/components/shortcut-strip';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { SummaryStrip } from '@/components/summary-strip';
+import { PrintButton } from '@/components/print-button';
 import {
   ActionButton, ActionStack, ConfirmAction, DeletedBadge, DetailsDialog,
   ListEmpty, ListLoading, ShowDeletedToggle, ToneBadge,
@@ -383,6 +384,7 @@ export default function RepairsPage() {
   function jobActions(j: RepairRow) {
     return (
       <>
+        {!showDeleted && <PrintButton docType="repair_job" id={j.id} />}
         {!showDeleted && !j.is_return && j.status === 'received' && (
           <ActionButton action="startWork" disabled={busy} onClick={() => setStatusConfirm({ job: j, status: 'in_workshop', label: 'Start work' })}>
             Start work

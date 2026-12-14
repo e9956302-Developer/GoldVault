@@ -24,7 +24,9 @@ $body$, '', 'A4'
 FROM (VALUES
   ('gold_cast'), ('gold_cast_jewellery'), ('jewellery_order'), ('jewellery_receive'),
   ('gold_cash'), ('old_gold_purchase'), ('ready_made_sale'), ('repair_job'),
-  ('workshop_job'), ('workshop_return'), ('melting')
+  ('workshop_job'), ('workshop_return'), ('melting'),
+  ('expense'), ('gold_expense'), ('gold_conversion'), ('stock_conversion'),
+  ('inter_branch_transfer'), ('counter_transfer')
 ) AS v(dt)
 WHERE NOT EXISTS (SELECT 1 FROM print_templates t WHERE t.company_id IS NULL AND t.doc_type = v.dt);
 

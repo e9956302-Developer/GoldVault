@@ -5,7 +5,7 @@ import { AuditService } from '../audit/audit.service';
 import { AuthedUser } from '../auth/auth.types';
 import { NotificationsService, NotificationRow } from '../notifications/notifications.service';
 import { computeBranchPlanTerms, round2 } from './branch-plan-terms';
-import { deriveBranchStatus, BranchSubRow } from './subscription-status';
+import { deriveBranchStatus, isoDay, BranchSubRow } from './subscription-status';
 import { seedBranchSampleTemplates } from '../printing/sample-templates';
 
 export interface BranchPlanResult {
@@ -109,8 +109,8 @@ export class BranchPlanService {
       current: current
         ? {
             status: current.status,
-            periodStart: String(current.current_period_start).slice(0, 10),
-            periodEnd: String(current.current_period_end).slice(0, 10),
+            periodStart: isoDay(current.current_period_start),
+            periodEnd: isoDay(current.current_period_end),
             price: Number(current.snapshot?.price ?? 0),
           }
         : null,

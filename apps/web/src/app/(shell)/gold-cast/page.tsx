@@ -4,6 +4,7 @@ import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { SummaryStrip } from '@/components/summary-strip';
+import { PrintButton } from '@/components/print-button';
 import {
   ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsDialog,
   InlineDeleteConfirm, ListEmpty, ListLoading,
@@ -85,6 +86,14 @@ interface RateEntry {
   set_by_name: string | null; change?: string | null;
 }
 
+// API null (no rate) arrives as {} through the JSON client — only an
+// entry with a real positive rate counts; else clear empty state.
+function validRate(e: RateEntry | null | undefined): RateEntry | null {
+  if (!e) return null;
+  const n = Number((e as RateEntry).rate);
+  return Number.isFinite(n) && n > 0 ? e : null;
+}
+
 interface CartLine {
   productId: string;
   castWeight: string;
@@ -108,7 +117,7 @@ function fmtGold4(v: string | number): string {
   return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 4, maximumFractionDigits: 4 });
 }
 function fmtRs(v: string | number): string {
-  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const n = Number(v); return Number.isFinite(n) ? n.toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '—';
 }
 function fmtSetAt(iso: string): string {
   const d = new Date(iso);
@@ -347,14 +356,14 @@ export default function GoldCastPage() {
   const canSetRate = !!me && (me.rights.includes('*') || me.rights.includes('gold_rate.set'));
   const resolveRateForDate = useCallback(async (dateStr: string, applyPrefill: boolean) => {
     try {
-      const entry = await api<RateEntry | null>(`/gold-rates/current?date=${encodeURIComponent(dateStr)}`);
+      const entry = validRate(await api<RateEntry | null>(`/gold-rates/current?date=${encodeURIComponent(dateStr)}`));
       setRateEntry(entry);
       if (applyPrefill) setFGoldRate(entry ? String(entry.rate) : '');
     } catch { /* register read is best-effort; the field stays editable */ }
   }, []);
   const resolveCurrentRate = useCallback(async () => {
     try {
-      setCurrentRate(await api<RateEntry | null>('/gold-rates/current'));
+      setCurrentRate(validRate(await api<RateEntry | null>('/gold-rates/current')));
     } catch { /* same */ }
   }, []);
   useEffect(() => {
@@ -680,6 +689,7 @@ export default function GoldCastPage() {
   function docActions(d: DocRow) {
     return (
       <>
+        {!showDeleted && <PrintButton docType="gold_cast" id={d.id} />}
     {!showDeleted && d.status === 'draft' && !d.is_return && (
       <>
         <ActionButton action="edit" onClick={() => openEdit(d)}>

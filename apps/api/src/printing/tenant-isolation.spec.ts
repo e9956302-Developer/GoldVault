@@ -12,7 +12,7 @@ import { PrintingService } from './printing.service';
 const user: any = {
   employeeId: 'emp-1', companyId: 'co-1', branchId: 'br-1',
   sessionId: 's1', deviceId: null, isPlatform: false, roles: ['Owner'],
-  rights: ['*'], modules: ['reports'], pages: [], totpPending: false,
+  rights: ['*'], modules: ['reports', 'gold_cast', 'gold_cash', 'workshop', 'ready_made_sales', 'hr_payroll'], pages: [], totpPending: false,
 };
 
 type Handler = (sql: string, params: any[]) => any[] | undefined;

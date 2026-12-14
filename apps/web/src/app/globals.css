@@ -1419,3 +1419,15 @@ html[data-gv-theme="midnight"] .gv-summary-value {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.45; }
 }
+
+/* Company Branches table containment (Rule 12): fits page width at
+   desktop, action buttons never cut off; narrow screens scroll only
+   inside gv-table-wrap. */
+.gv-table-wrap .gv-table.gv-branches-table { min-width: 0; }
+.gv-branches-table th, .gv-branches-table td { overflow-wrap: anywhere; }
+.gv-branches-table .gv-action-stack > button { min-width: 0; white-space: normal; }
+@media (max-width: 48rem) {
+  .gv-table-wrap .gv-table.gv-branches-table { min-width: 36rem; }
+  .gv-branches-table .gv-action-stack > button { min-width: max-content; white-space: nowrap; }
+}
+.gv-branches-wrap { width: 100%; max-width: 100%; min-width: 0; overflow-x: auto; }

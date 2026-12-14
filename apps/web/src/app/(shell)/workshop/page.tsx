@@ -6,6 +6,7 @@ import { formEnterChain, usePageShortcuts } from '@/components/use-page-shortcut
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { SummaryStrip } from '@/components/summary-strip';
+import { PrintButton } from '@/components/print-button';
 import {
   ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsDialog,
   InlineDeleteConfirm, ListEmpty, ListLoading,
@@ -603,6 +604,7 @@ export default function WorkshopPage() {
   function jobActions(d: JobRow) {
     return (
       <>
+        {!showDeleted && <PrintButton docType="workshop_job" id={d.id} />}
         {!showDeleted && d.status === 'draft' && (
           <>
             <ActionButton action="edit" onClick={() => void openEdit(d)}>
@@ -943,7 +945,8 @@ export default function WorkshopPage() {
           {view.returns.map((r) => (
             <div key={r.id} style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '0.75rem 1rem', marginBottom: '0.75rem' }}>
               <p style={{ margin: '0 0 0.35rem' }}>
-                <strong>{r.company_doc_no ?? '—'}</strong> <span className="gv-muted">{r.branch_serial_no ?? ''}</span> · {fmtDate(r.return_date)} ·
+                <strong>{r.company_doc_no ?? '—'}</strong> <span className="gv-muted">{r.branch_serial_no ?? ''}</span> · {fmtDate(r.return_date)} ·{' '}
+                <PrintButton docType="workshop_return" id={r.id} /> ·
                 Returned <strong>{fmtGold(r.total_returned)} g</strong>
                 {Number(r.settled_loss) > 0 && (
                   <> · Settled loss <strong>{fmtGold(r.settled_loss)} g</strong> — waived {fmtGold(r.waived_loss)} g · charged in gold {fmtGold(r.charged_gold)} g ·

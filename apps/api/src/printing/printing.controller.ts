@@ -27,6 +27,8 @@ export class PrintingController {
   listTemplates(@CurrentUser() user: AuthedUser, @Query('docType') docType?: string, @Query('deleted') deleted?: string, @Query('branchId') branchId?: string) {
     return this.svc.listTemplates(user, docType, deleted === '1', branchId);
   }
+  @Get('templates/:id')
+  getTemplate(@CurrentUser() user: AuthedUser, @Param('id') id: string) { return this.svc.getTemplate(user, id); }
   @Post('templates')
   saveTemplate(@CurrentUser() user: AuthedUser, @Body() dto: SaveTemplateDto) { return this.svc.saveTemplate(user, dto); }
   @Delete('templates/:id')
@@ -37,6 +39,11 @@ export class PrintingController {
   restoreTemplate(@CurrentUser() user: AuthedUser, @Param('id') id: string) { return this.svc.restoreTemplate(user, id); }
   @Post('templates/:id/restore-sample')
   restoreSampleTemplate(@CurrentUser() user: AuthedUser, @Param('id') id: string) { return this.svc.restoreSampleTemplate(user, id); }
+
+  @Get('data/:docType/:docId')
+  printData(@CurrentUser() user: AuthedUser, @Param('docType') docType: string, @Param('docId') docId: string) {
+    return this.svc.printData(user, docType, docId);
+  }
 
   @Get('voucher/:docType/:docId')
   async voucher(@CurrentUser() user: AuthedUser, @Param('docType') docType: string,
