@@ -1,9 +1,9 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
 import { StorageService } from './storage.service';
 import { AuthedUser } from '../auth/auth.types';
-import { requireRight } from '../auth/rights';
+import { isManagementOnlyAccount, requireRight } from '../auth/rights';
 
 const MAX_FILE_BYTES = 10 * 1024 * 1024; // per-file size limit (spec 9.8)
 
@@ -89,6 +89,18 @@ export class AttachmentsService {
     return user.isPlatform && PLATFORM_ENTITY_TABLES.has(entityTable);
   }
 
+  /** Company Admin = management only: an Owner reaches attachments on
+   *  subscription payments/invoices (payment proofs) only; every other
+   *  entity's attachments are employee operations. Returns true when the
+   *  Owner-management path applies (no attachments.upload right needed). */
+  private ownerManagementEntity(user: AuthedUser, entityTable: string): boolean {
+    if (!isManagementOnlyAccount(user)) return false;
+    if (!PLATFORM_ENTITY_TABLES.has(entityTable)) {
+      throw new ForbiddenException('Company Admin accounts manage the company and do not run operations. Use an employee account for operations.');
+    }
+    return true;
+  }
+
   /** Verify the attachment target exists inside the caller's company
    *  (or, for platform users, is a subscription payment/invoice). */
   private async assertEntityOwned(
@@ -114,7 +126,7 @@ export class AttachmentsService {
   }
 
   async upload(user: AuthedUser, dto: { entityTable: string; entityId: string; kind?: string; caption?: string }, file: any) {
-    requireRight(user, 'attachments.upload');
+    if (!this.ownerManagementEntity(user, dto.entityTable)) requireRight(user, 'attachments.upload');
     if (!file) throw new BadRequestException('No file received');
     if (file.size > MAX_FILE_BYTES) throw new BadRequestException('File exceeds the 10 MB per-file limit');
     // Verify ownership BEFORE storing anything, so a foreign entity id
@@ -139,6 +151,7 @@ export class AttachmentsService {
   }
 
   async list(user: AuthedUser, entityTable: string, entityId: string) {
+    this.ownerManagementEntity(user, entityTable);
     return this.db.withTenant(user.companyId, async (client) => {
       await this.assertEntityOwned(client, user, entityTable, entityId);
       // Platform proof review: the attachment rows carry the uploading
@@ -166,20 +179,23 @@ export class AttachmentsService {
       if (!res.rows[0]) throw new NotFoundException('Attachment not found');
       return res.rows[0];
     });
+    this.ownerManagementEntity(user, meta.entity_table);
     const data = await this.storage.get(meta.storage_key);
     return { data, fileName: meta.file_name, mimeType: meta.mime_type };
   }
 
   async remove(user: AuthedUser, id: string, reason: string) {
-    requireRight(user, 'attachments.upload');
+    const owner = isManagementOnlyAccount(user);
+    if (!owner) requireRight(user, 'attachments.upload');
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `UPDATE attachments SET deleted_at = now(), deleted_by = $1, delete_reason = $2
           WHERE id = $3 AND deleted_at IS NULL
             AND (company_id = $4
                  OR ($5::boolean AND entity_table IN ('subscription_payments', 'subscription_invoices')))
+            AND ($6::boolean = false OR entity_table IN ('subscription_payments', 'subscription_invoices'))
           RETURNING id`,
-        [user.employeeId, reason, id, user.companyId, !!user.isPlatform]);
+        [user.employeeId, reason, id, user.companyId, !!user.isPlatform, owner]);
       if (!res.rows[0]) throw new NotFoundException('Attachment not found');
       await this.audit.log(client, {
         companyId: user.companyId, employeeId: user.employeeId, sessionId: user.sessionId, deviceId: user.deviceId,
@@ -190,15 +206,17 @@ export class AttachmentsService {
   }
 
   async restore(user: AuthedUser, id: string) {
-    requireRight(user, 'attachments.upload');
+    const owner = isManagementOnlyAccount(user);
+    if (!owner) requireRight(user, 'attachments.upload');
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `UPDATE attachments SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL
           WHERE id = $1 AND deleted_at IS NOT NULL
             AND (company_id = $2
                  OR ($3::boolean AND entity_table IN ('subscription_payments', 'subscription_invoices')))
+            AND ($4::boolean = false OR entity_table IN ('subscription_payments', 'subscription_invoices'))
           RETURNING id`,
-        [id, user.companyId, !!user.isPlatform]);
+        [id, user.companyId, !!user.isPlatform, owner]);
       if (!res.rows[0]) throw new NotFoundException('Deleted attachment not found');
       await this.audit.log(client, {
         companyId: user.companyId, employeeId: user.employeeId, sessionId: user.sessionId, deviceId: user.deviceId,

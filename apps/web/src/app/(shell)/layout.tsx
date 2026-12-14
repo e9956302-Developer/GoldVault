@@ -241,6 +241,16 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
 
   const homeBranch = profile.branches[0];
   const isAdmin = me.roles.includes('SaaS Admin');
+  // Company Admin = management only (owner, 14-15 Dec 2026): an Owner
+  // account manages people/access and views Reports (incl. stock status
+  // and receivable/payable); employees run every operation. Owner '*'
+  // is all management rights, never operations.
+  const isOwner = !isAdmin && me.roles.includes('Owner');
+  const MANAGEMENT_HREFS = new Set([
+    '/company', '/company/branches', '/company/staff', '/company/roles',
+    '/company/subscription', '/company/sessions', '/company/audit-log',
+    '/company/branding', '/reports', '/hr',
+  ]);
   const navGroups: { title: string; links: [string, string][] }[] = [
     {
       title: 'Overview',
@@ -336,14 +346,24 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
     // granted. A SaaS Admin's grant is the platform — the Admin section
     // and nothing else (no shop, company or module pages).
     if (isAdmin) return href.startsWith('/admin');
+    if (isOwner) {
+      if (!MANAGEMENT_HREFS.has(href)) return false;
+      // Reports stand with the Owner, still inside the package cut.
+      if (href === '/reports') {
+        const mods = me?.modules ?? [];
+        if (mods.length > 0 && !mods.includes('reports')) return false;
+      }
+      return true;
+    }
     // Company Admin accounts open on the Dashboard; the Modules page is
     // not part of their menu at all (owner, 6 Dec 2026).
     if (href === '/home') return !(myRights.includes('*') || myRights.some((k) => k.startsWith('company_admin.')));
     if (href === '/company') return hasFam('dashboard') || hasFam('company_admin');
     if (href.startsWith('/admin')) return true; // group only renders for SaaS Admin
     if (href === '/company/branches' || href === '/company/staff' || href === '/company/roles') return hasFam('company_admin');
-    if (href === '/company/subscription' || href === '/company/branding') return hasFam('company_admin');
-    if (href.startsWith('/company/')) return true; // sessions: the account's own
+    if (href === '/company/subscription' || href === '/company/branding' || href === '/company/audit-log') return hasFam('company_admin');
+    if (href === '/company/sessions') return true; // the account's own sessions
+    if (href.startsWith('/company/')) return hasFam('company_admin');
     if (href === '/reports') return myRights.includes('*') || myRights.length > 0;
     const fam: Record<string, string[]> = {
       '/parties': ['parties'], '/products': ['products'], '/counters': ['counters'], '/openings': ['openings'],

@@ -126,6 +126,10 @@ const ATT_STATUSES = [
 
 export default function HrPage() {
   const pages = useCompanyPages();
+  // Company Admin = management only (owner, 14-15 Dec 2026; plan D2):
+  // an Owner sees Salary Setup here; attendance, advances, bonuses and
+  // payroll processing are employee operations and neither render nor load.
+  const [isOwner, setIsOwner] = useState<boolean | null>(null);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [staff, setStaff] = useState<StaffOpt[]>([]);
   const [counters, setCounters] = useState<CounterRow[]>([]);
@@ -150,6 +154,12 @@ export default function HrPage() {
 
   useEffect(() => {
     (async () => {
+      let owner = false;
+      try {
+        const me = await api<{ roles: string[] }>('/auth/me');
+        owner = me.roles.includes('Owner');
+        setIsOwner(owner);
+      } catch { setIsOwner(false); }
       try {
         const profile = await api<{ branches: Branch[] }>('/company/profile');
         setBranches(profile.branches);
@@ -160,7 +170,7 @@ export default function HrPage() {
         }
       } catch (err: any) { fail(err.message); }
       try { setStaff(await api<StaffOpt[]>('/company/staff')); } catch (err: any) { fail(err.message); }
-      try { setCounters(await api<CounterRow[]>('/counters')); } catch (err: any) { fail(err.message); }
+      if (!owner) { try { setCounters(await api<CounterRow[]>('/counters')); } catch (err: any) { fail(err.message); } }
     })();
   }, [fail]);
 
@@ -254,6 +264,7 @@ export default function HrPage() {
   const [attTab, setAttTab] = useState<RecordTabKey>('create');
 
   const loadAttSummary = useCallback(async () => {
+    if (isOwner !== false) return;
     if (!attBranchId || !attMonth) { setAttSummary(null); setAttLocked(null); setAttDaily(null); return; }
     try {
       setAttSummary(await api<AttSummaryRow[]>(`/hr/attendance/monthly?branchId=${encodeURIComponent(attBranchId)}&month=${encodeURIComponent(attMonth)}`));
@@ -265,7 +276,7 @@ export default function HrPage() {
     try {
       setAttDaily(await api<AttDailyRow[]>(`/hr/attendance/daily?branchId=${encodeURIComponent(attBranchId)}&month=${encodeURIComponent(attMonth)}`));
     } catch { setAttDaily(null); }
-  }, [attBranchId, attMonth, fail]);
+  }, [attBranchId, attMonth, fail, isOwner]);
   useEffect(() => { loadAttSummary(); }, [loadAttSummary]);
 
   async function saveAttEntry(e?: React.FormEvent) {
@@ -355,14 +366,16 @@ export default function HrPage() {
   // Whole set loaded once; the status filter applies client-side so the
   // summary strip always shows whole-set totals (plan section 3).
   const loadAdvances = useCallback(async () => {
+    if (isOwner !== false) return;
     try {
       setAdvRows(await api<AdvanceRow[]>('/hr/advances'));
     } catch (err: any) { fail(err.message); }
     try { setOutstanding(await api<OutstandingRow[]>('/hr/advances/outstanding')); } catch (err: any) { fail(err.message); }
-  }, [fail]);
+  }, [fail, isOwner]);
   const loadAdvDeleted = useCallback(async () => {
+    if (isOwner !== false) return;
     try { setAdvDeleted(await api<AdvanceRow[]>('/hr/advances?deleted=1')); } catch (err: any) { fail(err.message); }
-  }, [fail]);
+  }, [fail, isOwner]);
   useEffect(() => { loadAdvances(); }, [loadAdvances]);
   useEffect(() => { if (advShowDeleted) loadAdvDeleted(); }, [advShowDeleted, loadAdvDeleted]);
 
@@ -456,11 +469,13 @@ export default function HrPage() {
   const [bonusDeleteReason, setBonusDeleteReason] = useState('');
 
   const loadBonuses = useCallback(async () => {
+    if (isOwner !== false) return;
     try { setBonusRows(await api<BonusRow[]>('/hr/bonuses')); } catch (err: any) { fail(err.message); }
-  }, [fail]);
+  }, [fail, isOwner]);
   const loadBonusDeleted = useCallback(async () => {
+    if (isOwner !== false) return;
     try { setBonusDeleted(await api<BonusRow[]>('/hr/bonuses?deleted=1')); } catch (err: any) { fail(err.message); }
-  }, [fail]);
+  }, [fail, isOwner]);
   useEffect(() => { loadBonuses(); }, [loadBonuses]);
   useEffect(() => { if (bonusShowDeleted) loadBonusDeleted(); }, [bonusShowDeleted, loadBonusDeleted]);
 
@@ -554,13 +569,15 @@ export default function HrPage() {
 
   // Whole set loaded once; status filter client-side (summary strip totals).
   const loadPayrolls = useCallback(async () => {
+    if (isOwner !== false) return;
     try {
       setPayRows(await api<PayrollRow[]>('/payroll'));
     } catch (err: any) { fail(err.message); }
-  }, [fail]);
+  }, [fail, isOwner]);
   const loadPayDeleted = useCallback(async () => {
+    if (isOwner !== false) return;
     try { setPayDeleted(await api<PayrollRow[]>('/payroll?deleted=1')); } catch (err: any) { fail(err.message); }
-  }, [fail]);
+  }, [fail, isOwner]);
   useEffect(() => { loadPayrolls(); }, [loadPayrolls]);
   useEffect(() => { if (payShowDeleted) loadPayDeleted(); }, [payShowDeleted, loadPayDeleted]);
 
@@ -1016,7 +1033,7 @@ export default function HrPage() {
 
       {/* ================= ATTENDANCE ================= */}
       </>)}
-      {sectionVisible(pages, 'hr_payroll.attendance') && (<>
+      {isOwner === false && sectionVisible(pages, 'hr_payroll.attendance') && (<>
       <h2 style={{ marginTop: '2rem' }}>Attendance</h2>
       <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
         A locked month refuses all edits.
@@ -1177,7 +1194,7 @@ export default function HrPage() {
 
       {/* ================= ADVANCES ================= */}
       </>)}
-      {sectionVisible(pages, 'hr_payroll.advances') && (<>
+      {isOwner === false && sectionVisible(pages, 'hr_payroll.advances') && (<>
       <h2 style={{ marginTop: '2rem' }}>Salary Advances (ADV)</h2>
       <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
         Recovered manually — the payroll operator types how much to deduct each month; there is no automatic
@@ -1380,7 +1397,7 @@ export default function HrPage() {
 
       {/* ================= BONUSES ================= */}
       </>)}
-      {sectionVisible(pages, 'hr_payroll.bonuses') && (<>
+      {isOwner === false && sectionVisible(pages, 'hr_payroll.bonuses') && (<>
       <h2 style={{ marginTop: '2rem' }}>Bonuses</h2>
       <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
         <strong>Immediate</strong> bonuses pay from a counter session at entry. <strong>With salary</strong>
@@ -1540,7 +1557,7 @@ export default function HrPage() {
 
       {/* ================= PAYROLL ================= */}
       </>)}
-      {sectionVisible(pages, 'hr_payroll.payroll') && (<>
+      {isOwner === false && sectionVisible(pages, 'hr_payroll.payroll') && (<>
       <h2 style={{ marginTop: '2rem' }}>Payroll (PAY)</h2>
       <RecordTabs
         createLabel="Create New Payroll"

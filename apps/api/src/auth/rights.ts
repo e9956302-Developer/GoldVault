@@ -47,24 +47,148 @@ export function moduleForRight(right: string): string | null {
   return RIGHT_MODULE[prefix] ?? null;
 }
 
+/** Company Admin = management only (owner, 14/15 Dec 2026; plan
+ *  goldvault-company-admin-management-only-plan.md). Management rights:
+ *  company_admin, audit, dashboard, gold_rate (D1), reports (D3 — incl.
+ *  stock status + receivable/payable view/export), and hr_payroll.salary
+ *  only (D2 salary setup). Every other right is an OPERATION right:
+ *  transactions, masters create/edit, counters, openings, CRM, sharing,
+ *  attachments, attendance/advances/bonus/payroll processing. */
+export function isManagementRight(right: string): boolean {
+  if (right === 'hr_payroll.salary') return true;
+  const prefix = right.split('.')[0];
+  return ['company_admin', 'audit', 'dashboard', 'gold_rate', 'reports'].includes(prefix);
+}
+export function isOperationRight(right: string): boolean {
+  return right !== '*' && !isManagementRight(right);
+}
+/** An Owner (Company Admin) account never operates — even if it also
+ *  holds an employee role or explicit operation rights; operations need
+ *  a separate employee account. SaaS Admin (platform) is exempt: its
+ *  surface is already requirePlatform-gated. */
+export function isManagementOnlyAccount(user: AuthedUser): boolean {
+  return !user.isPlatform && isOwner(user);
+}
+
 /** Access = company grant INTERSECT role right (build rule 7). '*' = all
- *  rights within the user's own company scope (RLS still applies). The
- *  MODULE gate applies even to '*' holders: a company Owner is above the
- *  rights cut but never above their own package. It disengages only when
- *  the company has no module rows at all — the platform company and
- *  legacy/grandfathered companies (SB2 posture). */
+ *  MANAGEMENT rights within the user's own company scope (D4) — it never
+ *  grants an operation right to a non-platform account. The MODULE gate
+ *  applies even to '*' holders. It disengages only when the company has
+ *  no module rows at all — the platform company and legacy/grandfathered
+ *  companies (SB2 posture). */
 export function hasRight(user: AuthedUser, right: string): boolean {
-  if (!user.rights.includes('*') && !user.rights.includes(right)) return false;
+  if (right === '*') return user.rights.includes('*');
+  if (isOperationRight(right) && isManagementOnlyAccount(user)) return false;
+  const granted = user.rights.includes(right)
+    || (user.rights.includes('*') && (isManagementRight(right) || user.isPlatform));
+  if (!granted) return false;
   const mod = moduleForRight(right);
   if (mod && user.modules && user.modules.length > 0 && !user.modules.includes(mod)) return false;
   return true;
 }
 export function requireRight(user: AuthedUser, right: string): void {
-  if (!user.rights.includes('*') && !user.rights.includes(right)) {
+  if (isOperationRight(right) && isManagementOnlyAccount(user)) {
+    throw new ForbiddenException('Company Admin accounts manage the company and do not run operations. Use an employee account for operations.');
+  }
+  if (!hasRight(user, right)) {
+    const mod = moduleForRight(right);
+    const held = user.rights.includes(right)
+      || (user.rights.includes('*') && (isManagementRight(right) || user.isPlatform));
+    if (held && mod && user.modules && user.modules.length > 0 && !user.modules.includes(mod)) {
+      throw new ForbiddenException(`The ${mod} module is not in your company's package`);
+    }
     throw new ForbiddenException(`Missing right: ${right}`);
   }
-  const mod = moduleForRight(right);
-  if (mod && user.modules && user.modules.length > 0 && !user.modules.includes(mod)) {
-    throw new ForbiddenException(`The ${mod} module is not in your company's package`);
+}
+
+/** Route-level panel gate, run by AuthGuard on every authenticated
+ *  request so read endpoints without a requireRight call are covered too.
+ *  Management routes refuse plain employees without an explicit grant
+ *  (company_admin.manage; audit.view for the audit log; dashboard.view
+ *  for the dashboard). Operation routes refuse Owner accounts outright.
+ *  Shared routes (auth, modules list, company profile, notifications,
+ *  market rates) stay open to both panels; admin/* stays requirePlatform
+ *  in its services. Reports, party/product VIEWING (receivable/payable +
+ *  stock status, D3), gold rates (D1) and salary setup (D2) stand with
+ *  the Owner; their mutations remain operations. */
+const OPERATION_PREFIXES = [
+  'gold-cast', 'gold-cast-jewellery', 'jewellery-order', 'jewellery-receive',
+  'old-gold-purchase', 'gold-cash', 'sales', 'stock-items', 'expenses',
+  'expense-types', 'gold-expenses', 'gold-conversions', 'stock-conversions',
+  'transfers', 'counter-transfers', 'melting', 'repairs', 'workshop',
+  'counters', 'openings', 'sharing', 'payroll',
+];
+const SHARED_PREFIXES = ['auth', 'modules', 'notifications', 'market', 'health', 'trial-requests'];
+
+export function assertPanelAccess(user: AuthedUser, method: string, rawPath: string): void {
+  if (user.isPlatform) return;
+  const path = rawPath.replace(/^\/api\//, '').replace(/^\//, '').split('?')[0];
+  const verb = (method || 'GET').toUpperCase();
+  const owner = isManagementOnlyAccount(user);
+  const hasManage = hasRight(user, 'company_admin.manage');
+  const refuseOperation = () => {
+    throw new ForbiddenException('Company Admin accounts manage the company and do not run operations. Use an employee account for operations.');
+  };
+  const refuseManagement = () => {
+    throw new ForbiddenException('Company management is not assigned to your account.');
+  };
+
+  if (SHARED_PREFIXES.some((p) => path === p || path.startsWith(`${p}/`))) return;
+  if (path === 'company/profile') return;
+  if (path.startsWith('admin/')) return; // requirePlatform in services
+
+  // Management surface.
+  if (path.startsWith('company/')) {
+    if (path === 'company/audit-log') {
+      if (!owner && !hasRight(user, 'audit.view') && !hasManage) refuseManagement();
+      return;
+    }
+    if (!owner && !hasManage) refuseManagement();
+    return;
   }
+  if (path.startsWith('dashboard')) {
+    if (!owner && !hasRight(user, 'dashboard.view') && !hasManage) refuseManagement();
+    return;
+  }
+  if (path.startsWith('print/templates')) {
+    if (!owner && !hasManage) refuseManagement();
+    return;
+  }
+  if (/^hr\/employees\/[^/]+\/salary$/.test(path)) {
+    if (!owner && !hasManage) refuseManagement();
+    return;
+  }
+  if (path === 'gold-rates' && verb !== 'GET') {
+    // D1: setting the branch gold rate is a management decision.
+    if (!owner && !hasManage) refuseManagement();
+    return;
+  }
+
+  // Standing with the Owner (view/export): reports incl. stock status
+  // and receivable/payable details (D3), gold-rate viewing (D1),
+  // party/product viewing, CRM owner summary. Mutations below refuse.
+  if (path.startsWith('reports/') || path === 'reports') return;
+  if (path.startsWith('gold-rates')) return;
+  if (path === 'crm/owner-summary' && verb === 'GET') return;
+  if (['parties', 'products', 'product-categories'].some((p) => path === p || path.startsWith(`${p}/`))) {
+    if (owner && verb !== 'GET') refuseOperation();
+    return;
+  }
+  // Attachments: Owner reaches subscription payment/invoice proofs only;
+  // the entity check itself lives in AttachmentsService.
+  if (path.startsWith('attachments')) return;
+  if (path.startsWith('print/')) { // transaction voucher/data print = operations
+    if (owner) refuseOperation();
+    return;
+  }
+  if (path.startsWith('hr/') || path.startsWith('crm/')) {
+    if (owner) refuseOperation();
+    return;
+  }
+  if (OPERATION_PREFIXES.some((p) => path === p || path.startsWith(`${p}/`))) {
+    if (owner) refuseOperation();
+    return;
+  }
+  // Unknown route: fail closed for the management-only account.
+  if (owner) refuseOperation();
 }

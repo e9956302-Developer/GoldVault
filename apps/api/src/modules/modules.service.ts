@@ -73,9 +73,13 @@ export class ModulesService {
         return {
           ...row,
           granted_to_company: granted,
+          // Company Admin = management only: '*' makes no operation
+          // module usable by the Owner (reports stand with Owner, D3).
           usable_by_me:
             granted &&
-            (user.rights.includes('*') || user.rights.includes(`${row.module_key}.use`)),
+            (user.rights.includes(`${row.module_key}.use`)
+              || (user.rights.includes('*')
+                && (user.isPlatform || !isOwner(user) || row.module_key === 'reports'))),
           pages: pagesForModule(row.module_key).map((page) => ({
             ...page,
             granted_to_company: pageGated ? grantedPages.has(page.page_key) : granted,

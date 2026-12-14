@@ -5,6 +5,7 @@ import { DbService } from '../db/db.service';
 import { IS_PUBLIC_KEY } from './decorators';
 import { AuthedUser } from './auth.types';
 import { snapshotModules, snapshotPages } from '../subscriptions/branch-plan-terms';
+import { assertPanelAccess } from './rights';
 
 const TOTP_ALLOWED_PATHS = ['/api/auth/me', '/api/auth/logout', '/api/auth/totp/enroll', '/api/auth/totp/confirm', '/api/auth/totp/recovery-codes'];
 
@@ -165,6 +166,9 @@ export class AuthGuard implements CanActivate {
     if (user.totpPending && !TOTP_ALLOWED_PATHS.includes(req.path)) {
       throw new ForbiddenException('TOTP enrollment must be completed before accessing any other screen');
     }
+    // Company Admin = management only (owner, 14/15 Dec 2026): panel
+    // separation enforced server-side on every route, reads included.
+    assertPanelAccess(user, req.method, req.path);
     return true;
   }
 }
