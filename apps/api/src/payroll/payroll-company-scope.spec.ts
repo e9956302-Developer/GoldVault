@@ -1,0 +1,117 @@
+import { PayrollService } from './payroll.service';
+
+/**
+ * Tenant isolation (Lane C2): RLS is ENABLEd, not FORCEd, and the API
+ * connects as table owner, so only explicit company_id predicates isolate.
+ * Pins the prepare employee selection (the $3 company_id predicate was
+ * referenced but never bound), list/by-id gates on runs and payslip data,
+ * and counter-session ownership at finalise.
+ */
+
+const user: any = {
+  employeeId: 'emp-1', companyId: 'co-1', branchId: 'br-1',
+  sessionId: 's1', deviceId: null, isPlatform: false, roles: ['Owner'],
+  rights: ['*'], modules: [], pages: [], totpPending: false,
+};
+
+function fakeDb(respond: (sql: string, params: any[]) => any[] = () => []) {
+  const calls: { sql: string; params: any[] }[] = [];
+  const run = async (sql: string, params: any[] = []) => {
+    const flat = sql.replace(/\s+/g, ' ');
+    calls.push({ sql: flat, params });
+    const rows = respond(flat, params);
+    return { rows, rowCount: rows.length };
+  };
+  return {
+    calls,
+    platformQuery: jest.fn(async () => []),
+    withTenant: jest.fn(async (_companyId: string, fn: any) => fn({ query: run })),
+  };
+}
+
+function service(db: any) {
+  return new PayrollService(
+    db as any,
+    { log: jest.fn() } as any,
+    { allocate: jest.fn(async () => ({ companyDocNo: 'PAY-1', branchSerialNo: 'PAY-01-1' })) } as any,
+    { applyCounterMovement: jest.fn() } as any,
+    { notify: jest.fn(async () => []), emit: jest.fn() } as any,
+  );
+}
+
+describe('payroll tenant isolation', () => {
+  it('prepare binds the company into existing-run and employee selection', async () => {
+    const db = fakeDb((sql) => {
+      if (sql.includes('FROM branches')) return [{ id: 'br-1' }];
+      if (sql.startsWith('INSERT INTO payroll_documents')) return [{ id: 'pay-1' }];
+      return []; // no existing run, no employees
+    });
+    const res = await service(db).prepare(user, { branchId: 'br-1', month: '2026-12' });
+    expect(res).toEqual({ id: 'pay-1', status: 'draft' });
+    const existing = db.calls.find((c) => c.sql.includes('SELECT id, status FROM payroll_documents'))!;
+    expect(existing.sql).toContain('company_id = $3');
+    expect(existing.params).toEqual(['br-1', '2026-12-01', 'co-1']);
+    const employees = db.calls.find((c) => c.sql.includes('FROM employees e'))!;
+    // Regression: e.company_id = $3 was in the SQL with only two params bound.
+    expect(employees.sql).toContain('e.company_id = $3');
+    expect(employees.sql).toContain('salary_history');
+    expect(employees.params).toEqual(['br-1', '2026-12-01', 'co-1']);
+    const totals = db.calls.find((c) => c.sql.startsWith('UPDATE payroll_documents SET total_gross'))!;
+    expect(totals.sql).toContain('company_id = $2');
+    expect(totals.params).toEqual(['pay-1', 'co-1']);
+  });
+
+  it('prepare refuses a foreign branch', async () => {
+    const db = fakeDb();
+    await expect(service(db).prepare(user, { branchId: 'foreign-br', month: '2026-12' }))
+      .rejects.toThrow('Branch not found');
+    expect(db.calls.some((c) => c.sql.startsWith('INSERT INTO payroll_documents'))).toBe(false);
+  });
+
+  it('list is company-scoped and by-id gates refuse foreign runs', async () => {
+    const db = fakeDb();
+    const svc = service(db);
+    await svc.list(user, {});
+    await expect(svc.get(user, 'foreign')).rejects.toThrow('Payroll not found');
+    await expect(svc.updateLines(user, 'foreign', { lines: [] })).rejects.toThrow('Payroll not found');
+    await expect(svc.finalise(user, 'foreign', { counterSessionId: 'cs-1' })).rejects.toThrow('Payroll not found');
+    await expect(svc.unfinalise(user, 'foreign')).rejects.toThrow('Payroll not found');
+    await expect(svc.deleteDraft(user, 'foreign', 'reason')).rejects.toThrow('Payroll not found');
+    await expect(svc.restore(user, 'foreign')).rejects.toThrow('Deleted payroll not found');
+    for (const call of db.calls) {
+      expect(call.sql).toContain('company_id =');
+      expect(call.params).toContain('co-1');
+    }
+    const list = db.calls[0];
+    expect(list.sql).toContain('d.company_id = $3');
+    expect(list.sql).toContain('b.company_id = $3');
+  });
+
+  it('payslip lines join only caller-company employees', async () => {
+    const db = fakeDb((sql) => {
+      if (sql.includes('FROM payroll_documents')) return [{ id: 'pay-1', status: 'draft' }];
+      if (sql.includes('FROM payroll_lines')) return [{ id: 'line-1', full_name: 'Own Employee' }];
+      return [];
+    });
+    const res = await service(db).get(user, 'pay-1');
+    expect(res.lines).toHaveLength(1);
+    const lines = db.calls.find((c) => c.sql.includes('FROM payroll_lines'))!;
+    expect(lines.sql).toContain('e.company_id = $2');
+    expect(lines.params).toEqual(['pay-1', 'co-1']);
+  });
+
+  it('finalise refuses a foreign counter session before paying out', async () => {
+    const db = fakeDb((sql) => {
+      if (sql.includes('FROM payroll_documents')) {
+        return [{ id: 'pay-1', status: 'draft', branch_id: 'br-1', month: '2026-12-01', total_net: '1000' }];
+      }
+      return []; // counter session not in co-1
+    });
+    const svc = service(db);
+    await expect(svc.finalise(user, 'pay-1', { counterSessionId: 'foreign-cs' }))
+      .rejects.toThrow('Counter session not found');
+    const session = db.calls.find((c) => c.sql.includes('counter_sessions'))!;
+    expect(session.sql).toContain('company_id = $2');
+    expect(session.params).toEqual(['foreign-cs', 'co-1']);
+  });
+});

@@ -23,6 +23,9 @@ export const STANDARD_CATEGORIES = [
  * Categories are a managed master (product_categories, migration 0023).
  * products.category_id is the link; products.category (text) is kept in sync
  * with the category name because the sharing/design library reads the text.
+ * Tenant isolation: every query carries an explicit company_id predicate
+ * (RLS is enabled, not FORCEd, and the app connects as table owner, so RLS
+ * alone does not scope anything — see company-admin).
  */
 @Injectable()
 export class ProductsService {
@@ -50,15 +53,16 @@ export class ProductsService {
                 c.name AS category_name,
                 COALESCE(SUM(s.qty), 0) AS stock_qty, COALESCE(SUM(s.weight), 0) AS stock_weight
            FROM products p
-           LEFT JOIN product_categories c ON c.id = p.category_id
-           LEFT JOIN branch_stock s ON s.product_id = p.id
-          WHERE (CASE WHEN $5 THEN p.deleted_at IS NOT NULL ELSE p.deleted_at IS NULL END)
+           LEFT JOIN product_categories c ON c.id = p.category_id AND c.company_id = p.company_id
+           LEFT JOIN branch_stock s ON s.product_id = p.id AND s.company_id = p.company_id
+          WHERE p.company_id = $6
+            AND (CASE WHEN $5 THEN p.deleted_at IS NOT NULL ELSE p.deleted_at IS NULL END)
             AND ($1 = '' OR p.name ILIKE '%' || $1 || '%' OR p.sku ILIKE '%' || $1 || '%')
             AND ($4 = '' OR p.category_id = $4::uuid)
           GROUP BY p.id, c.name
           ORDER BY p.name
           LIMIT $2 OFFSET $3`,
-        [search, limit, offset, categoryId, deleted],
+        [search, limit, offset, categoryId, deleted, user.companyId],
       );
       return res.rows;
     });
@@ -75,23 +79,29 @@ export class ProductsService {
   async summary(user: AuthedUser) {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
-        `SELECT (SELECT COUNT(*)::int FROM products WHERE deleted_at IS NULL) AS products,
-                (SELECT COUNT(*)::int FROM products WHERE deleted_at IS NOT NULL) AS deleted,
-                (SELECT COUNT(*)::int FROM product_categories WHERE deleted_at IS NULL) AS categories,
+        `SELECT (SELECT COUNT(*)::int FROM products WHERE company_id = $1 AND deleted_at IS NULL) AS products,
+                (SELECT COUNT(*)::int FROM products WHERE company_id = $1 AND deleted_at IS NOT NULL) AS deleted,
+                (SELECT COUNT(*)::int FROM product_categories WHERE company_id = $1 AND deleted_at IS NULL) AS categories,
                 (SELECT COALESCE(SUM(s.qty), 0) FROM branch_stock s
-                   JOIN products p ON p.id = s.product_id AND p.deleted_at IS NULL) AS stock_qty,
+                   JOIN products p ON p.id = s.product_id AND p.company_id = s.company_id AND p.deleted_at IS NULL
+                  WHERE s.company_id = $1) AS stock_qty,
                 (SELECT COALESCE(SUM(s.weight), 0) FROM branch_stock s
-                   JOIN products p ON p.id = s.product_id AND p.deleted_at IS NULL) AS stock_weight,
+                   JOIN products p ON p.id = s.product_id AND p.company_id = s.company_id AND p.deleted_at IS NULL
+                  WHERE s.company_id = $1) AS stock_weight,
                 (SELECT COUNT(*)::int FROM stock_items
-                  WHERE deleted_at IS NULL AND status = 'in_stock') AS tagged_in_stock`,
+                  WHERE company_id = $1 AND deleted_at IS NULL AND status = 'in_stock') AS tagged_in_stock`,
+        [user.companyId],
       );
       return res.rows[0];
     });
   }
 
-  private async categoryName(client: any, categoryId: string | null | undefined): Promise<string | null> {
+  private async categoryName(client: any, companyId: string, categoryId: string | null | undefined): Promise<string | null> {
     if (!categoryId) return null;
-    const res = await client.query('SELECT name FROM product_categories WHERE id = $1 AND deleted_at IS NULL', [categoryId]);
+    const res = await client.query(
+      'SELECT name FROM product_categories WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL',
+      [categoryId, companyId],
+    );
     if (!res.rows[0]) throw new NotFoundException('Category not found');
     return res.rows[0].name as string;
   }
@@ -112,7 +122,7 @@ export class ProductsService {
     requireRight(user, 'products.manage');
     this.validateProduct(dto, false);
     return this.db.withTenant(user.companyId, async (client) => {
-      const categoryName = await this.categoryName(client, dto.category_id);
+      const categoryName = await this.categoryName(client, user.companyId, dto.category_id);
       const res = await client.query(
         `INSERT INTO products (company_id, name, sku, waste, impurity, div_factor, mul_factor, per_gram_lab, labour_jeweller, is_scrap, category_id, category)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
@@ -132,20 +142,21 @@ export class ProductsService {
     requireRight(user, 'products.manage');
     this.validateProduct(dto, true);
     return this.db.withTenant(user.companyId, async (client) => {
-      const before = await client.query('SELECT * FROM products WHERE id = $1 AND deleted_at IS NULL', [id]);
+      const before = await client.query('SELECT * FROM products WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [id, user.companyId]);
       if (!before.rows[0]) throw new NotFoundException('Product not found');
       const fields = EDITABLE.filter((f) => dto[f] !== undefined);
       const sets: string[] = [];
       const values: any[] = [id];
       for (const f of fields) { values.push(dto[f]); sets.push(`${f} = $${values.length}`); }
       if (dto.category_id !== undefined) {
-        const name = await this.categoryName(client, dto.category_id);
+        const name = await this.categoryName(client, user.companyId, dto.category_id);
         values.push(dto.category_id ?? null); sets.push(`category_id = $${values.length}`);
         values.push(name); sets.push(`category = $${values.length}`);
       }
       if (sets.length === 0) return { ok: true, changed: [] };
-      await client.query(`UPDATE products SET ${sets.join(', ')} WHERE id = $1`, values);
-      const after = await client.query('SELECT * FROM products WHERE id = $1', [id]);
+      values.push(user.companyId);
+      await client.query(`UPDATE products SET ${sets.join(', ')} WHERE id = $1 AND company_id = $${values.length}`, values);
+      const after = await client.query('SELECT * FROM products WHERE id = $1 AND company_id = $2', [id, user.companyId]);
       const changed = [...fields, ...(dto.category_id !== undefined ? ['category_id'] : [])];
       await this.audit.logDiff(client, { ...this.ctx(user), entityId: id }, before.rows[0], after.rows[0], changed);
       return { ok: true, changed };
@@ -156,8 +167,8 @@ export class ProductsService {
     requireRight(user, 'products.manage');
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
-        'UPDATE products SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1 AND deleted_at IS NULL RETURNING id',
-        [id, user.employeeId, reason],
+        'UPDATE products SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1 AND company_id = $4 AND deleted_at IS NULL RETURNING id',
+        [id, user.employeeId, reason, user.companyId],
       );
       if (!res.rows[0]) throw new NotFoundException('Product not found');
       await this.audit.log(client, { ...this.ctx(user), entityId: id, action: 'delete', reason });
@@ -169,8 +180,8 @@ export class ProductsService {
     requireRight(user, 'products.manage');
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
-        'UPDATE products SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND deleted_at IS NOT NULL RETURNING id',
-        [id],
+        'UPDATE products SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND company_id = $2 AND deleted_at IS NOT NULL RETURNING id',
+        [id, user.companyId],
       );
       if (!res.rows[0]) throw new NotFoundException('Deleted product not found');
       await this.audit.log(client, { ...this.ctx(user), entityId: id, action: 'restore' });
@@ -184,11 +195,11 @@ export class ProductsService {
         `SELECT a.id, a.action, a.field_name, a.old_value, a.new_value, a.reason, a.created_at,
                 e.full_name AS employee_name, d.label AS device_label, a.ip_address
            FROM audit_log a
-           LEFT JOIN employees e ON e.id = a.employee_id
-           LEFT JOIN devices d ON d.id = a.device_id
-          WHERE a.entity_table = 'products' AND a.entity_id = $1
+           LEFT JOIN employees e ON e.id = a.employee_id AND e.company_id = a.company_id
+           LEFT JOIN devices d ON d.id = a.device_id AND d.company_id = a.company_id
+          WHERE a.entity_table = 'products' AND a.entity_id = $1 AND a.company_id = $2
           ORDER BY a.created_at, a.id`,
-        [id],
+        [id, user.companyId],
       );
       return res.rows;
     });
@@ -201,11 +212,12 @@ export class ProductsService {
       const res = await client.query(
         `SELECT c.id, c.name, c.deleted_at, c.delete_reason, COUNT(p.id)::int AS product_count
            FROM product_categories c
-           LEFT JOIN products p ON p.category_id = c.id AND p.deleted_at IS NULL
-          WHERE (CASE WHEN $1 THEN c.deleted_at IS NOT NULL ELSE c.deleted_at IS NULL END)
+           LEFT JOIN products p ON p.category_id = c.id AND p.company_id = c.company_id AND p.deleted_at IS NULL
+          WHERE c.company_id = $2
+            AND (CASE WHEN $1 THEN c.deleted_at IS NOT NULL ELSE c.deleted_at IS NULL END)
           GROUP BY c.id
           ORDER BY c.name`,
-        [deleted],
+        [deleted, user.companyId],
       );
       return res.rows;
     });
@@ -215,8 +227,8 @@ export class ProductsService {
     requireRight(user, 'products.manage');
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
-        'UPDATE product_categories SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND deleted_at IS NOT NULL RETURNING id',
-        [id],
+        'UPDATE product_categories SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND company_id = $2 AND deleted_at IS NOT NULL RETURNING id',
+        [id, user.companyId],
       );
       if (!res.rows[0]) throw new NotFoundException('Deleted category not found');
       await this.audit.log(client, { ...this.ctx(user, 'product_categories'), entityId: id, action: 'restore' });
@@ -228,7 +240,7 @@ export class ProductsService {
     requireRight(user, 'products.manage');
     return this.db.withTenant(user.companyId, async (client) => {
       const trimmed = vText(name, 'Category name', { required: true, max: 80 });
-      const dup = await client.query('SELECT id FROM product_categories WHERE name = $1 AND deleted_at IS NULL', [trimmed]);
+      const dup = await client.query('SELECT id FROM product_categories WHERE company_id = $1 AND name = $2 AND deleted_at IS NULL', [user.companyId, trimmed]);
       if (dup.rows[0]) throw new ConflictException(`Category "${trimmed}" already exists`);
       const res = await client.query(
         'INSERT INTO product_categories (company_id, name) VALUES ($1,$2) RETURNING id',
@@ -243,14 +255,16 @@ export class ProductsService {
     requireRight(user, 'products.manage');
     return this.db.withTenant(user.companyId, async (client) => {
       const trimmed = vText(name, 'Category name', { required: true, max: 80 });
-      const before = await client.query('SELECT * FROM product_categories WHERE id = $1 AND deleted_at IS NULL', [id]);
+      const before = await client.query('SELECT * FROM product_categories WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [id, user.companyId]);
       if (!before.rows[0]) throw new NotFoundException('Category not found');
-      const dup = await client.query('SELECT id FROM product_categories WHERE name = $1 AND deleted_at IS NULL AND id <> $2', [trimmed, id]);
+      const dup = await client.query('SELECT id FROM product_categories WHERE company_id = $1 AND name = $2 AND deleted_at IS NULL AND id <> $3', [user.companyId, trimmed, id]);
       if (dup.rows[0]) throw new ConflictException(`Category "${trimmed}" already exists`);
-      await client.query('UPDATE product_categories SET name = $2 WHERE id = $1', [id, trimmed]);
-      // Keep the display text the sharing library reads in sync.
-      await client.query('UPDATE products SET category = $2 WHERE category_id = $1', [id, trimmed]);
-      const after = await client.query('SELECT * FROM product_categories WHERE id = $1', [id]);
+      await client.query('UPDATE product_categories SET name = $2 WHERE id = $1 AND company_id = $3', [id, trimmed, user.companyId]);
+      // Keep the display text the sharing library reads in sync. Scoped to
+      // this company so a foreign category id can never bulk-rewrite
+      // another tenant's products.
+      await client.query('UPDATE products SET category = $2 WHERE category_id = $1 AND company_id = $3', [id, trimmed, user.companyId]);
+      const after = await client.query('SELECT * FROM product_categories WHERE id = $1 AND company_id = $2', [id, user.companyId]);
       await this.audit.logDiff(client, { ...this.ctx(user, 'product_categories'), entityId: id }, before.rows[0], after.rows[0], ['name']);
       return { ok: true };
     });
@@ -260,13 +274,13 @@ export class ProductsService {
     requireRight(user, 'products.manage');
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
-        'UPDATE product_categories SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1 AND deleted_at IS NULL RETURNING id',
-        [id, user.employeeId, reason],
+        'UPDATE product_categories SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1 AND company_id = $4 AND deleted_at IS NULL RETURNING id',
+        [id, user.employeeId, reason, user.companyId],
       );
       if (!res.rows[0]) throw new NotFoundException('Category not found');
       // Products in a deleted category become uncategorised (predictable, and
       // the products themselves are untouched).
-      await client.query('UPDATE products SET category_id = NULL, category = NULL WHERE category_id = $1', [id]);
+      await client.query('UPDATE products SET category_id = NULL, category = NULL WHERE category_id = $1 AND company_id = $2', [id, user.companyId]);
       await this.audit.log(client, { ...this.ctx(user, 'product_categories'), entityId: id, action: 'delete', reason });
       return { ok: true };
     });

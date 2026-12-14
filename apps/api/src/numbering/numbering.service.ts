@@ -24,11 +24,20 @@ export class NumberingService {
     client: PoolClient,
     args: { companyId: string; branchId: string; branchCode: string; docType: string; year: number },
   ): Promise<{ companyDocNo: string; branchSerialNo: string }> {
+    // Tenant gate: the branch must belong to the allocating company, and the
+    // serial uses the branch's stored code — a foreign branch id (or a
+    // caller-supplied code for someone else's branch) is refused here, the
+    // one path every document family shares.
+    const branch = await client.query(
+      'SELECT code FROM branches WHERE id = $1 AND company_id = $2',
+      [args.branchId, args.companyId],
+    );
+    if (!branch.rows[0]) throw new Error('Branch does not belong to this company');
     const companyNo = await this.next(client, args.companyId, COMPANY_SEQUENCE_BRANCH, args.docType, args.year);
     const branchNo = await this.next(client, args.companyId, args.branchId, args.docType, args.year);
     return {
       companyDocNo: formatCompanyDocNo(args.docType, args.year, companyNo),
-      branchSerialNo: formatBranchSerialNo(args.docType, args.branchCode, args.year, branchNo),
+      branchSerialNo: formatBranchSerialNo(args.docType, branch.rows[0].code, args.year, branchNo),
     };
   }
 

@@ -1,0 +1,137 @@
+import { ReadyMadeSalesService } from './readymadesales.service';
+
+/**
+ * Tenant isolation (Lane B1): RLS is ENABLEd, not FORCEd, and the app
+ * connects as table owner, so only explicit company_id predicates isolate
+ * tenants. These tests pin the company scope on every list, by-id gate,
+ * tag lookup and foreign-key ownership assert in ready-made sales. The
+ * fake db returns no rows (as a foreign tenant's rows must appear), so
+ * by-id operations must fail as not-found and FK asserts must refuse.
+ */
+
+const user: any = {
+  employeeId: 'emp-1', companyId: 'co-1', branchId: 'br-1',
+  sessionId: 's1', deviceId: null, isPlatform: false, roles: ['Owner'],
+  rights: ['*'], modules: [], pages: [], totpPending: false,
+};
+
+function fakeDb(handler?: (sql: string) => any[] | undefined) {
+  const calls: { sql: string; params: any[] }[] = [];
+  const run = async (sql: string, params: any[] = []) => {
+    const flat = sql.replace(/\s+/g, ' ');
+    calls.push({ sql: flat, params });
+    const rows = handler?.(flat) ?? (flat.includes('INSERT INTO') ? [{ id: 'new-1' }] : []);
+    return { rows, rowCount: rows.length };
+  };
+  return {
+    calls,
+    withTenant: jest.fn(async (_companyId: string, fn: any) => fn({ query: run })),
+  };
+}
+
+function service(db: any) {
+  return new ReadyMadeSalesService(
+    db as any,
+    { log: jest.fn(), logDiff: jest.fn() } as any,
+    { allocate: jest.fn(async () => ({ companyDocNo: 'SL-1', branchSerialNo: 'SL-B1-1' })) } as any,
+    {
+      applyStockDelta: jest.fn(), applyPartyDelta: jest.fn(), applyCounterMovement: jest.fn(),
+    } as any,
+  );
+}
+
+function expectAllScoped(db: any) {
+  expect(db.calls.length).toBeGreaterThan(0);
+  for (const call of db.calls) {
+    expect(call.sql).toContain('company_id');
+    expect(call.params).toContain('co-1');
+  }
+}
+
+describe('ready-made sales tenant isolation', () => {
+  it('listItems without a branch defaults to the caller company, never all tenants', async () => {
+    const db = fakeDb();
+    await service(db).listItems(user);
+    expect(db.calls[0].sql).toContain('i.company_id = $4');
+    expect(db.calls[0].params).toEqual([null, null, false, 'co-1']);
+  });
+
+  it('list without a branch defaults to the caller company, never all tenants', async () => {
+    const db = fakeDb();
+    await service(db).list(user, {});
+    expect(db.calls[0].sql).toContain('d.company_id = $4');
+    expect(db.calls[0].params).toEqual([null, null, false, 'co-1']);
+  });
+
+  it('getByTag is company-scoped', async () => {
+    const db = fakeDb();
+    await expect(service(db).getByTag(user, 'TAG-1')).rejects.toThrow('Tag not found');
+    expect(db.calls[0].sql).toContain('i.tag_no = $1 AND i.company_id = $2');
+    expect(db.calls[0].params).toEqual(['TAG-1', 'co-1']);
+  });
+
+  it('by-id gates refuse foreign rows (get/post/return/update/delete/restore, item delete/restore)', async () => {
+    const db = fakeDb();
+    const svc = service(db);
+    await expect(svc.get(user, 'foreign-id')).rejects.toThrow('Document not found');
+    await expect(svc.post(user, 'foreign-id')).rejects.toThrow('Document not found');
+    await expect(svc.returnDocument(user, 'foreign-id', { docDate: '2026-12-14' }))
+      .rejects.toThrow('Original document not found');
+    await expect(svc.update(user, 'foreign-id', {
+      docDate: '2026-12-14', receivedAmount: '0', lines: [{ stockItemId: 'item-1' }],
+    })).rejects.toThrow('Document not found');
+    await expect(svc.delete(user, 'foreign-id', 'reason')).rejects.toThrow('Document not found');
+    await expect(svc.restore(user, 'foreign-id')).rejects.toThrow('Deleted document not found');
+    await expect(svc.deleteItem(user, 'foreign-id', 'reason')).rejects.toThrow('Stock item not found');
+    await expect(svc.restoreItem(user, 'foreign-id')).rejects.toThrow('Deleted stock item not found');
+    expectAllScoped(db);
+  });
+
+  it('createTag refuses a foreign branch, then a foreign product', async () => {
+    const dto = {
+      branchId: 'br-foreign', productId: 'prod-1', tagNo: 'T1',
+      grossWeight: '10', netWeight: '9', purity: '88', labour: '0', stoneCharges: '0',
+    };
+    const dbBranch = fakeDb();
+    await expect(service(dbBranch).createTag(user, dto)).rejects.toThrow('Branch not found');
+    expectAllScoped(dbBranch);
+
+    const dbProduct = fakeDb((sql) => (sql.includes('FROM branches') ? [{ code: 'B1' }] : undefined));
+    await expect(service(dbProduct).createTag(user, dto)).rejects.toThrow('Product not found');
+    expectAllScoped(dbProduct);
+  });
+
+  it('create refuses foreign branch / party / counter session', async () => {
+    const dto = {
+      branchId: 'br-1', partyId: 'party-foreign', counterSessionId: 'sess-foreign',
+      docDate: '2026-12-14', goldRate: '1000', receivedAmount: '0',
+      lines: [{ stockItemId: 'item-1' }],
+    };
+    const dbBranch = fakeDb();
+    await expect(service(dbBranch).create(user, dto)).rejects.toThrow('Branch not found');
+    expectAllScoped(dbBranch);
+
+    const dbParty = fakeDb((sql) => (sql.includes('FROM branches') ? [{ code: 'B1' }] : undefined));
+    await expect(service(dbParty).create(user, dto)).rejects.toThrow('Customer not found');
+    expectAllScoped(dbParty);
+
+    const dbSession = fakeDb((sql) => {
+      if (sql.includes('FROM branches')) return [{ code: 'B1' }];
+      if (sql.includes('FROM parties')) return [{ id: 'party-foreign' }];
+      return undefined;
+    });
+    await expect(service(dbSession).create(user, dto)).rejects.toThrow('Counter session not found');
+    expectAllScoped(dbSession);
+  });
+
+  it('create refuses a foreign tagged item on a sale line', async () => {
+    const db = fakeDb((sql) => (sql.includes('FROM branches') ? [{ code: 'B1' }] : undefined));
+    await expect(service(db).create(user, {
+      branchId: 'br-1', docDate: '2026-12-14', goldRate: '1000', receivedAmount: '0',
+      lines: [{ stockItemId: 'item-foreign' }],
+    })).rejects.toThrow('Tag not found: item-foreign');
+    const itemCall = db.calls.find((c) => c.sql.includes('FROM stock_items'));
+    expect(itemCall?.sql).toContain('company_id = $2');
+    expect(itemCall?.params).toEqual(['item-foreign', 'co-1']);
+  });
+});

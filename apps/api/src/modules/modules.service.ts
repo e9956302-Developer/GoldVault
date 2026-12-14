@@ -381,7 +381,9 @@ export class ModulesService {
   }
   // ---------------- SaaS Admin accounts (Part 1, REQ-140) ----------------
   private async platformCompanyId(client: { query: (q: string, p?: any[]) => Promise<{ rows: any[] }> }): Promise<string> {
-    const res = await client.query(`SELECT id FROM companies WHERE name = 'GoldVault Platform'`);
+    // Stable platform marker (migration 0042), never the name: a tenant
+    // company may be called 'GoldVault Platform' too.
+    const res = await client.query(`SELECT id FROM companies WHERE is_platform AND deleted_at IS NULL ORDER BY created_at LIMIT 1`);
     if (!res.rows[0]) throw new NotFoundException('Platform company not found');
     return res.rows[0].id;
   }

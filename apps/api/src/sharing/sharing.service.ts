@@ -13,11 +13,20 @@ import { planFlagEnabled } from '../subscriptions/plan-flags';
  * switch on, the item flagged, the owner's share-out grant in force, and
  * the viewer's receive-in grant in force. Imports create an independent
  * copy in the importing company, with source attribution kept.
+ *
+ * Tenant isolation: RLS is ENABLEd, not FORCEd, and the app connects as
+ * table owner, so every query carries its own explicit company gate. The
+ * ONLY intentional cross-company reads are the shared-library ones below
+ * (VISIBILITY_SQL + the source company's photos for a visible card);
+ * publish/unpublish/recategorise act on the caller's own products only,
+ * and an import writes only into the caller's company. Platform grant /
+ * activity reads are SaaS-admin-only (requirePlatform).
  */
 const VISIBILITY_SQL = `
   SELECT p.id, p.company_id, p.name, p.category, p.waste, p.impurity, p.per_gram_lab,
          c.name AS source_company_name, c.share_watermark,
          (SELECT a.id FROM attachments a WHERE a.entity_table = 'products' AND a.entity_id = p.id
+            AND a.company_id = p.company_id
             AND a.kind = 'photo' AND a.deleted_at IS NULL ORDER BY a.created_at LIMIT 1) AS photo_attachment_id
     FROM products p
     JOIN companies c ON c.id = p.company_id
@@ -78,8 +87,8 @@ export class SharingService {
       const col = dto.scope === 'cross' ? 'share_cross' : 'share_within';
       const res = await client.query(
         `UPDATE products SET ${col} = $1, category = COALESCE($2, category)
-          WHERE id = $3 AND deleted_at IS NULL RETURNING id, name`,
-        [dto.shared, dto.category ?? null, dto.productId]);
+          WHERE id = $3 AND company_id = $4 AND deleted_at IS NULL RETURNING id, name`,
+        [dto.shared, dto.category ?? null, dto.productId, user.companyId]);
       if (!res.rows[0]) throw new NotFoundException('Product not found');
       await this.audit.log(client, {
         ...this.auditCtx(user, 'products'), entityId: dto.productId,
@@ -103,7 +112,10 @@ export class SharingService {
     if (!card) throw new NotFoundException('Design card not visible');
     if (!card.photo_attachment_id) throw new NotFoundException('This design card has no photo');
     const att = await this.db.platformQuery(
-      'SELECT storage_key, file_name, mime_type FROM attachments WHERE id = $1', [card.photo_attachment_id]);
+      `SELECT storage_key, file_name, mime_type FROM attachments
+        WHERE id = $1 AND company_id = $2 AND entity_table = 'products' AND entity_id = $3 AND deleted_at IS NULL`,
+      [card.photo_attachment_id, card.company_id, productId]);
+    if (!att[0]) throw new NotFoundException('This design card has no photo');
     const data = await this.storage.get(att[0].storage_key);
     return { data, fileName: att[0].file_name, mimeType: att[0].mime_type, watermark: card.share_watermark ? card.source_company_name : null };
   }
@@ -117,8 +129,9 @@ export class SharingService {
     if (card.company_id === user.companyId) throw new BadRequestException('This design is already yours');
     const photos = await this.db.platformQuery(
       `SELECT storage_key, file_name, mime_type, caption FROM attachments
-        WHERE entity_table = 'products' AND entity_id = $1 AND kind = 'photo' AND deleted_at IS NULL ORDER BY created_at`,
-      [productId]);
+        WHERE entity_table = 'products' AND entity_id = $1 AND company_id = $2
+          AND kind = 'photo' AND deleted_at IS NULL ORDER BY created_at`,
+      [productId, card.company_id]);
     const copied: { storageKey: string; sizeBytes: number }[] = [];
     for (const ph of photos) copied.push(await this.storage.copyToCompany(ph.storage_key, user.companyId));
     return this.db.withTenant(user.companyId, async (client) => {
@@ -168,6 +181,8 @@ export class SharingService {
     if ((dto.canShareOut || dto.canReceiveIn) && !(await planFlagEnabled(this.db, dto.companyId, 'cross_company_sharing'))) {
       throw new BadRequestException('Design-card sharing with other companies is available on the Enterprise package.');
     }
+    const target = await this.db.platformQuery('SELECT id FROM companies WHERE id = $1', [dto.companyId]);
+    if (!target[0]) throw new NotFoundException('Company not found');
     await this.db.platformQuery(
       `INSERT INTO sharing_grants (company_id, can_share_out, can_receive_in, updated_by)
        VALUES ($1,$2,$3,$4)

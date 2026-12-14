@@ -13,6 +13,9 @@ import { NotificationsService, NotificationRow } from '../notifications/notifica
  * is deliberately no update or delete path in this service or its controller.
  * Documents keep their own header rates; this register only prefills forms
  * and answers "what was the branch rate, and when did it change".
+ * Tenant isolation: every query carries an explicit company_id predicate
+ * (RLS is enabled, not FORCEd, and the app connects as table owner, so RLS
+ * alone does not scope anything — see company-admin).
  */
 @Injectable()
 export class GoldRatesService {
@@ -45,10 +48,12 @@ export class GoldRatesService {
       const moment = date ? `${date}T23:59:59.999Z` : new Date().toISOString();
       const res = await client.query(
         `SELECT r.id, r.rate, r.effective_at, r.source, r.created_at, e.full_name AS set_by_name
-           FROM branch_gold_rates r LEFT JOIN employees e ON e.id = r.set_by
-          WHERE r.branch_id = $1 AND r.effective_at <= $2
+           FROM branch_gold_rates r
+           JOIN branches b ON b.id = r.branch_id AND b.company_id = r.company_id
+           LEFT JOIN employees e ON e.id = r.set_by AND e.company_id = r.company_id
+          WHERE r.branch_id = $1 AND r.company_id = $3 AND r.effective_at <= $2
           ORDER BY r.effective_at DESC, r.created_at DESC LIMIT 1`,
-        [branch, moment],
+        [branch, moment, user.companyId],
       );
       return res.rows[0] ?? null;
     });
@@ -68,14 +73,16 @@ export class GoldRatesService {
            FROM (
              SELECT r.id, r.rate, r.effective_at, r.source, r.created_at, e.full_name AS set_by_name,
                     LAG(r.rate) OVER (ORDER BY r.effective_at, r.created_at) AS prev_rate
-               FROM branch_gold_rates r LEFT JOIN employees e ON e.id = r.set_by
-              WHERE r.branch_id = $1
+               FROM branch_gold_rates r
+               JOIN branches b ON b.id = r.branch_id AND b.company_id = r.company_id
+               LEFT JOIN employees e ON e.id = r.set_by AND e.company_id = r.company_id
+              WHERE r.branch_id = $1 AND r.company_id = $2
            ) h
-          WHERE ($2::date IS NULL OR effective_at::date >= $2::date)
-            AND ($3::date IS NULL OR effective_at::date <= $3::date)
+          WHERE ($3::date IS NULL OR effective_at::date >= $3::date)
+            AND ($4::date IS NULL OR effective_at::date <= $4::date)
           ORDER BY effective_at DESC, created_at DESC
-          LIMIT $4`,
-        [branch, q.from ?? null, q.to ?? null, limit],
+          LIMIT $5`,
+        [branch, user.companyId, q.from ?? null, q.to ?? null, limit],
       );
       return res.rows;
     });
@@ -92,7 +99,7 @@ export class GoldRatesService {
     const source = dto.source === 'form' ? 'form' : 'manual';
     let noteRows: NotificationRow[] = [];
     const result = await this.db.withTenant(user.companyId, async (client) => {
-      const b = await client.query('SELECT id, name FROM branches WHERE id = $1 AND deleted_at IS NULL', [branch]);
+      const b = await client.query('SELECT id, name FROM branches WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [branch, user.companyId]);
       if (!b.rows[0]) throw new BadRequestException('Branch not found');
       const res = await client.query(
         `INSERT INTO branch_gold_rates (company_id, branch_id, rate, effective_at, set_by, source)

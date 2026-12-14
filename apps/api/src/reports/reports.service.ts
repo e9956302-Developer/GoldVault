@@ -6,6 +6,10 @@ import { AuthedUser } from '../auth/auth.types';
  * Report data definitions (spec section 10) — data and design stay separate:
  * these endpoints return the fixed data behind each report; per-company
  * HTML/CSS templates (batch 4.2) render them into vouchers and printouts.
+ * Tenant isolation is explicit in every query (RLS is ENABLEd, not FORCEd,
+ * and the app connects as table owner): every report is filtered on the
+ * caller's company_id, including joined masters and subqueries, so a
+ * foreign branch/party id simply yields no rows.
  */
 @Injectable()
 export class ReportsService {
@@ -17,12 +21,12 @@ export class ReportsService {
       const res = await client.query(
         `SELECT p.id, p.name, p.mobile, p.is_customer, p.is_vendor, p.is_refiner, p.is_bullion_dealer,
                 COALESCE(b.gold_balance, 0) AS gold_balance, COALESCE(b.amount_balance, 0) AS amount_balance
-           FROM parties p LEFT JOIN party_balances b ON b.party_id = p.id
-          WHERE p.deleted_at IS NULL
+           FROM parties p LEFT JOIN party_balances b ON b.party_id = p.id AND b.company_id = $2
+          WHERE p.company_id = $2 AND p.deleted_at IS NULL
             AND ($1::text IS NULL
                  OR ($1 = 'customer' AND p.is_customer) OR ($1 = 'vendor' AND p.is_vendor)
                  OR ($1 = 'refiner' AND p.is_refiner) OR ($1 = 'bullion_dealer' AND p.is_bullion_dealer))
-          ORDER BY p.name`, [role ?? null]);
+          ORDER BY p.name`, [role ?? null, user.companyId]);
       return res.rows;
     });
   }
@@ -31,19 +35,22 @@ export class ReportsService {
    *  journal written by the posting service. */
   async partyLedger(user: AuthedUser, partyId: string, from: string, to: string) {
     return this.db.withTenant(user.companyId, async (client) => {
-      const party = await client.query('SELECT id, name FROM parties WHERE id = $1 AND deleted_at IS NULL', [partyId]);
+      const party = await client.query(
+        'SELECT id, name FROM parties WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL',
+        [partyId, user.companyId]);
       if (!party.rows[0]) throw new NotFoundException('Party not found');
       const balance = await client.query(
-        'SELECT COALESCE(gold_balance,0) AS g, COALESCE(amount_balance,0) AS a FROM party_balances WHERE party_id = $1', [partyId]);
+        'SELECT COALESCE(gold_balance,0) AS g, COALESCE(amount_balance,0) AS a FROM party_balances WHERE party_id = $1 AND company_id = $2',
+        [partyId, user.companyId]);
       const after = await client.query(
         `SELECT COALESCE(SUM(d_gold),0) AS g, COALESCE(SUM(d_amount),0) AS a FROM party_ledger_entries
-          WHERE party_id = $1 AND doc_date >= $2::date`, [partyId, from]);
+          WHERE party_id = $1 AND company_id = $3 AND doc_date >= $2::date`, [partyId, from, user.companyId]);
       const inPeriodAfter = await client.query(
         `SELECT COALESCE(SUM(d_gold),0) AS g, COALESCE(SUM(d_amount),0) AS a FROM party_ledger_entries
-          WHERE party_id = $1 AND doc_date > $2::date`, [partyId, to]);
+          WHERE party_id = $1 AND company_id = $3 AND doc_date > $2::date`, [partyId, to, user.companyId]);
       const entries = await client.query(
-        `SELECT * FROM party_ledger_entries WHERE party_id = $1 AND doc_date >= $2::date AND doc_date <= $3::date
-          ORDER BY doc_date, created_at`, [partyId, from, to]);
+        `SELECT * FROM party_ledger_entries WHERE party_id = $1 AND company_id = $4 AND doc_date >= $2::date AND doc_date <= $3::date
+          ORDER BY doc_date, created_at`, [partyId, from, to, user.companyId]);
       const current = balance.rows[0] ?? { g: '0', a: '0' };
       const opening = {
         gold: (Number(current.g) - Number(after.rows[0].g)).toFixed(3),
@@ -68,14 +75,14 @@ export class ReportsService {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT s.product_id, p.name AS product_name, s.qty, s.weight
-           FROM branch_stock s JOIN products p ON p.id = s.product_id
-          WHERE s.branch_id = $1 ORDER BY p.name`, [branchId]);
+           FROM branch_stock s JOIN products p ON p.id = s.product_id AND p.company_id = $2
+          WHERE s.branch_id = $1 AND s.company_id = $2 ORDER BY p.name`, [branchId, user.companyId]);
       const inTransit = await client.query(
         `SELECT l.product_id, p.name AS product_name, SUM(l.qty) AS qty, SUM(l.weight) AS weight
            FROM transfer_documents d JOIN transfer_lines l ON l.document_id = d.id
-           JOIN products p ON p.id = l.product_id
-          WHERE d.status = 'in_transit' AND d.deleted_at IS NULL
-          GROUP BY l.product_id, p.name ORDER BY p.name`);
+           JOIN products p ON p.id = l.product_id AND p.company_id = $1
+          WHERE d.company_id = $1 AND d.status = 'in_transit' AND d.deleted_at IS NULL
+          GROUP BY l.product_id, p.name ORDER BY p.name`, [user.companyId]);
       return { branchId, stock: res.rows, inTransit: inTransit.rows };
     });
   }
@@ -91,11 +98,11 @@ export class ReportsService {
                 s.opening_gold + COALESCE(SUM(m.gold_delta),0) AS expected_gold,
                 s.opening_cash + COALESCE(SUM(m.amount_delta),0) AS expected_cash
            FROM counter_sessions s
-           JOIN cash_counters c ON c.id = s.counter_id
-           LEFT JOIN counter_movements m ON m.session_id = s.id
-          WHERE s.branch_id = $1 AND s.closed_at IS NULL
+           JOIN cash_counters c ON c.id = s.counter_id AND c.company_id = $2
+           LEFT JOIN counter_movements m ON m.session_id = s.id AND m.company_id = $2
+          WHERE s.branch_id = $1 AND s.company_id = $2 AND s.closed_at IS NULL
           GROUP BY s.id, c.name, s.opened_at, s.opening_gold, s.opening_cash
-          ORDER BY c.name`, [branchId]);
+          ORDER BY c.name`, [branchId, user.companyId]);
       const totals = res.rows.reduce((acc: any, r: any) => ({
         expectedGold: (Number(acc.expectedGold) + Number(r.expected_gold)).toFixed(3),
         expectedCash: (Number(acc.expectedCash) + Number(r.expected_cash)).toFixed(2),
@@ -125,8 +132,8 @@ export class ReportsService {
         const dateColumn = table === 'repair_documents' ? 'DATE(delivered_at)' : 'doc_date';
         const res = await client.query(
           `SELECT COUNT(*) AS n ${hasDelta ? ', COALESCE(SUM(posted_amount_delta),0) AS amount_delta, COALESCE(SUM(posted_gold_delta),0) AS gold_delta' : ''}
-             FROM ${table} WHERE branch_id = $1 AND ${dateColumn} = $2::date AND deleted_at IS NULL AND ${statusClause}`,
-          [branchId, date]);
+             FROM ${table} WHERE branch_id = $1 AND company_id = $3 AND ${dateColumn} = $2::date AND deleted_at IS NULL AND ${statusClause}`,
+          [branchId, date, user.companyId]);
         if (Number(res.rows[0].n) > 0) out.push({ family: label, ...res.rows[0] });
       }
       return { branchId, date, families: out };
@@ -138,9 +145,9 @@ export class ReportsService {
       const res = await client.query(
         `SELECT d.*, p.name AS seller_name,
                 (SELECT COALESCE(SUM(pure_weight),0) FROM old_gold_purchase_lines l WHERE l.document_id = d.id) AS total_pure
-           FROM old_gold_purchase_documents d JOIN parties p ON p.id = d.party_id
-          WHERE d.deleted_at IS NULL AND d.doc_date >= $1::date AND d.doc_date <= $2::date
-          ORDER BY d.doc_date, d.created_at`, [from, to]);
+           FROM old_gold_purchase_documents d JOIN parties p ON p.id = d.party_id AND p.company_id = $3
+          WHERE d.company_id = $3 AND d.deleted_at IS NULL AND d.doc_date >= $1::date AND d.doc_date <= $2::date
+          ORDER BY d.doc_date, d.created_at`, [from, to, user.companyId]);
       return res.rows;
     });
   }
@@ -149,9 +156,9 @@ export class ReportsService {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT d.*, p.name AS customer_name FROM sales_documents d
-           LEFT JOIN parties p ON p.id = d.party_id
-          WHERE d.deleted_at IS NULL AND d.doc_date >= $1::date AND d.doc_date <= $2::date
-          ORDER BY d.doc_date, d.created_at`, [from, to]);
+           LEFT JOIN parties p ON p.id = d.party_id AND p.company_id = $3
+          WHERE d.company_id = $3 AND d.deleted_at IS NULL AND d.doc_date >= $1::date AND d.doc_date <= $2::date
+          ORDER BY d.doc_date, d.created_at`, [from, to, user.companyId]);
       return res.rows;
     });
   }
@@ -166,9 +173,9 @@ export class ReportsService {
                 (SELECT COALESCE(SUM(received_qty),0) FROM transfer_lines l WHERE l.document_id = d.id) AS received_qty,
                 (SELECT COALESCE(SUM(received_weight),0) FROM transfer_lines l WHERE l.document_id = d.id) AS received_weight
            FROM transfer_documents d
-           JOIN branches fb ON fb.id = d.from_branch_id
-           JOIN branches tb ON tb.id = d.to_branch_id
-          WHERE d.deleted_at IS NULL ORDER BY d.created_at DESC LIMIT 200`);
+           JOIN branches fb ON fb.id = d.from_branch_id AND fb.company_id = $1
+           JOIN branches tb ON tb.id = d.to_branch_id AND tb.company_id = $1
+          WHERE d.company_id = $1 AND d.deleted_at IS NULL ORDER BY d.created_at DESC LIMIT 200`, [user.companyId]);
       return res.rows.map((r: any) => ({
         ...r,
         shortage_qty: r.status === 'received' ? (Number(r.sent_qty) - Number(r.received_qty)).toFixed(2) : null,
@@ -185,17 +192,17 @@ export class ReportsService {
                 COUNT(DISTINCT d.id) AS jobs,
                 COALESCE(SUM(d.total_issued_pure),0) AS issued_pure,
                 (SELECT COALESCE(SUM(r.pure_weight),0) FROM melting_receipts r
-                   JOIN melting_documents d2 ON d2.id = r.job_id
-                  WHERE d2.party_id = p.id AND r.deleted_at IS NULL AND d2.deleted_at IS NULL) AS returned_pure,
+                   JOIN melting_documents d2 ON d2.id = r.job_id AND d2.company_id = $1
+                  WHERE d2.party_id = p.id AND r.company_id = $1 AND r.deleted_at IS NULL AND d2.deleted_at IS NULL) AS returned_pure,
                 (SELECT COALESCE(SUM(r.charges_gold),0) FROM melting_receipts r
-                   JOIN melting_documents d2 ON d2.id = r.job_id
-                  WHERE d2.party_id = p.id AND r.deleted_at IS NULL AND d2.deleted_at IS NULL) AS charges_gold,
+                   JOIN melting_documents d2 ON d2.id = r.job_id AND d2.company_id = $1
+                  WHERE d2.party_id = p.id AND r.company_id = $1 AND r.deleted_at IS NULL AND d2.deleted_at IS NULL) AS charges_gold,
                 (SELECT COALESCE(SUM(r.charges_cash),0) FROM melting_receipts r
-                   JOIN melting_documents d2 ON d2.id = r.job_id
-                  WHERE d2.party_id = p.id AND r.deleted_at IS NULL AND d2.deleted_at IS NULL) AS charges_cash
-           FROM melting_documents d JOIN parties p ON p.id = d.party_id
-          WHERE d.deleted_at IS NULL AND d.is_return = false
-          GROUP BY p.id, p.name ORDER BY p.name`);
+                   JOIN melting_documents d2 ON d2.id = r.job_id AND d2.company_id = $1
+                  WHERE d2.party_id = p.id AND r.company_id = $1 AND r.deleted_at IS NULL AND d2.deleted_at IS NULL) AS charges_cash
+           FROM melting_documents d JOIN parties p ON p.id = d.party_id AND p.company_id = $1
+          WHERE d.company_id = $1 AND d.deleted_at IS NULL AND d.is_return = false
+          GROUP BY p.id, p.name ORDER BY p.name`, [user.companyId]);
       return res.rows.map((r: any) => ({
         ...r,
         loss: (Number(r.issued_pure) - Number(r.returned_pure) - Number(r.charges_gold)).toFixed(4),
@@ -209,10 +216,10 @@ export class ReportsService {
         `SELECT d.*, p.name AS customer_name,
                 (d.promised_date IS NOT NULL AND d.promised_date < CURRENT_DATE
                  AND d.status IN ('received','in_workshop')) AS is_overdue
-           FROM repair_documents d JOIN parties p ON p.id = d.party_id
-          WHERE d.deleted_at IS NULL AND d.is_return = false
+           FROM repair_documents d JOIN parties p ON p.id = d.party_id AND p.company_id = $2
+          WHERE d.company_id = $2 AND d.deleted_at IS NULL AND d.is_return = false
             AND ($1::uuid IS NULL OR d.branch_id = $1)
-          ORDER BY d.created_at DESC LIMIT 200`, [branchId ?? null]);
+          ORDER BY d.created_at DESC LIMIT 200`, [branchId ?? null, user.companyId]);
       return res.rows;
     });
   }
@@ -221,17 +228,17 @@ export class ReportsService {
     return this.db.withTenant(user.companyId, async (client) => {
       const detail = await client.query(
         `SELECT d.*, t.name AS expense_type_name FROM expense_documents d
-           LEFT JOIN expense_types t ON t.id = d.expense_type_id
-          WHERE d.deleted_at IS NULL AND d.status = 'posted' AND d.is_return = false
+           LEFT JOIN expense_types t ON t.id = d.expense_type_id AND t.company_id = $3
+          WHERE d.company_id = $3 AND d.deleted_at IS NULL AND d.status = 'posted' AND d.is_return = false
             AND d.doc_date >= $1::date AND d.doc_date <= $2::date
-          ORDER BY d.doc_date, d.created_at`, [from, to]);
+          ORDER BY d.doc_date, d.created_at`, [from, to, user.companyId]);
       const summary = await client.query(
         `SELECT t.name AS expense_type_name, COUNT(*) AS n, COALESCE(SUM(d.amount),0) AS total_amount,
                 COALESCE(SUM(d.gold_weight),0) AS total_gold
-           FROM expense_documents d LEFT JOIN expense_types t ON t.id = d.expense_type_id
-          WHERE d.deleted_at IS NULL AND d.status = 'posted' AND d.is_return = false
+           FROM expense_documents d LEFT JOIN expense_types t ON t.id = d.expense_type_id AND t.company_id = $3
+          WHERE d.company_id = $3 AND d.deleted_at IS NULL AND d.status = 'posted' AND d.is_return = false
             AND d.doc_date >= $1::date AND d.doc_date <= $2::date
-          GROUP BY t.name ORDER BY t.name`, [from, to]);
+          GROUP BY t.name ORDER BY t.name`, [from, to, user.companyId]);
       return { detail: detail.rows, summary: summary.rows };
     });
   }

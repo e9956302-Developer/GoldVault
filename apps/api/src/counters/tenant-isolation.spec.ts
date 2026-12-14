@@ -1,0 +1,122 @@
+import { CountersService } from './counters.service';
+
+/**
+ * Tenant isolation (Lane C1): RLS is ENABLEd, not FORCEd, and the app
+ * connects as table owner, so only explicit company_id predicates isolate
+ * tenants (see company-admin/staff-company-scope.spec.ts). These tests pin
+ * the company predicate on counter/session reads and writes, branch and
+ * employee/counter FK ownership on insert (no cross-tenant counter-access
+ * planting via employee_counters, which has no company_id of its own).
+ */
+
+const owner: any = {
+  employeeId: 'owner-1', companyId: 'co-1', branchId: 'br-1',
+  sessionId: 's1', deviceId: null, isPlatform: false, roles: ['Owner'],
+  rights: ['*'], modules: [], pages: [], totpPending: false,
+};
+
+function fakeDb(handler: (sql: string, params: any[]) => any[] = () => []) {
+  const calls: { sql: string; params: any[] }[] = [];
+  const run = async (sql: string, params: any[] = []) => {
+    const flat = sql.replace(/\s+/g, ' ');
+    calls.push({ sql: flat, params });
+    const rows = handler(flat, params);
+    return { rows, rowCount: rows.length };
+  };
+  return {
+    calls,
+    withTenant: jest.fn(async (_companyId: string, fn: any) => fn({ query: run })),
+  };
+}
+
+function service(db: any) {
+  return new CountersService(
+    db as any,
+    { log: jest.fn(), logDiff: jest.fn() } as any,
+    { notify: jest.fn(async () => []), emit: jest.fn() } as any,
+  );
+}
+
+describe('counters tenant isolation', () => {
+  it('list is company-scoped, sessions/movements joined within the same company', async () => {
+    const db = fakeDb();
+    await service(db).list(owner);
+    const sql = db.calls[0].sql;
+    expect(sql).toContain('c.company_id = $4');
+    expect(sql).toContain('os.company_id = c.company_id');
+    expect(sql).toContain('m.company_id = c.company_id');
+    expect(sql).toContain('ob.company_id = c.company_id');
+    expect(db.calls[0].params).toContain('co-1');
+  });
+
+  it('session history is company-scoped', async () => {
+    const db = fakeDb();
+    await service(db).sessions(owner);
+    expect(db.calls[0].sql).toContain('WHERE s.company_id = $1');
+    expect(db.calls[0].sql).toContain('c.company_id = s.company_id');
+    expect(db.calls[0].params).toEqual(['co-1']);
+  });
+
+  it('create refuses a branch from another company', async () => {
+    const db = fakeDb(); // branch lookup finds nothing in co-1
+    await expect(service(db).create(owner, { branchId: 'foreign-branch', name: 'Counter 1' }))
+      .rejects.toThrow('Branch not found');
+    expect(db.calls[0].sql).toContain('FROM branches WHERE id = $1 AND company_id = $2');
+    expect(db.calls[0].params).toEqual(['foreign-branch', 'co-1']);
+    expect(db.calls.some((c) => c.sql.includes('INSERT INTO cash_counters'))).toBe(false);
+  });
+
+  it('assign refuses a foreign counter (no access planting)', async () => {
+    const db = fakeDb();
+    await expect(service(db).assign(owner, 'foreign-counter', 'emp-1'))
+      .rejects.toThrow('Counter not found');
+    expect(db.calls[0].sql).toContain('FROM cash_counters WHERE id = $1 AND company_id = $2');
+    expect(db.calls.some((c) => c.sql.includes('INSERT INTO employee_counters'))).toBe(false);
+  });
+
+  it('assign refuses a foreign employee onto an own counter', async () => {
+    const db = fakeDb((sql) => (sql.includes('FROM cash_counters') ? [{ id: 'ctr-1' }] : []));
+    await expect(service(db).assign(owner, 'ctr-1', 'foreign-employee'))
+      .rejects.toThrow('Employee not found');
+    const emp = db.calls.find((c) => c.sql.includes('FROM employees'))!;
+    expect(emp.sql).toContain('WHERE id = $1 AND company_id = $2');
+    expect(emp.params).toEqual(['foreign-employee', 'co-1']);
+    expect(db.calls.some((c) => c.sql.includes('INSERT INTO employee_counters'))).toBe(false);
+  });
+
+  it('by-id counter mutations are company-gated (foreign counter = not found)', async () => {
+    const db = fakeDb();
+    const svc = service(db);
+    await expect(svc.rename(owner, 'foreign-counter', 'New')).rejects.toThrow('Counter not found');
+    await expect(svc.softDelete(owner, 'foreign-counter', 'reason')).rejects.toThrow('Counter not found');
+    await expect(svc.restore(owner, 'foreign-counter')).rejects.toThrow('Deleted counter not found');
+    for (const call of db.calls) {
+      expect(call.sql).toContain('company_id =');
+      expect(call.params).toContain('co-1');
+    }
+  });
+
+  it('open refuses a foreign counter even for an Owner', async () => {
+    const db = fakeDb();
+    await expect(service(db).open(owner, 'foreign-counter', { openingGold: '0', openingCash: '0' }))
+      .rejects.toThrow('Counter not found or not assigned to you');
+    expect(db.calls[0].sql).toContain('c.company_id = $4');
+    expect(db.calls[0].sql).toContain('b.company_id = c.company_id');
+    expect(db.calls[0].params).toContain('co-1');
+    expect(db.calls.some((c) => c.sql.includes('INSERT INTO counter_sessions'))).toBe(false);
+  });
+
+  it('close/verify/reject refuse a foreign session', async () => {
+    const db = fakeDb();
+    const svc = service(db);
+    await expect(svc.close(owner, 'foreign-session', { countedGold: '0', countedCash: '0' }))
+      .rejects.toThrow('Session not found');
+    await expect(svc.verify(owner, 'foreign-session')).rejects.toThrow('Session not found');
+    await expect(svc.rejectVerification(owner, 'foreign-session', 'recount'))
+      .rejects.toThrow('Session not found');
+    for (const call of db.calls) {
+      expect(call.sql).toContain('company_id = $2');
+      expect(call.params).toEqual(['foreign-session', 'co-1']);
+    }
+  });
+});

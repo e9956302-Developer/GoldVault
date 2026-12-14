@@ -11,21 +11,37 @@ import { planFlagEnabled } from '../subscriptions/plan-flags';
 /**
  * Printing (spec section 10): per-company HTML/CSS templates over fixed
  * voucher data. Resolution order: the company's own active template for the
- * document type, else the platform default (company_id NULL). PDF rendering
+ * document type, else the platform default (company_id NULL). Tenant
+ * isolation is explicit in every query (RLS is ENABLEd, not FORCEd, and the
+ * app connects as table owner): templates are the caller's own plus the
+ * platform defaults, mutations touch own templates only, and voucher /
+ * payslip data is gated on the caller's company. PDF rendering
  * uses headless Chromium (puppeteer-core) when CHROMIUM_PATH is configured
  * on the host; HTML is always available.
  */
-const VOUCHER_TABLES: Record<string, { head: string; lines?: string; linesFk?: string }> = {
+interface VoucherCfg {
+  head: string; lines?: string; linesFk?: string;
+  /** Head has party_id (default true; workshop heads carry a karigar instead). */
+  party?: boolean;
+  /** Head has karigar_employee_id / karigar_party_id (workshop job only). */
+  karigar?: boolean;
+  /** Branch source: head.branch_id (default), or the parent workshop job. */
+  branchViaJob?: boolean;
+  /** How a line names its product: direct product_id (default), via the
+   *  sold stock item (sales), or not at all (old-gold lines). */
+  linesProduct?: 'direct' | 'stock_item' | null;
+}
+const VOUCHER_TABLES: Record<string, VoucherCfg> = {
   gold_cast: { head: 'gold_cast_documents', lines: 'gold_cast_lines', linesFk: 'document_id' },
   gold_cast_jewellery: { head: 'gold_cast_jewellery_documents', lines: 'gold_cast_jewellery_lines', linesFk: 'document_id' },
   jewellery_order: { head: 'jewellery_order_documents', lines: 'jewellery_order_lines', linesFk: 'document_id' },
   jewellery_receive: { head: 'jewellery_receive_documents', lines: 'jewellery_receive_lines', linesFk: 'document_id' },
   gold_cash: { head: 'gold_cash_documents' },
-  old_gold_purchase: { head: 'old_gold_purchase_documents', lines: 'old_gold_purchase_lines', linesFk: 'document_id' },
-  ready_made_sale: { head: 'sales_documents', lines: 'sales_lines', linesFk: 'document_id' },
+  old_gold_purchase: { head: 'old_gold_purchase_documents', lines: 'old_gold_purchase_lines', linesFk: 'document_id', linesProduct: null },
+  ready_made_sale: { head: 'sales_documents', lines: 'sales_lines', linesFk: 'document_id', linesProduct: 'stock_item' },
   repair_job: { head: 'repair_documents' },
-  workshop_job: { head: 'workshop_documents', lines: 'workshop_issue_lines', linesFk: 'document_id' },
-  workshop_return: { head: 'workshop_returns', lines: 'workshop_return_lines', linesFk: 'return_id' },
+  workshop_job: { head: 'workshop_documents', lines: 'workshop_issue_lines', linesFk: 'document_id', party: false, karigar: true },
+  workshop_return: { head: 'workshop_returns', lines: 'workshop_return_lines', linesFk: 'return_id', party: false, branchViaJob: true },
   melting: { head: 'melting_documents', lines: 'melting_issue_lines', linesFk: 'document_id' },
 };
 
@@ -45,12 +61,13 @@ export class PrintingService {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT t.*, b.name AS branch_name FROM print_templates t
-           LEFT JOIN branches b ON b.id = t.branch_id
-          WHERE ($2::boolean AND t.deleted_at IS NOT NULL OR NOT $2::boolean AND t.deleted_at IS NULL)
+           LEFT JOIN branches b ON b.id = t.branch_id AND b.company_id = t.company_id
+          WHERE (t.company_id = $4 OR t.company_id IS NULL)
+           AND ($2::boolean AND t.deleted_at IS NOT NULL OR NOT $2::boolean AND t.deleted_at IS NULL)
            AND ($1::text IS NULL OR t.doc_type = $1)
            AND ($3::uuid IS NULL OR t.branch_id = $3)
           ORDER BY t.doc_type, t.company_id NULLS LAST, t.created_at DESC`,
-        [docType ?? null, deleted, branchId ?? null]);
+        [docType ?? null, deleted, branchId ?? null, user.companyId]);
       return res.rows;
     });
   }
@@ -62,7 +79,9 @@ export class PrintingService {
   async restoreSampleTemplate(user: AuthedUser, id: string) {
     requireRight(user, 'reports.templates');
     return this.db.withTenant(user.companyId, async (client) => {
-      const existing = await client.query('SELECT * FROM print_templates WHERE id = $1 AND deleted_at IS NULL', [id]);
+      const existing = await client.query(
+        'SELECT * FROM print_templates WHERE id = $1 AND (company_id = $2 OR company_id IS NULL) AND deleted_at IS NULL',
+        [id, user.companyId]);
       const row = existing.rows[0];
       if (!row) throw new NotFoundException('Template not found');
       if (row.company_id !== user.companyId) throw new BadRequestException('Only your own company templates can be changed');
@@ -70,8 +89,8 @@ export class PrintingService {
       const sample = SAMPLE_TEMPLATES[row.doc_type];
       if (!sample) throw new BadRequestException(`No sample design is registered for ${row.doc_type}`);
       await client.query(
-        'UPDATE print_templates SET html_body = $2, css = $3, paper_size = $4, updated_at = now() WHERE id = $1',
-        [id, sample.htmlBody, sample.css, sample.paperSize]);
+        'UPDATE print_templates SET html_body = $2, css = $3, paper_size = $4, updated_at = now() WHERE id = $1 AND company_id = $5',
+        [id, sample.htmlBody, sample.css, sample.paperSize, user.companyId]);
       await this.audit.log(client, { ...this.ctx(user), branchId: row.branch_id, entityId: id, action: 'restore_sample', newValue: `sample design for ${row.doc_type}` });
       return { id, restoredSample: true };
     });
@@ -97,13 +116,15 @@ export class PrintingService {
     await this.assertCustomTemplatesAllowed(user);
     if (!reason?.trim()) throw new BadRequestException('A reason is required to delete a template');
     return this.db.withTenant(user.companyId, async (client) => {
-      const existing = await client.query('SELECT company_id FROM print_templates WHERE id = $1 AND deleted_at IS NULL', [id]);
+      const existing = await client.query(
+        'SELECT company_id FROM print_templates WHERE id = $1 AND (company_id = $2 OR company_id IS NULL) AND deleted_at IS NULL',
+        [id, user.companyId]);
       if (!existing.rows[0]) throw new NotFoundException('Template not found');
       if (existing.rows[0].company_id !== user.companyId) {
         throw new BadRequestException('The platform default cannot be deleted — it is shared by all companies');
       }
-      await client.query('UPDATE print_templates SET deleted_at = now(), deleted_by = $2, delete_reason = $3, updated_at = now() WHERE id = $1',
-        [id, user.employeeId, reason]);
+      await client.query('UPDATE print_templates SET deleted_at = now(), deleted_by = $2, delete_reason = $3, updated_at = now() WHERE id = $1 AND company_id = $4',
+        [id, user.employeeId, reason, user.companyId]);
       await this.audit.log(client, { ...this.ctx(user), entityId: id, action: 'delete', newValue: reason });
       return { id, deleted: true };
     });
@@ -113,12 +134,14 @@ export class PrintingService {
     requireRight(user, 'reports.templates');
     await this.assertCustomTemplatesAllowed(user);
     return this.db.withTenant(user.companyId, async (client) => {
-      const existing = await client.query('SELECT company_id FROM print_templates WHERE id = $1 AND deleted_at IS NOT NULL', [id]);
+      const existing = await client.query(
+        'SELECT company_id FROM print_templates WHERE id = $1 AND (company_id = $2 OR company_id IS NULL) AND deleted_at IS NOT NULL',
+        [id, user.companyId]);
       if (!existing.rows[0]) throw new NotFoundException('Deleted template not found');
       if (existing.rows[0].company_id !== user.companyId) {
         throw new BadRequestException('Only your own company templates can be restored');
       }
-      await client.query('UPDATE print_templates SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL, updated_at = now() WHERE id = $1', [id]);
+      await client.query('UPDATE print_templates SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL, updated_at = now() WHERE id = $1 AND company_id = $2', [id, user.companyId]);
       await this.audit.log(client, { ...this.ctx(user), entityId: id, action: 'restore' });
       return { id, restored: true };
     });
@@ -129,15 +152,17 @@ export class PrintingService {
     await this.assertCustomTemplatesAllowed(user);
     return this.db.withTenant(user.companyId, async (client) => {
       if (dto.id) {
-        const existing = await client.query('SELECT company_id FROM print_templates WHERE id = $1 AND deleted_at IS NULL', [dto.id]);
+        const existing = await client.query(
+          'SELECT company_id FROM print_templates WHERE id = $1 AND (company_id = $2 OR company_id IS NULL) AND deleted_at IS NULL',
+          [dto.id, user.companyId]);
         if (!existing.rows[0]) throw new NotFoundException('Template not found');
         if (existing.rows[0].company_id !== user.companyId) {
           throw new BadRequestException('The platform default cannot be edited — save a company copy instead');
         }
         await client.query(
-          `UPDATE print_templates SET name = $1, html_body = $2, css = $3, paper_size = $4, is_active = $5, branch_id = $7, updated_at = now() WHERE id = $6`,
+          `UPDATE print_templates SET name = $1, html_body = $2, css = $3, paper_size = $4, is_active = $5, branch_id = $7, updated_at = now() WHERE id = $6 AND company_id = $8`,
           [dto.name, dto.htmlBody, dto.css ?? '', dto.paperSize ?? 'A4', dto.isActive ?? true, dto.id,
-           await this.checkedBranch(client, user, dto.branchId)]);
+           await this.checkedBranch(client, user, dto.branchId), user.companyId]);
         return { id: dto.id };
       }
       const res = await client.query(
@@ -152,7 +177,7 @@ export class PrintingService {
   /** A branch id supplied for a template must belong to the user's company. */
   private async checkedBranch(client: any, user: AuthedUser, branchId?: string | null): Promise<string | null> {
     if (!branchId) return null;
-    const b = await client.query('SELECT id FROM branches WHERE id = $1 AND deleted_at IS NULL', [branchId]);
+    const b = await client.query('SELECT id FROM branches WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [branchId, user.companyId]);
     if (!b.rows[0]) throw new BadRequestException('Branch not found in your company');
     return branchId;
   }
@@ -186,32 +211,45 @@ export class PrintingService {
         `SELECT l.*, e.full_name AS employee_name, e.designation, d.month, d.company_doc_no, d.branch_serial_no,
                 b.name AS branch_name
            FROM payroll_lines l
-           JOIN employees e ON e.id = l.employee_id
-           JOIN payroll_documents d ON d.id = l.payroll_id
-           JOIN branches b ON b.id = d.branch_id
-          WHERE l.id = $1`, [docId]);
+           JOIN employees e ON e.id = l.employee_id AND e.company_id = $2
+           JOIN payroll_documents d ON d.id = l.payroll_id AND d.company_id = $2
+           JOIN branches b ON b.id = d.branch_id AND b.company_id = $2
+          WHERE l.id = $1`, [docId, companyId]);
       if (!res.rows[0]) throw new NotFoundException('Payslip line not found');
       return { company_name: company.rows[0].name, company_code: company.rows[0].code, company_tagline: company.rows[0].tagline, company_receipt_footer: company.rows[0].receipt_footer, company_software_name: company.rows[0].software_name, ...res.rows[0], lines: [] };
     }
     const cfg = VOUCHER_TABLES[docType];
     if (!cfg) throw new BadRequestException(`Unknown voucher type: ${docType}`);
     const head = await client.query(
-      `SELECT d.*, p.name AS party_name, p.mobile AS party_mobile, b.name AS branch_name,
-              ke.full_name AS karigar_name, kp.name AS karigar_party_name
+      `SELECT d.*,
+              ${cfg.party === false ? 'NULL AS party_name, NULL AS party_mobile' : 'p.name AS party_name, p.mobile AS party_mobile'},
+              b.name AS branch_name${cfg.branchViaJob ? ', j.branch_id AS branch_id' : ''},
+              ${cfg.karigar ? 'ke.full_name AS karigar_name, kp.name AS karigar_party_name' : 'NULL AS karigar_name, NULL AS karigar_party_name'}
          FROM ${cfg.head} d
-         LEFT JOIN parties p ON p.id = d.party_id
-         LEFT JOIN branches b ON b.id = d.branch_id
-         LEFT JOIN employees ke ON ke.id = d.karigar_employee_id
-         LEFT JOIN parties kp ON kp.id = d.karigar_party_id
-        WHERE d.id = $1 AND d.deleted_at IS NULL`, [docId]);
+         ${cfg.party === false ? '' : 'LEFT JOIN parties p ON p.id = d.party_id AND p.company_id = $2'}
+         ${cfg.branchViaJob
+           ? 'LEFT JOIN workshop_documents j ON j.id = d.job_id AND j.company_id = $2 LEFT JOIN branches b ON b.id = j.branch_id AND b.company_id = $2'
+           : 'LEFT JOIN branches b ON b.id = d.branch_id AND b.company_id = $2'}
+         ${cfg.karigar ? 'LEFT JOIN employees ke ON ke.id = d.karigar_employee_id AND ke.company_id = $2 LEFT JOIN parties kp ON kp.id = d.karigar_party_id AND kp.company_id = $2' : ''}
+        WHERE d.id = $1 AND d.company_id = $2 AND d.deleted_at IS NULL`, [docId, companyId]);
     if (!head.rows[0]) throw new NotFoundException('Document not found');
     let lines: any[] = [];
     if (cfg.lines) {
-      const fkValue = docId;
+      // Lines hang off the company-gated head above; the product name is
+      // joined only from the caller's own catalogue.
+      const productJoin = cfg.linesProduct === null
+        ? 'NULL AS product_name'
+        : 'pr.name AS product_name';
+      const productFrom = cfg.linesProduct === null
+        ? ''
+        : cfg.linesProduct === 'stock_item'
+          ? 'LEFT JOIN stock_items si ON si.id = l.stock_item_id AND si.company_id = $2 LEFT JOIN products pr ON pr.id = si.product_id AND pr.company_id = $2'
+          : 'LEFT JOIN products pr ON pr.id = l.product_id AND pr.company_id = $2';
       const lineRes = await client.query(
-        `SELECT l.*, pr.name AS product_name FROM ${cfg.lines} l
-           LEFT JOIN products pr ON pr.id = l.product_id
-          WHERE l.${cfg.linesFk} = $1 ORDER BY l.id`, [fkValue]);
+        `SELECT l.*, ${productJoin} FROM ${cfg.lines} l
+           ${productFrom}
+          WHERE l.${cfg.linesFk} = $1 ORDER BY l.id`,
+        cfg.linesProduct === null ? [docId] : [docId, companyId]);
       lines = lineRes.rows;
     }
     const h = head.rows[0];
@@ -233,7 +271,8 @@ export class PrintingService {
       data.total_weight = dAdd(sum('tot_weight', 4), '0', 4);
       data.total_net_weight = dAdd(sum('net_weight', 4), '0', 4);
       data.physical_gold_received = dSub(String(h.receive_gold ?? 0), String(h.converted_gold ?? 0), 3);
-      const party = await client.query('SELECT gold_balance FROM parties WHERE id = $1', [h.party_id]);
+      const party = await client.query(
+        'SELECT gold_balance FROM party_balances WHERE party_id = $1 AND company_id = $2', [h.party_id, companyId]);
       const current = String(party.rows[0]?.gold_balance ?? 0);
       const delta = String(h.posted_gold_delta ?? 0);
       data.prev_gold_balance = dSub(current, delta, 3);

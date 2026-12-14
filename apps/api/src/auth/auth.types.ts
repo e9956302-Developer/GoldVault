@@ -4,7 +4,7 @@ export interface AuthedUser {
   branchId: string | null; // the account's own branch (employees.branch_id); every account belongs to exactly one branch
   sessionId: string;
   deviceId: string | null;
-  isPlatform: boolean; // holds a platform role (roles.company_id IS NULL), e.g. SaaS Admin
+  isPlatform: boolean; // platform-company employee holding the NULL-company 'SaaS Admin' role (Lane E)
   roles: string[];
   rights: string[]; // right keys; '*' = all (platform admin)
   modules: string[]; // package module keys for THIS account: home-branch snapshot for branch staff, union of all branches for Owner; empty = legacy/grandfathered

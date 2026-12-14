@@ -34,6 +34,56 @@ export class MeltingService {
     };
   }
 
+  // ---- Tenant isolation ----
+  // RLS is ENABLEd but not FORCEd and the app connects as table owner, so
+  // RLS never scopes anything: every query below carries an explicit
+  // company_id predicate, and every caller-supplied FK (branch / party /
+  // product) is proven to belong to the caller's company before it is
+  // stored, numbered against, or posted to. A foreign id is
+  // indistinguishable from a missing one.
+
+  private async assertBranchOwned(client: any, user: AuthedUser, branchId: string | null | undefined) {
+    const res = await client.query(
+      'SELECT code FROM branches WHERE id::text = $1 AND company_id = $2 AND deleted_at IS NULL',
+      [branchId ?? null, user.companyId]);
+    if (!res.rows[0]) throw new BadRequestException('Branch not found');
+    return res.rows[0].code as string;
+  }
+
+  private async assertPartyOwned(client: any, user: AuthedUser, partyId: string) {
+    const res = await client.query(
+      'SELECT id FROM parties WHERE id::text = $1 AND company_id = $2 AND deleted_at IS NULL',
+      [partyId ?? null, user.companyId]);
+    if (!res.rows[0]) throw new BadRequestException('Party not found');
+  }
+
+  private async assertProductsOwned(client: any, user: AuthedUser, productIds: (string | null | undefined)[]) {
+    const ids = [...new Set(productIds.filter(Boolean) as string[])];
+    if (ids.length === 0) return;
+    const res = await client.query(
+      'SELECT id FROM products WHERE company_id = $1 AND deleted_at IS NULL AND id::text = ANY($2::text[])',
+      [user.companyId, ids]);
+    if (res.rows.length !== ids.length) throw new BadRequestException('Product not found');
+  }
+
+  /** By-id gate: load a job only if it belongs to the caller's company. */
+  private async loadJob(client: any, user: AuthedUser, id: string, notFound = 'Job not found') {
+    const res = await client.query(
+      'SELECT * FROM melting_documents WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL FOR UPDATE',
+      [id, user.companyId]);
+    if (!res.rows[0]) throw new NotFoundException(notFound);
+    return res.rows[0];
+  }
+
+  private async issueLines(client: any, user: AuthedUser, docId: string) {
+    const res = await client.query(
+      `SELECT l.* FROM melting_issue_lines l
+        WHERE l.document_id = $1
+          AND EXISTS (SELECT 1 FROM melting_documents d WHERE d.id = l.document_id AND d.company_id = $2)
+        ORDER BY l.id`, [docId, user.companyId]);
+    return res.rows;
+  }
+
   /** Create-time issue-line computation, shared by create and draft edit
    *  (DC.2): pure content per line by the melting formula, plus job totals. */
   private computeIssueLines(rawLines: any[]) {
@@ -65,18 +115,24 @@ export class MeltingService {
     vDocDate(dto.docDate, 'Date');
     return this.db.withTenant(user.companyId, async (client) => {
       const { computed, totalGross, totalPure } = this.computeIssueLines(dto.lines);
+      // Optional branch defaults to the caller's own branch; either way it
+      // (and the party / every product) must belong to the caller's company.
+      const branchId = dto.branchId ?? user.branchId;
+      await this.assertBranchOwned(client, user, branchId);
+      await this.assertPartyOwned(client, user, dto.partyId);
+      await this.assertProductsOwned(client, user, [dto.returnProductId, ...computed.map((l) => l.productId)]);
       const doc = await client.query(
         `INSERT INTO melting_documents (company_id, branch_id, party_id, return_product_id, doc_date,
                                         expected_return_date, charge_basis, narration, total_gross_weight,
                                         total_issued_pure, created_by)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
-        [user.companyId, dto.branchId, dto.partyId, dto.returnProductId ?? null, dto.docDate,
+        [user.companyId, branchId, dto.partyId, dto.returnProductId ?? null, dto.docDate,
          dto.expectedReturnDate ?? null, dto.chargeBasis ?? null, dto.narration ?? null,
          totalGross, totalPure, user.employeeId],
       );
       const docId: string = doc.rows[0].id;
       await this.insertIssueLines(client, docId, computed);
-      await this.audit.log(client, { ...this.ctx(user), branchId: dto.branchId, entityId: docId, action: 'create' });
+      await this.audit.log(client, { ...this.ctx(user), branchId, entityId: docId, action: 'create' });
       return { id: docId, status: 'draft', totalIssuedPure: totalPure };
     });
   }
@@ -84,14 +140,12 @@ export class MeltingService {
   async post(user: AuthedUser, id: string) {
     requireRight(user, 'melting_refining.post');
     return this.db.withTenant(user.companyId, async (client) => {
-      const docRes = await client.query('SELECT * FROM melting_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [id]);
-      const doc = docRes.rows[0];
-      if (!doc) throw new NotFoundException('Document not found');
+      const doc = await this.loadJob(client, user, id, 'Document not found');
       if (doc.status !== 'draft' || doc.is_return) throw new BadRequestException('Only a draft job can be issued');
-      const lines = await client.query('SELECT * FROM melting_issue_lines WHERE document_id = $1 ORDER BY id', [id]);
-      const branch = await client.query('SELECT code FROM branches WHERE id = $1', [doc.branch_id]);
+      const lines = { rows: await this.issueLines(client, user, id) };
+      const branchCode = await this.assertBranchOwned(client, user, doc.branch_id);
       const numbers = await this.numbering.allocate(client, {
-        companyId: user.companyId, branchId: doc.branch_id, branchCode: branch.rows[0].code,
+        companyId: user.companyId, branchId: doc.branch_id, branchCode,
         docType: 'ML', year: new Date(doc.doc_date).getFullYear(),
       });
       for (const l of lines.rows) {
@@ -101,8 +155,8 @@ export class MeltingService {
       // The refiner carries the material as a party gold balance (spec 9.6).
       await this.posting.applyPartyDelta(client, user.companyId, doc.party_id, doc.total_issued_pure, '0', { entityTable: 'melting_documents', entityId: id, documentNo: numbers.companyDocNo, docDate: doc.doc_date });
       await client.query(
-        "UPDATE melting_documents SET status = 'open', company_doc_no = $1, branch_serial_no = $2, posted_gold_delta = $3 WHERE id = $4",
-        [numbers.companyDocNo, numbers.branchSerialNo, doc.total_issued_pure, id]);
+        "UPDATE melting_documents SET status = 'open', company_doc_no = $1, branch_serial_no = $2, posted_gold_delta = $3 WHERE id = $4 AND company_id = $5",
+        [numbers.companyDocNo, numbers.branchSerialNo, doc.total_issued_pure, id, user.companyId]);
       await this.audit.log(client, {
         ...this.ctx(user), branchId: doc.branch_id, entityId: id, action: 'post',
         documentNo: numbers.companyDocNo, newValue: `issued pure ${doc.total_issued_pure} g to refiner`,
@@ -111,11 +165,11 @@ export class MeltingService {
     });
   }
 
-  private async receiptTotals(client: any, jobId: string) {
+  private async receiptTotals(client: any, user: AuthedUser, jobId: string) {
     const res = await client.query(
       `SELECT COALESCE(SUM(pure_weight),0) AS returned_pure, COALESCE(SUM(charges_gold),0) AS charges_gold,
               COALESCE(SUM(charges_cash),0) AS charges_cash
-         FROM melting_receipts WHERE job_id = $1 AND deleted_at IS NULL`, [jobId]);
+         FROM melting_receipts WHERE job_id = $1 AND company_id = $2 AND deleted_at IS NULL`, [jobId, user.companyId]);
     return res.rows[0];
   }
 
@@ -127,15 +181,14 @@ export class MeltingService {
     dto.chargesGold = vNonNeg(dto.chargesGold, 'Gold charges');
     dto.chargesCash = vNonNeg(dto.chargesCash, 'Cash charges');
     return this.db.withTenant(user.companyId, async (client) => {
-      const docRes = await client.query('SELECT * FROM melting_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [jobId]);
-      const doc = docRes.rows[0];
-      if (!doc) throw new NotFoundException('Job not found');
+      const doc = await this.loadJob(client, user, jobId);
       if (doc.status !== 'open' && doc.status !== 'partially_received') throw new BadRequestException('Receipts can only be added to an open job');
       const productId = dto.productId ?? doc.return_product_id;
       if (!productId) throw new BadRequestException('Say which pure-gold product the receipt enters stock as');
-      const branch = await client.query('SELECT code FROM branches WHERE id = $1', [doc.branch_id]);
+      await this.assertProductsOwned(client, user, [productId]);
+      const branchCode = await this.assertBranchOwned(client, user, doc.branch_id);
       const numbers = await this.numbering.allocate(client, {
-        companyId: user.companyId, branchId: doc.branch_id, branchCode: branch.rows[0].code,
+        companyId: user.companyId, branchId: doc.branch_id, branchCode,
         docType: 'ML', year: new Date(dto.receiptDate).getFullYear(),
       });
       const rec = await client.query(
@@ -151,8 +204,8 @@ export class MeltingService {
       const dGold = dNeg((Number(dto.pureWeight) + Number(dto.chargesGold ?? '0')).toFixed(4), 4);
       await this.posting.applyPartyDelta(client, user.companyId, doc.party_id, dGold,
         dNeg(dto.chargesCash ?? '0', MONEY_SCALE), { entityTable: 'melting_receipts', entityId: rec.rows[0].id, documentNo: numbers.companyDocNo, docDate: dto.receiptDate });
-      await client.query("UPDATE melting_documents SET status = 'partially_received' WHERE id = $1", [jobId]);
-      const totals = await this.receiptTotals(client, jobId);
+      await client.query("UPDATE melting_documents SET status = 'partially_received' WHERE id = $1 AND company_id = $2", [jobId, user.companyId]);
+      const totals = await this.receiptTotals(client, user, jobId);
       const loss = jobLoss(doc.total_issued_pure, totals.returned_pure, totals.charges_gold);
       await this.audit.log(client, {
         ...this.ctx(user), branchId: doc.branch_id, entityId: rec.rows[0].id, action: 'create',
@@ -165,11 +218,9 @@ export class MeltingService {
   async close(user: AuthedUser, id: string, dto: { decision?: string; goldRate?: string }) {
     requireRight(user, 'melting_refining.close');
     return this.db.withTenant(user.companyId, async (client) => {
-      const docRes = await client.query('SELECT * FROM melting_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [id]);
-      const doc = docRes.rows[0];
-      if (!doc) throw new NotFoundException('Job not found');
+      const doc = await this.loadJob(client, user, id);
       if (doc.status !== 'open' && doc.status !== 'partially_received') throw new BadRequestException('Only an open job can be closed');
-      const totals = await this.receiptTotals(client, id);
+      const totals = await this.receiptTotals(client, user, id);
       const loss = jobLoss(doc.total_issued_pure, totals.returned_pure, totals.charges_gold);
       let decision = dto.decision ?? 'waive';
       if (Number(loss) <= 0) {
@@ -191,8 +242,8 @@ export class MeltingService {
       }
       await client.query(
         `UPDATE melting_documents SET status = 'closed', close_decision = $1, close_gold_rate = $2,
-                close_loss = $3, closed_by = $4, closed_at = now() WHERE id = $5`,
-        [decision, dto.goldRate ?? null, loss, user.employeeId, id]);
+                close_loss = $3, closed_by = $4, closed_at = now() WHERE id = $5 AND company_id = $6`,
+        [decision, dto.goldRate ?? null, loss, user.employeeId, id, user.companyId]);
       await this.audit.log(client, {
         ...this.ctx(user), branchId: doc.branch_id, entityId: id, action: 'post',
         documentNo: doc.company_doc_no, newValue: `closed; loss ${loss} g; decision ${decision}`,
@@ -205,23 +256,21 @@ export class MeltingService {
     requireRight(user, 'melting_refining.return');
     vDocDate(dto.docDate, 'Date');
     return this.db.withTenant(user.companyId, async (client) => {
-      const origRes = await client.query('SELECT * FROM melting_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [originalId]);
-      const orig = origRes.rows[0];
-      if (!orig) throw new NotFoundException('Original document not found');
+      const orig = await this.loadJob(client, user, originalId, 'Original document not found');
       if (orig.is_return || orig.status === 'draft' || orig.status === 'closed') {
         throw new BadRequestException('Only an open job can be returned');
       }
-      const receipts = await client.query('SELECT COUNT(*) AS n FROM melting_receipts WHERE job_id = $1 AND deleted_at IS NULL', [originalId]);
+      const receipts = await client.query('SELECT COUNT(*) AS n FROM melting_receipts WHERE job_id = $1 AND company_id = $2 AND deleted_at IS NULL', [originalId, user.companyId]);
       if (Number(receipts.rows[0].n) > 0) {
         throw new BadRequestException('This job already has receipts — it can no longer be inverted exactly; close it with a loss decision instead');
       }
       const existing = await client.query(
-        "SELECT id FROM melting_documents WHERE original_document_id = $1 AND is_return = true", [originalId]);
+        "SELECT id FROM melting_documents WHERE original_document_id = $1 AND company_id = $2 AND is_return = true", [originalId, user.companyId]);
       if (existing.rows[0]) throw new BadRequestException('This job has already been returned');
-      const lines = await client.query('SELECT * FROM melting_issue_lines WHERE document_id = $1 ORDER BY id', [originalId]);
-      const branch = await client.query('SELECT code FROM branches WHERE id = $1', [orig.branch_id]);
+      const lines = { rows: await this.issueLines(client, user, originalId) };
+      const branchCode = await this.assertBranchOwned(client, user, orig.branch_id);
       const numbers = await this.numbering.allocate(client, {
-        companyId: user.companyId, branchId: orig.branch_id, branchCode: branch.rows[0].code,
+        companyId: user.companyId, branchId: orig.branch_id, branchCode,
         docType: 'MLR', year: new Date(dto.docDate).getFullYear(),
       });
       const ret = await client.query(
@@ -243,7 +292,7 @@ export class MeltingService {
         await this.posting.applyStockDelta(client, user.companyId, orig.branch_id, l.product_id, l.qty, l.gross_weight);
       }
       await this.posting.applyPartyDelta(client, user.companyId, orig.party_id, dNeg(orig.posted_gold_delta, GOLD_SCALE), '0', { entityTable: 'melting_documents', entityId: returnId, documentNo: numbers.companyDocNo, docDate: dto.docDate });
-      await client.query("UPDATE melting_documents SET status = 'closed', close_decision = 'returned' WHERE id = $1", [originalId]);
+      await client.query("UPDATE melting_documents SET status = 'closed', close_decision = 'returned' WHERE id = $1 AND company_id = $2", [originalId, user.companyId]);
       await this.audit.log(client, {
         ...this.ctx(user), branchId: orig.branch_id, entityId: returnId, action: 'return',
         documentNo: numbers.companyDocNo, newValue: `returns ${orig.company_doc_no}`,
@@ -256,13 +305,14 @@ export class MeltingService {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT d.*, p.name AS refiner_name,
-                (SELECT COALESCE(SUM(pure_weight),0) FROM melting_receipts r WHERE r.job_id = d.id AND r.deleted_at IS NULL) AS returned_pure,
-                (SELECT COALESCE(SUM(charges_gold),0) FROM melting_receipts r WHERE r.job_id = d.id AND r.deleted_at IS NULL) AS charges_gold_total
-           FROM melting_documents d JOIN parties p ON p.id = d.party_id
-          WHERE ($3::boolean AND d.deleted_at IS NOT NULL OR NOT $3::boolean AND d.deleted_at IS NULL)
+                (SELECT COALESCE(SUM(pure_weight),0) FROM melting_receipts r WHERE r.job_id = d.id AND r.company_id = d.company_id AND r.deleted_at IS NULL) AS returned_pure,
+                (SELECT COALESCE(SUM(charges_gold),0) FROM melting_receipts r WHERE r.job_id = d.id AND r.company_id = d.company_id AND r.deleted_at IS NULL) AS charges_gold_total
+           FROM melting_documents d JOIN parties p ON p.id = d.party_id AND p.company_id = d.company_id
+          WHERE d.company_id = $4
+            AND ($3::boolean AND d.deleted_at IS NOT NULL OR NOT $3::boolean AND d.deleted_at IS NULL)
             AND ($1::uuid IS NULL OR d.branch_id = $1) AND ($2::text IS NULL OR d.status = $2)
           ORDER BY d.created_at DESC LIMIT 100`,
-        [filter.branchId ?? null, filter.status ?? null, !!filter.deleted]);
+        [filter.branchId ?? null, filter.status ?? null, !!filter.deleted, user.companyId]);
       return res.rows.map((r: any) => ({
         ...r,
         current_loss: r.status === 'closed' && r.close_loss !== null
@@ -281,19 +331,21 @@ export class MeltingService {
       const doc = await client.query(
         `SELECT d.*, p.name AS refiner_name, rp.name AS return_product_name
            FROM melting_documents d
-           JOIN parties p ON p.id = d.party_id
-           LEFT JOIN products rp ON rp.id = d.return_product_id
-          WHERE d.id = $1 AND d.deleted_at IS NULL`, [id]);
+           JOIN parties p ON p.id = d.party_id AND p.company_id = d.company_id
+           LEFT JOIN products rp ON rp.id = d.return_product_id AND rp.company_id = d.company_id
+          WHERE d.id = $1 AND d.company_id = $2 AND d.deleted_at IS NULL`, [id, user.companyId]);
       if (!doc.rows[0]) throw new NotFoundException('Document not found');
       const lines = await client.query(
         `SELECT l.*, pr.name AS product_name, pr.sku AS product_sku
-           FROM melting_issue_lines l JOIN products pr ON pr.id = l.product_id
-          WHERE l.document_id = $1 ORDER BY l.id`, [id]);
+           FROM melting_issue_lines l JOIN products pr ON pr.id = l.product_id AND pr.company_id = $2
+          WHERE l.document_id = $1
+            AND EXISTS (SELECT 1 FROM melting_documents d WHERE d.id = l.document_id AND d.company_id = $2)
+          ORDER BY l.id`, [id, user.companyId]);
       const receipts = await client.query(
         `SELECT r.*, pr.name AS product_name FROM melting_receipts r
-           JOIN products pr ON pr.id = r.product_id
-          WHERE r.job_id = $1 AND r.deleted_at IS NULL ORDER BY r.receipt_date, r.id`, [id]);
-      const totals = await this.receiptTotals(client, id);
+           JOIN products pr ON pr.id = r.product_id AND pr.company_id = r.company_id
+          WHERE r.job_id = $1 AND r.company_id = $2 AND r.deleted_at IS NULL ORDER BY r.receipt_date, r.id`, [id, user.companyId]);
+      const totals = await this.receiptTotals(client, user, id);
       const currentLoss = doc.rows[0].status === 'closed' && doc.rows[0].close_loss !== null
         ? doc.rows[0].close_loss
         : jobLoss(doc.rows[0].total_issued_pure, totals.returned_pure, totals.charges_gold);
@@ -301,8 +353,8 @@ export class MeltingService {
     });
   }
 
-  private async loadDraft(client: any, id: string) {
-    const doc = await client.query('SELECT * FROM melting_documents WHERE id = $1 FOR UPDATE', [id]);
+  private async loadDraft(client: any, user: AuthedUser, id: string) {
+    const doc = await client.query('SELECT * FROM melting_documents WHERE id = $1 AND company_id = $2 FOR UPDATE', [id, user.companyId]);
     if (!doc.rows[0] || doc.rows[0].deleted_at) throw new NotFoundException('Document not found');
     if (doc.rows[0].status !== 'draft') {
       throw new BadRequestException('Only a draft can be changed — an issued melting job is corrected with its paired Return (MLR)');
@@ -315,16 +367,21 @@ export class MeltingService {
     requireRight(user, 'melting_refining.create');
     vDocDate(dto.docDate, 'Date');
     return this.db.withTenant(user.companyId, async (client) => {
-      const doc = await this.loadDraft(client, id);
+      const doc = await this.loadDraft(client, user, id);
       const { computed, totalGross, totalPure } = this.computeIssueLines(dto.lines);
+      await this.assertPartyOwned(client, user, dto.partyId);
+      await this.assertProductsOwned(client, user, [dto.returnProductId, ...computed.map((l) => l.productId)]);
       await client.query(
         `UPDATE melting_documents
             SET party_id = $1, return_product_id = $2, doc_date = $3, expected_return_date = $4,
                 charge_basis = $5, narration = $6, total_gross_weight = $7, total_issued_pure = $8
-          WHERE id = $9`,
+          WHERE id = $9 AND company_id = $10`,
         [dto.partyId, dto.returnProductId ?? null, dto.docDate, dto.expectedReturnDate ?? null,
-         dto.chargeBasis ?? null, dto.narration ?? null, totalGross, totalPure, id]);
-      await client.query('DELETE FROM melting_issue_lines WHERE document_id = $1', [id]);
+         dto.chargeBasis ?? null, dto.narration ?? null, totalGross, totalPure, id, user.companyId]);
+      await client.query(
+        `DELETE FROM melting_issue_lines WHERE document_id = $1
+          AND EXISTS (SELECT 1 FROM melting_documents d WHERE d.id = document_id AND d.company_id = $2)`,
+        [id, user.companyId]);
       await this.insertIssueLines(client, id, computed);
       await this.audit.log(client, {
         ...this.ctx(user), branchId: doc.branch_id, entityId: id, action: 'update',
@@ -338,10 +395,10 @@ export class MeltingService {
     requireRight(user, 'melting_refining.create');
     if (!reason?.trim()) throw new BadRequestException('A reason is required to delete a document');
     return this.db.withTenant(user.companyId, async (client) => {
-      const doc = await this.loadDraft(client, id);
+      const doc = await this.loadDraft(client, user, id);
       await client.query(
-        'UPDATE melting_documents SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1',
-        [id, user.employeeId, reason]);
+        'UPDATE melting_documents SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1 AND company_id = $4',
+        [id, user.employeeId, reason, user.companyId]);
       await this.audit.log(client, {
         ...this.ctx(user), branchId: doc.branch_id, entityId: id, action: 'delete', newValue: reason,
       });
@@ -352,11 +409,11 @@ export class MeltingService {
   async restore(user: AuthedUser, id: string) {
     requireRight(user, 'melting_refining.create');
     return this.db.withTenant(user.companyId, async (client) => {
-      const doc = await client.query('SELECT * FROM melting_documents WHERE id = $1 FOR UPDATE', [id]);
+      const doc = await client.query('SELECT * FROM melting_documents WHERE id = $1 AND company_id = $2 FOR UPDATE', [id, user.companyId]);
       if (!doc.rows[0] || !doc.rows[0].deleted_at) throw new NotFoundException('Deleted document not found');
       await client.query(
-        'UPDATE melting_documents SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1',
-        [id]);
+        'UPDATE melting_documents SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND company_id = $2 AND deleted_at IS NOT NULL',
+        [id, user.companyId]);
       await this.audit.log(client, {
         ...this.ctx(user), branchId: doc.rows[0].branch_id, entityId: id, action: 'restore',
       });

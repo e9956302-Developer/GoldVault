@@ -34,6 +34,18 @@ export class GoldCashService {
     };
   }
 
+
+  /** Tenant isolation (Lane A1): RLS is ENABLEd, not FORCEd, and the app
+   *  connects as table owner, so only an explicit company_id predicate
+   *  scopes a query. Every read/write below carries one; a foreign id is
+   *  indistinguishable from a missing one. FK ids supplied by the client
+   *  (party / counter session; the branch comes from the account) must
+   *  belong to the caller's company before they are stored. */
+  private async assertOwned(client: any, companyId: string, table: 'branches' | 'parties' | 'counter_sessions', id: string, label: string) {
+    const res = await client.query(`SELECT id FROM ${table} WHERE id = $1 AND company_id = $2`, [id, companyId]);
+    if (!res.rows[0]) throw new BadRequestException(`${label} not found: ${id}`);
+  }
+
   /** REQ-125 range validation for the write paths (create + draft edit):
    *  every leg >= 0, conversion inputs >= 0 on their side, and the document
    *  must move something — at least one of the four legs > 0. */
@@ -55,6 +67,9 @@ export class GoldCashService {
     requireRight(user, 'gold_cash.create');
     this.validateWrite(dto);
     return this.db.withTenant(user.companyId, async (client) => {
+      await this.assertOwned(client, user.companyId, 'branches', dto.branchId, 'Branch');
+      await this.assertOwned(client, user.companyId, 'parties', dto.partyId, 'Party');
+      if (dto.counterSessionId) await this.assertOwned(client, user.companyId, 'counter_sessions', dto.counterSessionId, 'Counter session');
       const res = await client.query(
         `INSERT INTO gold_cash_documents (company_id, branch_id, kind, party_id, doc_date, gold_1, amount_1, gold_2, amount_2,
                                           conv_type, gold_convert, amount_convert, counter_session_id, narration, created_by)
@@ -74,13 +89,13 @@ export class GoldCashService {
   async post(user: AuthedUser, id: string) {
     requireRight(user, 'gold_cash.post');
     return this.db.withTenant(user.companyId, async (client) => {
-      const docRes = await client.query('SELECT * FROM gold_cash_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [id]);
+      const docRes = await client.query('SELECT * FROM gold_cash_documents WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL FOR UPDATE', [id, user.companyId]);
       const doc = docRes.rows[0];
       if (!doc) throw new NotFoundException('Document not found');
       if (doc.status !== 'draft') throw new BadRequestException('Only a draft can be posted');
       if (doc.is_return) throw new BadRequestException('Return documents are posted through the return action');
 
-      const branch = await client.query('SELECT code FROM branches WHERE id = $1', [doc.branch_id]);
+      const branch = await client.query('SELECT code FROM branches WHERE id = $1 AND company_id = $2', [doc.branch_id, user.companyId]);
       const balance = await this.posting.partyBalanceForUpdate(client, user.companyId, doc.party_id);
       const deltas = goldCashDeltas(doc.kind, {
         gold1: doc.gold_1, amount1: doc.amount_1, gold2: doc.gold_2, amount2: doc.amount_2,
@@ -107,8 +122,8 @@ export class GoldCashService {
       }
       await client.query(
         `UPDATE gold_cash_documents SET status = 'posted', company_doc_no = $1, branch_serial_no = $2,
-                posted_gold_delta = $3, posted_amount_delta = $4 WHERE id = $5`,
-        [numbers.companyDocNo, numbers.branchSerialNo, deltas.dGold, deltas.dAmount, id],
+                posted_gold_delta = $3, posted_amount_delta = $4 WHERE id = $5 AND company_id = $6`,
+        [numbers.companyDocNo, numbers.branchSerialNo, deltas.dGold, deltas.dAmount, id, user.companyId],
       );
       await this.audit.log(client, {
         ...this.ctx(user), branchId: doc.branch_id, entityId: id, action: 'post',
@@ -123,19 +138,20 @@ export class GoldCashService {
     requireRight(user, 'gold_cash.return');
     vDocDate(dto.docDate);
     return this.db.withTenant(user.companyId, async (client) => {
-      const origRes = await client.query('SELECT * FROM gold_cash_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [originalId]);
+      const origRes = await client.query('SELECT * FROM gold_cash_documents WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL FOR UPDATE', [originalId, user.companyId]);
       const orig = origRes.rows[0];
       if (!orig) throw new NotFoundException('Original document not found');
       if (orig.status !== 'posted' || orig.is_return) throw new BadRequestException('Only a posted document can be returned');
       const existing = await client.query(
-        "SELECT id FROM gold_cash_documents WHERE original_document_id = $1 AND is_return = true AND status = 'posted'",
-        [originalId],
+        "SELECT id FROM gold_cash_documents WHERE original_document_id = $1 AND company_id = $2 AND is_return = true AND status = 'posted'",
+        [originalId, user.companyId],
       );
       if (existing.rows[0]) throw new BadRequestException('This document has already been returned');
 
       const dGold = dNeg(orig.posted_gold_delta, GOLD_SCALE);
       const dAmount = dNeg(orig.posted_amount_delta, MONEY_SCALE);
-      const branch = await client.query('SELECT code FROM branches WHERE id = $1', [orig.branch_id]);
+      if (dto.counterSessionId) await this.assertOwned(client, user.companyId, 'counter_sessions', dto.counterSessionId, 'Counter session');
+      const branch = await client.query('SELECT code FROM branches WHERE id = $1 AND company_id = $2', [orig.branch_id, user.companyId]);
       const numbers = await this.numbering.allocate(client, {
         companyId: user.companyId, branchId: orig.branch_id, branchCode: branch.rows[0].code,
         docType: RETURN_PREFIX[orig.kind as 'receive' | 'payment'], year: new Date(dto.docDate).getFullYear(),
@@ -179,11 +195,12 @@ export class GoldCashService {
         `SELECT d.id, d.kind, d.party_id, p.name AS party_name, d.company_doc_no, d.branch_serial_no, d.doc_date, d.status,
                 d.gold_1, d.amount_1, d.gold_2, d.amount_2, d.conv_type, d.gold_convert, d.amount_convert,
                 d.is_return, d.original_document_id, d.deleted_at, d.delete_reason
-           FROM gold_cash_documents d JOIN parties p ON p.id = d.party_id
+           FROM gold_cash_documents d JOIN parties p ON p.id = d.party_id AND p.company_id = d.company_id
           WHERE ($3::boolean AND d.deleted_at IS NOT NULL OR NOT $3::boolean AND d.deleted_at IS NULL)
             AND ($1::text IS NULL OR d.kind = $1) AND ($2::text IS NULL OR d.status = $2)
+            AND d.company_id = $4
           ORDER BY d.created_at DESC LIMIT 100`,
-        [filter.kind ?? null, filter.status ?? null, !!filter.deleted],
+        [filter.kind ?? null, filter.status ?? null, !!filter.deleted, user.companyId],
       );
       return res.rows;
     });
@@ -197,17 +214,17 @@ export class GoldCashService {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT d.*, p.name AS party_name
-           FROM gold_cash_documents d JOIN parties p ON p.id = d.party_id
-          WHERE d.id = $1 AND d.deleted_at IS NULL`,
-        [id],
+           FROM gold_cash_documents d JOIN parties p ON p.id = d.party_id AND p.company_id = d.company_id
+          WHERE d.id = $1 AND d.company_id = $2 AND d.deleted_at IS NULL`,
+        [id, user.companyId],
       );
       if (!res.rows[0]) throw new NotFoundException('Document not found');
       return res.rows[0];
     });
   }
 
-  private async loadDraft(client: any, id: string) {
-    const res = await client.query('SELECT * FROM gold_cash_documents WHERE id = $1 FOR UPDATE', [id]);
+  private async loadDraft(client: any, companyId: string, id: string) {
+    const res = await client.query('SELECT * FROM gold_cash_documents WHERE id = $1 AND company_id = $2 FOR UPDATE', [id, companyId]);
     if (!res.rows[0] || res.rows[0].deleted_at) throw new NotFoundException('Document not found');
     if (res.rows[0].status !== 'draft') {
       throw new BadRequestException('Only a draft can be changed — a posted Gold/Cash document is corrected with its paired Return document (GRR/GPR)');
@@ -219,16 +236,18 @@ export class GoldCashService {
     requireRight(user, 'gold_cash.create');
     this.validateWrite(dto);
     return this.db.withTenant(user.companyId, async (client) => {
-      const doc = await this.loadDraft(client, id);
+      const doc = await this.loadDraft(client, user.companyId, id);
+      await this.assertOwned(client, user.companyId, 'parties', dto.partyId, 'Party');
+      if (dto.counterSessionId) await this.assertOwned(client, user.companyId, 'counter_sessions', dto.counterSessionId, 'Counter session');
       await client.query(
         `UPDATE gold_cash_documents SET party_id = $2, doc_date = $3, gold_1 = $4, amount_1 = $5, gold_2 = $6, amount_2 = $7,
                 conv_type = $8, gold_convert = $9, amount_convert = $10, counter_session_id = $11, narration = $12
-          WHERE id = $1`,
+          WHERE id = $1 AND company_id = $13`,
         [
           id, dto.partyId, dto.docDate,
           dto.gold1 ?? '0', dto.amount1 ?? '0', dto.gold2 ?? '0', dto.amount2 ?? '0',
           dto.convType ?? 1, dto.goldConvert ?? '0', dto.amountConvert ?? '0',
-          dto.counterSessionId ?? null, dto.narration ?? null,
+          dto.counterSessionId ?? null, dto.narration ?? null, user.companyId,
         ],
       );
       await this.audit.log(client, { ...this.ctx(user), branchId: doc.branch_id, entityId: id, action: 'update', newValue: doc.kind });
@@ -240,10 +259,10 @@ export class GoldCashService {
     requireRight(user, 'gold_cash.create');
     if (!reason?.trim()) throw new BadRequestException('A reason is required to delete a document');
     return this.db.withTenant(user.companyId, async (client) => {
-      const doc = await this.loadDraft(client, id);
+      const doc = await this.loadDraft(client, user.companyId, id);
       await client.query(
-        'UPDATE gold_cash_documents SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1',
-        [id, user.employeeId, reason],
+        'UPDATE gold_cash_documents SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1 AND company_id = $4',
+        [id, user.employeeId, reason, user.companyId],
       );
       await this.audit.log(client, { ...this.ctx(user), branchId: doc.branch_id, entityId: id, action: 'delete', newValue: reason });
       return { id, deleted: true };
@@ -253,11 +272,11 @@ export class GoldCashService {
   async restore(user: AuthedUser, id: string) {
     requireRight(user, 'gold_cash.create');
     return this.db.withTenant(user.companyId, async (client) => {
-      const res = await client.query('SELECT * FROM gold_cash_documents WHERE id = $1 FOR UPDATE', [id]);
+      const res = await client.query('SELECT * FROM gold_cash_documents WHERE id = $1 AND company_id = $2 FOR UPDATE', [id, user.companyId]);
       if (!res.rows[0] || !res.rows[0].deleted_at) throw new NotFoundException('Deleted document not found');
       await client.query(
-        'UPDATE gold_cash_documents SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1',
-        [id],
+        'UPDATE gold_cash_documents SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND company_id = $2',
+        [id, user.companyId],
       );
       await this.audit.log(client, { ...this.ctx(user), branchId: res.rows[0].branch_id, entityId: id, action: 'restore' });
       return { id, restored: true };

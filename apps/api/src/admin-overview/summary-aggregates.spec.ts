@@ -67,7 +67,7 @@ describe('summary aggregates', () => {
     const svc = new ProductsService(db as any, {} as any);
     await expect(svc.summary(tenant)).resolves.toEqual(row);
     const sql = db.calls[0].sql;
-    expect(sql).toContain("FROM stock_items WHERE deleted_at IS NULL AND status = 'in_stock'");
+    expect(sql).toContain("FROM stock_items WHERE company_id = $1 AND deleted_at IS NULL AND status = 'in_stock'");
     expect(sql).not.toContain('LIMIT');
   });
 

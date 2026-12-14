@@ -31,6 +31,35 @@ export class ReadyMadeSalesService {
     };
   }
 
+  // Tenant isolation: RLS is enabled but not FORCEd and the API connects as
+  // table owner, so only explicit company_id predicates isolate tenants.
+  // Every read/write below is scoped to user.companyId, and every foreign
+  // key taken from the caller is asserted to belong to that company.
+  private async assertBranchOwned(client: any, companyId: string, branchId: string): Promise<string> {
+    const res = await client.query(
+      'SELECT code FROM branches WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [branchId, companyId]);
+    if (!res.rows[0]) throw new BadRequestException('Branch not found');
+    return res.rows[0].code;
+  }
+  private async assertProductOwned(client: any, companyId: string, productId: string) {
+    const res = await client.query(
+      'SELECT id FROM products WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [productId, companyId]);
+    if (!res.rows[0]) throw new BadRequestException('Product not found');
+  }
+  private async assertPartyOwned(client: any, companyId: string, partyId?: string | null) {
+    if (!partyId) return;
+    const res = await client.query(
+      'SELECT id FROM parties WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [partyId, companyId]);
+    if (!res.rows[0]) throw new BadRequestException('Customer not found');
+  }
+  private async assertCounterSessionOwned(client: any, companyId: string, sessionId?: string | null, branchId?: string) {
+    if (!sessionId) return;
+    const res = await client.query(
+      'SELECT id FROM counter_sessions WHERE id = $1 AND company_id = $2 AND ($3::uuid IS NULL OR branch_id = $3)',
+      [sessionId, companyId, branchId ?? null]);
+    if (!res.rows[0]) throw new BadRequestException('Counter session not found');
+  }
+
   // ---------------- Tagged stock items ----------------
   async createTag(user: AuthedUser, dto: any) {
     requireRight(user, 'ready_made_sales.tag');
@@ -38,19 +67,19 @@ export class ReadyMadeSalesService {
     // purity on the 96 scale, labour/stone charges >= 0.
     const grossWeight = vPositive(dto.grossWeight, 'Gross weight');
     const netWeight = vPositive(dto.netWeight, 'Net weight');
-    if (dIsNegative(dSub(netWeight, grossWeight, 10), 10)) {
+    if (dIsNegative(dSub(grossWeight, netWeight, 10), 10)) {
       throw new BadRequestException('Net weight cannot be more than Gross weight');
     }
     const purity = vPurity96(dto.purity, 'Purity');
     const labour = vNonNeg(dto.labour, 'Labour');
     const stoneCharges = vNonNeg(dto.stoneCharges, 'Stone charges');
     return this.db.withTenant(user.companyId, async (client) => {
-      const branch = await client.query('SELECT code FROM branches WHERE id = $1', [dto.branchId]);
-      if (!branch.rows[0]) throw new BadRequestException('Branch not found');
+      const branchCode = await this.assertBranchOwned(client, user.companyId, dto.branchId);
+      await this.assertProductOwned(client, user.companyId, dto.productId);
       let tagNo: string = dto.tagNo;
       if (!tagNo) {
         const numbers = await this.numbering.allocate(client, {
-          companyId: user.companyId, branchId: dto.branchId, branchCode: branch.rows[0].code,
+          companyId: user.companyId, branchId: dto.branchId, branchCode,
           docType: 'TAG', year: new Date().getFullYear(),
         });
         tagNo = numbers.companyDocNo;
@@ -72,12 +101,14 @@ export class ReadyMadeSalesService {
   async listItems(user: AuthedUser, branchId?: string, status?: string, deleted = false) {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
-        `SELECT i.*, p.name AS product_name FROM stock_items i JOIN products p ON p.id = i.product_id
-          WHERE ($3::boolean AND i.deleted_at IS NOT NULL OR NOT $3::boolean AND i.deleted_at IS NULL)
+        `SELECT i.*, p.name AS product_name FROM stock_items i
+           JOIN products p ON p.id = i.product_id AND p.company_id = i.company_id
+          WHERE i.company_id = $4
+            AND ($3::boolean AND i.deleted_at IS NOT NULL OR NOT $3::boolean AND i.deleted_at IS NULL)
             AND ($1::uuid IS NULL OR i.branch_id = $1)
             AND ($2::text IS NULL OR i.status = $2)
           ORDER BY i.created_at DESC LIMIT 200`,
-        [branchId ?? null, status ?? null, deleted],
+        [branchId ?? null, status ?? null, deleted, user.companyId],
       );
       return res.rows;
     });
@@ -91,11 +122,11 @@ export class ReadyMadeSalesService {
     requireRight(user, 'ready_made_sales.create');
     if (!reason?.trim()) throw new BadRequestException('A reason is required to delete a stock item');
     return this.db.withTenant(user.companyId, async (client) => {
-      const res = await client.query('SELECT * FROM stock_items WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [id]);
+      const res = await client.query('SELECT * FROM stock_items WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL FOR UPDATE', [id, user.companyId]);
       const item = res.rows[0];
       if (!item) throw new NotFoundException('Stock item not found');
       if (item.status !== 'in_stock') throw new BadRequestException('Only an in-stock item can be deleted — a sold item is corrected by returning its sale');
-      await client.query('UPDATE stock_items SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1', [id, user.employeeId, reason]);
+      await client.query('UPDATE stock_items SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1 AND company_id = $4', [id, user.employeeId, reason, user.companyId]);
       await this.posting.applyStockDelta(client, user.companyId, item.branch_id, item.product_id, '-1', dNeg(item.gross_weight, 3));
       await this.audit.log(client, { ...this.ctx(user, 'stock_items'), branchId: item.branch_id, entityId: id, action: 'delete', newValue: reason });
       return { id, deleted: true };
@@ -108,11 +139,11 @@ export class ReadyMadeSalesService {
   async restoreItem(user: AuthedUser, id: string) {
     requireRight(user, 'ready_made_sales.create');
     return this.db.withTenant(user.companyId, async (client) => {
-      const res = await client.query('SELECT * FROM stock_items WHERE id = $1 FOR UPDATE', [id]);
+      const res = await client.query('SELECT * FROM stock_items WHERE id = $1 AND company_id = $2 FOR UPDATE', [id, user.companyId]);
       const item = res.rows[0];
       if (!item || !item.deleted_at) throw new NotFoundException('Deleted stock item not found');
       if (item.status === 'sold') throw new BadRequestException('A sold item cannot be restored — its stock was settled by the sale');
-      await client.query('UPDATE stock_items SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1', [id]);
+      await client.query('UPDATE stock_items SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND company_id = $2', [id, user.companyId]);
       await this.posting.applyStockDelta(client, user.companyId, item.branch_id, item.product_id, '1', item.gross_weight);
       await this.audit.log(client, { ...this.ctx(user, 'stock_items'), branchId: item.branch_id, entityId: id, action: 'restore', newValue: `tag ${item.tag_no}` });
       return { id, restored: true };
@@ -122,8 +153,9 @@ export class ReadyMadeSalesService {
   async getByTag(user: AuthedUser, tagNo: string) {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
-        `SELECT i.*, p.name AS product_name FROM stock_items i JOIN products p ON p.id = i.product_id
-          WHERE i.tag_no = $1 AND i.deleted_at IS NULL`, [tagNo]);
+        `SELECT i.*, p.name AS product_name FROM stock_items i
+           JOIN products p ON p.id = i.product_id AND p.company_id = i.company_id
+          WHERE i.tag_no = $1 AND i.company_id = $2 AND i.deleted_at IS NULL`, [tagNo, user.companyId]);
       if (!res.rows[0]) throw new NotFoundException('Tag not found');
       return res.rows[0];
     });
@@ -132,11 +164,11 @@ export class ReadyMadeSalesService {
   // ---------------- Sales ----------------
   /** Create-time line computation, shared by create and draft edit (DC.2):
    *  each line is priced off its tagged stock item by the sale formula. */
-  private async computeLines(client: any, branchId: string, rawLines: any[], goldRate: string): Promise<SaleLineComputed[]> {
+  private async computeLines(client: any, companyId: string, branchId: string, rawLines: any[], goldRate: string): Promise<SaleLineComputed[]> {
     if (!rawLines || rawLines.length === 0) throw new BadRequestException('A sale needs at least one tag');
     const computed: SaleLineComputed[] = [];
     for (const line of rawLines) {
-      const item = await client.query('SELECT * FROM stock_items WHERE id = $1 AND deleted_at IS NULL', [line.stockItemId]);
+      const item = await client.query('SELECT * FROM stock_items WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [line.stockItemId, companyId]);
       if (!item.rows[0]) throw new BadRequestException(`Tag not found: ${line.stockItemId}`);
       if (item.rows[0].branch_id !== branchId) throw new BadRequestException(`Tag ${item.rows[0].tag_no} belongs to another branch`);
       // REQ-125: line discount >= 0 and never more than the line's gold
@@ -149,7 +181,7 @@ export class ReadyMadeSalesService {
         discount,
       });
       const cap = dAdd(dAdd(priced.goldValue, priced.labour, MONEY_SCALE), priced.stoneCharges, MONEY_SCALE);
-      if (dIsNegative(dSub(cap, discount, 10), 10)) {
+      if (dIsNegative(dSub(discount, cap, 10), 10)) {
         throw new BadRequestException(`Discount on tag ${item.rows[0].tag_no} cannot be more than the line's gold value + labour + stones (${cap})`);
       }
       computed.push(priced);
@@ -177,7 +209,10 @@ export class ReadyMadeSalesService {
     const goldRate = vDec(dto.goldRate, 'Gold rate', { required: true, min: '0', minExclusive: true });
     const receivedAmount = vNonNeg(dto.receivedAmount, 'Received amount');
     return this.db.withTenant(user.companyId, async (client) => {
-      const computed = await this.computeLines(client, dto.branchId, dto.lines, goldRate);
+      await this.assertBranchOwned(client, user.companyId, dto.branchId);
+      await this.assertPartyOwned(client, user.companyId, dto.partyId);
+      await this.assertCounterSessionOwned(client, user.companyId, dto.counterSessionId, dto.branchId);
+      const computed = await this.computeLines(client, user.companyId, dto.branchId, dto.lines, goldRate);
       const totals = saleTotals(computed, receivedAmount);
       const doc = await client.query(
         `INSERT INTO sales_documents (company_id, branch_id, party_id, customer_name, doc_date, gold_rate, total_amount,
@@ -197,7 +232,7 @@ export class ReadyMadeSalesService {
   async post(user: AuthedUser, id: string) {
     requireRight(user, 'ready_made_sales.post');
     return this.db.withTenant(user.companyId, async (client) => {
-      const docRes = await client.query('SELECT * FROM sales_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [id]);
+      const docRes = await client.query('SELECT * FROM sales_documents WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL FOR UPDATE', [id, user.companyId]);
       const doc = docRes.rows[0];
       if (!doc) throw new NotFoundException('Document not found');
       if (doc.status !== 'draft') throw new BadRequestException('Only a draft can be posted');
@@ -230,17 +265,17 @@ export class ReadyMadeSalesService {
       if (!doc.party_id && dAmount !== '0.00') {
         throw new BadRequestException('A walk-in sale must be paid in full — pick a customer to record a shortfall');
       }
-      const branch = await client.query('SELECT code FROM branches WHERE id = $1', [doc.branch_id]);
+      const branchCode = await this.assertBranchOwned(client, user.companyId, doc.branch_id);
       const numbers = await this.numbering.allocate(client, {
-        companyId: user.companyId, branchId: doc.branch_id, branchCode: branch.rows[0].code,
+        companyId: user.companyId, branchId: doc.branch_id, branchCode,
         docType: 'SL', year: new Date(doc.doc_date).getFullYear(),
       });
       for (const l of lineRes.rows) {
-        const item = await client.query('SELECT * FROM stock_items WHERE id = $1 FOR UPDATE', [l.stock_item_id]);
+        const item = await client.query('SELECT * FROM stock_items WHERE id = $1 AND company_id = $2 FOR UPDATE', [l.stock_item_id, user.companyId]);
         if (!item.rows[0] || item.rows[0].status !== 'in_stock') {
           throw new BadRequestException(`Tag ${l.tag_no} is no longer in stock`);
         }
-        await client.query("UPDATE stock_items SET status = 'sold' WHERE id = $1", [l.stock_item_id]);
+        await client.query("UPDATE stock_items SET status = 'sold' WHERE id = $1 AND company_id = $2", [l.stock_item_id, user.companyId]);
         await this.posting.applyStockDelta(client, user.companyId, doc.branch_id, item.rows[0].product_id, '-1', dNeg(item.rows[0].gross_weight, 3));
       }
       if (doc.party_id) {
@@ -254,8 +289,8 @@ export class ReadyMadeSalesService {
       }
       await client.query(
         `UPDATE sales_documents SET status = 'posted', company_doc_no = $1, branch_serial_no = $2,
-                posted_amount_delta = $3 WHERE id = $4`,
-        [numbers.companyDocNo, numbers.branchSerialNo, dAmount, id],
+                posted_amount_delta = $3 WHERE id = $4 AND company_id = $5`,
+        [numbers.companyDocNo, numbers.branchSerialNo, dAmount, id, user.companyId],
       );
       await this.audit.log(client, {
         ...this.ctx(user, 'sales_documents'), branchId: doc.branch_id, entityId: id, action: 'post',
@@ -269,17 +304,18 @@ export class ReadyMadeSalesService {
     requireRight(user, 'ready_made_sales.return');
     vDocDate(dto.docDate, 'Date');
     return this.db.withTenant(user.companyId, async (client) => {
-      const origRes = await client.query('SELECT * FROM sales_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [originalId]);
+      const origRes = await client.query('SELECT * FROM sales_documents WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL FOR UPDATE', [originalId, user.companyId]);
       const orig = origRes.rows[0];
       if (!orig) throw new NotFoundException('Original document not found');
       if (orig.status !== 'posted' || orig.is_return) throw new BadRequestException('Only a posted document can be returned');
       const existing = await client.query(
-        "SELECT id FROM sales_documents WHERE original_document_id = $1 AND is_return = true AND status = 'posted'", [originalId]);
+        "SELECT id FROM sales_documents WHERE original_document_id = $1 AND company_id = $2 AND is_return = true AND status = 'posted'", [originalId, user.companyId]);
       if (existing.rows[0]) throw new BadRequestException('This document has already been returned');
       const dAmount = dNeg(orig.posted_amount_delta, MONEY_SCALE);
-      const branch = await client.query('SELECT code FROM branches WHERE id = $1', [orig.branch_id]);
+      await this.assertCounterSessionOwned(client, user.companyId, dto.counterSessionId, orig.branch_id);
+      const branchCode = await this.assertBranchOwned(client, user.companyId, orig.branch_id);
       const numbers = await this.numbering.allocate(client, {
-        companyId: user.companyId, branchId: orig.branch_id, branchCode: branch.rows[0].code,
+        companyId: user.companyId, branchId: orig.branch_id, branchCode,
         docType: 'SLR', year: new Date(dto.docDate).getFullYear(),
       });
       const ret = await client.query(
@@ -303,8 +339,8 @@ export class ReadyMadeSalesService {
            l.gold_value, l.labour, l.stone_charges, l.discount, l.line_total],
         );
         // The item returns to stock under its SAME tag (spec 9.2).
-        const item = await client.query('SELECT * FROM stock_items WHERE id = $1 FOR UPDATE', [l.stock_item_id]);
-        await client.query("UPDATE stock_items SET status = 'in_stock' WHERE id = $1", [l.stock_item_id]);
+        const item = await client.query('SELECT * FROM stock_items WHERE id = $1 AND company_id = $2 FOR UPDATE', [l.stock_item_id, user.companyId]);
+        await client.query("UPDATE stock_items SET status = 'in_stock' WHERE id = $1 AND company_id = $2", [l.stock_item_id, user.companyId]);
         await this.posting.applyStockDelta(client, user.companyId, orig.branch_id, item.rows[0].product_id, '1', item.rows[0].gross_weight);
       }
       if (orig.party_id) {
@@ -329,11 +365,12 @@ export class ReadyMadeSalesService {
       const res = await client.query(
         `SELECT d.*, p.name AS party_name,
                 (SELECT COUNT(*) FROM sales_lines l WHERE l.document_id = d.id) AS line_count
-           FROM sales_documents d LEFT JOIN parties p ON p.id = d.party_id
-          WHERE ($3::boolean AND d.deleted_at IS NOT NULL OR NOT $3::boolean AND d.deleted_at IS NULL)
+           FROM sales_documents d LEFT JOIN parties p ON p.id = d.party_id AND p.company_id = d.company_id
+          WHERE d.company_id = $4
+            AND ($3::boolean AND d.deleted_at IS NOT NULL OR NOT $3::boolean AND d.deleted_at IS NULL)
             AND ($1::uuid IS NULL OR d.branch_id = $1) AND ($2::text IS NULL OR d.status = $2)
           ORDER BY d.created_at DESC LIMIT 100`,
-        [filter.branchId ?? null, filter.status ?? null, !!filter.deleted]);
+        [filter.branchId ?? null, filter.status ?? null, !!filter.deleted, user.companyId]);
       return res.rows;
     });
   }
@@ -346,14 +383,14 @@ export class ReadyMadeSalesService {
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await client.query(
         `SELECT d.*, p.name AS party_name FROM sales_documents d
-           LEFT JOIN parties p ON p.id = d.party_id
-          WHERE d.id = $1 AND d.deleted_at IS NULL`, [id]);
+           LEFT JOIN parties p ON p.id = d.party_id AND p.company_id = d.company_id
+          WHERE d.id = $1 AND d.company_id = $2 AND d.deleted_at IS NULL`, [id, user.companyId]);
       if (!doc.rows[0]) throw new NotFoundException('Document not found');
       const lines = await client.query(
         `SELECT l.*, i.product_id, pr.name AS product_name FROM sales_lines l
-           JOIN stock_items i ON i.id = l.stock_item_id
-           JOIN products pr ON pr.id = i.product_id
-          WHERE l.document_id = $1 ORDER BY l.id`, [id]);
+           JOIN stock_items i ON i.id = l.stock_item_id AND i.company_id = $2
+           JOIN products pr ON pr.id = i.product_id AND pr.company_id = i.company_id
+          WHERE l.document_id = $1 ORDER BY l.id`, [id, user.companyId]);
       const totals = await client.query(
         `SELECT COALESCE(SUM(line_total),0) AS line_total, COALESCE(SUM(discount),0) AS discount,
                 COALESCE(SUM(pure_weight),0) AS pure_weight, COALESCE(SUM(gold_value),0) AS gold_value
@@ -362,8 +399,8 @@ export class ReadyMadeSalesService {
     });
   }
 
-  private async loadDraft(client: any, id: string) {
-    const doc = await client.query('SELECT * FROM sales_documents WHERE id = $1 FOR UPDATE', [id]);
+  private async loadDraft(client: any, companyId: string, id: string) {
+    const doc = await client.query('SELECT * FROM sales_documents WHERE id = $1 AND company_id = $2 FOR UPDATE', [id, companyId]);
     if (!doc.rows[0] || doc.rows[0].deleted_at) throw new NotFoundException('Document not found');
     if (doc.rows[0].status !== 'draft') {
       throw new BadRequestException('Only a draft can be changed — a posted sale is corrected with its paired Return (SLR)');
@@ -379,18 +416,20 @@ export class ReadyMadeSalesService {
     vDocDate(dto.docDate, 'Date');
     const receivedAmount = vNonNeg(dto.receivedAmount, 'Received amount');
     return this.db.withTenant(user.companyId, async (client) => {
-      const doc = await this.loadDraft(client, id);
+      const doc = await this.loadDraft(client, user.companyId, id);
+      await this.assertPartyOwned(client, user.companyId, dto.partyId);
+      await this.assertCounterSessionOwned(client, user.companyId, dto.counterSessionId, doc.branch_id);
       const rate = dto.goldRate !== undefined && dto.goldRate !== null && dto.goldRate !== ''
         ? vPositive(dto.goldRate, 'Gold rate') : doc.gold_rate;
-      const computed = await this.computeLines(client, doc.branch_id, dto.lines, rate);
+      const computed = await this.computeLines(client, user.companyId, doc.branch_id, dto.lines, rate);
       const totals = saleTotals(computed, receivedAmount);
       await client.query(
         `UPDATE sales_documents
             SET party_id = $1, customer_name = $2, doc_date = $3, gold_rate = $4, total_amount = $5, discount_total = $6,
                 received_amount = $7, counter_session_id = $8, narration = $9
-          WHERE id = $10`,
+          WHERE id = $10 AND company_id = $11`,
         [dto.partyId ?? null, dto.customerName ?? null, dto.docDate, rate, totals.totalAmount, totals.discountTotal,
-         receivedAmount, dto.counterSessionId ?? null, dto.narration ?? null, id]);
+         receivedAmount, dto.counterSessionId ?? null, dto.narration ?? null, id, user.companyId]);
       await client.query('DELETE FROM sales_lines WHERE document_id = $1', [id]);
       await this.insertLines(client, id, computed);
       await this.audit.log(client, {
@@ -405,10 +444,10 @@ export class ReadyMadeSalesService {
     requireRight(user, 'ready_made_sales.create');
     if (!reason?.trim()) throw new BadRequestException('A reason is required to delete a document');
     return this.db.withTenant(user.companyId, async (client) => {
-      const doc = await this.loadDraft(client, id);
+      const doc = await this.loadDraft(client, user.companyId, id);
       await client.query(
-        'UPDATE sales_documents SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1',
-        [id, user.employeeId, reason]);
+        'UPDATE sales_documents SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1 AND company_id = $4',
+        [id, user.employeeId, reason, user.companyId]);
       await this.audit.log(client, {
         ...this.ctx(user, 'sales_documents'), branchId: doc.branch_id, entityId: id, action: 'delete', newValue: reason,
       });
@@ -419,11 +458,11 @@ export class ReadyMadeSalesService {
   async restore(user: AuthedUser, id: string) {
     requireRight(user, 'ready_made_sales.create');
     return this.db.withTenant(user.companyId, async (client) => {
-      const doc = await client.query('SELECT * FROM sales_documents WHERE id = $1 FOR UPDATE', [id]);
+      const doc = await client.query('SELECT * FROM sales_documents WHERE id = $1 AND company_id = $2 FOR UPDATE', [id, user.companyId]);
       if (!doc.rows[0] || !doc.rows[0].deleted_at) throw new NotFoundException('Deleted document not found');
       await client.query(
-        'UPDATE sales_documents SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1',
-        [id]);
+        'UPDATE sales_documents SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND company_id = $2',
+        [id, user.companyId]);
       await this.audit.log(client, {
         ...this.ctx(user, 'sales_documents'), branchId: doc.rows[0].branch_id, entityId: id, action: 'restore',
       });

@@ -11,7 +11,7 @@ class IssueLineDto {
   @IsNumberString() purity: string;
 }
 class CreateJobDto {
-  @IsString() branchId: string;
+  @IsOptional() @IsString() branchId?: string; // defaults to the caller's branch
   @IsString() partyId: string;
   @IsOptional() @IsString() returnProductId?: string;
   @IsDateString() docDate: string;

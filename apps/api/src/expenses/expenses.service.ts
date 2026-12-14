@@ -34,13 +34,38 @@ export class ExpensesService {
     };
   }
 
+  // Tenant isolation: RLS is enabled but not FORCEd and the API connects as
+  // table owner, so only explicit company_id predicates isolate tenants.
+  // Every read/write below is scoped to user.companyId, and every foreign
+  // key taken from the caller is asserted to belong to that company.
+  private async assertBranchOwned(client: any, companyId: string, branchId: string): Promise<string> {
+    const res = await client.query(
+      'SELECT code FROM branches WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [branchId, companyId]);
+    if (!res.rows[0]) throw new BadRequestException('Branch not found');
+    return res.rows[0].code;
+  }
+  private async assertExpenseTypeOwned(client: any, companyId: string, expenseTypeId?: string | null) {
+    if (!expenseTypeId) return;
+    const res = await client.query(
+      'SELECT id FROM expense_types WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [expenseTypeId, companyId]);
+    if (!res.rows[0]) throw new BadRequestException('Expense type not found');
+  }
+  private async assertCounterSessionOwned(client: any, companyId: string, sessionId?: string | null, branchId?: string) {
+    if (!sessionId) return;
+    const res = await client.query(
+      'SELECT id FROM counter_sessions WHERE id = $1 AND company_id = $2 AND ($3::uuid IS NULL OR branch_id = $3)',
+      [sessionId, companyId, branchId ?? null]);
+    if (!res.rows[0]) throw new BadRequestException('Counter session not found');
+  }
+
   async listTypes(user: AuthedUser, deleted = false) {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT id, name, deleted_at, delete_reason FROM expense_types
-          WHERE (CASE WHEN $1 THEN deleted_at IS NOT NULL ELSE deleted_at IS NULL END)
+          WHERE company_id = $2
+            AND (CASE WHEN $1 THEN deleted_at IS NOT NULL ELSE deleted_at IS NULL END)
           ORDER BY name`,
-        [deleted],
+        [deleted, user.companyId],
       );
       return res.rows;
     });
@@ -51,7 +76,7 @@ export class ExpensesService {
     // REQ-125 (masters): a type name is required and capped at 80 chars.
     const trimmed = vText(dto.name, 'Expense type name', { required: true, max: 80 });
     return this.db.withTenant(user.companyId, async (client) => {
-      const dup = await client.query('SELECT id FROM expense_types WHERE name = $1 AND deleted_at IS NULL', [trimmed]);
+      const dup = await client.query('SELECT id FROM expense_types WHERE company_id = $2 AND name = $1 AND deleted_at IS NULL', [trimmed, user.companyId]);
       if (dup.rows[0]) throw new ConflictException(`Expense type "${trimmed}" already exists`);
       const res = await client.query(
         'INSERT INTO expense_types (company_id, name) VALUES ($1,$2) RETURNING id',
@@ -70,12 +95,12 @@ export class ExpensesService {
     // REQ-125 (masters): a type name is required and capped at 80 chars.
     const trimmed = vText(name, 'Expense type name', { required: true, max: 80 });
     return this.db.withTenant(user.companyId, async (client) => {
-      const before = await client.query('SELECT * FROM expense_types WHERE id = $1 AND deleted_at IS NULL', [id]);
+      const before = await client.query('SELECT * FROM expense_types WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [id, user.companyId]);
       if (!before.rows[0]) throw new NotFoundException('Expense type not found');
-      const dup = await client.query('SELECT id FROM expense_types WHERE name = $1 AND deleted_at IS NULL AND id <> $2', [trimmed, id]);
+      const dup = await client.query('SELECT id FROM expense_types WHERE company_id = $3 AND name = $1 AND deleted_at IS NULL AND id <> $2', [trimmed, id, user.companyId]);
       if (dup.rows[0]) throw new ConflictException(`Expense type "${trimmed}" already exists`);
-      await client.query('UPDATE expense_types SET name = $2 WHERE id = $1', [id, trimmed]);
-      const after = await client.query('SELECT * FROM expense_types WHERE id = $1', [id]);
+      await client.query('UPDATE expense_types SET name = $2 WHERE id = $1 AND company_id = $3', [id, trimmed, user.companyId]);
+      const after = await client.query('SELECT * FROM expense_types WHERE id = $1 AND company_id = $2', [id, user.companyId]);
       await this.audit.logDiff(client, { ...this.typeCtx(user), entityId: id }, before.rows[0], after.rows[0], ['name']);
       return { ok: true };
     });
@@ -88,9 +113,9 @@ export class ExpensesService {
       // deleted — the documents keep naming it in lists and registers.
       const used = await client.query(
         `SELECT
-           (SELECT COUNT(*)::int FROM expense_documents WHERE expense_type_id = $1 AND deleted_at IS NULL) +
-           (SELECT COUNT(*)::int FROM gold_expense_documents WHERE expense_type_id = $1 AND deleted_at IS NULL) AS n`,
-        [id],
+           (SELECT COUNT(*)::int FROM expense_documents WHERE expense_type_id = $1 AND company_id = $2 AND deleted_at IS NULL) +
+           (SELECT COUNT(*)::int FROM gold_expense_documents WHERE expense_type_id = $1 AND company_id = $2 AND deleted_at IS NULL) AS n`,
+        [id, user.companyId],
       );
       if (used.rows[0].n > 0) {
         throw new ConflictException(
@@ -98,8 +123,8 @@ export class ExpensesService {
         );
       }
       const res = await client.query(
-        'UPDATE expense_types SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1 AND deleted_at IS NULL RETURNING id',
-        [id, user.employeeId, reason],
+        'UPDATE expense_types SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1 AND company_id = $4 AND deleted_at IS NULL RETURNING id',
+        [id, user.employeeId, reason, user.companyId],
       );
       if (!res.rows[0]) throw new NotFoundException('Expense type not found');
       await this.audit.log(client, { ...this.typeCtx(user), entityId: id, action: 'delete', reason });
@@ -111,8 +136,8 @@ export class ExpensesService {
     requireRight(user, 'expenses.create');
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
-        'UPDATE expense_types SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND deleted_at IS NOT NULL RETURNING id',
-        [id],
+        'UPDATE expense_types SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND company_id = $2 AND deleted_at IS NOT NULL RETURNING id',
+        [id, user.companyId],
       );
       if (!res.rows[0]) throw new NotFoundException('Deleted expense type not found');
       await this.audit.log(client, { ...this.typeCtx(user), entityId: id, action: 'restore' });
@@ -143,6 +168,9 @@ export class ExpensesService {
     requireRight(user, right);
     this.validateDoc(table, dto);
     return this.db.withTenant(user.companyId, async (client) => {
+      await this.assertBranchOwned(client, user.companyId, dto.branchId);
+      await this.assertExpenseTypeOwned(client, user.companyId, dto.expenseTypeId);
+      await this.assertCounterSessionOwned(client, user.companyId, dto.counterSessionId, dto.branchId);
       let res: any;
       if (table === 'expense_documents') {
         res = await client.query(
@@ -172,14 +200,14 @@ export class ExpensesService {
   private async postDoc(user: AuthedUser, table: 'expense_documents' | 'gold_expense_documents', prefix: string, right: string, id: string) {
     requireRight(user, right);
     return this.db.withTenant(user.companyId, async (client) => {
-      const docRes = await client.query(`SELECT * FROM ${table} WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`, [id]);
+      const docRes = await client.query(`SELECT * FROM ${table} WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL FOR UPDATE`, [id, user.companyId]);
       const doc = docRes.rows[0];
       if (!doc) throw new NotFoundException('Document not found');
       if (doc.status !== 'draft') throw new BadRequestException('Only a draft can be posted');
       if (doc.is_return) throw new BadRequestException('Return documents are posted through the return action');
-      const branch = await client.query('SELECT code FROM branches WHERE id = $1', [doc.branch_id]);
+      const branchCode = await this.assertBranchOwned(client, user.companyId, doc.branch_id);
       const numbers = await this.numbering.allocate(client, {
-        companyId: user.companyId, branchId: doc.branch_id, branchCode: branch.rows[0].code,
+        companyId: user.companyId, branchId: doc.branch_id, branchCode,
         docType: prefix, year: new Date(doc.doc_date).getFullYear(),
       });
       if (doc.counter_session_id) {
@@ -190,8 +218,8 @@ export class ExpensesService {
           dAmount: table === 'expense_documents' ? dNeg(doc.amount, MONEY_SCALE) : '0',
         });
       }
-      await client.query(`UPDATE ${table} SET status = 'posted', company_doc_no = $1, branch_serial_no = $2 WHERE id = $3`,
-        [numbers.companyDocNo, numbers.branchSerialNo, id]);
+      await client.query(`UPDATE ${table} SET status = 'posted', company_doc_no = $1, branch_serial_no = $2 WHERE id = $3 AND company_id = $4`,
+        [numbers.companyDocNo, numbers.branchSerialNo, id, user.companyId]);
       await this.audit.log(client, {
         companyId: user.companyId, employeeId: user.employeeId, sessionId: user.sessionId, deviceId: user.deviceId,
         entityTable: table, branchId: doc.branch_id, entityId: id, action: 'post', documentNo: numbers.companyDocNo,
@@ -205,16 +233,17 @@ export class ExpensesService {
     requireRight(user, right);
     vDocDate(dto.docDate);
     return this.db.withTenant(user.companyId, async (client) => {
-      const origRes = await client.query(`SELECT * FROM ${table} WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`, [originalId]);
+      const origRes = await client.query(`SELECT * FROM ${table} WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL FOR UPDATE`, [originalId, user.companyId]);
       const orig = origRes.rows[0];
       if (!orig) throw new NotFoundException('Original document not found');
       if (orig.status !== 'posted' || orig.is_return) throw new BadRequestException('Only a posted document can be returned');
       const existing = await client.query(
-        `SELECT id FROM ${table} WHERE original_document_id = $1 AND is_return = true AND status = 'posted'`, [originalId]);
+        `SELECT id FROM ${table} WHERE original_document_id = $1 AND company_id = $2 AND is_return = true AND status = 'posted'`, [originalId, user.companyId]);
       if (existing.rows[0]) throw new BadRequestException('This document has already been returned');
-      const branch = await client.query('SELECT code FROM branches WHERE id = $1', [orig.branch_id]);
+      await this.assertCounterSessionOwned(client, user.companyId, dto.counterSessionId, orig.branch_id);
+      const branchCode = await this.assertBranchOwned(client, user.companyId, orig.branch_id);
       const numbers = await this.numbering.allocate(client, {
-        companyId: user.companyId, branchId: orig.branch_id, branchCode: branch.rows[0].code,
+        companyId: user.companyId, branchId: orig.branch_id, branchCode,
         docType: prefix, year: new Date(dto.docDate).getFullYear(),
       });
       let ret: any;
@@ -263,17 +292,17 @@ export class ExpensesService {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT d.*, t.name AS expense_type_name FROM ${table} d
-           LEFT JOIN expense_types t ON t.id = d.expense_type_id
-          WHERE d.id = $1 AND d.deleted_at IS NULL`,
-        [id],
+           LEFT JOIN expense_types t ON t.id = d.expense_type_id AND t.company_id = d.company_id
+          WHERE d.id = $1 AND d.company_id = $2 AND d.deleted_at IS NULL`,
+        [id, user.companyId],
       );
       if (!res.rows[0]) throw new NotFoundException('Document not found');
       return res.rows[0];
     });
   }
 
-  private async loadDraftDoc(client: any, table: 'expense_documents' | 'gold_expense_documents', returnPrefix: string, id: string) {
-    const res = await client.query(`SELECT * FROM ${table} WHERE id = $1 FOR UPDATE`, [id]);
+  private async loadDraftDoc(client: any, companyId: string, table: 'expense_documents' | 'gold_expense_documents', returnPrefix: string, id: string) {
+    const res = await client.query(`SELECT * FROM ${table} WHERE id = $1 AND company_id = $2 FOR UPDATE`, [id, companyId]);
     if (!res.rows[0] || res.rows[0].deleted_at) throw new NotFoundException('Document not found');
     if (res.rows[0].status !== 'draft') {
       throw new BadRequestException(`Only a draft can be changed — a posted expense document is corrected with its paired Return document (${returnPrefix})`);
@@ -285,22 +314,24 @@ export class ExpensesService {
     requireRight(user, right);
     this.validateDoc(table, dto);
     return this.db.withTenant(user.companyId, async (client) => {
-      const doc = await this.loadDraftDoc(client, table, returnPrefix, id);
+      const doc = await this.loadDraftDoc(client, user.companyId, table, returnPrefix, id);
+      await this.assertExpenseTypeOwned(client, user.companyId, dto.expenseTypeId);
+      await this.assertCounterSessionOwned(client, user.companyId, dto.counterSessionId, doc.branch_id);
       if (table === 'expense_documents') {
         await client.query(
           `UPDATE expense_documents SET expense_type_id = $2, doc_date = $3, description = $4, amount = $5,
-                  gold_weight = $6, counter_session_id = $7 WHERE id = $1`,
+                  gold_weight = $6, counter_session_id = $7 WHERE id = $1 AND company_id = $8`,
           [id, dto.expenseTypeId ?? null, dto.docDate, dto.description ?? null,
-           dto.amount ?? '0', dto.goldWeight ?? '0', dto.counterSessionId ?? null],
+           dto.amount ?? '0', dto.goldWeight ?? '0', dto.counterSessionId ?? null, user.companyId],
         );
       } else {
         // amount_equivalent is recomputed with the create-time formula.
         const amountEquivalent = dRound(dMul(dto.goldWeight ?? '0', dto.goldRate ?? '0', 10), 2);
         await client.query(
           `UPDATE gold_expense_documents SET expense_type_id = $2, doc_date = $3, description = $4, gold_weight = $5,
-                  gold_rate = $6, amount_equivalent = $7, counter_session_id = $8 WHERE id = $1`,
+                  gold_rate = $6, amount_equivalent = $7, counter_session_id = $8 WHERE id = $1 AND company_id = $9`,
           [id, dto.expenseTypeId ?? null, dto.docDate, dto.description ?? null,
-           dto.goldWeight ?? '0', dto.goldRate ?? '0', amountEquivalent, dto.counterSessionId ?? null],
+           dto.goldWeight ?? '0', dto.goldRate ?? '0', amountEquivalent, dto.counterSessionId ?? null, user.companyId],
         );
       }
       await this.audit.log(client, {
@@ -315,10 +346,10 @@ export class ExpensesService {
     requireRight(user, right);
     if (!reason?.trim()) throw new BadRequestException('A reason is required to delete a document');
     return this.db.withTenant(user.companyId, async (client) => {
-      const doc = await this.loadDraftDoc(client, table, returnPrefix, id);
+      const doc = await this.loadDraftDoc(client, user.companyId, table, returnPrefix, id);
       await client.query(
-        `UPDATE ${table} SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1`,
-        [id, user.employeeId, reason],
+        `UPDATE ${table} SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1 AND company_id = $4`,
+        [id, user.employeeId, reason, user.companyId],
       );
       await this.audit.log(client, {
         companyId: user.companyId, employeeId: user.employeeId, sessionId: user.sessionId, deviceId: user.deviceId,
@@ -331,11 +362,11 @@ export class ExpensesService {
   private async restoreDoc(user: AuthedUser, table: 'expense_documents' | 'gold_expense_documents', right: string, id: string) {
     requireRight(user, right);
     return this.db.withTenant(user.companyId, async (client) => {
-      const res = await client.query(`SELECT * FROM ${table} WHERE id = $1 FOR UPDATE`, [id]);
+      const res = await client.query(`SELECT * FROM ${table} WHERE id = $1 AND company_id = $2 FOR UPDATE`, [id, user.companyId]);
       if (!res.rows[0] || !res.rows[0].deleted_at) throw new NotFoundException('Deleted document not found');
       await client.query(
-        `UPDATE ${table} SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1`,
-        [id],
+        `UPDATE ${table} SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND company_id = $2`,
+        [id, user.companyId],
       );
       await this.audit.log(client, {
         companyId: user.companyId, employeeId: user.employeeId, sessionId: user.sessionId, deviceId: user.deviceId,
@@ -367,11 +398,12 @@ export class ExpensesService {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT d.*, t.name AS expense_type_name FROM ${table} d
-           LEFT JOIN expense_types t ON t.id = d.expense_type_id
-          WHERE ($2::boolean AND d.deleted_at IS NOT NULL OR NOT $2::boolean AND d.deleted_at IS NULL)
+           LEFT JOIN expense_types t ON t.id = d.expense_type_id AND t.company_id = d.company_id
+          WHERE d.company_id = $3
+            AND ($2::boolean AND d.deleted_at IS NOT NULL OR NOT $2::boolean AND d.deleted_at IS NULL)
             AND ($1::text IS NULL OR d.status = $1)
           ORDER BY d.created_at DESC LIMIT 100`,
-        [filter.status ?? null, !!filter.deleted],
+        [filter.status ?? null, !!filter.deleted, user.companyId],
       );
       return res.rows;
     });

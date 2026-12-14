@@ -26,6 +26,35 @@ export class ConversionsService {
     private readonly posting: PostingService,
   ) {}
 
+  // Tenant isolation: RLS is enabled but not FORCEd and the app connects as
+  // table owner, so every query below carries an explicit company_id filter
+  // and every client-supplied FK is verified to belong to the caller's
+  // company before it is stored or acted on.
+  private async assertOwned(client: any, table: 'branches' | 'parties' | 'products', companyId: string, ids: string[], label: string) {
+    const unique = [...new Set(ids.filter(Boolean))];
+    if (unique.length === 0) throw new BadRequestException(`${label} is required`);
+    const res = await client.query(
+      `SELECT id FROM ${table} WHERE company_id = $1 AND deleted_at IS NULL AND id = ANY($2::uuid[])`,
+      [companyId, unique],
+    );
+    if (res.rows.length !== unique.length) throw new BadRequestException(`${label} not found in your company`);
+  }
+  private assertBranch(client: any, companyId: string, branchId: string) {
+    return this.assertOwned(client, 'branches', companyId, [branchId], 'Branch');
+  }
+  private assertParty(client: any, companyId: string, partyId: string) {
+    return this.assertOwned(client, 'parties', companyId, [partyId], 'Party');
+  }
+  private assertProducts(client: any, companyId: string, productIds: string[]) {
+    return this.assertOwned(client, 'products', companyId, productIds, 'Product');
+  }
+  private async branchCode(client: any, companyId: string, branchId: string): Promise<string> {
+    const res = await client.query(
+      'SELECT code FROM branches WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [branchId, companyId]);
+    if (!res.rows[0]) throw new BadRequestException('Branch not found in your company');
+    return res.rows[0].code;
+  }
+
   // ---------------- Gold Conversion ----------------
   /** REQ-125 range validation (create + draft edit): the rate prices the
    *  conversion in both directions (the missing side is derived from it —
@@ -42,6 +71,8 @@ export class ConversionsService {
     requireRight(user, 'gold_conversion.create');
     this.validateConversion(dto);
     return this.db.withTenant(user.companyId, async (client) => {
+      await this.assertBranch(client, user.companyId, dto.branchId);
+      await this.assertParty(client, user.companyId, dto.partyId);
       const { convGold, convAmount } = cvComplete({ convGold: dto.convGold, convAmount: dto.convAmount, goldRate: dto.goldRate });
       const res = await client.query(
         `INSERT INTO conversion_documents (company_id, branch_id, party_id, doc_date, direction, conv_gold, conv_amount, gold_rate, narration, created_by)
@@ -60,29 +91,30 @@ export class ConversionsService {
   async postConversion(user: AuthedUser, id: string) {
     requireRight(user, 'gold_conversion.post');
     return this.db.withTenant(user.companyId, async (client) => {
-      const docRes = await client.query('SELECT * FROM conversion_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [id]);
+      const docRes = await client.query('SELECT * FROM conversion_documents WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL FOR UPDATE', [id, user.companyId]);
       const doc = docRes.rows[0];
       if (!doc) throw new NotFoundException('Document not found');
       if (doc.status !== 'draft') throw new BadRequestException('Only a draft can be posted');
       if (doc.is_return) throw new BadRequestException('Return documents are posted through the return action');
+      await this.assertParty(client, user.companyId, doc.party_id);
       const before = await client.query(
-        'SELECT gold_balance, amount_balance FROM party_balances WHERE party_id = $1', [doc.party_id]);
+        'SELECT gold_balance, amount_balance FROM party_balances WHERE party_id = $1 AND company_id = $2', [doc.party_id, user.companyId]);
       const oldGold = before.rows[0]?.gold_balance ?? '0';
       const oldAmount = before.rows[0]?.amount_balance ?? '0';
       const deltas = cvDeltas(doc.direction, doc.conv_gold, doc.conv_amount);
-      const branch = await client.query('SELECT code FROM branches WHERE id = $1', [doc.branch_id]);
+      const branchCode = await this.branchCode(client, user.companyId, doc.branch_id);
       const numbers = await this.numbering.allocate(client, {
-        companyId: user.companyId, branchId: doc.branch_id, branchCode: branch.rows[0].code,
+        companyId: user.companyId, branchId: doc.branch_id, branchCode,
         docType: 'CV', year: new Date(doc.doc_date).getFullYear(),
       });
       await this.posting.applyPartyDelta(client, user.companyId, doc.party_id, deltas.dGold, deltas.dAmount, { entityTable: 'conversion_documents', entityId: id, documentNo: numbers.companyDocNo, docDate: doc.doc_date });
       await client.query(
         `UPDATE conversion_documents SET status = 'posted', company_doc_no = $1, branch_serial_no = $2,
                 old_gold_balance = $3, old_amount_balance = $4, new_gold_balance = $5, new_amount_balance = $6,
-                posted_gold_delta = $7, posted_amount_delta = $8 WHERE id = $9`,
+                posted_gold_delta = $7, posted_amount_delta = $8 WHERE id = $9 AND company_id = $10`,
         [numbers.companyDocNo, numbers.branchSerialNo, oldGold, oldAmount,
          dAdd(oldGold, deltas.dGold, GOLD_SCALE), dAdd(oldAmount, deltas.dAmount, MONEY_SCALE),
-         deltas.dGold, deltas.dAmount, id],
+         deltas.dGold, deltas.dAmount, id, user.companyId],
       );
       await this.audit.log(client, {
         companyId: user.companyId, employeeId: user.employeeId, sessionId: user.sessionId, deviceId: user.deviceId,
@@ -97,18 +129,19 @@ export class ConversionsService {
     requireRight(user, 'gold_conversion.return');
     vDocDate(dto.docDate);
     return this.db.withTenant(user.companyId, async (client) => {
-      const origRes = await client.query('SELECT * FROM conversion_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [originalId]);
+      const origRes = await client.query('SELECT * FROM conversion_documents WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL FOR UPDATE', [originalId, user.companyId]);
       const orig = origRes.rows[0];
       if (!orig) throw new NotFoundException('Original document not found');
       if (orig.status !== 'posted' || orig.is_return) throw new BadRequestException('Only a posted document can be returned');
+      await this.assertParty(client, user.companyId, orig.party_id);
       const existing = await client.query(
-        "SELECT id FROM conversion_documents WHERE original_document_id = $1 AND is_return = true AND status = 'posted'", [originalId]);
+        "SELECT id FROM conversion_documents WHERE original_document_id = $1 AND company_id = $2 AND is_return = true AND status = 'posted'", [originalId, user.companyId]);
       if (existing.rows[0]) throw new BadRequestException('This document has already been returned');
       const dGold = dNeg(orig.posted_gold_delta, GOLD_SCALE);
       const dAmount = dNeg(orig.posted_amount_delta, MONEY_SCALE);
-      const branch = await client.query('SELECT code FROM branches WHERE id = $1', [orig.branch_id]);
+      const branchCode = await this.branchCode(client, user.companyId, orig.branch_id);
       const numbers = await this.numbering.allocate(client, {
-        companyId: user.companyId, branchId: orig.branch_id, branchCode: branch.rows[0].code,
+        companyId: user.companyId, branchId: orig.branch_id, branchCode,
         docType: 'CVR', year: new Date(dto.docDate).getFullYear(),
       });
       const ret = await client.query(
@@ -184,6 +217,8 @@ export class ConversionsService {
     vDocDate(dto.docDate);
     return this.db.withTenant(user.companyId, async (client) => {
       const { outLines, inLines } = this.normalizeScLines(dto);
+      await this.assertBranch(client, user.companyId, dto.branchId);
+      await this.assertProducts(client, user.companyId, [...outLines, ...inLines].map((l) => l.productId));
       const res = await client.query(
         `INSERT INTO stock_conversion_documents (company_id, branch_id, doc_date, target_product_id, qty_up, weight_in, narration, created_by)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
@@ -201,9 +236,9 @@ export class ConversionsService {
 
   /** The document's stock movements, derived purely from its stored lines —
    *  so a Return negating them inverts the posting exactly. */
-  private async loadScMovements(client: any, doc: any) {
-    const outRes = await client.query('SELECT * FROM stock_conversion_lines WHERE document_id = $1 ORDER BY id', [doc.id]);
-    const inRes = await client.query('SELECT * FROM stock_conversion_in_lines WHERE document_id = $1 ORDER BY id', [doc.id]);
+  private async loadScMovements(client: any, companyId: string, doc: any) {
+    const outRes = await client.query('SELECT l.* FROM stock_conversion_lines l JOIN stock_conversion_documents d ON d.id = l.document_id AND d.company_id = $2 WHERE l.document_id = $1 ORDER BY l.id', [doc.id, companyId]);
+    const inRes = await client.query('SELECT l.* FROM stock_conversion_in_lines l JOIN stock_conversion_documents d ON d.id = l.document_id AND d.company_id = $2 WHERE l.document_id = $1 ORDER BY l.id', [doc.id, companyId]);
     const outLines: ScLine[] = outRes.rows.map((r: any) => ({ productId: r.product_id, qty: r.qty, weight: r.weight }));
     const inLines: ScLine[] = inRes.rows.map((r: any) => ({ productId: r.product_id, qty: r.qty, weight: r.weight }));
     if (inLines.length === 0 && doc.target_product_id) {
@@ -215,23 +250,24 @@ export class ConversionsService {
   async postStockConversion(user: AuthedUser, id: string) {
     requireRight(user, 'stock_conversion.post');
     return this.db.withTenant(user.companyId, async (client) => {
-      const docRes = await client.query('SELECT * FROM stock_conversion_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [id]);
+      const docRes = await client.query('SELECT * FROM stock_conversion_documents WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL FOR UPDATE', [id, user.companyId]);
       const doc = docRes.rows[0];
       if (!doc) throw new NotFoundException('Document not found');
       if (doc.status !== 'draft') throw new BadRequestException('Only a draft can be posted');
       if (doc.is_return) throw new BadRequestException('Return documents are posted through the return action');
-      const { movements } = await this.loadScMovements(client, doc);
-      const branch = await client.query('SELECT code FROM branches WHERE id = $1', [doc.branch_id]);
+      const { outLines, inLines, movements } = await this.loadScMovements(client, user.companyId, doc);
+      await this.assertProducts(client, user.companyId, [...outLines, ...inLines].map((l) => l.productId));
+      const branchCode = await this.branchCode(client, user.companyId, doc.branch_id);
       const numbers = await this.numbering.allocate(client, {
-        companyId: user.companyId, branchId: doc.branch_id, branchCode: branch.rows[0].code,
+        companyId: user.companyId, branchId: doc.branch_id, branchCode,
         docType: 'SC', year: new Date(doc.doc_date).getFullYear(),
       });
       for (const m of movements) {
         await this.posting.applyStockDelta(client, user.companyId, doc.branch_id, m.productId, m.dQty, m.dWeight);
       }
       await client.query(
-        `UPDATE stock_conversion_documents SET status = 'posted', company_doc_no = $1, branch_serial_no = $2 WHERE id = $3`,
-        [numbers.companyDocNo, numbers.branchSerialNo, id]);
+        `UPDATE stock_conversion_documents SET status = 'posted', company_doc_no = $1, branch_serial_no = $2 WHERE id = $3 AND company_id = $4`,
+        [numbers.companyDocNo, numbers.branchSerialNo, id, user.companyId]);
       await this.audit.log(client, {
         companyId: user.companyId, employeeId: user.employeeId, sessionId: user.sessionId, deviceId: user.deviceId,
         entityTable: 'stock_conversion_documents', branchId: doc.branch_id, entityId: id, action: 'post', documentNo: numbers.companyDocNo,
@@ -244,17 +280,18 @@ export class ConversionsService {
     requireRight(user, 'stock_conversion.return');
     vDocDate(dto.docDate);
     return this.db.withTenant(user.companyId, async (client) => {
-      const origRes = await client.query('SELECT * FROM stock_conversion_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [originalId]);
+      const origRes = await client.query('SELECT * FROM stock_conversion_documents WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL FOR UPDATE', [originalId, user.companyId]);
       const orig = origRes.rows[0];
       if (!orig) throw new NotFoundException('Original document not found');
       if (orig.status !== 'posted' || orig.is_return) throw new BadRequestException('Only a posted document can be returned');
       const existing = await client.query(
-        "SELECT id FROM stock_conversion_documents WHERE original_document_id = $1 AND is_return = true AND status = 'posted'", [originalId]);
+        "SELECT id FROM stock_conversion_documents WHERE original_document_id = $1 AND company_id = $2 AND is_return = true AND status = 'posted'", [originalId, user.companyId]);
       if (existing.rows[0]) throw new BadRequestException('This document has already been returned');
-      const { outLines, inLines, movements } = await this.loadScMovements(client, orig);
-      const branch = await client.query('SELECT code FROM branches WHERE id = $1', [orig.branch_id]);
+      const { outLines, inLines, movements } = await this.loadScMovements(client, user.companyId, orig);
+      await this.assertProducts(client, user.companyId, [...outLines, ...inLines].map((l) => l.productId));
+      const branchCode = await this.branchCode(client, user.companyId, orig.branch_id);
       const numbers = await this.numbering.allocate(client, {
-        companyId: user.companyId, branchId: orig.branch_id, branchCode: branch.rows[0].code,
+        companyId: user.companyId, branchId: orig.branch_id, branchCode,
         docType: 'SCR', year: new Date(dto.docDate).getFullYear(),
       });
       const ret = await client.query(
@@ -300,10 +337,11 @@ export class ConversionsService {
         : '';
       const res = await client.query(
         `SELECT *${extra} FROM ${table}
-          WHERE ($2::boolean AND deleted_at IS NOT NULL OR NOT $2::boolean AND deleted_at IS NULL)
+          WHERE company_id = $3
+            AND ($2::boolean AND deleted_at IS NOT NULL OR NOT $2::boolean AND deleted_at IS NULL)
             AND ($1::text IS NULL OR status = $1)
           ORDER BY created_at DESC LIMIT 100`,
-        [filter.status ?? null, !!filter.deleted],
+        [filter.status ?? null, !!filter.deleted, user.companyId],
       );
       return res.rows;
     });
@@ -313,8 +351,8 @@ export class ConversionsService {
   // Gold Conversion is header-only (its values are completed by cvComplete
   // at create time); Stock Conversion carries OUT + IN line sets.
 
-  private async loadDraft(client: any, table: 'conversion_documents' | 'stock_conversion_documents', returnPrefix: string, id: string) {
-    const res = await client.query(`SELECT * FROM ${table} WHERE id = $1 FOR UPDATE`, [id]);
+  private async loadDraft(client: any, companyId: string, table: 'conversion_documents' | 'stock_conversion_documents', returnPrefix: string, id: string) {
+    const res = await client.query(`SELECT * FROM ${table} WHERE id = $1 AND company_id = $2 FOR UPDATE`, [id, companyId]);
     if (!res.rows[0] || res.rows[0].deleted_at) throw new NotFoundException('Document not found');
     if (res.rows[0].status !== 'draft') {
       throw new BadRequestException(`Only a draft can be changed — a posted conversion document is corrected with its paired Return document (${returnPrefix})`);
@@ -326,10 +364,10 @@ export class ConversionsService {
     requireRight(user, right);
     if (!reason?.trim()) throw new BadRequestException('A reason is required to delete a document');
     return this.db.withTenant(user.companyId, async (client) => {
-      const doc = await this.loadDraft(client, table, returnPrefix, id);
+      const doc = await this.loadDraft(client, user.companyId, table, returnPrefix, id);
       await client.query(
-        `UPDATE ${table} SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1`,
-        [id, user.employeeId, reason],
+        `UPDATE ${table} SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1 AND company_id = $4`,
+        [id, user.employeeId, reason, user.companyId],
       );
       await this.audit.log(client, {
         companyId: user.companyId, employeeId: user.employeeId, sessionId: user.sessionId, deviceId: user.deviceId,
@@ -342,11 +380,11 @@ export class ConversionsService {
   private async restoreDoc(user: AuthedUser, table: 'conversion_documents' | 'stock_conversion_documents', right: string, id: string) {
     requireRight(user, right);
     return this.db.withTenant(user.companyId, async (client) => {
-      const res = await client.query(`SELECT * FROM ${table} WHERE id = $1 FOR UPDATE`, [id]);
+      const res = await client.query(`SELECT * FROM ${table} WHERE id = $1 AND company_id = $2 FOR UPDATE`, [id, user.companyId]);
       if (!res.rows[0] || !res.rows[0].deleted_at) throw new NotFoundException('Deleted document not found');
       await client.query(
-        `UPDATE ${table} SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1`,
-        [id],
+        `UPDATE ${table} SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND company_id = $2`,
+        [id, user.companyId],
       );
       await this.audit.log(client, {
         companyId: user.companyId, employeeId: user.employeeId, sessionId: user.sessionId, deviceId: user.deviceId,
@@ -361,9 +399,10 @@ export class ConversionsService {
   async getConversion(user: AuthedUser, id: string) {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
-        `SELECT d.*, p.name AS party_name FROM conversion_documents d JOIN parties p ON p.id = d.party_id
-          WHERE d.id = $1 AND d.deleted_at IS NULL`,
-        [id],
+        `SELECT d.*, p.name AS party_name FROM conversion_documents d
+           JOIN parties p ON p.id = d.party_id AND p.company_id = d.company_id
+          WHERE d.id = $1 AND d.company_id = $2 AND d.deleted_at IS NULL`,
+        [id, user.companyId],
       );
       if (!res.rows[0]) throw new NotFoundException('Document not found');
       return res.rows[0];
@@ -374,14 +413,15 @@ export class ConversionsService {
     requireRight(user, 'gold_conversion.create');
     this.validateConversion(dto);
     return this.db.withTenant(user.companyId, async (client) => {
-      const doc = await this.loadDraft(client, 'conversion_documents', 'CVR', id);
+      const doc = await this.loadDraft(client, user.companyId, 'conversion_documents', 'CVR', id);
+      await this.assertParty(client, user.companyId, dto.partyId);
       // Same completion rule as create: the missing side of the conversion
       // is derived from the gold rate by cvComplete.
       const { convGold, convAmount } = cvComplete({ convGold: dto.convGold, convAmount: dto.convAmount, goldRate: dto.goldRate });
       await client.query(
         `UPDATE conversion_documents SET party_id = $2, doc_date = $3, direction = $4, conv_gold = $5,
-                conv_amount = $6, gold_rate = $7, narration = $8 WHERE id = $1`,
-        [id, dto.partyId, dto.docDate, dto.direction, convGold, convAmount, dto.goldRate, dto.narration ?? null],
+                conv_amount = $6, gold_rate = $7, narration = $8 WHERE id = $1 AND company_id = $9`,
+        [id, dto.partyId, dto.docDate, dto.direction, convGold, convAmount, dto.goldRate, dto.narration ?? null, user.companyId],
       );
       await this.audit.log(client, {
         companyId: user.companyId, employeeId: user.employeeId, sessionId: user.sessionId, deviceId: user.deviceId,
@@ -403,28 +443,28 @@ export class ConversionsService {
   async getStockConversion(user: AuthedUser, id: string) {
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await client.query(
-        'SELECT * FROM stock_conversion_documents WHERE id = $1 AND deleted_at IS NULL',
-        [id],
+        'SELECT * FROM stock_conversion_documents WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL',
+        [id, user.companyId],
       );
       if (!doc.rows[0]) throw new NotFoundException('Document not found');
       const outLines = await client.query(
         `SELECT l.*, p.name AS product_name, p.sku AS product_sku
-           FROM stock_conversion_lines l JOIN products p ON p.id = l.product_id
+           FROM stock_conversion_lines l JOIN products p ON p.id = l.product_id AND p.company_id = $2
           WHERE l.document_id = $1 ORDER BY l.id`,
-        [id],
+        [id, user.companyId],
       );
       const inLines = await client.query(
         `SELECT l.*, p.name AS product_name, p.sku AS product_sku
-           FROM stock_conversion_in_lines l JOIN products p ON p.id = l.product_id
+           FROM stock_conversion_in_lines l JOIN products p ON p.id = l.product_id AND p.company_id = $2
           WHERE l.document_id = $1 ORDER BY l.id`,
-        [id],
+        [id, user.companyId],
       );
       const totals = await client.query(
-        `SELECT (SELECT COALESCE(SUM(qty),0) FROM stock_conversion_lines WHERE document_id = $1) AS out_qty,
-                (SELECT COALESCE(SUM(weight),0) FROM stock_conversion_lines WHERE document_id = $1) AS out_weight,
-                (SELECT COALESCE(SUM(qty),0) FROM stock_conversion_in_lines WHERE document_id = $1) AS in_qty,
-                (SELECT COALESCE(SUM(weight),0) FROM stock_conversion_in_lines WHERE document_id = $1) AS in_weight`,
-        [id],
+        `SELECT (SELECT COALESCE(SUM(l.qty),0) FROM stock_conversion_lines l JOIN stock_conversion_documents d ON d.id = l.document_id AND d.company_id = $2 WHERE l.document_id = $1) AS out_qty,
+                (SELECT COALESCE(SUM(l.weight),0) FROM stock_conversion_lines l JOIN stock_conversion_documents d ON d.id = l.document_id AND d.company_id = $2 WHERE l.document_id = $1) AS out_weight,
+                (SELECT COALESCE(SUM(l.qty),0) FROM stock_conversion_in_lines l JOIN stock_conversion_documents d ON d.id = l.document_id AND d.company_id = $2 WHERE l.document_id = $1) AS in_qty,
+                (SELECT COALESCE(SUM(l.weight),0) FROM stock_conversion_in_lines l JOIN stock_conversion_documents d ON d.id = l.document_id AND d.company_id = $2 WHERE l.document_id = $1) AS in_weight`,
+        [id, user.companyId],
       );
       return { ...doc.rows[0], outLines: outLines.rows, inLines: inLines.rows, totals: totals.rows[0] };
     });
@@ -434,15 +474,16 @@ export class ConversionsService {
     requireRight(user, 'stock_conversion.create');
     vDocDate(dto.docDate);
     return this.db.withTenant(user.companyId, async (client) => {
-      const doc = await this.loadDraft(client, 'stock_conversion_documents', 'SCR', id);
+      const doc = await this.loadDraft(client, user.companyId, 'stock_conversion_documents', 'SCR', id);
       const { outLines, inLines } = this.normalizeScLines(dto);
+      await this.assertProducts(client, user.companyId, [...outLines, ...inLines].map((l) => l.productId));
       await client.query(
         `UPDATE stock_conversion_documents SET doc_date = $2, target_product_id = $3, qty_up = $4,
-                weight_in = $5, narration = $6 WHERE id = $1`,
-        [id, dto.docDate, dto.targetProductId ?? null, dto.qtyUp ?? '0', dto.weightIn ?? '0', dto.narration ?? null],
+                weight_in = $5, narration = $6 WHERE id = $1 AND company_id = $7`,
+        [id, dto.docDate, dto.targetProductId ?? null, dto.qtyUp ?? '0', dto.weightIn ?? '0', dto.narration ?? null, user.companyId],
       );
-      await client.query('DELETE FROM stock_conversion_lines WHERE document_id = $1', [id]);
-      await client.query('DELETE FROM stock_conversion_in_lines WHERE document_id = $1', [id]);
+      await client.query('DELETE FROM stock_conversion_lines WHERE document_id = $1 AND EXISTS (SELECT 1 FROM stock_conversion_documents d WHERE d.id = document_id AND d.company_id = $2)', [id, user.companyId]);
+      await client.query('DELETE FROM stock_conversion_in_lines WHERE document_id = $1 AND EXISTS (SELECT 1 FROM stock_conversion_documents d WHERE d.id = document_id AND d.company_id = $2)', [id, user.companyId]);
       await this.insertScLines(client, id, outLines, inLines);
       await this.audit.log(client, {
         companyId: user.companyId, employeeId: user.employeeId, sessionId: user.sessionId, deviceId: user.deviceId,

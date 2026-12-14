@@ -1,0 +1,125 @@
+import { ProductsService } from './products.service';
+
+/**
+ * Tenant isolation (Lane C1): RLS is ENABLEd, not FORCEd, and the app
+ * connects as table owner, so only explicit company_id predicates isolate
+ * tenants (see company-admin/staff-company-scope.spec.ts). These tests pin
+ * the company predicate on product/category reads and writes, the category
+ * FK check on create/update, and the bulk product rewrites that follow a
+ * category rename/delete.
+ */
+
+const owner: any = {
+  employeeId: 'owner-1', companyId: 'co-1', branchId: 'br-1',
+  sessionId: 's1', deviceId: null, isPlatform: false, roles: ['Owner'],
+  rights: ['*'], modules: [], pages: [], totpPending: false,
+};
+
+function fakeDb(handler: (sql: string, params: any[]) => any[] = () => []) {
+  const calls: { sql: string; params: any[] }[] = [];
+  const run = async (sql: string, params: any[] = []) => {
+    const flat = sql.replace(/\s+/g, ' ');
+    calls.push({ sql: flat, params });
+    const rows = handler(flat, params);
+    return { rows, rowCount: rows.length };
+  };
+  return {
+    calls,
+    withTenant: jest.fn(async (_companyId: string, fn: any) => fn({ query: run })),
+  };
+}
+
+function service(db: any) {
+  return new ProductsService(db as any, { log: jest.fn(), logDiff: jest.fn() } as any);
+}
+
+describe('products tenant isolation', () => {
+  it('list is company-scoped, category/stock joined within the same company', async () => {
+    const db = fakeDb();
+    await service(db).list(owner);
+    expect(db.calls[0].sql).toContain('p.company_id = $6');
+    expect(db.calls[0].sql).toContain('c.company_id = p.company_id');
+    expect(db.calls[0].sql).toContain('s.company_id = p.company_id');
+    expect(db.calls[0].params).toContain('co-1');
+  });
+
+  it('summary scopes every subquery to the caller company', async () => {
+    const db = fakeDb(() => [{ products: 0 }]);
+    await service(db).summary(owner);
+    const sql = db.calls[0].sql;
+    expect(sql).toContain('FROM products WHERE company_id = $1 AND deleted_at IS NULL');
+    expect(sql).toContain('FROM products WHERE company_id = $1 AND deleted_at IS NOT NULL');
+    expect(sql).toContain('FROM product_categories WHERE company_id = $1');
+    expect(sql).toContain('WHERE s.company_id = $1');
+    expect(sql).toContain('FROM stock_items WHERE company_id = $1');
+    expect(db.calls[0].params).toEqual(['co-1']);
+  });
+
+  it('category list is company-scoped with same-company product counts', async () => {
+    const db = fakeDb();
+    await service(db).listCategories(owner);
+    expect(db.calls[0].sql).toContain('c.company_id = $2');
+    expect(db.calls[0].sql).toContain('p.company_id = c.company_id');
+    expect(db.calls[0].params).toContain('co-1');
+  });
+
+  it('by-id product mutations are company-gated (foreign product = not found)', async () => {
+    const db = fakeDb();
+    const svc = service(db);
+    await expect(svc.update(owner, 'foreign-product', { name: 'X' })).rejects.toThrow('Product not found');
+    await expect(svc.softDelete(owner, 'foreign-product', 'reason')).rejects.toThrow('Product not found');
+    await expect(svc.restore(owner, 'foreign-product')).rejects.toThrow('Deleted product not found');
+    await expect(svc.restoreCategory(owner, 'foreign-cat')).rejects.toThrow('Deleted category not found');
+    await expect(svc.renameCategory(owner, 'foreign-cat', 'Ring')).rejects.toThrow('Category not found');
+    await expect(svc.deleteCategory(owner, 'foreign-cat', 'reason')).rejects.toThrow('Category not found');
+    for (const call of db.calls) {
+      expect(call.sql).toContain('company_id =');
+      expect(call.params).toContain('co-1');
+    }
+    // The bulk category rewrites must never run for a foreign category.
+    expect(db.calls.some((c) => c.sql.startsWith('UPDATE products SET category'))).toBe(false);
+  });
+
+  it('create refuses a category from another company', async () => {
+    const db = fakeDb(); // category lookup finds nothing in co-1
+    await expect(service(db).create(owner, { name: 'Ring', category_id: 'foreign-cat' }))
+      .rejects.toThrow('Category not found');
+    expect(db.calls[0].sql).toContain('FROM product_categories WHERE id = $1 AND company_id = $2');
+    expect(db.calls[0].params).toEqual(['foreign-cat', 'co-1']);
+    expect(db.calls.some((c) => c.sql.includes('INSERT INTO products'))).toBe(false);
+  });
+
+  it('category duplicate check is within the caller company only', async () => {
+    const db = fakeDb((sql) => (sql.includes('INSERT INTO product_categories') ? [{ id: 'c1' }] : []));
+    await service(db).createCategory(owner, 'Ring');
+    expect(db.calls[0].sql).toContain('WHERE company_id = $1 AND name = $2');
+    expect(db.calls[0].params).toEqual(['co-1', 'Ring']);
+    expect(db.calls[1].params).toEqual(['co-1', 'Ring']);
+  });
+
+  it('category rename bulk-rewrites only caller-company products', async () => {
+    const db = fakeDb((sql) =>
+      sql.includes('SELECT * FROM product_categories') ? [{ id: 'c1', name: 'Ring' }] : []);
+    await service(db).renameCategory(owner, 'c1', 'Band');
+    const bulk = db.calls.find((c) => c.sql.startsWith('UPDATE products SET category ='))!;
+    expect(bulk.sql).toContain('WHERE category_id = $1 AND company_id = $3');
+    expect(bulk.params).toEqual(['c1', 'Band', 'co-1']);
+    for (const call of db.calls) expect(call.params).toContain('co-1');
+  });
+
+  it('category delete bulk-uncategorises only caller-company products', async () => {
+    const db = fakeDb((sql) =>
+      sql.startsWith('UPDATE product_categories') ? [{ id: 'c1' }] : []);
+    await service(db).deleteCategory(owner, 'c1', 'reason');
+    const bulk = db.calls.find((c) => c.sql.startsWith('UPDATE products SET category_id = NULL'))!;
+    expect(bulk.sql).toContain('WHERE category_id = $1 AND company_id = $2');
+    expect(bulk.params).toEqual(['c1', 'co-1']);
+  });
+
+  it('history is company-scoped', async () => {
+    const db = fakeDb();
+    await service(db).history(owner, 'foreign-product');
+    expect(db.calls[0].sql).toContain('a.company_id = $2');
+    expect(db.calls[0].params).toEqual(['foreign-product', 'co-1']);
+  });
+});

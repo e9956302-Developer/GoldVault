@@ -5,7 +5,7 @@ import { CurrentUser } from '../auth/decorators';
 import { AuthedUser } from '../auth/auth.types';
 
 class CreateRepairDto {
-  @IsString() branchId: string;
+  @IsOptional() @IsString() branchId?: string; // defaults to the caller's branch
   @IsString() partyId: string;
   @IsDateString() docDate: string;
   @IsString() itemDescription: string;

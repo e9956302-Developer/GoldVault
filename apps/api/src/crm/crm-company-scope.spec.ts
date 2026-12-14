@@ -1,0 +1,116 @@
+import { CrmService } from './crm.service';
+
+/**
+ * Tenant isolation (Lane C2): RLS is ENABLEd, not FORCEd, and the API
+ * connects as table owner, so only explicit company_id predicates isolate.
+ * Pins company-scoped template selection, template/message-log/follow-up/
+ * occasion lists, party and document FK ownership, and owner-summary
+ * aggregates.
+ */
+
+const user: any = {
+  employeeId: 'emp-1', companyId: 'co-1', branchId: 'br-1',
+  sessionId: 's1', deviceId: null, isPlatform: false, roles: ['Owner'],
+  rights: ['*'], modules: [], pages: [], totpPending: false,
+};
+
+function fakeDb(respond: (sql: string, params: any[]) => any[] = () => []) {
+  const calls: { sql: string; params: any[] }[] = [];
+  const run = async (sql: string, params: any[] = []) => {
+    const flat = sql.replace(/\s+/g, ' ');
+    calls.push({ sql: flat, params });
+    const rows = respond(flat, params);
+    return { rows, rowCount: rows.length };
+  };
+  return {
+    calls,
+    platformQuery: jest.fn(async () => []),
+    withTenant: jest.fn(async (_companyId: string, fn: any) => fn({ query: run })),
+  };
+}
+
+function service(db: any) {
+  return new CrmService(db as any, { log: jest.fn() } as any);
+}
+
+describe('CRM tenant isolation', () => {
+  it('template list and by-id toggle are company-scoped', async () => {
+    const db = fakeDb();
+    const svc = service(db);
+    await svc.listTemplates(user);
+    await expect(svc.setTemplateActive(user, 'foreign', false)).rejects.toThrow('Template not found');
+    expect(db.calls[0].sql).toContain('company_id = $1');
+    expect(db.calls[0].params).toEqual(['co-1']);
+    expect(db.calls[1].sql).toContain('company_id = $3');
+    expect(db.calls[1].params).toEqual(['foreign', false, 'co-1']);
+  });
+
+  it('send selects the template and party only inside the caller company', async () => {
+    const db = fakeDb((sql) => {
+      if (sql.includes('FROM companies')) return [{ name: 'Own Jewellers' }];
+      if (sql.includes('FROM parties')) return [{ id: 'party-1', name: 'Own Party', mobile: '0300', gold_balance: 0, amount_balance: 0 }];
+      if (sql.includes('FROM crm_templates')) return [{ body: 'Hello' }];
+      if (sql.startsWith('INSERT INTO message_log')) return [{ id: 'msg-1' }];
+      return [];
+    });
+    const res = await service(db).send(user, {
+      partyId: 'party-1', channel: 'whatsapp', templateKind: 'balance_followup',
+    });
+    expect(res.status).toBe('queued');
+    const party = db.calls.find((c) => c.sql.includes('FROM parties'))!;
+    expect(party.sql).toContain('p.company_id = $2');
+    expect(party.sql).toContain('b.company_id = $2');
+    const template = db.calls.find((c) => c.sql.includes('FROM crm_templates'))!;
+    expect(template.sql).toContain('company_id = $2');
+    expect(template.params).toEqual(['balance_followup', 'co-1']);
+  });
+
+  it('send refuses a foreign party before rendering anything', async () => {
+    const db = fakeDb((sql) => (sql.includes('FROM companies') ? [{ name: 'Own Jewellers' }] : []));
+    await expect(service(db).send(user, {
+      partyId: 'foreign-party', channel: 'sms', templateKind: 'occasion',
+    })).rejects.toThrow('Party not found');
+    expect(db.calls.some((c) => c.sql.includes('crm_templates'))).toBe(false);
+    expect(db.calls.some((c) => c.sql.startsWith('INSERT INTO message_log'))).toBe(false);
+  });
+
+  it('message log, follow-ups and occasions are company-scoped', async () => {
+    const db = fakeDb();
+    const svc = service(db);
+    await svc.messageLog(user);
+    await svc.followups(user, 30);
+    await svc.occasions(user, '2026-12-14');
+    for (const call of db.calls) {
+      expect(call.sql).toContain('company_id =');
+      expect(call.params).toContain('co-1');
+    }
+    const followups = db.calls.find((c) => c.sql.includes('party_balances'))!;
+    expect(followups.sql).toContain('p.company_id = $2');
+    expect(followups.sql).toContain('b.company_id = $2');
+    expect(followups.sql).toContain('e.company_id = $2');
+    const occasions = db.calls.find((c) => c.sql.includes('birthday'))!;
+    expect(occasions.sql.match(/company_id = \$2/g)).toHaveLength(2); // both UNION branches
+  });
+
+  it('notify-ready refuses a foreign order/repair document', async () => {
+    const db = fakeDb();
+    await expect(service(db).notifyReady(user, { kind: 'order', docId: 'foreign', channel: 'whatsapp' }))
+      .rejects.toThrow('Document not found');
+    expect(db.calls[0].sql).toContain('jewellery_order_documents');
+    expect(db.calls[0].sql).toContain('company_id = $2');
+    expect(db.calls[0].params).toEqual(['foreign', 'co-1']);
+  });
+
+  it('owner summary aggregates are company-scoped', async () => {
+    const db = fakeDb(() => [{ n: 0, amount: 0, amount_delta: 0, cash: 0, gold: 0 }]);
+    await service(db).ownerSummary(user, 'br-1', '2026-12-14');
+    expect(db.calls).toHaveLength(5);
+    for (const call of db.calls) {
+      expect(call.sql).toContain('company_id =');
+      expect(call.params).toContain('co-1');
+    }
+    const inHand = db.calls.find((c) => c.sql.includes('counter_sessions'))!;
+    expect(inHand.sql).toContain('s.company_id = $2');
+    expect(inHand.sql).toContain('counter_movements WHERE company_id = $2');
+  });
+});

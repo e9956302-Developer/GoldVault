@@ -18,7 +18,7 @@ async function main() {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const platform = await client.query(`SELECT id FROM companies WHERE name = 'GoldVault Platform'`);
+    const platform = await client.query(`SELECT id FROM companies WHERE is_platform AND deleted_at IS NULL ORDER BY created_at LIMIT 1`);
     if (!platform.rows[0]) throw new Error('Platform company missing — run db/seeds/0001_platform_seed.sql first');
     const companyId = platform.rows[0].id;
     const existing = await client.query('SELECT id FROM employees WHERE login_email = $1', [email]);

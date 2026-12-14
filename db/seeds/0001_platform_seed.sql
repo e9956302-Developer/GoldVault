@@ -1,7 +1,10 @@
 -- GoldVault — platform seed (run once after migrations; idempotent)
 -- The platform company hosts SaaS admin employees; it is never a tenant.
-INSERT INTO companies (name, status) VALUES ('GoldVault Platform', 'active')
-ON CONFLICT DO NOTHING;
+-- Stable platform marker (migration 0042): exactly one is_platform company;
+-- resolution is by this flag, never by name (a tenant may share the name).
+INSERT INTO companies (name, status, is_platform)
+SELECT 'GoldVault Platform', 'active', true
+WHERE NOT EXISTS (SELECT 1 FROM companies WHERE is_platform);
 
 -- Platform role: company_id NULL marks platform scope; '*' right = all.
 INSERT INTO roles (company_id, name)

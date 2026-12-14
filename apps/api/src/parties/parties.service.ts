@@ -14,6 +14,9 @@ const EDITABLE = ['name', 'mobile', 'cnic', 'address', 'is_customer', 'is_vendor
  * here — they move only through documents via the posting path (build rule 1).
  * Deletes are soft, with a mandatory reason, and restore re-activates the
  * record (spec section 11).
+ * Tenant isolation: every query carries an explicit company_id predicate
+ * (RLS is enabled, not FORCEd, and the app connects as table owner, so RLS
+ * alone does not scope anything — see company-admin).
  */
 @Injectable()
 export class PartiesService {
@@ -38,12 +41,13 @@ export class PartiesService {
                 p.deleted_at, p.delete_reason,
                 COALESCE(b.gold_balance, 0) AS gold_balance, COALESCE(b.amount_balance, 0) AS amount_balance
            FROM parties p
-           LEFT JOIN party_balances b ON b.party_id = p.id
-          WHERE (CASE WHEN $4 THEN p.deleted_at IS NOT NULL ELSE p.deleted_at IS NULL END)
+           LEFT JOIN party_balances b ON b.party_id = p.id AND b.company_id = p.company_id
+          WHERE p.company_id = $5
+            AND (CASE WHEN $4 THEN p.deleted_at IS NOT NULL ELSE p.deleted_at IS NULL END)
             AND ($1 = '' OR p.name ILIKE '%' || $1 || '%' OR p.mobile ILIKE '%' || $1 || '%')
           ORDER BY p.name
           LIMIT $2 OFFSET $3`,
-        [search, limit, offset, deleted],
+        [search, limit, offset, deleted, user.companyId],
       );
       return res.rows;
     });
@@ -68,7 +72,9 @@ export class PartiesService {
                 COALESCE(-SUM(b.gold_balance) FILTER (WHERE p.deleted_at IS NULL AND b.gold_balance < 0), 0) AS payable_gold,
                 COALESCE(-SUM(b.amount_balance) FILTER (WHERE p.deleted_at IS NULL AND b.amount_balance < 0), 0) AS payable_amount
            FROM parties p
-           LEFT JOIN party_balances b ON b.party_id = p.id`,
+           LEFT JOIN party_balances b ON b.party_id = p.id AND b.company_id = p.company_id
+          WHERE p.company_id = $1`,
+        [user.companyId],
       );
       return res.rows[0];
     });
@@ -103,6 +109,13 @@ export class PartiesService {
       throw new BadRequestException('Your account is not assigned to a branch — set this opening balance from the Openings page instead.');
     }
     return this.db.withTenant(user.companyId, async (client) => {
+      if (hasOpening) {
+        const branch = await client.query(
+          'SELECT id FROM branches WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL',
+          [user.branchId, user.companyId],
+        );
+        if (!branch.rows[0]) throw new NotFoundException('Branch not found');
+      }
       const res = await client.query(
         `INSERT INTO parties (company_id, name, mobile, cnic, address, is_customer, is_vendor, is_refiner, is_bullion_dealer)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
@@ -133,13 +146,16 @@ export class PartiesService {
     requireRight(user, 'parties.manage');
     this.validateParty(dto, true);
     return this.db.withTenant(user.companyId, async (client) => {
-      const before = await client.query('SELECT * FROM parties WHERE id = $1 AND deleted_at IS NULL', [id]);
+      const before = await client.query('SELECT * FROM parties WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [id, user.companyId]);
       if (!before.rows[0]) throw new NotFoundException('Party not found');
       const fields = EDITABLE.filter((f) => dto[f] !== undefined);
       if (fields.length === 0) return { ok: true, changed: [] };
       const sets = fields.map((f, i) => `${f} = $${i + 2}`).join(', ');
-      await client.query(`UPDATE parties SET ${sets} WHERE id = $1`, [id, ...fields.map((f) => dto[f])]);
-      const after = await client.query('SELECT * FROM parties WHERE id = $1', [id]);
+      await client.query(
+        `UPDATE parties SET ${sets} WHERE id = $1 AND company_id = $${fields.length + 2}`,
+        [id, ...fields.map((f) => dto[f]), user.companyId],
+      );
+      const after = await client.query('SELECT * FROM parties WHERE id = $1 AND company_id = $2', [id, user.companyId]);
       await this.audit.logDiff(client, { ...this.ctx(user), entityId: id }, before.rows[0], after.rows[0], fields);
       return { ok: true, changed: fields };
     });
@@ -149,8 +165,8 @@ export class PartiesService {
     requireRight(user, 'parties.manage');
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
-        'UPDATE parties SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1 AND deleted_at IS NULL RETURNING id',
-        [id, user.employeeId, reason],
+        'UPDATE parties SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1 AND company_id = $4 AND deleted_at IS NULL RETURNING id',
+        [id, user.employeeId, reason, user.companyId],
       );
       if (!res.rows[0]) throw new NotFoundException('Party not found');
       await this.audit.log(client, { ...this.ctx(user), entityId: id, action: 'delete', reason });
@@ -162,8 +178,8 @@ export class PartiesService {
     requireRight(user, 'parties.manage');
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
-        'UPDATE parties SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND deleted_at IS NOT NULL RETURNING id',
-        [id],
+        'UPDATE parties SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND company_id = $2 AND deleted_at IS NOT NULL RETURNING id',
+        [id, user.companyId],
       );
       if (!res.rows[0]) throw new NotFoundException('Deleted party not found');
       await this.audit.log(client, { ...this.ctx(user), entityId: id, action: 'restore' });
@@ -178,11 +194,11 @@ export class PartiesService {
         `SELECT a.id, a.action, a.field_name, a.old_value, a.new_value, a.reason, a.created_at,
                 e.full_name AS employee_name, d.label AS device_label, a.ip_address
            FROM audit_log a
-           LEFT JOIN employees e ON e.id = a.employee_id
-           LEFT JOIN devices d ON d.id = a.device_id
-          WHERE a.entity_table = 'parties' AND a.entity_id = $1
+           LEFT JOIN employees e ON e.id = a.employee_id AND e.company_id = a.company_id
+           LEFT JOIN devices d ON d.id = a.device_id AND d.company_id = a.company_id
+          WHERE a.entity_table = 'parties' AND a.entity_id = $1 AND a.company_id = $2
           ORDER BY a.created_at, a.id`,
-        [id],
+        [id, user.companyId],
       );
       return res.rows;
     });

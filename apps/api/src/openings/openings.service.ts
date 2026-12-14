@@ -20,6 +20,15 @@ export interface StockLine { productId: string; qty: string; weight: string }
  * this is the Phase 1 posting path for openings — the Phase 2 PostingService
  * will own all later movements). After a branch is opened, further changes
  * are only dated Opening Adjustments with a reason.
+ *
+ * Tenant isolation: every query carries an explicit company_id filter.
+ * RLS is ENABLEd but not FORCEd and the app connects as table owner, so
+ * RLS alone does NOT scope these queries (see company-admin). The branch
+ * filter on lists is optional — omitted, the list defaults to the
+ * caller's company (never every company); a foreign branchId matches
+ * nothing. By-id fetches/mutations of another company's document answer
+ * NotFound; foreign branch/party/product FKs are refused on create/edit
+ * and re-checked at post for lines already stored.
  */
 @Injectable()
 export class OpeningsService {
@@ -30,10 +39,31 @@ export class OpeningsService {
     private readonly posting: PostingService,
   ) {}
 
-  private async branch(client: PoolClient, branchId: string) {
-    const res = await client.query('SELECT id, code, is_opened FROM branches WHERE id = $1 AND deleted_at IS NULL', [branchId]);
+  private async branch(client: PoolClient, companyId: string, branchId: string) {
+    const res = await client.query(
+      'SELECT id, code, is_opened FROM branches WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL',
+      [branchId, companyId]);
     if (!res.rows[0]) throw new NotFoundException('Branch not found');
     return res.rows[0] as { id: string; code: string; is_opened: boolean };
+  }
+
+  /** FK ownership gate: every id must be a live row of the caller's
+   *  company. `live=false` (post-time re-check of lines already stored)
+   *  checks ownership only, so soft-deleting a master after drafting
+   *  does not strand the draft. Table names are a closed union. */
+  private async assertOwned(
+    client: PoolClient, companyId: string,
+    table: 'parties' | 'products',
+    ids: (string | null | undefined)[], label: string, live = true,
+  ) {
+    const wanted = [...new Set(ids.filter((x): x is string => !!x))];
+    if (wanted.length === 0) return;
+    const res = await client.query(
+      `SELECT id FROM ${table} WHERE company_id = $1 ${live ? 'AND deleted_at IS NULL ' : ''}AND id = ANY($2::uuid[])`,
+      [companyId, wanted]);
+    if (res.rows.length !== wanted.length) {
+      throw new BadRequestException(`${label} does not belong to this company`);
+    }
   }
 
   private checkAdjustmentRules(branch: { is_opened: boolean }, isAdjustment: boolean, reason?: string) {
@@ -68,7 +98,8 @@ export class OpeningsService {
     requireRight(user, 'openings.manage');
     this.validateBalanceLines(dto);
     return this.db.withTenant(user.companyId, async (client) => {
-      const branch = await this.branch(client, dto.branchId);
+      const branch = await this.branch(client, user.companyId, dto.branchId);
+      await this.assertOwned(client, user.companyId, 'parties', dto.lines.map((l) => l.partyId), 'Party');
       this.checkAdjustmentRules(branch, !!dto.isAdjustment, dto.adjustmentReason);
       const doc = await client.query(
         `INSERT INTO opening_balance_documents (company_id, branch_id, as_of_date, is_adjustment, adjustment_reason, created_by)
@@ -93,31 +124,38 @@ export class OpeningsService {
   async postBalanceDoc(user: AuthedUser, id: string) {
     requireRight(user, 'openings.post');
     return this.db.withTenant(user.companyId, async (client) => {
-      const docRes = await client.query('SELECT * FROM opening_balance_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [id]);
+      const docRes = await client.query('SELECT * FROM opening_balance_documents WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL FOR UPDATE', [id, user.companyId]);
       const doc = docRes.rows[0];
       if (!doc) throw new NotFoundException('Opening document not found');
       if (doc.status !== 'draft') throw new BadRequestException('Only a draft can be posted');
-      const lineCount = await client.query('SELECT COUNT(*)::int AS n FROM opening_balance_lines WHERE document_id = $1', [id]);
+      const lineCount = await client.query(
+        `SELECT COUNT(*)::int AS n FROM opening_balance_lines l
+           JOIN opening_balance_documents d ON d.id = l.document_id AND d.company_id = $2
+          WHERE l.document_id = $1`, [id, user.companyId]);
       if (lineCount.rows[0].n === 0) throw new BadRequestException('A document with no lines cannot be posted');
-      const branch = await this.branch(client, doc.branch_id);
+      const branch = await this.branch(client, user.companyId, doc.branch_id);
       const year = new Date(doc.as_of_date).getFullYear();
       const numbers = await this.numbering.allocate(client, {
         companyId: user.companyId, branchId: doc.branch_id, branchCode: branch.code, docType: 'OB', year,
       });
-      const lines = await client.query('SELECT party_id, gold, amount FROM opening_balance_lines WHERE document_id = $1', [id]);
+      const lines = await client.query(
+        `SELECT l.party_id, l.gold, l.amount FROM opening_balance_lines l
+           JOIN opening_balance_documents d ON d.id = l.document_id AND d.company_id = $2
+          WHERE l.document_id = $1`, [id, user.companyId]);
+      await this.assertOwned(client, user.companyId, 'parties', lines.rows.map((l: any) => l.party_id), 'Party', false);
       for (const line of lines.rows) {
         await this.posting.applyPartyDelta(client, user.companyId, line.party_id, line.gold, line.amount, { entityTable: 'opening_balance_documents', entityId: id, documentNo: numbers.companyDocNo, docDate: doc.as_of_date });
       }
       await client.query(
-        'UPDATE opening_balance_documents SET status = $1, company_doc_no = $2, branch_serial_no = $3 WHERE id = $4',
-        ['posted', numbers.companyDocNo, numbers.branchSerialNo, id],
+        'UPDATE opening_balance_documents SET status = $1, company_doc_no = $2, branch_serial_no = $3 WHERE id = $4 AND company_id = $5',
+        ['posted', numbers.companyDocNo, numbers.branchSerialNo, id, user.companyId],
       );
       await this.audit.log(client, {
         companyId: user.companyId, branchId: doc.branch_id, employeeId: user.employeeId, sessionId: user.sessionId,
         deviceId: user.deviceId, entityTable: 'opening_balance_documents', entityId: id, action: 'post',
         documentNo: numbers.companyDocNo, newValue: numbers.branchSerialNo,
       });
-      await this.maybeMarkBranchOpened(client, doc.branch_id);
+      await this.maybeMarkBranchOpened(client, user.companyId, doc.branch_id);
       return { id, ...numbers };
     });
   }
@@ -136,7 +174,8 @@ export class OpeningsService {
     user: AuthedUser,
     input: { branchId: string; partyId: string; gold: string; amount: string; asOfDate: string },
   ): Promise<{ companyDocNo: string; branchSerialNo: string }> {
-    const branch = await this.branch(client, input.branchId);
+    const branch = await this.branch(client, user.companyId, input.branchId);
+    await this.assertOwned(client, user.companyId, 'parties', [input.partyId], 'Party');
     const isAdjustment = branch.is_opened;
     const doc = await client.query(
       `INSERT INTO opening_balance_documents (company_id, branch_id, as_of_date, is_adjustment, adjustment_reason, created_by)
@@ -157,15 +196,15 @@ export class OpeningsService {
       entityTable: 'opening_balance_documents', entityId: docId, documentNo: numbers.companyDocNo, docDate: input.asOfDate,
     });
     await client.query(
-      'UPDATE opening_balance_documents SET status = $1, company_doc_no = $2, branch_serial_no = $3 WHERE id = $4',
-      ['posted', numbers.companyDocNo, numbers.branchSerialNo, docId],
+      'UPDATE opening_balance_documents SET status = $1, company_doc_no = $2, branch_serial_no = $3 WHERE id = $4 AND company_id = $5',
+      ['posted', numbers.companyDocNo, numbers.branchSerialNo, docId, user.companyId],
     );
     await this.audit.log(client, {
       companyId: user.companyId, branchId: input.branchId, employeeId: user.employeeId, sessionId: user.sessionId,
       deviceId: user.deviceId, entityTable: 'opening_balance_documents', entityId: docId, action: 'post',
       documentNo: numbers.companyDocNo, newValue: `Party opening at creation (${numbers.branchSerialNo})`,
     });
-    await this.maybeMarkBranchOpened(client, input.branchId);
+    await this.maybeMarkBranchOpened(client, user.companyId, input.branchId);
     return numbers;
   }
 
@@ -173,7 +212,8 @@ export class OpeningsService {
     requireRight(user, 'openings.manage');
     this.validateStockLines(dto);
     return this.db.withTenant(user.companyId, async (client) => {
-      const branch = await this.branch(client, dto.branchId);
+      const branch = await this.branch(client, user.companyId, dto.branchId);
+      await this.assertOwned(client, user.companyId, 'products', dto.lines.map((l) => l.productId), 'Product');
       this.checkAdjustmentRules(branch, !!dto.isAdjustment, dto.adjustmentReason);
       const doc = await client.query(
         `INSERT INTO opening_stock_documents (company_id, branch_id, as_of_date, is_adjustment, adjustment_reason, created_by)
@@ -198,43 +238,50 @@ export class OpeningsService {
   async postStockDoc(user: AuthedUser, id: string) {
     requireRight(user, 'openings.post');
     return this.db.withTenant(user.companyId, async (client) => {
-      const docRes = await client.query('SELECT * FROM opening_stock_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [id]);
+      const docRes = await client.query('SELECT * FROM opening_stock_documents WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL FOR UPDATE', [id, user.companyId]);
       const doc = docRes.rows[0];
       if (!doc) throw new NotFoundException('Opening document not found');
       if (doc.status !== 'draft') throw new BadRequestException('Only a draft can be posted');
-      const lineCount = await client.query('SELECT COUNT(*)::int AS n FROM opening_stock_lines WHERE document_id = $1', [id]);
+      const lineCount = await client.query(
+        `SELECT COUNT(*)::int AS n FROM opening_stock_lines l
+           JOIN opening_stock_documents d ON d.id = l.document_id AND d.company_id = $2
+          WHERE l.document_id = $1`, [id, user.companyId]);
       if (lineCount.rows[0].n === 0) throw new BadRequestException('A document with no lines cannot be posted');
-      const branch = await this.branch(client, doc.branch_id);
+      const branch = await this.branch(client, user.companyId, doc.branch_id);
       const year = new Date(doc.as_of_date).getFullYear();
       const numbers = await this.numbering.allocate(client, {
         companyId: user.companyId, branchId: doc.branch_id, branchCode: branch.code, docType: 'OS', year,
       });
-      const lines = await client.query('SELECT product_id, qty, weight FROM opening_stock_lines WHERE document_id = $1', [id]);
+      const lines = await client.query(
+        `SELECT l.product_id, l.qty, l.weight FROM opening_stock_lines l
+           JOIN opening_stock_documents d ON d.id = l.document_id AND d.company_id = $2
+          WHERE l.document_id = $1`, [id, user.companyId]);
+      await this.assertOwned(client, user.companyId, 'products', lines.rows.map((l: any) => l.product_id), 'Product', false);
       for (const line of lines.rows) {
         await this.posting.applyStockDelta(client, user.companyId, doc.branch_id, line.product_id, line.qty, line.weight);
       }
       await client.query(
-        'UPDATE opening_stock_documents SET status = $1, company_doc_no = $2, branch_serial_no = $3 WHERE id = $4',
-        ['posted', numbers.companyDocNo, numbers.branchSerialNo, id],
+        'UPDATE opening_stock_documents SET status = $1, company_doc_no = $2, branch_serial_no = $3 WHERE id = $4 AND company_id = $5',
+        ['posted', numbers.companyDocNo, numbers.branchSerialNo, id, user.companyId],
       );
       await this.audit.log(client, {
         companyId: user.companyId, branchId: doc.branch_id, employeeId: user.employeeId, sessionId: user.sessionId,
         deviceId: user.deviceId, entityTable: 'opening_stock_documents', entityId: id, action: 'post',
         documentNo: numbers.companyDocNo, newValue: numbers.branchSerialNo,
       });
-      await this.maybeMarkBranchOpened(client, doc.branch_id);
+      await this.maybeMarkBranchOpened(client, user.companyId, doc.branch_id);
       return { id, ...numbers };
     });
   }
 
-  private async maybeMarkBranchOpened(client: PoolClient, branchId: string) {
+  private async maybeMarkBranchOpened(client: PoolClient, companyId: string, branchId: string) {
     const res = await client.query(
-      `SELECT (EXISTS (SELECT 1 FROM opening_balance_documents WHERE branch_id = $1 AND status = 'posted')) AS has_ob,
-              (EXISTS (SELECT 1 FROM opening_stock_documents   WHERE branch_id = $1 AND status = 'posted')) AS has_os`,
-      [branchId],
+      `SELECT (EXISTS (SELECT 1 FROM opening_balance_documents WHERE branch_id = $1 AND company_id = $2 AND status = 'posted')) AS has_ob,
+              (EXISTS (SELECT 1 FROM opening_stock_documents   WHERE branch_id = $1 AND company_id = $2 AND status = 'posted')) AS has_os`,
+      [branchId, companyId],
     );
     if (res.rows[0].has_ob && res.rows[0].has_os) {
-      await client.query('UPDATE branches SET is_opened = true WHERE id = $1', [branchId]);
+      await client.query('UPDATE branches SET is_opened = true WHERE id = $1 AND company_id = $2', [branchId, companyId]);
     }
   }
 
@@ -247,10 +294,11 @@ export class OpeningsService {
                 COALESCE((SELECT SUM(l.gold) FROM opening_balance_lines l WHERE l.document_id = d.id), 0) AS total_gold,
                 COALESCE((SELECT SUM(l.amount) FROM opening_balance_lines l WHERE l.document_id = d.id), 0) AS total_amount
            FROM opening_balance_documents d
-          WHERE ($3::boolean AND d.deleted_at IS NOT NULL OR NOT $3::boolean AND d.deleted_at IS NULL)
+          WHERE d.company_id = $4
+            AND ($3::boolean AND d.deleted_at IS NOT NULL OR NOT $3::boolean AND d.deleted_at IS NULL)
             AND ($1::uuid IS NULL OR d.branch_id = $1) AND ($2::text IS NULL OR d.status = $2)
           ORDER BY d.created_at DESC`,
-        [filter.branchId ?? null, filter.status ?? null, !!filter.deleted],
+        [filter.branchId ?? null, filter.status ?? null, !!filter.deleted, user.companyId],
       );
       return res.rows;
     });
@@ -265,10 +313,11 @@ export class OpeningsService {
                 COALESCE((SELECT SUM(l.qty) FROM opening_stock_lines l WHERE l.document_id = d.id), 0) AS total_qty,
                 COALESCE((SELECT SUM(l.weight) FROM opening_stock_lines l WHERE l.document_id = d.id), 0) AS total_weight
            FROM opening_stock_documents d
-          WHERE ($3::boolean AND d.deleted_at IS NOT NULL OR NOT $3::boolean AND d.deleted_at IS NULL)
+          WHERE d.company_id = $4
+            AND ($3::boolean AND d.deleted_at IS NOT NULL OR NOT $3::boolean AND d.deleted_at IS NULL)
             AND ($1::uuid IS NULL OR d.branch_id = $1) AND ($2::text IS NULL OR d.status = $2)
           ORDER BY d.created_at DESC`,
-        [filter.branchId ?? null, filter.status ?? null, !!filter.deleted],
+        [filter.branchId ?? null, filter.status ?? null, !!filter.deleted, user.companyId],
       );
       return res.rows;
     });
@@ -280,17 +329,22 @@ export class OpeningsService {
 
   async getBalanceDoc(user: AuthedUser, id: string) {
     return this.db.withTenant(user.companyId, async (client) => {
-      const doc = await client.query('SELECT * FROM opening_balance_documents WHERE id = $1 AND deleted_at IS NULL', [id]);
+      const doc = await client.query('SELECT * FROM opening_balance_documents WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [id, user.companyId]);
       if (!doc.rows[0]) throw new NotFoundException('Opening document not found');
       const lines = await client.query(
         `SELECT l.id, l.party_id, p.name AS party_name, l.gold, l.amount
-           FROM opening_balance_lines l JOIN parties p ON p.id = l.party_id
+           FROM opening_balance_lines l
+           JOIN opening_balance_documents d ON d.id = l.document_id AND d.company_id = $2
+           JOIN parties p ON p.id = l.party_id AND p.company_id = d.company_id
           WHERE l.document_id = $1 ORDER BY l.id`,
-        [id],
+        [id, user.companyId],
       );
       const totals = await client.query(
-        'SELECT COALESCE(SUM(gold),0) AS gold, COALESCE(SUM(amount),0) AS amount FROM opening_balance_lines WHERE document_id = $1',
-        [id],
+        `SELECT COALESCE(SUM(l.gold),0) AS gold, COALESCE(SUM(l.amount),0) AS amount
+           FROM opening_balance_lines l
+           JOIN opening_balance_documents d ON d.id = l.document_id AND d.company_id = $2
+          WHERE l.document_id = $1`,
+        [id, user.companyId],
       );
       return { ...doc.rows[0], lines: lines.rows, totals: totals.rows[0] };
     });
@@ -298,24 +352,29 @@ export class OpeningsService {
 
   async getStockDoc(user: AuthedUser, id: string) {
     return this.db.withTenant(user.companyId, async (client) => {
-      const doc = await client.query('SELECT * FROM opening_stock_documents WHERE id = $1 AND deleted_at IS NULL', [id]);
+      const doc = await client.query('SELECT * FROM opening_stock_documents WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [id, user.companyId]);
       if (!doc.rows[0]) throw new NotFoundException('Opening document not found');
       const lines = await client.query(
         `SELECT l.id, l.product_id, p.name AS product_name, p.sku AS product_sku, l.qty, l.weight
-           FROM opening_stock_lines l JOIN products p ON p.id = l.product_id
+           FROM opening_stock_lines l
+           JOIN opening_stock_documents d ON d.id = l.document_id AND d.company_id = $2
+           JOIN products p ON p.id = l.product_id AND p.company_id = d.company_id
           WHERE l.document_id = $1 ORDER BY l.id`,
-        [id],
+        [id, user.companyId],
       );
       const totals = await client.query(
-        'SELECT COALESCE(SUM(qty),0) AS qty, COALESCE(SUM(weight),0) AS weight FROM opening_stock_lines WHERE document_id = $1',
-        [id],
+        `SELECT COALESCE(SUM(l.qty),0) AS qty, COALESCE(SUM(l.weight),0) AS weight
+           FROM opening_stock_lines l
+           JOIN opening_stock_documents d ON d.id = l.document_id AND d.company_id = $2
+          WHERE l.document_id = $1`,
+        [id, user.companyId],
       );
       return { ...doc.rows[0], lines: lines.rows, totals: totals.rows[0] };
     });
   }
 
-  private async loadDraft(client: PoolClient, table: 'opening_balance_documents' | 'opening_stock_documents', id: string) {
-    const doc = await client.query(`SELECT * FROM ${table} WHERE id = $1 FOR UPDATE`, [id]);
+  private async loadDraft(client: PoolClient, companyId: string, table: 'opening_balance_documents' | 'opening_stock_documents', id: string) {
+    const doc = await client.query(`SELECT * FROM ${table} WHERE id = $1 AND company_id = $2 FOR UPDATE`, [id, companyId]);
     if (!doc.rows[0] || doc.rows[0].deleted_at) throw new NotFoundException('Opening document not found');
     if (doc.rows[0].status !== 'draft') {
       throw new BadRequestException('Only a draft can be changed — a posted opening is corrected with an Opening Adjustment');
@@ -327,14 +386,17 @@ export class OpeningsService {
     requireRight(user, 'openings.manage');
     this.validateBalanceLines(dto);
     return this.db.withTenant(user.companyId, async (client) => {
-      const doc = await this.loadDraft(client, 'opening_balance_documents', id);
-      const branch = await this.branch(client, doc.branch_id);
+      const doc = await this.loadDraft(client, user.companyId, 'opening_balance_documents', id);
+      await this.assertOwned(client, user.companyId, 'parties', dto.lines.map((l) => l.partyId), 'Party');
+      const branch = await this.branch(client, user.companyId, doc.branch_id);
       this.checkAdjustmentRules(branch, !!dto.isAdjustment, dto.adjustmentReason);
       await client.query(
-        'UPDATE opening_balance_documents SET as_of_date = $2, is_adjustment = $3, adjustment_reason = $4 WHERE id = $1',
-        [id, dto.asOfDate, !!dto.isAdjustment, dto.adjustmentReason ?? null],
+        'UPDATE opening_balance_documents SET as_of_date = $2, is_adjustment = $3, adjustment_reason = $4 WHERE id = $1 AND company_id = $5',
+        [id, dto.asOfDate, !!dto.isAdjustment, dto.adjustmentReason ?? null, user.companyId],
       );
-      await client.query('DELETE FROM opening_balance_lines WHERE document_id = $1', [id]);
+      await client.query(
+        `DELETE FROM opening_balance_lines l USING opening_balance_documents d
+          WHERE l.document_id = $1 AND d.id = l.document_id AND d.company_id = $2`, [id, user.companyId]);
       for (const line of dto.lines) {
         await client.query(
           'INSERT INTO opening_balance_lines (document_id, party_id, gold, amount) VALUES ($1,$2,$3,$4)',
@@ -354,14 +416,17 @@ export class OpeningsService {
     requireRight(user, 'openings.manage');
     this.validateStockLines(dto);
     return this.db.withTenant(user.companyId, async (client) => {
-      const doc = await this.loadDraft(client, 'opening_stock_documents', id);
-      const branch = await this.branch(client, doc.branch_id);
+      const doc = await this.loadDraft(client, user.companyId, 'opening_stock_documents', id);
+      await this.assertOwned(client, user.companyId, 'products', dto.lines.map((l) => l.productId), 'Product');
+      const branch = await this.branch(client, user.companyId, doc.branch_id);
       this.checkAdjustmentRules(branch, !!dto.isAdjustment, dto.adjustmentReason);
       await client.query(
-        'UPDATE opening_stock_documents SET as_of_date = $2, is_adjustment = $3, adjustment_reason = $4 WHERE id = $1',
-        [id, dto.asOfDate, !!dto.isAdjustment, dto.adjustmentReason ?? null],
+        'UPDATE opening_stock_documents SET as_of_date = $2, is_adjustment = $3, adjustment_reason = $4 WHERE id = $1 AND company_id = $5',
+        [id, dto.asOfDate, !!dto.isAdjustment, dto.adjustmentReason ?? null, user.companyId],
       );
-      await client.query('DELETE FROM opening_stock_lines WHERE document_id = $1', [id]);
+      await client.query(
+        `DELETE FROM opening_stock_lines l USING opening_stock_documents d
+          WHERE l.document_id = $1 AND d.id = l.document_id AND d.company_id = $2`, [id, user.companyId]);
       for (const line of dto.lines) {
         await client.query(
           'INSERT INTO opening_stock_lines (document_id, product_id, qty, weight) VALUES ($1,$2,$3,$4)',
@@ -394,10 +459,10 @@ export class OpeningsService {
     requireRight(user, 'openings.manage');
     if (!reason?.trim()) throw new BadRequestException('A reason is required to delete a document');
     return this.db.withTenant(user.companyId, async (client) => {
-      const doc = await this.loadDraft(client, table, id);
+      const doc = await this.loadDraft(client, user.companyId, table, id);
       await client.query(
-        `UPDATE ${table} SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1`,
-        [id, user.employeeId, reason],
+        `UPDATE ${table} SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1 AND company_id = $4`,
+        [id, user.employeeId, reason, user.companyId],
       );
       await this.audit.log(client, {
         companyId: user.companyId, branchId: doc.branch_id, employeeId: user.employeeId, sessionId: user.sessionId,
@@ -410,11 +475,11 @@ export class OpeningsService {
   private async restoreDoc(user: AuthedUser, table: 'opening_balance_documents' | 'opening_stock_documents', id: string) {
     requireRight(user, 'openings.manage');
     return this.db.withTenant(user.companyId, async (client) => {
-      const doc = await client.query(`SELECT * FROM ${table} WHERE id = $1 FOR UPDATE`, [id]);
+      const doc = await client.query(`SELECT * FROM ${table} WHERE id = $1 AND company_id = $2 FOR UPDATE`, [id, user.companyId]);
       if (!doc.rows[0] || !doc.rows[0].deleted_at) throw new NotFoundException('Deleted opening document not found');
       await client.query(
-        `UPDATE ${table} SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1`,
-        [id],
+        `UPDATE ${table} SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND company_id = $2`,
+        [id, user.companyId],
       );
       await this.audit.log(client, {
         companyId: user.companyId, branchId: doc.rows[0].branch_id, employeeId: user.employeeId, sessionId: user.sessionId,

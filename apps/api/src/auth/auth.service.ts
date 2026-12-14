@@ -44,9 +44,18 @@ export class AuthService {
     return rows[0] ?? null;
   }
 
+  /** Role names for login/refresh, filtered exactly as AuthGuard filters
+   *  them (Lane E): caller's-company roles only, platform roles only for
+   *  platform-company employees, soft-deleted roles excluded — so the
+   *  TOTP gate and the login response never honour a foreign role row. */
   private async rolesOf(employeeId: string): Promise<string[]> {
     const rows = await this.db.platformQuery<{ name: string }>(
-      'SELECT r.name FROM employee_roles er JOIN roles r ON r.id = er.role_id WHERE er.employee_id = $1',
+      `SELECT r.name FROM employee_roles er
+         JOIN roles r ON r.id = er.role_id
+         JOIN employees e ON e.id = er.employee_id
+         JOIN companies c ON c.id = e.company_id
+        WHERE er.employee_id = $1 AND r.deleted_at IS NULL
+          AND (r.company_id = e.company_id OR (r.company_id IS NULL AND c.is_platform))`,
       [employeeId],
     );
     return rows.map((r) => r.name);
@@ -124,11 +133,14 @@ export class AuthService {
         const dev = await client.query(
           `INSERT INTO devices (company_id, branch_id, device_token)
            VALUES ($1, $2, $3)
-           ON CONFLICT (device_token) WHERE device_token IS NOT NULL DO UPDATE SET last_seen = now()
+           ON CONFLICT (device_token) WHERE device_token IS NOT NULL
+           DO UPDATE SET last_seen = now() WHERE devices.company_id = EXCLUDED.company_id
            RETURNING id`,
           [emp.company_id, emp.branch_id, ctx.deviceToken],
         );
-        deviceId = dev.rows[0].id;
+        // A token already registered to another company yields no row:
+        // the session simply carries no device rather than a foreign one.
+        deviceId = dev.rows[0]?.id ?? null;
       }
       const ses = await client.query(
         `INSERT INTO sessions (employee_id, device_id, ip_address, user_agent) VALUES ($1,$2,$3,$4) RETURNING id`,
@@ -266,8 +278,8 @@ export class AuthService {
    *  authenticator code and consumes it. */
   async generateRecoveryCodes(user: { employeeId: string; companyId: string }) {
     const rows = await this.db.platformQuery<{ totp_secret: string | null }>(
-      'SELECT totp_secret FROM employees WHERE id = $1',
-      [user.employeeId],
+      'SELECT totp_secret FROM employees WHERE id = $1 AND company_id = $2',
+      [user.employeeId, user.companyId],
     );
     if (!rows[0]?.totp_secret) {
       throw new BadRequestException('Set up an authenticator first — recovery codes protect that setup.');
@@ -329,7 +341,7 @@ export class AuthService {
       throw new BadRequestException('Invalid TOTP code — enrollment not saved');
     }
     await this.db.withTenant(user.companyId, async (client) => {
-      await client.query('UPDATE employees SET totp_secret = $1 WHERE id = $2', [secret, user.employeeId]);
+      await client.query('UPDATE employees SET totp_secret = $1 WHERE id = $2 AND company_id = $3', [secret, user.employeeId, user.companyId]);
       await this.audit.log(client, {
         companyId: user.companyId, employeeId: user.employeeId,
         entityTable: 'employees', entityId: user.employeeId, action: 'totp_enrolled',
@@ -340,7 +352,7 @@ export class AuthService {
 
   private async findEmployeeById(id: string, companyId: string): Promise<{ login_email: string | null }> {
     const rows = await this.db.withTenant(companyId, async (client) => {
-      const r = await client.query('SELECT login_email FROM employees WHERE id = $1', [id]);
+      const r = await client.query('SELECT login_email FROM employees WHERE id = $1 AND company_id = $2', [id, companyId]);
       return r.rows;
     });
     if (!rows[0]) throw new UnauthorizedException('Employee not found');
@@ -349,7 +361,13 @@ export class AuthService {
 
   async labelDevice(user: { companyId: string; employeeId: string }, deviceId: string, label: string) {
     await this.db.withTenant(user.companyId, async (client) => {
-      await client.query('UPDATE devices SET label = $1 WHERE id = $2', [label, deviceId]);
+      // Company-scoped (Lane E): a device id from another company is
+      // simply not found — never renamed, never audit-logged as ours.
+      const res = await client.query(
+        'UPDATE devices SET label = $1 WHERE id = $2 AND company_id = $3 RETURNING id',
+        [label, deviceId, user.companyId],
+      );
+      if (!res.rows[0]) throw new BadRequestException('Device not found');
       await this.audit.log(client, {
         companyId: user.companyId, employeeId: user.employeeId,
         entityTable: 'devices', entityId: deviceId, action: 'edit', fieldName: 'label', newValue: label,

@@ -38,6 +38,25 @@ export class JewelleryReceiveService {
     };
   }
 
+  // Tenant isolation (RLS is not enforced): every FK taken from the client
+  // (or read back off a stored document) must belong to the caller's company,
+  // company-admin style. Local helpers — no shared files.
+  private async assertBranchOwned(client: any, companyId: string, branchId: string) {
+    const res = await client.query('SELECT id FROM branches WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [branchId, companyId]);
+    if (!res.rows[0]) throw new BadRequestException('Branch does not belong to this company');
+  }
+
+  private async assertPartyOwned(client: any, companyId: string, partyId: string) {
+    const res = await client.query('SELECT id FROM parties WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [partyId, companyId]);
+    if (!res.rows[0]) throw new BadRequestException('Party does not belong to this company');
+  }
+
+  private async assertCounterSessionOwned(client: any, companyId: string, sessionId?: string | null) {
+    if (!sessionId) return;
+    const res = await client.query('SELECT id FROM counter_sessions WHERE id = $1 AND company_id = $2', [sessionId, companyId]);
+    if (!res.rows[0]) throw new BadRequestException('Counter session does not belong to this company');
+  }
+
   /** REQ-125 header range validation (create path): date sane, header gold
    *  rate and the paid settlement legs all >= 0. The rate's > 0 condition
    *  (required when a line carries labour, because the line chain divides
@@ -55,6 +74,9 @@ export class JewelleryReceiveService {
     this.validateHeader(dto);
     const branchId = this.accountBranch(user);
     return this.db.withTenant(user.companyId, async (client) => {
+      await this.assertBranchOwned(client, user.companyId, branchId);
+      await this.assertPartyOwned(client, user.companyId, dto.partyId);
+      await this.assertCounterSessionOwned(client, user.companyId, dto.counterSessionId);
       const doc = await client.query(
         `INSERT INTO jewellery_receive_documents (company_id, branch_id, party_id, doc_date, gold_rate, sale_return, order_ref, paid_gold,
                                                   paid_amount, paid_labour, counter_session_id, narration, created_by)
@@ -66,7 +88,7 @@ export class JewelleryReceiveService {
         ],
       );
       const docId: string = doc.rows[0].id;
-      await this.insertLines(client, docId, dto.lines ?? [], dto.goldRate ?? '0');
+      await this.insertLines(client, user.companyId, docId, dto.lines ?? [], dto.goldRate ?? '0');
       await this.audit.log(client, { ...this.ctx(user), branchId: branchId, entityId: docId, action: 'create' });
       return { id: docId, status: 'draft' };
     });
@@ -74,7 +96,7 @@ export class JewelleryReceiveService {
 
   /** Create-time line computation + insert (shared by create and draft edit):
    *  computed values always come from computeJrLine, never the client. */
-  private async insertLines(client: any, docId: string, lines: any[], goldRate: string) {
+  private async insertLines(client: any, companyId: string, docId: string, lines: any[], goldRate: string) {
     // REQ-125: validate every line's labour amount up front — the line
     // chain divides by the gold rate to convert labour into gold, so a
     // rate of 0 is refused whenever any line carries labour.
@@ -82,7 +104,7 @@ export class JewelleryReceiveService {
     if (labourAmounts.some((v) => !dIsZero(v, 10))) vPositive(goldRate, 'Gold rate');
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
-      const prod = await client.query('SELECT mul_factor, div_factor FROM products WHERE id = $1', [line.productId]);
+      const prod = await client.query('SELECT mul_factor, div_factor FROM products WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [line.productId, companyId]);
       if (!prod.rows[0]) throw new BadRequestException(`Product not found: ${line.productId}`);
       // REQ-125: validate the EFFECTIVE line values before the formula —
       // cast weight > 0, mul factor >= 0, div factor > 0 (it is a divisor).
@@ -112,8 +134,12 @@ export class JewelleryReceiveService {
     }
   }
 
-  private async loadLines(client: any, docId: string, goldRate: string): Promise<JrLineComputed[]> {
-    const res = await client.query('SELECT * FROM jewellery_receive_lines WHERE document_id = $1 ORDER BY id', [docId]);
+  private async loadLines(client: any, companyId: string, docId: string, goldRate: string): Promise<JrLineComputed[]> {
+    const res = await client.query(
+      `SELECT l.* FROM jewellery_receive_lines l
+        WHERE l.document_id = $1
+          AND EXISTS (SELECT 1 FROM jewellery_receive_documents d WHERE d.id = l.document_id AND d.company_id = $2)
+        ORDER BY l.id`, [docId, companyId]);
     return res.rows.map((r: any) => ({
       productId: r.product_id, castWeight: r.cast_weight, noOfPieces: r.no_of_pieces, mulFactor: r.mul_factor,
       divFactor: r.div_factor, labourAmount: r.labour_amount, goldRate, description: r.description,
@@ -124,15 +150,18 @@ export class JewelleryReceiveService {
   async post(user: AuthedUser, id: string) {
     requireRight(user, 'jewellery_receive.post');
     return this.db.withTenant(user.companyId, async (client) => {
-      const docRes = await client.query('SELECT * FROM jewellery_receive_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [id]);
+      const docRes = await client.query('SELECT * FROM jewellery_receive_documents WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL FOR UPDATE', [id, user.companyId]);
       const doc = docRes.rows[0];
       if (!doc) throw new NotFoundException('Document not found');
       if (doc.status !== 'draft') throw new BadRequestException('Only a draft can be posted');
       if (doc.is_return) throw new BadRequestException('Return documents are posted through the return action');
-      const lines = await this.loadLines(client, id, doc.gold_rate);
+      await this.assertPartyOwned(client, user.companyId, doc.party_id);
+      await this.assertCounterSessionOwned(client, user.companyId, doc.counter_session_id);
+      const lines = await this.loadLines(client, user.companyId, id, doc.gold_rate);
       if (lines.length === 0) throw new BadRequestException('Document has no lines');
       const deltas = jrDeltas(lines, { paidGold: doc.paid_gold, paidLabour: doc.paid_labour });
-      const branch = await client.query('SELECT code FROM branches WHERE id = $1', [doc.branch_id]);
+      const branch = await client.query('SELECT code FROM branches WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [doc.branch_id, user.companyId]);
+      if (!branch.rows[0]) throw new BadRequestException('Branch does not belong to this company');
       const numbers = await this.numbering.allocate(client, {
         companyId: user.companyId, branchId: doc.branch_id, branchCode: branch.rows[0].code,
         docType: 'JR', year: new Date(doc.doc_date).getFullYear(),
@@ -141,8 +170,10 @@ export class JewelleryReceiveService {
       for (const s of deltas.stock) {
         await this.posting.applyStockDelta(client, user.companyId, doc.branch_id, s.productId, s.dQty, s.dWeight);
         await client.query(
-          'UPDATE jewellery_receive_lines SET posted_stock_qty_delta = $1, posted_stock_weight_delta = $2 WHERE document_id = $3 AND product_id = $4',
-          [s.dQty, s.dWeight, id, s.productId],
+          `UPDATE jewellery_receive_lines SET posted_stock_qty_delta = $1, posted_stock_weight_delta = $2
+            WHERE document_id = $3 AND product_id = $4
+              AND EXISTS (SELECT 1 FROM jewellery_receive_documents d WHERE d.id = document_id AND d.company_id = $5)`,
+          [s.dQty, s.dWeight, id, s.productId, user.companyId],
         );
       }
       if (doc.counter_session_id) {
@@ -155,8 +186,8 @@ export class JewelleryReceiveService {
       }
       await client.query(
         `UPDATE jewellery_receive_documents SET status = 'posted', company_doc_no = $1, branch_serial_no = $2,
-                posted_gold_delta = $3, posted_amount_delta = $4 WHERE id = $5`,
-        [numbers.companyDocNo, numbers.branchSerialNo, deltas.dGold, deltas.dAmount, id],
+                posted_gold_delta = $3, posted_amount_delta = $4 WHERE id = $5 AND company_id = $6`,
+        [numbers.companyDocNo, numbers.branchSerialNo, deltas.dGold, deltas.dAmount, id, user.companyId],
       );
       await this.audit.log(client, {
         ...this.ctx(user), branchId: doc.branch_id, entityId: id, action: 'post',
@@ -170,18 +201,21 @@ export class JewelleryReceiveService {
     requireRight(user, 'jewellery_receive.return');
     vDocDate(dto.docDate);
     return this.db.withTenant(user.companyId, async (client) => {
-      const origRes = await client.query('SELECT * FROM jewellery_receive_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [originalId]);
+      const origRes = await client.query('SELECT * FROM jewellery_receive_documents WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL FOR UPDATE', [originalId, user.companyId]);
       const orig = origRes.rows[0];
       if (!orig) throw new NotFoundException('Original document not found');
       if (orig.status !== 'posted' || orig.is_return) throw new BadRequestException('Only a posted document can be returned');
       const existing = await client.query(
-        "SELECT id FROM jewellery_receive_documents WHERE original_document_id = $1 AND is_return = true AND status = 'posted'",
-        [originalId],
+        "SELECT id FROM jewellery_receive_documents WHERE original_document_id = $1 AND company_id = $2 AND is_return = true AND status = 'posted'",
+        [originalId, user.companyId],
       );
       if (existing.rows[0]) throw new BadRequestException('This document has already been returned');
       const dGold = dNeg(orig.posted_gold_delta, GOLD_SCALE);
       const dAmount = dNeg(orig.posted_amount_delta, MONEY_SCALE);
-      const branch = await client.query('SELECT code FROM branches WHERE id = $1', [orig.branch_id]);
+      await this.assertPartyOwned(client, user.companyId, orig.party_id);
+      await this.assertCounterSessionOwned(client, user.companyId, dto.counterSessionId);
+      const branch = await client.query('SELECT code FROM branches WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [orig.branch_id, user.companyId]);
+      if (!branch.rows[0]) throw new BadRequestException('Branch does not belong to this company');
       const numbers = await this.numbering.allocate(client, {
         companyId: user.companyId, branchId: orig.branch_id, branchCode: branch.rows[0].code,
         docType: 'JRR', year: new Date(dto.docDate).getFullYear(),
@@ -200,7 +234,11 @@ export class JewelleryReceiveService {
         ],
       );
       const returnId: string = ret.rows[0].id;
-      const origLines = await client.query('SELECT * FROM jewellery_receive_lines WHERE document_id = $1 ORDER BY id', [originalId]);
+      const origLines = await client.query(
+        `SELECT l.* FROM jewellery_receive_lines l
+          WHERE l.document_id = $1
+            AND EXISTS (SELECT 1 FROM jewellery_receive_documents d WHERE d.id = l.document_id AND d.company_id = $2)
+          ORDER BY l.id`, [originalId, user.companyId]);
       for (const l of origLines.rows) {
         const qtyBack = dNeg(l.posted_stock_qty_delta ?? '0', GOLD_SCALE);
         const weightBack = dNeg(l.posted_stock_weight_delta ?? '0', GOLD_SCALE);
@@ -242,12 +280,13 @@ export class JewelleryReceiveService {
                 d.deleted_at, d.delete_reason,
                 (SELECT COUNT(*) FROM jewellery_receive_lines l WHERE l.document_id = d.id) AS line_count,
                 (SELECT COALESCE(SUM(net_weight),0) FROM jewellery_receive_lines l WHERE l.document_id = d.id) AS total_net_weight
-           FROM jewellery_receive_documents d JOIN parties p ON p.id = d.party_id
+           FROM jewellery_receive_documents d JOIN parties p ON p.id = d.party_id AND p.company_id = d.company_id
           WHERE ($2::boolean AND d.deleted_at IS NOT NULL OR NOT $2::boolean AND d.deleted_at IS NULL)
             AND ($1::text IS NULL OR d.status = $1)
             AND d.branch_id = $3
+            AND d.company_id = $4
           ORDER BY d.created_at DESC LIMIT 100`,
-        [filter.status ?? null, !!filter.deleted, branchId],
+        [filter.status ?? null, !!filter.deleted, branchId, user.companyId],
       );
       return res.rows;
     });
@@ -258,28 +297,34 @@ export class JewelleryReceiveService {
   async getOne(user: AuthedUser, id: string) {
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await client.query(
-        `SELECT d.*, p.name AS party_name FROM jewellery_receive_documents d JOIN parties p ON p.id = d.party_id
-          WHERE d.id = $1 AND d.deleted_at IS NULL`,
-        [id],
+        `SELECT d.*, p.name AS party_name FROM jewellery_receive_documents d
+           JOIN parties p ON p.id = d.party_id AND p.company_id = d.company_id
+          WHERE d.id = $1 AND d.company_id = $2 AND d.deleted_at IS NULL`,
+        [id, user.companyId],
       );
       if (!doc.rows[0]) throw new NotFoundException('Document not found');
       const lines = await client.query(
         `SELECT l.*, p.name AS product_name, p.sku AS product_sku
-           FROM jewellery_receive_lines l JOIN products p ON p.id = l.product_id
-          WHERE l.document_id = $1 ORDER BY l.id`,
-        [id],
+           FROM jewellery_receive_lines l
+           JOIN products p ON p.id = l.product_id AND p.company_id = $2
+          WHERE l.document_id = $1
+            AND EXISTS (SELECT 1 FROM jewellery_receive_documents d WHERE d.id = l.document_id AND d.company_id = $2)
+          ORDER BY l.id`,
+        [id, user.companyId],
       );
       const totals = await client.query(
         `SELECT COALESCE(SUM(cast_weight),0) AS cast_weight, COALESCE(SUM(net_weight),0) AS net_weight
-           FROM jewellery_receive_lines WHERE document_id = $1`,
-        [id],
+           FROM jewellery_receive_lines l
+          WHERE l.document_id = $1
+            AND EXISTS (SELECT 1 FROM jewellery_receive_documents d WHERE d.id = l.document_id AND d.company_id = $2)`,
+        [id, user.companyId],
       );
       return { ...doc.rows[0], lines: lines.rows, totals: totals.rows[0] };
     });
   }
 
-  private async loadDraft(client: any, id: string) {
-    const res = await client.query('SELECT * FROM jewellery_receive_documents WHERE id = $1 FOR UPDATE', [id]);
+  private async loadDraft(client: any, companyId: string, id: string) {
+    const res = await client.query('SELECT * FROM jewellery_receive_documents WHERE id = $1 AND company_id = $2 FOR UPDATE', [id, companyId]);
     if (!res.rows[0] || res.rows[0].deleted_at) throw new NotFoundException('Document not found');
     if (res.rows[0].status !== 'draft') {
       throw new BadRequestException('Only a draft can be changed — a posted Jewellery Receive document is corrected with its paired Return document (JRR)');
@@ -290,7 +335,10 @@ export class JewelleryReceiveService {
   async update(user: AuthedUser, id: string, dto: any) {
     requireRight(user, 'jewellery_receive.create');
     return this.db.withTenant(user.companyId, async (client) => {
-      const doc = await this.loadDraft(client, id);
+      const doc = await this.loadDraft(client, user.companyId, id);
+      await this.assertBranchOwned(client, user.companyId, doc.branch_id);
+      await this.assertPartyOwned(client, user.companyId, dto.partyId);
+      await this.assertCounterSessionOwned(client, user.companyId, dto.counterSessionId);
       // REQ-125 (draft edit): same header rules; the rate falls back to the
       // stored one when the edit omits it, so validate the effective value.
       vDocDate(dto.docDate);
@@ -300,15 +348,19 @@ export class JewelleryReceiveService {
       vNonNeg(dto.paidLabour, 'Paid labour');
       await client.query(
         `UPDATE jewellery_receive_documents SET party_id = $2, doc_date = $3, gold_rate = $4, sale_return = $5, order_ref = $6,
-                paid_gold = $7, paid_amount = $8, paid_labour = $9, counter_session_id = $10, narration = $11 WHERE id = $1`,
+                paid_gold = $7, paid_amount = $8, paid_labour = $9, counter_session_id = $10, narration = $11
+          WHERE id = $1 AND company_id = $12`,
         [
           id, dto.partyId, dto.docDate, dto.goldRate ?? doc.gold_rate, dto.saleReturn ?? false, dto.orderRef ?? null,
           dto.paidGold ?? '0', dto.paidAmount ?? '0', dto.paidLabour ?? '0',
-          dto.counterSessionId ?? null, dto.narration ?? null,
+          dto.counterSessionId ?? null, dto.narration ?? null, user.companyId,
         ],
       );
-      await client.query('DELETE FROM jewellery_receive_lines WHERE document_id = $1', [id]);
-      await this.insertLines(client, id, dto.lines ?? [], dto.goldRate ?? doc.gold_rate);
+      await client.query(
+        `DELETE FROM jewellery_receive_lines WHERE document_id = $1
+           AND EXISTS (SELECT 1 FROM jewellery_receive_documents d WHERE d.id = document_id AND d.company_id = $2)`,
+        [id, user.companyId]);
+      await this.insertLines(client, user.companyId, id, dto.lines ?? [], dto.goldRate ?? doc.gold_rate);
       await this.audit.log(client, { ...this.ctx(user), branchId: doc.branch_id, entityId: id, action: 'update', newValue: `${(dto.lines ?? []).length} lines` });
       return { id, status: 'draft' };
     });
@@ -318,10 +370,10 @@ export class JewelleryReceiveService {
     requireRight(user, 'jewellery_receive.create');
     if (!reason?.trim()) throw new BadRequestException('A reason is required to delete a document');
     return this.db.withTenant(user.companyId, async (client) => {
-      const doc = await this.loadDraft(client, id);
+      const doc = await this.loadDraft(client, user.companyId, id);
       await client.query(
-        'UPDATE jewellery_receive_documents SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1',
-        [id, user.employeeId, reason],
+        'UPDATE jewellery_receive_documents SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1 AND company_id = $4',
+        [id, user.employeeId, reason, user.companyId],
       );
       await this.audit.log(client, { ...this.ctx(user), branchId: doc.branch_id, entityId: id, action: 'delete', newValue: reason });
       return { id, deleted: true };
@@ -331,11 +383,11 @@ export class JewelleryReceiveService {
   async restore(user: AuthedUser, id: string) {
     requireRight(user, 'jewellery_receive.create');
     return this.db.withTenant(user.companyId, async (client) => {
-      const res = await client.query('SELECT * FROM jewellery_receive_documents WHERE id = $1 FOR UPDATE', [id]);
+      const res = await client.query('SELECT * FROM jewellery_receive_documents WHERE id = $1 AND company_id = $2 FOR UPDATE', [id, user.companyId]);
       if (!res.rows[0] || !res.rows[0].deleted_at) throw new NotFoundException('Deleted document not found');
       await client.query(
-        'UPDATE jewellery_receive_documents SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1',
-        [id],
+        'UPDATE jewellery_receive_documents SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND company_id = $2',
+        [id, user.companyId],
       );
       await this.audit.log(client, { ...this.ctx(user), branchId: res.rows[0].branch_id, entityId: id, action: 'restore' });
       return { id, restored: true };

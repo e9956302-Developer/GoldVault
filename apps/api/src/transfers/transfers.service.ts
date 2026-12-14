@@ -26,6 +26,40 @@ export class TransfersService {
     private readonly posting: PostingService,
   ) {}
 
+  // Tenant isolation: RLS is enabled but not FORCEd and the app connects as
+  // table owner, so every query below carries an explicit company_id filter
+  // and every client-supplied FK (branch, product, counter session,
+  // corrected document) is verified to belong to the caller's company
+  // before it is stored or acted on.
+  private async assertOwned(client: any, table: 'branches' | 'products', companyId: string, ids: string[], label: string) {
+    const unique = [...new Set(ids.filter(Boolean))];
+    if (unique.length === 0) throw new BadRequestException(`${label} is required`);
+    const res = await client.query(
+      `SELECT id FROM ${table} WHERE company_id = $1 AND deleted_at IS NULL AND id = ANY($2::uuid[])`,
+      [companyId, unique],
+    );
+    if (res.rows.length !== unique.length) throw new BadRequestException(`${label} not found in your company`);
+  }
+  private assertBranches(client: any, companyId: string, branchIds: string[]) {
+    return this.assertOwned(client, 'branches', companyId, branchIds, 'Branch');
+  }
+  private assertProducts(client: any, companyId: string, productIds: string[]) {
+    return this.assertOwned(client, 'products', companyId, productIds, 'Product');
+  }
+  private async branchCode(client: any, companyId: string, branchId: string): Promise<string> {
+    const res = await client.query(
+      'SELECT code FROM branches WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [branchId, companyId]);
+    if (!res.rows[0]) throw new BadRequestException('Branch not found in your company');
+    return res.rows[0].code;
+  }
+  private async assertCorrectsDocument(client: any, companyId: string, correctsDocumentId?: string | null) {
+    if (!correctsDocumentId) return;
+    const res = await client.query(
+      'SELECT id FROM counter_transfer_documents WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL',
+      [correctsDocumentId, companyId]);
+    if (!res.rows[0]) throw new BadRequestException('Corrected document not found in your company');
+  }
+
   private ctx(user: AuthedUser, table: string) {
     return {
       companyId: user.companyId, employeeId: user.employeeId, sessionId: user.sessionId,
@@ -52,6 +86,8 @@ export class TransfersService {
     requireRight(user, 'inter_branch_transfer.create');
     this.assertTransferInput(dto);
     return this.db.withTenant(user.companyId, async (client) => {
+      await this.assertBranches(client, user.companyId, [dto.fromBranchId, dto.toBranchId]);
+      await this.assertProducts(client, user.companyId, dto.lines.map((l: any) => l.productId));
       const doc = await client.query(
         `INSERT INTO transfer_documents (company_id, from_branch_id, to_branch_id, doc_date, narration, created_by)
          VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
@@ -72,14 +108,16 @@ export class TransfersService {
   async dispatch(user: AuthedUser, id: string) {
     requireRight(user, 'inter_branch_transfer.dispatch');
     return this.db.withTenant(user.companyId, async (client) => {
-      const docRes = await client.query('SELECT * FROM transfer_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [id]);
+      const docRes = await client.query('SELECT * FROM transfer_documents WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL FOR UPDATE', [id, user.companyId]);
       const doc = docRes.rows[0];
       if (!doc) throw new NotFoundException('Document not found');
       if (doc.status !== 'draft' || doc.is_return) throw new BadRequestException('Only a draft transfer can be dispatched');
-      const lines = await client.query('SELECT * FROM transfer_lines WHERE document_id = $1 ORDER BY id', [id]);
-      const branch = await client.query('SELECT code FROM branches WHERE id = $1', [doc.from_branch_id]);
+      const lines = await client.query('SELECT l.* FROM transfer_lines l JOIN transfer_documents d ON d.id = l.document_id AND d.company_id = $2 WHERE l.document_id = $1 ORDER BY l.id', [id, user.companyId]);
+      await this.assertBranches(client, user.companyId, [doc.from_branch_id, doc.to_branch_id]);
+      await this.assertProducts(client, user.companyId, lines.rows.map((l: any) => l.product_id));
+      const branchCode = await this.branchCode(client, user.companyId, doc.from_branch_id);
       const numbers = await this.numbering.allocate(client, {
-        companyId: user.companyId, branchId: doc.from_branch_id, branchCode: branch.rows[0].code,
+        companyId: user.companyId, branchId: doc.from_branch_id, branchCode,
         docType: 'TR', year: new Date(doc.doc_date).getFullYear(),
       });
       for (const l of lines.rows) {
@@ -87,8 +125,8 @@ export class TransfersService {
           dNeg(l.qty, 2), dNeg(l.weight, GOLD_SCALE));
       }
       await client.query(
-        "UPDATE transfer_documents SET status = 'in_transit', company_doc_no = $1, branch_serial_no = $2 WHERE id = $3",
-        [numbers.companyDocNo, numbers.branchSerialNo, id]);
+        "UPDATE transfer_documents SET status = 'in_transit', company_doc_no = $1, branch_serial_no = $2 WHERE id = $3 AND company_id = $4",
+        [numbers.companyDocNo, numbers.branchSerialNo, id, user.companyId]);
       await this.audit.log(client, {
         ...this.ctx(user, 'transfer_documents'), branchId: doc.from_branch_id, entityId: id, action: 'post',
         documentNo: numbers.companyDocNo, newValue: 'dispatched (goods in-transit)',
@@ -100,11 +138,13 @@ export class TransfersService {
   async receive(user: AuthedUser, id: string, dto: { lines: { lineId: string; receivedQty?: string; receivedWeight?: string }[] }) {
     requireRight(user, 'inter_branch_transfer.receive');
     return this.db.withTenant(user.companyId, async (client) => {
-      const docRes = await client.query('SELECT * FROM transfer_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [id]);
+      const docRes = await client.query('SELECT * FROM transfer_documents WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL FOR UPDATE', [id, user.companyId]);
       const doc = docRes.rows[0];
       if (!doc) throw new NotFoundException('Document not found');
       if (doc.status !== 'in_transit') throw new BadRequestException('Only an in-transit transfer can be received');
-      const lines = await client.query('SELECT * FROM transfer_lines WHERE document_id = $1 ORDER BY id', [id]);
+      await this.assertBranches(client, user.companyId, [doc.from_branch_id, doc.to_branch_id]);
+      const lines = await client.query('SELECT l.* FROM transfer_lines l JOIN transfer_documents d ON d.id = l.document_id AND d.company_id = $2 WHERE l.document_id = $1 ORDER BY l.id', [id, user.companyId]);
+      await this.assertProducts(client, user.companyId, lines.rows.map((l: any) => l.product_id));
       let hasShortage = false;
       const received = new Map<string, { qty: string; weight: string }>();
       for (const l of lines.rows) {
@@ -125,12 +165,12 @@ export class TransfersService {
       }
       for (const l of lines.rows) {
         const r = received.get(l.id)!;
-        await client.query('UPDATE transfer_lines SET received_qty = $1, received_weight = $2 WHERE id = $3', [r.qty, r.weight, l.id]);
+        await client.query('UPDATE transfer_lines SET received_qty = $1, received_weight = $2 WHERE id = $3 AND document_id = $4', [r.qty, r.weight, l.id, id]);
         await this.posting.applyStockDelta(client, user.companyId, doc.to_branch_id, l.product_id, r.qty, r.weight);
       }
       await client.query(
-        "UPDATE transfer_documents SET status = 'received', received_by = $1, received_at = now() WHERE id = $2",
-        [user.employeeId, id]);
+        "UPDATE transfer_documents SET status = 'received', received_by = $1, received_at = now() WHERE id = $2 AND company_id = $3",
+        [user.employeeId, id, user.companyId]);
       await this.audit.log(client, {
         ...this.ctx(user, 'transfer_documents'), branchId: doc.to_branch_id, entityId: id, action: 'post',
         documentNo: doc.company_doc_no, newValue: hasShortage ? 'received WITH shortage (approved)' : 'received in full',
@@ -143,19 +183,21 @@ export class TransfersService {
     requireRight(user, 'inter_branch_transfer.return');
     vDocDate(dto.docDate, 'Date');
     return this.db.withTenant(user.companyId, async (client) => {
-      const origRes = await client.query('SELECT * FROM transfer_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [originalId]);
+      const origRes = await client.query('SELECT * FROM transfer_documents WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL FOR UPDATE', [originalId, user.companyId]);
       const orig = origRes.rows[0];
       if (!orig) throw new NotFoundException('Original document not found');
       if (orig.is_return || (orig.status !== 'in_transit' && orig.status !== 'received')) {
         throw new BadRequestException('Only an in-transit or received transfer can be returned');
       }
       const existing = await client.query(
-        "SELECT id FROM transfer_documents WHERE original_document_id = $1 AND is_return = true", [originalId]);
+        "SELECT id FROM transfer_documents WHERE original_document_id = $1 AND company_id = $2 AND is_return = true", [originalId, user.companyId]);
       if (existing.rows[0]) throw new BadRequestException('This transfer has already been returned');
-      const lines = await client.query('SELECT * FROM transfer_lines WHERE document_id = $1 ORDER BY id', [originalId]);
-      const branch = await client.query('SELECT code FROM branches WHERE id = $1', [orig.to_branch_id]);
+      const lines = await client.query('SELECT l.* FROM transfer_lines l JOIN transfer_documents d ON d.id = l.document_id AND d.company_id = $2 WHERE l.document_id = $1 ORDER BY l.id', [originalId, user.companyId]);
+      await this.assertBranches(client, user.companyId, [orig.from_branch_id, orig.to_branch_id]);
+      await this.assertProducts(client, user.companyId, lines.rows.map((l: any) => l.product_id));
+      const branchCode = await this.branchCode(client, user.companyId, orig.to_branch_id);
       const numbers = await this.numbering.allocate(client, {
-        companyId: user.companyId, branchId: orig.to_branch_id, branchCode: branch.rows[0].code,
+        companyId: user.companyId, branchId: orig.to_branch_id, branchCode,
         docType: 'TRR', year: new Date(dto.docDate).getFullYear(),
       });
       const ret = await client.query(
@@ -182,7 +224,7 @@ export class TransfersService {
         await this.posting.applyStockDelta(client, user.companyId, orig.from_branch_id, l.product_id, qty, weight);
       }
       if (orig.status === 'in_transit') {
-        await client.query("UPDATE transfer_documents SET status = 'received' WHERE id = $1", [originalId]);
+        await client.query("UPDATE transfer_documents SET status = 'received' WHERE id = $1 AND company_id = $2", [originalId, user.companyId]);
       }
       await this.audit.log(client, {
         ...this.ctx(user, 'transfer_documents'), branchId: orig.to_branch_id, entityId: returnId, action: 'return',
@@ -196,14 +238,15 @@ export class TransfersService {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT d.*, fb.name AS from_branch_name, tb.name AS to_branch_name,
-                (SELECT COUNT(*) FROM transfer_lines l WHERE l.document_id = d.id) AS line_count
+                (SELECT COUNT(*) FROM transfer_lines l JOIN transfer_documents dd ON dd.id = l.document_id AND dd.company_id = d.company_id WHERE l.document_id = d.id) AS line_count
            FROM transfer_documents d
-           JOIN branches fb ON fb.id = d.from_branch_id
-           JOIN branches tb ON tb.id = d.to_branch_id
-          WHERE ($2::boolean AND d.deleted_at IS NOT NULL OR NOT $2::boolean AND d.deleted_at IS NULL)
+           JOIN branches fb ON fb.id = d.from_branch_id AND fb.company_id = d.company_id
+           JOIN branches tb ON tb.id = d.to_branch_id AND tb.company_id = d.company_id
+          WHERE d.company_id = $3
+            AND ($2::boolean AND d.deleted_at IS NOT NULL OR NOT $2::boolean AND d.deleted_at IS NULL)
             AND ($1::text IS NULL OR d.status = $1)
           ORDER BY d.created_at DESC LIMIT 100`,
-        [filter.status ?? null, !!filter.deleted]);
+        [filter.status ?? null, !!filter.deleted, user.companyId]);
       return res.rows;
     });
   }
@@ -217,24 +260,26 @@ export class TransfersService {
       const doc = await client.query(
         `SELECT d.*, fb.name AS from_branch_name, tb.name AS to_branch_name
            FROM transfer_documents d
-           JOIN branches fb ON fb.id = d.from_branch_id
-           JOIN branches tb ON tb.id = d.to_branch_id
-          WHERE d.id = $1 AND d.deleted_at IS NULL`, [id]);
+           JOIN branches fb ON fb.id = d.from_branch_id AND fb.company_id = d.company_id
+           JOIN branches tb ON tb.id = d.to_branch_id AND tb.company_id = d.company_id
+          WHERE d.id = $1 AND d.company_id = $2 AND d.deleted_at IS NULL`, [id, user.companyId]);
       if (!doc.rows[0]) throw new NotFoundException('Document not found');
       const lines = await client.query(
         `SELECT l.*, p.name AS product_name, p.sku AS product_sku
-           FROM transfer_lines l JOIN products p ON p.id = l.product_id
-          WHERE l.document_id = $1 ORDER BY l.id`, [id]);
+           FROM transfer_lines l JOIN products p ON p.id = l.product_id AND p.company_id = $2
+          JOIN transfer_documents d ON d.id = l.document_id AND d.company_id = $2
+          WHERE l.document_id = $1 ORDER BY l.id`, [id, user.companyId]);
       const totals = await client.query(
-        `SELECT COALESCE(SUM(qty),0) AS qty, COALESCE(SUM(weight),0) AS weight,
-                COALESCE(SUM(received_qty),0) AS received_qty, COALESCE(SUM(received_weight),0) AS received_weight
-           FROM transfer_lines WHERE document_id = $1`, [id]);
+        `SELECT COALESCE(SUM(l.qty),0) AS qty, COALESCE(SUM(l.weight),0) AS weight,
+                COALESCE(SUM(l.received_qty),0) AS received_qty, COALESCE(SUM(l.received_weight),0) AS received_weight
+           FROM transfer_lines l JOIN transfer_documents d ON d.id = l.document_id AND d.company_id = $2
+          WHERE l.document_id = $1`, [id, user.companyId]);
       return { ...doc.rows[0], lines: lines.rows, totals: totals.rows[0] };
     });
   }
 
-  private async loadDraftTransfer(client: any, id: string) {
-    const doc = await client.query('SELECT * FROM transfer_documents WHERE id = $1 FOR UPDATE', [id]);
+  private async loadDraftTransfer(client: any, companyId: string, id: string) {
+    const doc = await client.query('SELECT * FROM transfer_documents WHERE id = $1 AND company_id = $2 FOR UPDATE', [id, companyId]);
     if (!doc.rows[0] || doc.rows[0].deleted_at) throw new NotFoundException('Document not found');
     if (doc.rows[0].status !== 'draft') {
       throw new BadRequestException('Only a draft can be changed — a dispatched transfer is corrected with its paired Return (TRR)');
@@ -247,12 +292,14 @@ export class TransfersService {
     requireRight(user, 'inter_branch_transfer.create');
     this.assertTransferInput(dto);
     return this.db.withTenant(user.companyId, async (client) => {
-      const doc = await this.loadDraftTransfer(client, id);
+      const doc = await this.loadDraftTransfer(client, user.companyId, id);
+      await this.assertBranches(client, user.companyId, [dto.fromBranchId, dto.toBranchId]);
+      await this.assertProducts(client, user.companyId, dto.lines.map((l: any) => l.productId));
       await client.query(
         `UPDATE transfer_documents SET from_branch_id = $1, to_branch_id = $2, doc_date = $3, narration = $4
-          WHERE id = $5`,
-        [dto.fromBranchId, dto.toBranchId, dto.docDate, dto.narration ?? null, id]);
-      await client.query('DELETE FROM transfer_lines WHERE document_id = $1', [id]);
+          WHERE id = $5 AND company_id = $6`,
+        [dto.fromBranchId, dto.toBranchId, dto.docDate, dto.narration ?? null, id, user.companyId]);
+      await client.query('DELETE FROM transfer_lines WHERE document_id = $1 AND EXISTS (SELECT 1 FROM transfer_documents d WHERE d.id = document_id AND d.company_id = $2)', [id, user.companyId]);
       for (const l of dto.lines) {
         await client.query(
           'INSERT INTO transfer_lines (document_id, product_id, qty, weight) VALUES ($1,$2,$3,$4)',
@@ -270,10 +317,10 @@ export class TransfersService {
     requireRight(user, 'inter_branch_transfer.create');
     if (!reason?.trim()) throw new BadRequestException('A reason is required to delete a document');
     return this.db.withTenant(user.companyId, async (client) => {
-      const doc = await this.loadDraftTransfer(client, id);
+      const doc = await this.loadDraftTransfer(client, user.companyId, id);
       await client.query(
-        'UPDATE transfer_documents SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1',
-        [id, user.employeeId, reason]);
+        'UPDATE transfer_documents SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1 AND company_id = $4',
+        [id, user.employeeId, reason, user.companyId]);
       await this.audit.log(client, {
         ...this.ctx(user, 'transfer_documents'), branchId: doc.from_branch_id, entityId: id, action: 'delete', newValue: reason,
       });
@@ -284,11 +331,11 @@ export class TransfersService {
   async restoreTransfer(user: AuthedUser, id: string) {
     requireRight(user, 'inter_branch_transfer.create');
     return this.db.withTenant(user.companyId, async (client) => {
-      const doc = await client.query('SELECT * FROM transfer_documents WHERE id = $1 FOR UPDATE', [id]);
+      const doc = await client.query('SELECT * FROM transfer_documents WHERE id = $1 AND company_id = $2 FOR UPDATE', [id, user.companyId]);
       if (!doc.rows[0] || !doc.rows[0].deleted_at) throw new NotFoundException('Deleted document not found');
       await client.query(
-        'UPDATE transfer_documents SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1',
-        [id]);
+        'UPDATE transfer_documents SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND company_id = $2',
+        [id, user.companyId]);
       await this.audit.log(client, {
         ...this.ctx(user, 'transfer_documents'), branchId: doc.rows[0].from_branch_id, entityId: id, action: 'restore',
       });
@@ -312,15 +359,23 @@ export class TransfersService {
 
   /** Session validation shared by create and draft edit: both sessions
    *  exist, are open, and belong to one branch. Returns that branch id. */
-  private async counterTransferBranch(client: any, dto: any): Promise<string> {
+  private async counterTransferBranch(client: any, companyId: string, dto: any, requireOpen = true): Promise<string> {
+    // Both sessions must belong to the caller's company (and to a branch and
+    // counter of that same company/branch) — a foreign session id is
+    // indistinguishable from a missing one.
     const sessions = await client.query(
-      'SELECT id, branch_id, closed_at FROM counter_sessions WHERE id = ANY($1::uuid[])',
-      [[dto.fromSessionId, dto.toSessionId]]);
-    if (sessions.rows.length !== 2) throw new BadRequestException('Both counter sessions must exist');
+      `SELECT cs.id, cs.branch_id, cs.closed_at
+         FROM counter_sessions cs
+         JOIN branches b ON b.id = cs.branch_id AND b.company_id = cs.company_id AND b.deleted_at IS NULL
+         JOIN cash_counters cc ON cc.id = cs.counter_id AND cc.company_id = cs.company_id
+              AND cc.branch_id = cs.branch_id AND cc.deleted_at IS NULL
+        WHERE cs.id = ANY($1::uuid[]) AND cs.company_id = $2`,
+      [[dto.fromSessionId, dto.toSessionId], companyId]);
+    if (sessions.rows.length !== 2) throw new BadRequestException('Both counter sessions must exist in your company');
     const [from, to] = dto.fromSessionId === sessions.rows[0].id
       ? [sessions.rows[0], sessions.rows[1]] : [sessions.rows[1], sessions.rows[0]];
     if (from.branch_id !== to.branch_id) throw new BadRequestException('Counter transfers stay within one branch (spec 9.5)');
-    if (from.closed_at || to.closed_at) throw new BadRequestException('Both counter sessions must be open');
+    if (requireOpen && (from.closed_at || to.closed_at)) throw new BadRequestException('Both counter sessions must be open');
     return from.branch_id;
   }
 
@@ -328,7 +383,8 @@ export class TransfersService {
     requireRight(user, 'counter_transfer.create');
     this.assertCounterTransferInput(dto);
     return this.db.withTenant(user.companyId, async (client) => {
-      const branchId = await this.counterTransferBranch(client, dto);
+      const branchId = await this.counterTransferBranch(client, user.companyId, dto);
+      await this.assertCorrectsDocument(client, user.companyId, dto.correctsDocumentId);
       const doc = await client.query(
         `INSERT INTO counter_transfer_documents (company_id, branch_id, from_session_id, to_session_id, doc_date,
                                                  gold_weight, cash_amount, narration, corrects_document_id, created_by)
@@ -346,13 +402,18 @@ export class TransfersService {
   async postCounterTransfer(user: AuthedUser, id: string) {
     requireRight(user, 'counter_transfer.post');
     return this.db.withTenant(user.companyId, async (client) => {
-      const docRes = await client.query('SELECT * FROM counter_transfer_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [id]);
+      const docRes = await client.query('SELECT * FROM counter_transfer_documents WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL FOR UPDATE', [id, user.companyId]);
       const doc = docRes.rows[0];
       if (!doc) throw new NotFoundException('Document not found');
       if (doc.status !== 'draft') throw new BadRequestException('Only a draft can be posted');
-      const branch = await client.query('SELECT code FROM branches WHERE id = $1', [doc.branch_id]);
+      // Re-verify the stored sessions still belong to this company/branch
+      // before moving counter position (open-ness is a create/edit rule).
+      const sessionBranchId = await this.counterTransferBranch(client, user.companyId,
+        { fromSessionId: doc.from_session_id, toSessionId: doc.to_session_id }, false);
+      if (sessionBranchId !== doc.branch_id) throw new BadRequestException('Counter sessions do not belong to the document branch');
+      const branchCode = await this.branchCode(client, user.companyId, doc.branch_id);
       const numbers = await this.numbering.allocate(client, {
-        companyId: user.companyId, branchId: doc.branch_id, branchCode: branch.rows[0].code,
+        companyId: user.companyId, branchId: doc.branch_id, branchCode,
         docType: 'CT', year: new Date(doc.doc_date).getFullYear(),
       });
       await this.posting.applyCounterMovement(client, {
@@ -366,8 +427,8 @@ export class TransfersService {
         dGold: doc.gold_weight, dAmount: doc.cash_amount,
       });
       await client.query(
-        "UPDATE counter_transfer_documents SET status = 'posted', company_doc_no = $1, branch_serial_no = $2 WHERE id = $3",
-        [numbers.companyDocNo, numbers.branchSerialNo, id]);
+        "UPDATE counter_transfer_documents SET status = 'posted', company_doc_no = $1, branch_serial_no = $2 WHERE id = $3 AND company_id = $4",
+        [numbers.companyDocNo, numbers.branchSerialNo, id, user.companyId]);
       await this.audit.log(client, {
         ...this.ctx(user, 'counter_transfer_documents'), branchId: doc.branch_id, entityId: id, action: 'post',
         documentNo: numbers.companyDocNo, newValue: `gold ${doc.gold_weight}, cash ${doc.cash_amount}`,
@@ -381,14 +442,15 @@ export class TransfersService {
       const res = await client.query(
         `SELECT d.*, fc.name AS from_counter_name, tc.name AS to_counter_name
            FROM counter_transfer_documents d
-           JOIN counter_sessions fs ON fs.id = d.from_session_id
-           JOIN cash_counters fc ON fc.id = fs.counter_id
-           JOIN counter_sessions ts ON ts.id = d.to_session_id
-           JOIN cash_counters tc ON tc.id = ts.counter_id
-          WHERE ($2::boolean AND d.deleted_at IS NOT NULL OR NOT $2::boolean AND d.deleted_at IS NULL)
+           JOIN counter_sessions fs ON fs.id = d.from_session_id AND fs.company_id = d.company_id AND fs.branch_id = d.branch_id
+           JOIN cash_counters fc ON fc.id = fs.counter_id AND fc.company_id = d.company_id
+           JOIN counter_sessions ts ON ts.id = d.to_session_id AND ts.company_id = d.company_id AND ts.branch_id = d.branch_id
+           JOIN cash_counters tc ON tc.id = ts.counter_id AND tc.company_id = d.company_id
+          WHERE d.company_id = $3
+            AND ($2::boolean AND d.deleted_at IS NOT NULL OR NOT $2::boolean AND d.deleted_at IS NULL)
             AND ($1::text IS NULL OR d.status = $1)
           ORDER BY d.created_at DESC LIMIT 100`,
-        [filter.status ?? null, !!filter.deleted]);
+        [filter.status ?? null, !!filter.deleted, user.companyId]);
       return res.rows;
     });
   }
@@ -403,18 +465,18 @@ export class TransfersService {
       const res = await client.query(
         `SELECT d.*, fc.name AS from_counter_name, tc.name AS to_counter_name
            FROM counter_transfer_documents d
-           JOIN counter_sessions fs ON fs.id = d.from_session_id
-           JOIN cash_counters fc ON fc.id = fs.counter_id
-           JOIN counter_sessions ts ON ts.id = d.to_session_id
-           JOIN cash_counters tc ON tc.id = ts.counter_id
-          WHERE d.id = $1 AND d.deleted_at IS NULL`, [id]);
+           JOIN counter_sessions fs ON fs.id = d.from_session_id AND fs.company_id = d.company_id AND fs.branch_id = d.branch_id
+           JOIN cash_counters fc ON fc.id = fs.counter_id AND fc.company_id = d.company_id
+           JOIN counter_sessions ts ON ts.id = d.to_session_id AND ts.company_id = d.company_id AND ts.branch_id = d.branch_id
+           JOIN cash_counters tc ON tc.id = ts.counter_id AND tc.company_id = d.company_id
+          WHERE d.id = $1 AND d.company_id = $2 AND d.deleted_at IS NULL`, [id, user.companyId]);
       if (!res.rows[0]) throw new NotFoundException('Document not found');
       return res.rows[0];
     });
   }
 
-  private async loadDraftCounterTransfer(client: any, id: string) {
-    const doc = await client.query('SELECT * FROM counter_transfer_documents WHERE id = $1 FOR UPDATE', [id]);
+  private async loadDraftCounterTransfer(client: any, companyId: string, id: string) {
+    const doc = await client.query('SELECT * FROM counter_transfer_documents WHERE id = $1 AND company_id = $2 FOR UPDATE', [id, companyId]);
     if (!doc.rows[0] || doc.rows[0].deleted_at) throw new NotFoundException('Document not found');
     if (doc.rows[0].status !== 'draft') {
       throw new BadRequestException('Only a draft can be changed — a posted counter transfer is corrected by a new transfer back referencing it (there is no Return document for counter transfers)');
@@ -426,16 +488,17 @@ export class TransfersService {
     requireRight(user, 'counter_transfer.create');
     this.assertCounterTransferInput(dto);
     return this.db.withTenant(user.companyId, async (client) => {
-      await this.loadDraftCounterTransfer(client, id);
-      const branchId = await this.counterTransferBranch(client, dto);
+      await this.loadDraftCounterTransfer(client, user.companyId, id);
+      const branchId = await this.counterTransferBranch(client, user.companyId, dto);
+      await this.assertCorrectsDocument(client, user.companyId, dto.correctsDocumentId);
       await client.query(
         `UPDATE counter_transfer_documents
             SET branch_id = $1, from_session_id = $2, to_session_id = $3, doc_date = $4,
                 gold_weight = $5, cash_amount = $6, narration = $7, corrects_document_id = $8
-          WHERE id = $9`,
+          WHERE id = $9 AND company_id = $10`,
         [branchId, dto.fromSessionId, dto.toSessionId, dto.docDate,
          dto.goldWeight ?? '0', dto.cashAmount ?? '0', dto.narration ?? null,
-         dto.correctsDocumentId ?? null, id]);
+         dto.correctsDocumentId ?? null, id, user.companyId]);
       await this.audit.log(client, {
         ...this.ctx(user, 'counter_transfer_documents'), branchId, entityId: id, action: 'update',
         newValue: `draft edited: gold ${dto.goldWeight ?? '0'}, cash ${dto.cashAmount ?? '0'}`,
@@ -448,10 +511,10 @@ export class TransfersService {
     requireRight(user, 'counter_transfer.create');
     if (!reason?.trim()) throw new BadRequestException('A reason is required to delete a document');
     return this.db.withTenant(user.companyId, async (client) => {
-      const doc = await this.loadDraftCounterTransfer(client, id);
+      const doc = await this.loadDraftCounterTransfer(client, user.companyId, id);
       await client.query(
-        'UPDATE counter_transfer_documents SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1',
-        [id, user.employeeId, reason]);
+        'UPDATE counter_transfer_documents SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1 AND company_id = $4',
+        [id, user.employeeId, reason, user.companyId]);
       await this.audit.log(client, {
         ...this.ctx(user, 'counter_transfer_documents'), branchId: doc.branch_id, entityId: id, action: 'delete', newValue: reason,
       });
@@ -462,11 +525,11 @@ export class TransfersService {
   async restoreCounterTransfer(user: AuthedUser, id: string) {
     requireRight(user, 'counter_transfer.create');
     return this.db.withTenant(user.companyId, async (client) => {
-      const doc = await client.query('SELECT * FROM counter_transfer_documents WHERE id = $1 FOR UPDATE', [id]);
+      const doc = await client.query('SELECT * FROM counter_transfer_documents WHERE id = $1 AND company_id = $2 FOR UPDATE', [id, user.companyId]);
       if (!doc.rows[0] || !doc.rows[0].deleted_at) throw new NotFoundException('Deleted document not found');
       await client.query(
-        'UPDATE counter_transfer_documents SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1',
-        [id]);
+        'UPDATE counter_transfer_documents SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND company_id = $2',
+        [id, user.companyId]);
       await this.audit.log(client, {
         ...this.ctx(user, 'counter_transfer_documents'), branchId: doc.rows[0].branch_id, entityId: id, action: 'restore',
       });

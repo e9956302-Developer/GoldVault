@@ -38,6 +38,25 @@ export class OldGoldPurchaseService {
     };
   }
 
+  // Tenant isolation (RLS is not enforced): every FK taken from the client
+  // (or read back off a stored document) must belong to the caller's company,
+  // company-admin style. Local helpers — no shared files.
+  private async assertBranchOwned(client: any, companyId: string, branchId: string) {
+    const res = await client.query('SELECT id FROM branches WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [branchId, companyId]);
+    if (!res.rows[0]) throw new BadRequestException('Branch does not belong to this company');
+  }
+
+  private async assertPartyOwned(client: any, companyId: string, partyId: string) {
+    const res = await client.query('SELECT id FROM parties WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [partyId, companyId]);
+    if (!res.rows[0]) throw new BadRequestException('Party does not belong to this company');
+  }
+
+  private async assertCounterSessionOwned(client: any, companyId: string, sessionId?: string | null) {
+    if (!sessionId) return;
+    const res = await client.query('SELECT id FROM counter_sessions WHERE id = $1 AND company_id = $2', [sessionId, companyId]);
+    if (!res.rows[0]) throw new BadRequestException('Counter session does not belong to this company');
+  }
+
   /** Create-time line computation, shared by create and draft edit (DC.2):
    *  a draft edit re-runs the exact OP formula over the replacement lines. */
   private computeLines(rawLines: any[], goldRate: string): OpLineComputed[] {
@@ -80,6 +99,7 @@ export class OldGoldPurchaseService {
     // REQ-125: seller contact formats whenever they are given.
     vCnic(sellerCnic, 'Seller CNIC');
     vMobile(sellerPhone, 'Seller phone');
+    if (partyId) await this.assertPartyOwned(client, user.companyId, partyId);
     if (!partyId) {
       // Quick walk-in record (spec 9.1): name/phone captured; CNIC mandatory
       // at or above the company's threshold.
@@ -112,6 +132,8 @@ export class OldGoldPurchaseService {
     const paidAmount = vNonNeg(dto.paidAmount, 'Paid amount');
     const branchId = this.accountBranch(user);
     return this.db.withTenant(user.companyId, async (client) => {
+      await this.assertBranchOwned(client, user.companyId, branchId);
+      await this.assertCounterSessionOwned(client, user.companyId, dto.counterSessionId);
       const lines = this.computeLines(dto.lines, goldRate);
       const total = this.linesTotal(lines);
       // (exact total is recomputed by opDeltas at posting; this is for the CNIC threshold check)
@@ -138,8 +160,9 @@ export class OldGoldPurchaseService {
     });
   }
 
-  private async scrapProductId(client: any): Promise<string> {
-    const res = await client.query('SELECT id FROM products WHERE is_scrap = true AND deleted_at IS NULL');
+  private async scrapProductId(client: any, companyId: string): Promise<string> {
+    const res = await client.query(
+      'SELECT id FROM products WHERE company_id = $1 AND is_scrap = true AND deleted_at IS NULL', [companyId]);
     if (res.rows.length !== 1) {
       throw new BadRequestException('Exactly one product must be flagged as "Old Gold / Scrap" before posting a purchase');
     }
@@ -149,20 +172,27 @@ export class OldGoldPurchaseService {
   async post(user: AuthedUser, id: string) {
     requireRight(user, 'old_gold_purchase.post');
     return this.db.withTenant(user.companyId, async (client) => {
-      const docRes = await client.query('SELECT * FROM old_gold_purchase_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [id]);
+      const docRes = await client.query('SELECT * FROM old_gold_purchase_documents WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL FOR UPDATE', [id, user.companyId]);
       const doc = docRes.rows[0];
       if (!doc) throw new NotFoundException('Document not found');
       if (doc.status !== 'draft') throw new BadRequestException('Only a draft can be posted');
       if (doc.is_return) throw new BadRequestException('Return documents are posted through the return action');
-      const lineRes = await client.query('SELECT * FROM old_gold_purchase_lines WHERE document_id = $1 ORDER BY id', [id]);
+      await this.assertPartyOwned(client, user.companyId, doc.party_id);
+      await this.assertCounterSessionOwned(client, user.companyId, doc.counter_session_id);
+      const lineRes = await client.query(
+        `SELECT l.* FROM old_gold_purchase_lines l
+          WHERE l.document_id = $1
+            AND EXISTS (SELECT 1 FROM old_gold_purchase_documents d WHERE d.id = l.document_id AND d.company_id = $2)
+          ORDER BY l.id`, [id, user.companyId]);
       const lines: OpLineComputed[] = lineRes.rows.map((r: any) => ({
         description: r.description, grossWeight: r.gross_weight, purity: r.purity, deductionMode: r.deduction_mode,
         deductionValue: r.deduction_value, goldRate: doc.gold_rate,
         netWeight: r.net_weight, pureWeight: r.pure_weight, amount: r.amount,
       }));
-      const scrapId = await this.scrapProductId(client);
+      const scrapId = await this.scrapProductId(client, user.companyId);
       const deltas = opDeltas(lines, doc.paid_amount, scrapId);
-      const branch = await client.query('SELECT code FROM branches WHERE id = $1', [doc.branch_id]);
+      const branch = await client.query('SELECT code FROM branches WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [doc.branch_id, user.companyId]);
+      if (!branch.rows[0]) throw new BadRequestException('Branch does not belong to this company');
       const numbers = await this.numbering.allocate(client, {
         companyId: user.companyId, branchId: doc.branch_id, branchCode: branch.rows[0].code,
         docType: 'OP', year: new Date(doc.doc_date).getFullYear(),
@@ -170,7 +200,10 @@ export class OldGoldPurchaseService {
       await this.posting.applyPartyDelta(client, user.companyId, doc.party_id, '0', deltas.dAmount, { entityTable: 'old_gold_purchase_documents', entityId: id, documentNo: numbers.companyDocNo, docDate: doc.doc_date });
       await this.posting.applyStockDelta(client, user.companyId, doc.branch_id, scrapId, deltas.stock.dQty, deltas.stock.dWeight);
       await client.query(
-        'UPDATE old_gold_purchase_lines SET posted_stock_weight_delta = gross_weight WHERE document_id = $1', [id]);
+        `UPDATE old_gold_purchase_lines SET posted_stock_weight_delta = gross_weight
+          WHERE document_id = $1
+            AND EXISTS (SELECT 1 FROM old_gold_purchase_documents d WHERE d.id = document_id AND d.company_id = $2)`,
+        [id, user.companyId]);
       if (doc.counter_session_id) {
         await this.posting.applyCounterMovement(client, {
           companyId: user.companyId, sessionId: doc.counter_session_id, entityTable: 'old_gold_purchase_documents',
@@ -179,8 +212,8 @@ export class OldGoldPurchaseService {
       }
       await client.query(
         `UPDATE old_gold_purchase_documents SET status = 'posted', company_doc_no = $1, branch_serial_no = $2,
-                total_amount = $3, posted_amount_delta = $4 WHERE id = $5`,
-        [numbers.companyDocNo, numbers.branchSerialNo, deltas.totalAmount, deltas.dAmount, id],
+                total_amount = $3, posted_amount_delta = $4 WHERE id = $5 AND company_id = $6`,
+        [numbers.companyDocNo, numbers.branchSerialNo, deltas.totalAmount, deltas.dAmount, id, user.companyId],
       );
       await this.audit.log(client, {
         ...this.ctx(user), branchId: doc.branch_id, entityId: id, action: 'post',
@@ -194,19 +227,26 @@ export class OldGoldPurchaseService {
     requireRight(user, 'old_gold_purchase.return');
     vDocDate(dto.docDate, 'Date');
     return this.db.withTenant(user.companyId, async (client) => {
-      const origRes = await client.query('SELECT * FROM old_gold_purchase_documents WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [originalId]);
+      const origRes = await client.query('SELECT * FROM old_gold_purchase_documents WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL FOR UPDATE', [originalId, user.companyId]);
       const orig = origRes.rows[0];
       if (!orig) throw new NotFoundException('Original document not found');
       if (orig.status !== 'posted' || orig.is_return) throw new BadRequestException('Only a posted document can be returned');
       const existing = await client.query(
-        "SELECT id FROM old_gold_purchase_documents WHERE original_document_id = $1 AND is_return = true AND status = 'posted'", [originalId]);
+        "SELECT id FROM old_gold_purchase_documents WHERE original_document_id = $1 AND company_id = $2 AND is_return = true AND status = 'posted'", [originalId, user.companyId]);
       if (existing.rows[0]) throw new BadRequestException('This document has already been returned');
-      const scrapId = await this.scrapProductId(client);
+      await this.assertPartyOwned(client, user.companyId, orig.party_id);
+      await this.assertCounterSessionOwned(client, user.companyId, dto.counterSessionId);
+      const scrapId = await this.scrapProductId(client, user.companyId);
       const dAmount = dNeg(orig.posted_amount_delta, MONEY_SCALE);
-      const lineRes = await client.query('SELECT * FROM old_gold_purchase_lines WHERE document_id = $1 ORDER BY id', [originalId]);
+      const lineRes = await client.query(
+        `SELECT l.* FROM old_gold_purchase_lines l
+          WHERE l.document_id = $1
+            AND EXISTS (SELECT 1 FROM old_gold_purchase_documents d WHERE d.id = l.document_id AND d.company_id = $2)
+          ORDER BY l.id`, [originalId, user.companyId]);
       let gross = '0';
       for (const r of lineRes.rows) gross = (Number(gross) + Number(r.gross_weight)).toFixed(3);
-      const branch = await client.query('SELECT code FROM branches WHERE id = $1', [orig.branch_id]);
+      const branch = await client.query('SELECT code FROM branches WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [orig.branch_id, user.companyId]);
+      if (!branch.rows[0]) throw new BadRequestException('Branch does not belong to this company');
       const numbers = await this.numbering.allocate(client, {
         companyId: user.companyId, branchId: orig.branch_id, branchCode: branch.rows[0].code,
         docType: 'OPR', year: new Date(dto.docDate).getFullYear(),
@@ -257,11 +297,12 @@ export class OldGoldPurchaseService {
                 (SELECT COUNT(*) FROM old_gold_purchase_lines l WHERE l.document_id = d.id) AS line_count,
                 (SELECT COALESCE(SUM(pure_weight),0) FROM old_gold_purchase_lines l WHERE l.document_id = d.id) AS total_pure_weight,
                 (SELECT COALESCE(SUM(gross_weight),0) FROM old_gold_purchase_lines l WHERE l.document_id = d.id) AS total_gross_weight
-           FROM old_gold_purchase_documents d JOIN parties p ON p.id = d.party_id
+           FROM old_gold_purchase_documents d JOIN parties p ON p.id = d.party_id AND p.company_id = d.company_id
           WHERE ($3::boolean AND d.deleted_at IS NOT NULL OR NOT $3::boolean AND d.deleted_at IS NULL)
             AND ($1::uuid IS NULL OR d.branch_id = $1) AND ($2::text IS NULL OR d.status = $2)
+            AND d.company_id = $4
           ORDER BY d.created_at DESC LIMIT 100`,
-        [branchId, filter.status ?? null, !!filter.deleted]);
+        [branchId, filter.status ?? null, !!filter.deleted, user.companyId]);
       return res.rows;
     });
   }
@@ -274,21 +315,27 @@ export class OldGoldPurchaseService {
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await client.query(
         `SELECT d.*, p.name AS party_name FROM old_gold_purchase_documents d
-           JOIN parties p ON p.id = d.party_id
-          WHERE d.id = $1 AND d.deleted_at IS NULL`, [id]);
+           JOIN parties p ON p.id = d.party_id AND p.company_id = d.company_id
+          WHERE d.id = $1 AND d.company_id = $2 AND d.deleted_at IS NULL`, [id, user.companyId]);
       if (!doc.rows[0]) throw new NotFoundException('Document not found');
       const lines = await client.query(
-        'SELECT * FROM old_gold_purchase_lines WHERE document_id = $1 ORDER BY id', [id]);
+        `SELECT l.* FROM old_gold_purchase_lines l
+          WHERE l.document_id = $1
+            AND EXISTS (SELECT 1 FROM old_gold_purchase_documents d WHERE d.id = l.document_id AND d.company_id = $2)
+          ORDER BY l.id`, [id, user.companyId]);
       const totals = await client.query(
         `SELECT COALESCE(SUM(gross_weight),0) AS gross_weight, COALESCE(SUM(net_weight),0) AS net_weight,
                 COALESCE(SUM(pure_weight),0) AS pure_weight, COALESCE(SUM(amount),0) AS amount
-           FROM old_gold_purchase_lines WHERE document_id = $1`, [id]);
+           FROM old_gold_purchase_lines l
+          WHERE l.document_id = $1
+            AND EXISTS (SELECT 1 FROM old_gold_purchase_documents d WHERE d.id = l.document_id AND d.company_id = $2)`,
+        [id, user.companyId]);
       return { ...doc.rows[0], lines: lines.rows, totals: totals.rows[0] };
     });
   }
 
-  private async loadDraft(client: any, id: string) {
-    const doc = await client.query('SELECT * FROM old_gold_purchase_documents WHERE id = $1 FOR UPDATE', [id]);
+  private async loadDraft(client: any, companyId: string, id: string) {
+    const doc = await client.query('SELECT * FROM old_gold_purchase_documents WHERE id = $1 AND company_id = $2 FOR UPDATE', [id, companyId]);
     if (!doc.rows[0] || doc.rows[0].deleted_at) throw new NotFoundException('Document not found');
     if (doc.rows[0].status !== 'draft') {
       throw new BadRequestException('Only a draft can be changed — a posted purchase is corrected with its paired Return (OPR)');
@@ -304,26 +351,35 @@ export class OldGoldPurchaseService {
     vDocDate(dto.docDate, 'Date');
     const paidAmount = vNonNeg(dto.paidAmount, 'Paid amount');
     return this.db.withTenant(user.companyId, async (client) => {
-      const doc = await this.loadDraft(client, id);
+      const doc = await this.loadDraft(client, user.companyId, id);
+      await this.assertBranchOwned(client, user.companyId, doc.branch_id);
+      await this.assertCounterSessionOwned(client, user.companyId, dto.counterSessionId);
       const rate = dto.goldRate !== undefined && dto.goldRate !== null && dto.goldRate !== ''
         ? vPositive(dto.goldRate, 'Gold rate') : doc.gold_rate;
       const lines = this.computeLines(dto.lines, rate);
       const total = this.linesTotal(lines);
       // Seller: re-resolve only when the edit supplies a party / walk-in;
       // otherwise the draft keeps the seller captured at creation.
-      const seller = (dto.partyId || dto.walkIn)
-        ? await this.resolveSeller(client, user, dto, total)
-        : { partyId: doc.party_id, sellerName: dto.sellerName !== undefined ? dto.sellerName : doc.seller_name,
-            sellerCnic: dto.sellerCnic !== undefined ? dto.sellerCnic : doc.seller_cnic,
-            sellerPhone: dto.sellerPhone !== undefined ? dto.sellerPhone : doc.seller_phone };
+      let seller;
+      if (dto.partyId || dto.walkIn) {
+        seller = await this.resolveSeller(client, user, dto, total);
+      } else {
+        await this.assertPartyOwned(client, user.companyId, doc.party_id);
+        seller = { partyId: doc.party_id, sellerName: dto.sellerName !== undefined ? dto.sellerName : doc.seller_name,
+          sellerCnic: dto.sellerCnic !== undefined ? dto.sellerCnic : doc.seller_cnic,
+          sellerPhone: dto.sellerPhone !== undefined ? dto.sellerPhone : doc.seller_phone };
+      }
       await client.query(
         `UPDATE old_gold_purchase_documents
             SET party_id = $1, seller_name = $2, seller_cnic = $3, seller_phone = $4, doc_date = $5,
                 gold_rate = $6, total_amount = $7, paid_amount = $8, counter_session_id = $9, narration = $10
-          WHERE id = $11`,
+          WHERE id = $11 AND company_id = $12`,
         [seller.partyId, seller.sellerName, seller.sellerCnic, seller.sellerPhone, dto.docDate,
-         rate, total, paidAmount, dto.counterSessionId ?? null, dto.narration ?? null, id]);
-      await client.query('DELETE FROM old_gold_purchase_lines WHERE document_id = $1', [id]);
+         rate, total, paidAmount, dto.counterSessionId ?? null, dto.narration ?? null, id, user.companyId]);
+      await client.query(
+        `DELETE FROM old_gold_purchase_lines WHERE document_id = $1
+           AND EXISTS (SELECT 1 FROM old_gold_purchase_documents d WHERE d.id = document_id AND d.company_id = $2)`,
+        [id, user.companyId]);
       for (const l of lines) {
         await client.query(
           `INSERT INTO old_gold_purchase_lines (document_id, description, gross_weight, purity, deduction_mode,
@@ -344,10 +400,10 @@ export class OldGoldPurchaseService {
     requireRight(user, 'old_gold_purchase.create');
     if (!reason?.trim()) throw new BadRequestException('A reason is required to delete a document');
     return this.db.withTenant(user.companyId, async (client) => {
-      const doc = await this.loadDraft(client, id);
+      const doc = await this.loadDraft(client, user.companyId, id);
       await client.query(
-        'UPDATE old_gold_purchase_documents SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1',
-        [id, user.employeeId, reason]);
+        'UPDATE old_gold_purchase_documents SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1 AND company_id = $4',
+        [id, user.employeeId, reason, user.companyId]);
       await this.audit.log(client, {
         ...this.ctx(user), branchId: doc.branch_id, entityId: id, action: 'delete', newValue: reason,
       });
@@ -358,11 +414,11 @@ export class OldGoldPurchaseService {
   async restore(user: AuthedUser, id: string) {
     requireRight(user, 'old_gold_purchase.create');
     return this.db.withTenant(user.companyId, async (client) => {
-      const doc = await client.query('SELECT * FROM old_gold_purchase_documents WHERE id = $1 FOR UPDATE', [id]);
+      const doc = await client.query('SELECT * FROM old_gold_purchase_documents WHERE id = $1 AND company_id = $2 FOR UPDATE', [id, user.companyId]);
       if (!doc.rows[0] || !doc.rows[0].deleted_at) throw new NotFoundException('Deleted document not found');
       await client.query(
-        'UPDATE old_gold_purchase_documents SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1',
-        [id]);
+        'UPDATE old_gold_purchase_documents SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND company_id = $2',
+        [id, user.companyId]);
       await this.audit.log(client, {
         ...this.ctx(user), branchId: doc.rows[0].branch_id, entityId: id, action: 'restore',
       });

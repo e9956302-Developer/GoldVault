@@ -38,4 +38,8 @@ export class AttachmentsController {
   remove(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: DeleteDto) {
     return this.svc.remove(user, id, dto.reason);
   }
+  @Post(':id/restore')
+  restore(@CurrentUser() user: AuthedUser, @Param('id') id: string) {
+    return this.svc.restore(user, id);
+  }
 }

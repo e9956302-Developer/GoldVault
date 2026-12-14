@@ -37,27 +37,56 @@ export class AuthGuard implements CanActivate {
       throw new UnauthorizedException('Invalid or expired token');
     }
 
-    const sessions = await this.db.platformQuery<{ revoked_at: string | null; last_seen_at: string | null }>(
-      'SELECT revoked_at, last_seen_at FROM sessions WHERE id = $1',
+    // Identity binding (tenant-isolation sweep Lane E): the session row is
+    // the authority, not the JWT claims. Session -> employee -> company
+    // must all agree with the token, and the employee must still be live
+    // and active — a token minted for one employee/company can never be
+    // replayed as another, and deleting/deactivating an account kills its
+    // existing sessions on the next request.
+    const sessions = await this.db.platformQuery<{
+      revoked_at: string | null; last_seen_at: string | null;
+      employee_id: string; company_id: string; branch_id: string | null;
+      is_active: boolean; deleted_at: string | null; company_is_platform: boolean;
+    }>(
+      `SELECT s.revoked_at, s.last_seen_at, e.id AS employee_id, e.company_id,
+              e.branch_id, e.is_active, e.deleted_at, c.is_platform AS company_is_platform
+         FROM sessions s
+         JOIN employees e ON e.id = s.employee_id
+         JOIN companies c ON c.id = e.company_id
+        WHERE s.id = $1`,
       [payload.sid],
     );
-    if (sessions.length === 0 || sessions[0].revoked_at) throw new UnauthorizedException('Session revoked');
+    const session = sessions[0];
+    if (!session || session.revoked_at) throw new UnauthorizedException('Session revoked');
+    if (session.employee_id !== payload.sub || session.company_id !== payload.companyId
+      || session.deleted_at || !session.is_active) {
+      throw new UnauthorizedException('Session revoked');
+    }
+    const companyId = session.company_id;
+    const companyIsPlatform = session.company_is_platform === true;
     // Sessions screen freshness: stamp activity at most once per 5 minutes.
-    const lastSeen = sessions[0].last_seen_at ? new Date(sessions[0].last_seen_at).getTime() : 0;
+    const lastSeen = session.last_seen_at ? new Date(session.last_seen_at).getTime() : 0;
     if (Date.now() - lastSeen > 5 * 60000) {
       this.db.platformQuery('UPDATE sessions SET last_seen_at = now() WHERE id = $1', [payload.sid]).catch(() => undefined);
     }
 
-    // Soft-deleted roles (migration 0029) resolve to nothing: neither their
-    // names nor their rights reach the request, even if an employee_roles
-    // row still points at one.
+    // Roles/rights are filtered to the caller's company: a role belonging
+    // to another company resolves to nothing even if an employee_roles row
+    // points at it, and NULL-company (platform) roles count ONLY for
+    // employees of the platform company — a tenant employee handed the
+    // SaaS Admin role row gains nothing. Soft-deleted roles (migration
+    // 0029) likewise resolve to nothing.
+    const roleScope = `(r.company_id = $2 OR (r.company_id IS NULL AND $3))`;
     const roleRows = await this.db.platformQuery<{ name: string; company_id: string | null }>(
-      `SELECT r.name, r.company_id FROM employee_roles er JOIN roles r ON r.id = er.role_id WHERE er.employee_id = $1 AND r.deleted_at IS NULL`,
-      [payload.sub],
+      `SELECT r.name, r.company_id FROM employee_roles er JOIN roles r ON r.id = er.role_id
+        WHERE er.employee_id = $1 AND r.deleted_at IS NULL AND ${roleScope}`,
+      [payload.sub, companyId, companyIsPlatform],
     );
     const rightRows = await this.db.platformQuery<{ right_key: string }>(
-      `SELECT DISTINCT rr.right_key FROM employee_roles er JOIN roles r ON r.id = er.role_id JOIN role_rights rr ON rr.role_id = er.role_id WHERE er.employee_id = $1 AND r.deleted_at IS NULL`,
-      [payload.sub],
+      `SELECT DISTINCT rr.right_key FROM employee_roles er JOIN roles r ON r.id = er.role_id
+         JOIN role_rights rr ON rr.role_id = er.role_id
+        WHERE er.employee_id = $1 AND r.deleted_at IS NULL AND ${roleScope}`,
+      [payload.sub, companyId, companyIsPlatform],
     );
 
     // Three-tier RBAC (adoption A2): role rights, then per-user overrides —
@@ -79,23 +108,19 @@ export class AuthGuard implements CanActivate {
       // employee_rights table not present yet (pre-0025 database): role rights only.
     }
 
-    const empRows = await this.db.platformQuery<{ branch_id: string | null }>(
-      'SELECT branch_id FROM employees WHERE id = $1',
-      [payload.sub],
-    );
     // The company's module grants (build rule 7: access = company grant
     // INTERSECT role right). Loaded once per request; requireRight uses it
     // to refuse module rights the company's package does not include.
     const moduleRows = await this.db.platformQuery<{ module_key: string }>(
       'SELECT module_key FROM company_modules WHERE company_id = $1',
-      [payload.companyId],
+      [companyId],
     );
     // The company's page-level grants (owner, 9 Dec 2026). Empty = the
     // company is not page-gated (legacy/grandfathered), same posture as
     // an empty module list.
     const pageRows = await this.db.platformQuery<{ page_key: string }>(
       'SELECT page_key FROM company_pages WHERE company_id = $1',
-      [payload.companyId],
+      [companyId],
     );
     // Per-branch packages (Batches 1+3): branch staff resolve modules /
     // pages from their HOME BRANCH snapshot — this drives /auth/me (menu
@@ -105,12 +130,12 @@ export class AuthGuard implements CanActivate {
     // grandfathered branches keep the company union exactly as before.
     let modules = moduleRows.map((r) => r.module_key);
     let pages = pageRows.map((r) => r.page_key);
-    const branchId = empRows[0]?.branch_id ?? null;
+    const branchId = session.branch_id ?? null;
     const roleNames = roleRows.map((r) => r.name);
     if (branchId && !roleNames.includes('Owner')) {
       const subRows = await this.db.platformQuery<{ snapshot: unknown }>(
-        'SELECT snapshot FROM branch_subscriptions WHERE branch_id = $1 AND deleted_at IS NULL',
-        [branchId],
+        'SELECT snapshot FROM branch_subscriptions WHERE branch_id = $1 AND company_id = $2 AND deleted_at IS NULL',
+        [branchId, companyId],
       );
       if (subRows[0]) {
         const branchModules = snapshotModules(subRows[0].snapshot);
@@ -121,11 +146,14 @@ export class AuthGuard implements CanActivate {
     }
     const user: AuthedUser = {
       employeeId: payload.sub,
-      companyId: payload.companyId,
+      companyId,
       branchId,
       sessionId: payload.sid,
       deviceId: payload.deviceId ?? null,
-      isPlatform: roleRows.some((r) => r.company_id === null),
+      // Platform = SaaS Admin role AND platform-company employee; any
+      // other NULL-company role, or the role held from a tenant, is not.
+      isPlatform: companyIsPlatform
+        && roleRows.some((r) => r.company_id === null && r.name === 'SaaS Admin'),
       roles: roleNames,
       rights: effectiveRights,
       modules,
