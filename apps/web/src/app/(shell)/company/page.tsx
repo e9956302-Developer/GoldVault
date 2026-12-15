@@ -3,11 +3,15 @@ import { ShortcutGuide } from './page-shortcuts';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 
-// Dashboard total-business boxes (owner, 15 Dec 2026; plan
-// goldvault-employee-dashboard-business-boxes-plan.md): four boxes only
-// at the top — Net Business Position (growth), Assets, Liabilities,
-// Receivables — each divided Gold (g) | Amount (Rs), figures separate,
-// never merged. Branch selection one / many / all (remembered per
+// Dashboard total-business boxes (owner, 15 Dec 2026; plans
+// goldvault-employee-dashboard-business-boxes-plan.md and
+// goldvault-dashboard-remove-receivables-plan.md): three boxes only
+// at the top — Net Business Position (growth), Assets, Liabilities —
+// each divided Gold (g) | Amount (Rs), figures separate, never
+// merged. No separate Receivables card (covered in Assets): the
+// Assets box headline is followed by 3 lines — Stock, Cash,
+// Receivable — each with its Gold and Amount, summing to the headline
+// in each form. Branch selection one / many / all (remembered per
 // account); date Today / Weekly / This Month / Custom, growth vs the
 // previous same-length period. Existing per-branch detail stays below.
 //
@@ -38,7 +42,6 @@ interface Summary {
   net: Half & { growthGoldPct: number | null; growthAmountPct: number | null };
   assets: Half & { split: { stock: Half; counter: Half; receivable: Half } };
   liabilities: Half & { largest: { name: string; gold: number; amount: number } | null };
-  receivables: Half & { overdueGold: number; overdueAmount: number; parties: number };
   perBranch: { id: string; name: string; netGold: number; netAmount: number }[];
   unallocatedPartyNet: Half | null;
   missingRateBranchIds: string[];
@@ -57,7 +60,6 @@ function normalise(raw: any): Summary {
   const assets = boxes.assets ?? {};
   const split = assets.split ?? {};
   const liab = boxes.liabilities ?? {};
-  const recv = boxes.receivables ?? {};
   const largest = liab.largestPayable ?? null;
   return {
     net: {
@@ -72,12 +74,6 @@ function normalise(raw: any): Summary {
     liabilities: {
       ...half(liab),
       largest: largest ? { name: String(largest.name ?? '—'), ...half(largest) } : null,
-    },
-    receivables: {
-      ...half(recv),
-      overdueGold: num(recv.overdue?.gold),
-      overdueAmount: num(recv.overdue?.amount),
-      parties: num(recv.partiesWithBalance),
     },
     perBranch: (raw?.perBranch ?? []).map((b: any) => ({
       id: String(b.branchId ?? ''),
@@ -239,9 +235,12 @@ export default function CompanyDashboardPage() {
   };
 
   const s = summary;
-  const splitLine = (pick: (h: Half) => string) => s && (
-    <>Stock {pick(s.assets.split.stock)} · Counter {pick(s.assets.split.counter)} · Receivable {pick(s.assets.split.receivable)}</>
-  );
+  // Assets: 3 terms, 3 lines — Stock / Cash / Receivable, each Gold + Amount.
+  const assetLines = s ? ([
+    ['Stock', s.assets.split.stock],
+    ['Cash', s.assets.split.counter],
+    ['Receivable', s.assets.split.receivable],
+  ] as [string, Half][]) : [];
 
   return (
     <div>
@@ -310,7 +309,7 @@ export default function CompanyDashboardPage() {
       )}
 
       {s && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(22rem, 100%), 1fr))', gap: '1rem', marginBottom: '1.5rem' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(20rem, 100%), 1fr))', gap: '1rem', marginBottom: '1.5rem' }}>
           <Box
             title="Net Business Position"
             gold={fmtG(s.net.gold)}
@@ -327,8 +326,27 @@ export default function CompanyDashboardPage() {
             title="Assets"
             gold={fmtG(s.assets.gold)}
             amount={fmtRs(s.assets.amount)}
-            goldSmall={splitLine((h) => fmtG(h.gold))}
-            amountSmall={splitLine((h) => fmtRs(h.amount))}
+            footer={(
+              <div>
+                {assetLines.map(([label, line]) => (
+                  <div
+                    key={label}
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'minmax(5.5rem, 1fr) 1fr 1fr',
+                      gap: '0.5rem',
+                      padding: '0.35rem 0',
+                      borderTop: '1px solid var(--gv-line)',
+                      alignItems: 'baseline',
+                    }}
+                  >
+                    <span style={{ fontWeight: 600 }}>{label}</span>
+                    <span style={{ overflowWrap: 'anywhere' }}>{fmtG(line.gold)}</span>
+                    <span style={{ overflowWrap: 'anywhere' }}>{fmtRs(line.amount)}</span>
+                  </div>
+                ))}
+              </div>
+            )}
           />
           <Box
             title="Liabilities"
@@ -339,18 +357,6 @@ export default function CompanyDashboardPage() {
                 Largest payable: {s.liabilities.largest.name} — {fmtG(s.liabilities.largest.gold)} · {fmtRs(s.liabilities.largest.amount)}
               </span>
             ) : undefined}
-          />
-          <Box
-            title="Receivables"
-            gold={fmtG(s.receivables.gold)}
-            amount={fmtRs(s.receivables.amount)}
-            goldSmall={s.receivables.overdueGold > 0
-              ? <span style={{ color: '#b91c1c', fontWeight: 600 }}>Overdue {fmtG(s.receivables.overdueGold)}</span>
-              : 'Overdue 0.000 g'}
-            amountSmall={s.receivables.overdueAmount > 0
-              ? <span style={{ color: '#b91c1c', fontWeight: 600 }}>Overdue {fmtRs(s.receivables.overdueAmount)}</span>
-              : 'Overdue Rs 0.00'}
-            footer={<span className="gv-muted">Part of Assets · Parties with balance: {s.receivables.parties.toLocaleString()}</span>}
           />
         </div>
       )}

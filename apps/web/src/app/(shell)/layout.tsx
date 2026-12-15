@@ -835,18 +835,22 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
               onOpen={() => { setDrawerOpen(false); setProfileAction('edit'); }}
               onHover={(label, top) => setRailTip(label && top !== undefined ? { label, top } : null)}
             />
+            {/* Elegant icon toggle (owner, 15 Dec 2026): no "Collapse"
+                word — a panel/chevron pill button beside the identity
+                block, tooltip + aria-label name the action. */}
             <button
               type="button"
-              className="gv-nav-collapse"
+              className={`gv-nav-collapse gv-menu-toggle${collapsed ? ' is-collapsed' : ''}`}
               aria-expanded={!collapsed}
-              aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-              title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              aria-label={collapsed ? 'Expand menu' : 'Collapse menu'}
+              title={collapsed ? 'Expand menu' : 'Collapse menu'}
               onClick={toggleCollapsed}
             >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d={collapsed ? 'm9 5 7 7-7 7' : 'm15 5-7 7 7 7'} />
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <rect x="3" y="4.5" width="18" height="15" rx="3" />
+                <path d="M9.5 4.5v15" />
+                <path className="gv-menu-toggle-chevron" d="m16.5 9.5-2.5 2.5 2.5 2.5" />
               </svg>
-              <span className="gv-nav-label">Collapse</span>
             </button>
           </div>
         </nav>

@@ -397,9 +397,73 @@ html[data-gv-theme="midnight"] {
   border-radius: 50%; display: block;
   box-shadow: 0 2px 14px rgba(0, 0, 0, 0.45);
 }
+/* Login right-section colour scheme (owner, 15 Dec 2026): the panel
+   side matches the vault image + brand — deep vault navy with gold
+   accents, no plain white/grey block beside the image. Scoped to
+   .gv-auth-pane so company themes (applied after sign-in) and the
+   TOTP/forgot-password cards are untouched; the authenticator
+   pop-up lives inside the pane, so it carries the same scheme.
+   Contrast on the card surface (#1b2739): cream ink ~13:1, gold
+   labels/links >7:1, error #ffa198 >7:1; button ink on gold >7:1. */
 .gv-auth-pane {
   display: flex; align-items: center; justify-content: center;
-  padding: clamp(1rem, 4vw, 2.5rem); background: var(--gv-bg); min-width: 0;
+  padding: clamp(1rem, 4vw, 2.5rem); min-width: 0;
+  color-scheme: dark;
+  background:
+    radial-gradient(120% 90% at 85% 0%, rgba(212, 175, 55, 0.16), rgba(212, 175, 55, 0) 55%),
+    radial-gradient(90% 70% at 0% 100%, rgba(25, 40, 59, 0.9), rgba(25, 40, 59, 0) 60%),
+    linear-gradient(160deg, #16233a 0%, #101a2a 55%, #1c1508 130%);
+  color: #f7f1de;
+}
+.gv-auth-pane .gv-card {
+  background: linear-gradient(165deg, #1f2d44 0%, #1b2739 60%, #201a10 135%);
+  border: 1px solid rgba(212, 175, 55, 0.38);
+  border-radius: 0.75rem;
+  padding: clamp(1.25rem, 3vw, 1.75rem);
+  box-shadow: 0 1.25rem 2.75rem rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(245, 237, 215, 0.08);
+  color: #f7f1de;
+}
+.gv-auth-pane .gv-auth-brandline h1 { color: #f5edd7; letter-spacing: 0.01em; }
+.gv-auth-pane .gv-auth-brandline img {
+  box-shadow: 0 0 0 1px rgba(212, 175, 55, 0.55), 0 4px 16px rgba(0, 0, 0, 0.45);
+}
+.gv-auth-pane h2 { color: #f5edd7; }
+.gv-auth-pane .gv-field label { color: #d8c9a3; }
+.gv-auth-pane .gv-field input {
+  background: #111c2c; color: #f7f1de;
+  border: 1px solid rgba(212, 175, 55, 0.32);
+}
+.gv-auth-pane .gv-field input::placeholder { color: #9fb0c3; opacity: 1; }
+.gv-auth-pane .gv-field input:hover { border-color: rgba(212, 175, 55, 0.55); }
+.gv-auth-pane .gv-field input:focus {
+  border-color: #d4af37; outline: none;
+  box-shadow: 0 0 0 3px rgba(212, 175, 55, 0.35);
+}
+.gv-auth-pane :focus-visible { outline: 2px solid #eccf6d; outline-offset: 2px; }
+.gv-auth-pane .gv-btn {
+  background: linear-gradient(180deg, #e3c15c 0%, #c9a227 100%);
+  color: #1c1508;
+  box-shadow: 0 6px 18px rgba(201, 162, 39, 0.28), inset 0 1px 0 rgba(255, 248, 220, 0.65);
+}
+.gv-auth-pane .gv-btn:hover:not(:disabled) {
+  background: linear-gradient(180deg, #eccf6d 0%, #d4af37 100%);
+}
+.gv-auth-pane .gv-btn-secondary {
+  background: rgba(245, 237, 215, 0.06); color: #f5edd7;
+  border: 1px solid rgba(212, 175, 55, 0.4);
+}
+.gv-auth-pane .gv-btn-secondary:hover:not(:disabled) {
+  background: rgba(212, 175, 55, 0.14); border-color: #d4af37;
+}
+.gv-auth-pane a { color: #eccf6d; text-underline-offset: 0.18em; }
+.gv-auth-pane a:hover { color: #f5edd7; }
+.gv-auth-pane .gv-error { color: #ffa198; }
+.gv-auth-pane .gv-muted { color: #c9bfa5; }
+/* Browser autofill keeps the vault scheme instead of flashing white. */
+.gv-auth-pane .gv-field input:-webkit-autofill {
+  -webkit-text-fill-color: #f7f1de;
+  -webkit-box-shadow: 0 0 0 1000px #111c2c inset;
+  caret-color: #f7f1de;
 }
 .gv-auth-brandline { display: flex; align-items: center; gap: 0.65rem; margin-bottom: 1rem; }
 .gv-auth-brandline img { width: 2.6rem; height: 2.6rem; border-radius: 50%; display: block; flex: none; }
@@ -1724,4 +1788,43 @@ html[data-gv-theme="midnight"] .gv-profile-item-icon {
   .gv-nav-pin.is-pinned { opacity: 1; }
   .gv-sidebar.is-rail .gv-nav-pin { display: inline-flex; }
   .gv-sidebar.is-rail .gv-nav-row .gv-nav-link { justify-content: flex-start; }
+}
+
+/* Elegant side-menu toggle (owner, 15 Dec 2026): icon pill button
+   beside the identity block replaces the "Collapse" word. Panel +
+   chevron glyph flips smoothly between expanded and rail states. */
+.gv-sidebar-foot { display: flex; align-items: center; gap: 0.45rem; }
+.gv-sidebar-foot .gv-nav-identity { flex: 1 1 auto; min-width: 0; }
+.gv-menu-toggle {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 2.35rem; height: 2.35rem; padding: 0;
+  border: 1px solid var(--gv-line); border-radius: 999px;
+  background: var(--gv-surface); color: var(--gv-muted);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.07);
+  transition: background 150ms ease, color 150ms ease, border-color 150ms ease, transform 120ms ease;
+}
+.gv-menu-toggle:hover {
+  background: var(--gv-accent-soft); color: var(--gv-accent-strong);
+  border-color: var(--gv-accent);
+}
+.gv-menu-toggle:active { transform: scale(0.94); }
+.gv-menu-toggle:focus-visible { outline: 2px solid var(--gv-accent); outline-offset: 2px; }
+.gv-menu-toggle svg { width: 1.25rem; height: 1.25rem; }
+.gv-menu-toggle-chevron {
+  transform-origin: 15.25px 12px;
+  transition: transform 220ms ease;
+}
+.gv-menu-toggle.is-collapsed .gv-menu-toggle-chevron { transform: rotate(180deg); }
+.gv-sidebar.is-rail .gv-sidebar-foot {
+  flex-direction: column; align-items: center; gap: 0.4rem;
+}
+.gv-sidebar.is-rail .gv-menu-toggle { padding: 0; }
+@media (max-width: 64rem) {
+  /* Mobile drawer: identity stays, collapse toggle hidden (drawer
+     close × is the control), matching the previous behaviour. */
+  .gv-sidebar-foot { display: flex; }
+  .gv-sidebar-foot .gv-menu-toggle { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gv-menu-toggle, .gv-menu-toggle-chevron { transition: none; }
 }
