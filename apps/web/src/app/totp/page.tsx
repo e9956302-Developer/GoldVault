@@ -57,6 +57,8 @@ export default function TotpPage() {
     return (
       <div className="gv-center">
         <div className="gv-card gv-auth-card">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img className="gv-auth-hero" src="/brand/login-vault-960.webp" alt="GoldVault vault room with gold bars" width={960} height={540} />
           <h1 style={{ marginTop: 0 }}>Authenticator set up ✓</h1>
           <RecoveryCodes onDone={finish} skipLabel="Skip for now — continue to sign in" />
         </div>
@@ -67,6 +69,8 @@ export default function TotpPage() {
   return (
     <div className="gv-center">
       <form className="gv-card gv-auth-card" onSubmit={submit}>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img className="gv-auth-hero" src="/brand/login-vault-960.webp" alt="GoldVault vault room with gold bars" width={960} height={540} />
         <h1 style={{ marginTop: 0 }}>Set up authenticator</h1>
         <p className="gv-muted">
           Scan with your authenticator app, then enter the 6-digit code.

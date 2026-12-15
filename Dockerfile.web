@@ -10,10 +10,11 @@ ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
 COPY apps/web/package.json apps/web/package-lock.json ./
 RUN npm ci
 COPY apps/web/ ./
-# The promo videos travel as base64 chunks (the repo push channel is
+# Binary assets travel as base64 chunks (the repo push channel is
 # text-only); reassemble each one before the build so Next serves them
-# from public/. Covers goldvault-promo.mp4 and goldvault-promo-ur.mp4.
-RUN for f in public/promo/*.mp4.b64.001; do [ -e "$f" ] || continue; out="${f%.b64.001}"; cat "${out}.b64."* | base64 -d > "$out" && rm "${out}.b64."*; done
+# from public/. Covers the promo videos (public/promo/*.mp4) and the
+# brand images (public/brand/*: app icon sizes, login vault image).
+RUN for f in public/promo/*.mp4.b64.001 public/brand/*.b64.001; do [ -e "$f" ] || continue; out="${f%.b64.001}"; cat "${out}.b64."* | base64 -d > "$out" && rm "${out}.b64."*; done
 RUN npm run build
 EXPOSE 3000
 CMD ["npx", "next", "start"]

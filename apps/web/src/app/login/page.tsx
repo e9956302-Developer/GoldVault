@@ -56,9 +56,32 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="gv-center">
+    <div className="gv-auth-split">
+      {/* Vault-room brand image (owner, 15 Dec 2026): decorative
+          artwork beside the sign-in card; stacked hero on mobile. */}
+      <div className="gv-auth-visual">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src="/brand/login-vault.webp"
+          srcSet="/brand/login-vault-960.webp 960w, /brand/login-vault.webp 1344w"
+          sizes="(max-width: 56rem) 100vw, 55vw"
+          alt="GoldVault vault room with gold bars"
+          width={1344}
+          height={756}
+        />
+        <span className="gv-auth-visual-brand">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/brand/icon-192.webp" alt="" width={192} height={192} />
+          GoldVault
+        </span>
+      </div>
+      <div className="gv-auth-pane">
       <form className="gv-card gv-auth-card" onSubmit={submit}>
-        <h1 style={{ marginTop: 0 }}>GoldVault</h1>
+        <div className="gv-auth-brandline">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/brand/icon-192.webp" alt="" width={192} height={192} />
+          <h1>GoldVault</h1>
+        </div>
         <div className="gv-field">
           <label htmlFor="email">Email</label>
           <input id="email" type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required />
@@ -134,6 +157,7 @@ export default function LoginPage() {
           </div>
         )}
       </form>
+      </div>
     </div>
   );
 }

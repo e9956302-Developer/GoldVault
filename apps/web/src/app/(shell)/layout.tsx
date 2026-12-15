@@ -592,7 +592,11 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
           onMouseLeave={() => { if (!isAdmin && !collapsed) { setOpenGroup(null); setPinnedGroup(null); } }}
         >
           <div className="gv-nav-drawer-head">
-            <span className="gv-brand">{profile.company?.software_name || 'GoldVault'}</span>
+            <span className="gv-nav-drawer-brand">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img className="gv-nav-brand-icon" src="/brand/icon-192.webp" alt="" width={192} height={192} />
+              <span className="gv-brand">{profile.company?.software_name || 'GoldVault'}</span>
+            </span>
             <button
               ref={drawerCloseRef}
               type="button"
@@ -604,6 +608,19 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
                 <path d="M18 6 6 18M6 6l12 12" />
               </svg>
             </button>
+          </div>
+          {/* Application icon + name at the top of the menu (owner,
+              15 Dec 2026), above the company/branch lines; collapsed
+              rail shows the icon only with a tooltip. */}
+          <div
+            className="gv-nav-brand"
+            title={profile.company?.software_name || 'GoldVault'}
+            onMouseEnter={(e) => { if (collapsed) setRailTip({ label: profile.company?.software_name || 'GoldVault', top: e.currentTarget.getBoundingClientRect().top + e.currentTarget.offsetHeight / 2 }); }}
+            onMouseLeave={() => setRailTip(null)}
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img className="gv-nav-brand-icon" src="/brand/icon-192.webp" alt="GoldVault" width={192} height={192} />
+            <span className="gv-nav-brand-name">{profile.company?.software_name || 'GoldVault'}</span>
           </div>
           {companyLine && (
             <div
