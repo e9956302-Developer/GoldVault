@@ -1,12 +1,29 @@
 'use client';
 import { ShortcutGuide } from './page-shortcuts';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 
-// Company dashboard (adoption A8, v1): per-branch daily position from the
-// existing branch dashboard endpoint — sales, purchases, cash in hand, and
-// the overdue work queues — with a branch switcher. Aggregates across all
-// branches arrive with the reporting wave; figures here are per branch.
+// Dashboard total-business boxes (owner, 15 Dec 2026; plan
+// goldvault-employee-dashboard-business-boxes-plan.md): four boxes only
+// at the top — Net Business Position (growth), Assets, Liabilities,
+// Receivables — each divided Gold (g) | Amount (Rs), figures separate,
+// never merged. Branch selection one / many / all (remembered per
+// account); date Today / Weekly / This Month / Custom, growth vs the
+// previous same-length period. Existing per-branch detail stays below.
+//
+// API: GET /dashboard/business-summary
+//   ?branchIds=all|<id,id,...>&period=today|week|month|custom&from=&to=
+//   -> { period, from, to, asOf, previousPeriod, branchIds, branches,
+//        allowedBranches, excludedBranchIds,
+//        boxes: { net:{gold,amount,growth:{gold:{delta,pct,previous},
+//                        amount:{delta,pct,previous}}},
+//                 assets:{gold,amount,split:{stock,counter,receivable}},
+//                 liabilities:{gold,amount,largestPayable:{partyId,name,gold,amount}},
+//                 receivables:{gold,amount,overdue:{gold,amount},
+//                              partiesWithBalance,receivableParties,partOfAssets} },
+//        perBranch:[{branchId,branchName,goldRate,stockGold,stockAmount,
+//                    counterGold,counterCash,netGold,netAmount}],
+//        unallocatedPartyNet, missingRateBranchIds, previousNet }
 
 interface Branch { id: string; name: string; code: string }
 interface Dash {
@@ -15,13 +32,108 @@ interface Dash {
   overdueRepairs: number; overdueWorkshop: number; overdueMelting: number;
   partiesWithBalances: number; occasionsToday: number;
 }
+type Period = 'today' | 'week' | 'month' | 'custom';
+interface Half { gold: number; amount: number }
+interface Summary {
+  net: Half & { growthGoldPct: number | null; growthAmountPct: number | null };
+  assets: Half & { split: { stock: Half; counter: Half; receivable: Half } };
+  liabilities: Half & { largest: { name: string; gold: number; amount: number } | null };
+  receivables: Half & { overdueGold: number; overdueAmount: number; parties: number };
+  perBranch: { id: string; name: string; netGold: number; netAmount: number }[];
+  unallocatedPartyNet: Half | null;
+  missingRateBranchIds: string[];
+}
+
+const num = (v: any): number => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+const half = (o: any): Half => ({ gold: num(o?.gold), amount: num(o?.amount) });
+const pct = (v: any): number | null => (v === null || v === undefined || !Number.isFinite(Number(v)) ? null : Number(v));
+
+function normalise(raw: any): Summary {
+  const boxes = raw?.boxes ?? {};
+  const net = boxes.net ?? {};
+  const assets = boxes.assets ?? {};
+  const split = assets.split ?? {};
+  const liab = boxes.liabilities ?? {};
+  const recv = boxes.receivables ?? {};
+  const largest = liab.largestPayable ?? null;
+  return {
+    net: {
+      ...half(net),
+      growthGoldPct: pct(net.growth?.gold?.pct),
+      growthAmountPct: pct(net.growth?.amount?.pct),
+    },
+    assets: {
+      ...half(assets),
+      split: { stock: half(split.stock), counter: half(split.counter), receivable: half(split.receivable) },
+    },
+    liabilities: {
+      ...half(liab),
+      largest: largest ? { name: String(largest.name ?? '—'), ...half(largest) } : null,
+    },
+    receivables: {
+      ...half(recv),
+      overdueGold: num(recv.overdue?.gold),
+      overdueAmount: num(recv.overdue?.amount),
+      parties: num(recv.partiesWithBalance),
+    },
+    perBranch: (raw?.perBranch ?? []).map((b: any) => ({
+      id: String(b.branchId ?? ''),
+      name: String(b.branchName ?? 'Branch'),
+      netGold: num(b.netGold),
+      netAmount: num(b.netAmount),
+    })),
+    unallocatedPartyNet: raw?.unallocatedPartyNet ? half(raw.unallocatedPartyNet) : null,
+    missingRateBranchIds: Array.isArray(raw?.missingRateBranchIds) ? raw.missingRateBranchIds.map(String) : [],
+  };
+}
+
+const fmtG = (v: number) => `${v.toLocaleString(undefined, { minimumFractionDigits: 3, maximumFractionDigits: 3 })} g`;
+const fmtRs = (v: number) => `Rs ${v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+function Growth({ value }: { value: number | null }) {
+  if (value === null) return <span className="gv-muted">—</span>;
+  const up = value > 0;
+  const flat = value === 0;
+  return (
+    <span style={{ color: flat ? 'var(--gv-muted)' : up ? '#15803d' : '#b91c1c', fontWeight: 600 }}>
+      {flat ? '→' : up ? '↑' : '↓'} {Math.abs(value).toLocaleString(undefined, { maximumFractionDigits: 2 })}%
+    </span>
+  );
+}
+
+function Box({ title, gold, amount, goldSmall, amountSmall, footer }: {
+  title: string; gold: React.ReactNode; amount: React.ReactNode;
+  goldSmall?: React.ReactNode; amountSmall?: React.ReactNode; footer?: React.ReactNode;
+}) {
+  const halfStyle: React.CSSProperties = { padding: '0.25rem 0.75rem', minWidth: 0 };
+  return (
+    <section className="gv-card" style={{ padding: '0.9rem 0.25rem' }} aria-label={title}>
+      <h4 style={{ margin: '0 0.75rem 0.5rem' }}>{title}</h4>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr' }}>
+        <div style={halfStyle}>
+          <div className="gv-muted" style={{ fontSize: '0.8rem' }}>Gold</div>
+          <div style={{ fontSize: '1.2rem', fontWeight: 700, overflowWrap: 'anywhere' }}>{gold}</div>
+          {goldSmall && <div className="gv-muted" style={{ fontSize: '0.8rem', marginTop: '0.25rem' }}>{goldSmall}</div>}
+        </div>
+        <div style={{ ...halfStyle, borderLeft: '1px solid var(--gv-line)' }}>
+          <div className="gv-muted" style={{ fontSize: '0.8rem' }}>Amount</div>
+          <div style={{ fontSize: '1.2rem', fontWeight: 700, overflowWrap: 'anywhere' }}>{amount}</div>
+          {amountSmall && <div className="gv-muted" style={{ fontSize: '0.8rem', marginTop: '0.25rem' }}>{amountSmall}</div>}
+        </div>
+      </div>
+      {footer && <div style={{ margin: '0.5rem 0.75rem 0', fontSize: '0.85rem' }}>{footer}</div>}
+    </section>
+  );
+}
 
 function fmt(v: any): string {
   if (v === null || v === undefined) return '—';
   if (typeof v === 'number') return v.toLocaleString();
   if (typeof v === 'string') return v;
   if (Array.isArray(v)) return v.length === 0 ? '—' : v.map(fmt).join(' · ');
-  // compact object: "count × Rs amount" style summaries when the keys exist
   const parts: string[] = [];
   if (v.count !== undefined) parts.push(`${Number(v.count).toLocaleString()} docs`);
   if (v.amount !== undefined) parts.push(`Rs ${Number(v.amount).toLocaleString()}`);
@@ -30,51 +142,236 @@ function fmt(v: any): string {
   return parts.length > 0 ? parts.join(' · ') : JSON.stringify(v);
 }
 
+const PERIODS: [Period, string][] = [
+  ['today', 'Today'], ['week', 'Weekly'], ['month', 'This Month'], ['custom', 'Custom'],
+];
+
 export default function CompanyDashboardPage() {
   const [branches, setBranches] = useState<Branch[]>([]);
-  const [branchId, setBranchId] = useState('');
+  const [selected, setSelected] = useState<string[] | 'all'>('all');
+  const [period, setPeriod] = useState<Period>('today');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const [summary, setSummary] = useState<Summary | null>(null);
+  const [summaryError, setSummaryError] = useState('');
   const [dash, setDash] = useState<Dash | null>(null);
+  const [dashDenied, setDashDenied] = useState(false);
   const [error, setError] = useState('');
+  const accountKey = useRef('account');
 
+  // Branches assigned to this account (server-scoped) + remembered
+  // selection/period for this account.
   useEffect(() => {
     (async () => {
       try {
-        const profile = await api<{ branches: Branch[] }>('/company/profile');
+        const [profile, me] = await Promise.all([
+          api<{ branches: Branch[] }>('/company/profile'),
+          api<any>('/auth/me').catch(() => null),
+        ]);
+        accountKey.current = String(me?.id ?? me?.employeeId ?? me?.email ?? 'account');
         setBranches(profile.branches);
-        if (profile.branches[0]) setBranchId(profile.branches[0].id);
+        try {
+          const savedSel = localStorage.getItem(`gv-dashboard-branches:${accountKey.current}`);
+          if (savedSel && savedSel !== 'all') {
+            const ids = JSON.parse(savedSel).filter((id: string) => profile.branches.some((b) => b.id === id));
+            if (ids.length > 0) setSelected(ids);
+          }
+          const savedPeriod = localStorage.getItem(`gv-dashboard-period:${accountKey.current}`);
+          const migrated = savedPeriod === 'weekly' ? 'week' : savedPeriod;
+          if (migrated && PERIODS.some(([p]) => p === migrated)) setPeriod(migrated as Period);
+        } catch { /* remembered selection is best-effort */ }
       } catch (err: any) { setError(err.message); }
     })();
   }, []);
 
-  const [dashDenied, setDashDenied] = useState(false);
-  const load = useCallback(async () => {
-    if (!branchId) return;
+  useEffect(() => {
     try {
-      setDash(await api<Dash>(`/dashboard/branch?branchId=${branchId}`));
+      localStorage.setItem(`gv-dashboard-branches:${accountKey.current}`, selected === 'all' ? 'all' : JSON.stringify(selected));
+      localStorage.setItem(`gv-dashboard-period:${accountKey.current}`, period);
+    } catch { /* best-effort */ }
+  }, [selected, period]);
+
+  const selectedIds = useMemo(
+    () => (selected === 'all' ? branches.map((b) => b.id) : selected),
+    [selected, branches],
+  );
+  const detailBranchId = selectedIds[0] ?? '';
+
+  const loadSummary = useCallback(async () => {
+    if (branches.length === 0) return;
+    if (selectedIds.length === 0) { setSummary(null); return; }
+    if (period === 'custom' && (!from || !to)) return;
+    const q = new URLSearchParams({
+      branchIds: selected === 'all' ? 'all' : selectedIds.join(','),
+      period,
+    });
+    if (period === 'custom') { q.set('from', from); q.set('to', to); }
+    try {
+      setSummary(normalise(await api<any>(`/dashboard/business-summary?${q.toString()}`)));
+      setSummaryError('');
+    } catch (err: any) {
+      setSummary(null);
+      setSummaryError(err.message ?? 'Business summary unavailable.');
+    }
+  }, [branches.length, selected, selectedIds, period, from, to]);
+
+  useEffect(() => { loadSummary(); }, [loadSummary]);
+
+  const loadDetail = useCallback(async () => {
+    if (!detailBranchId) return;
+    try {
+      setDash(await api<Dash>(`/dashboard/branch?branchId=${detailBranchId}`));
       setDashDenied(false);
     } catch (err: any) {
       if ((err.message ?? '').includes('not assigned')) setDashDenied(true);
       else setError(err.message);
     }
-  }, [branchId]);
+  }, [detailBranchId]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { loadDetail(); }, [loadDetail]);
+
+  const toggleBranch = (id: string, checked: boolean) => {
+    setSelected((prev) => {
+      const current = prev === 'all' ? branches.map((b) => b.id) : prev;
+      const next = checked ? [...new Set([...current, id])] : current.filter((x) => x !== id);
+      return next.length === branches.length ? 'all' : next;
+    });
+  };
+
+  const s = summary;
+  const splitLine = (pick: (h: Half) => string) => s && (
+    <>Stock {pick(s.assets.split.stock)} · Counter {pick(s.assets.split.counter)} · Receivable {pick(s.assets.split.receivable)}</>
+  );
 
   return (
     <div>
-      <ShortcutGuide variant="view" />
+      <ShortcutGuide variant="view" onEscClear={() => { setPeriod('today'); setFrom(''); setTo(''); }} />
       {error && <p className="gv-error">{error}</p>}
-      <div className="gv-field" style={{ maxWidth: '20rem' }}>
-        <label>Branch</label>
-        <select value={branchId} onChange={(e) => setBranchId(e.target.value)}>
-          {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
-        </select>
+
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem 1.5rem', alignItems: 'flex-start', marginBottom: '1rem' }}>
+        <fieldset style={{ border: 'none', margin: 0, padding: 0 }}>
+          <legend className="gv-muted" style={{ fontSize: '0.85rem', fontWeight: 500, marginBottom: '0.25rem' }}>Branches</legend>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.25rem 1rem' }}>
+            <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={selected === 'all'}
+                onChange={(e) => setSelected(e.target.checked ? 'all' : branches[0] ? [branches[0].id] : [])}
+              /> All branches
+            </label>
+            {branches.map((b) => (
+              <label key={b.id} style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={selected === 'all' || selected.includes(b.id)}
+                  onChange={(e) => toggleBranch(b.id, e.target.checked)}
+                /> {b.name} ({b.code})
+              </label>
+            ))}
+          </div>
+        </fieldset>
+
+        <div>
+          <div className="gv-muted" style={{ fontSize: '0.85rem', fontWeight: 500, marginBottom: '0.25rem' }}>Period</div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }} role="group" aria-label="Period">
+            {PERIODS.map(([p, label]) => (
+              <button
+                key={p}
+                type="button"
+                className={period === p ? 'gv-btn' : 'gv-btn-secondary'}
+                style={{ width: 'auto' }}
+                aria-pressed={period === p}
+                onClick={() => setPeriod(p)}
+              >{label}</button>
+            ))}
+          </div>
+          {period === 'custom' && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', marginTop: '0.5rem' }}>
+              <div className="gv-field">
+                <label htmlFor="gv-dash-from">From</label>
+                <input id="gv-dash-from" type="date" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} />
+              </div>
+              <div className="gv-field">
+                <label htmlFor="gv-dash-to">To</label>
+                <input id="gv-dash-to" type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} />
+              </div>
+            </div>
+          )}
+        </div>
       </div>
+
+      {selectedIds.length === 0 && <p className="gv-muted">Select at least one branch.</p>}
+      {period === 'custom' && (!from || !to) && selectedIds.length > 0 && (
+        <p className="gv-muted">Select From and To dates.</p>
+      )}
+      {summaryError && <p className="gv-error">{summaryError}</p>}
+      {!s && !summaryError && selectedIds.length > 0 && !(period === 'custom' && (!from || !to)) && (
+        <p className="gv-muted">Loading…</p>
+      )}
+
+      {s && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(22rem, 100%), 1fr))', gap: '1rem', marginBottom: '1.5rem' }}>
+          <Box
+            title="Net Business Position"
+            gold={fmtG(s.net.gold)}
+            amount={fmtRs(s.net.amount)}
+            goldSmall={<Growth value={s.net.growthGoldPct} />}
+            amountSmall={<Growth value={s.net.growthAmountPct} />}
+            footer={selectedIds.length > 1 && s.perBranch.length > 0 ? (
+              <span className="gv-muted">
+                {s.perBranch.map((b) => `${b.name}: ${fmtG(b.netGold)} · ${fmtRs(b.netAmount)}`).join('  |  ')}
+              </span>
+            ) : undefined}
+          />
+          <Box
+            title="Assets"
+            gold={fmtG(s.assets.gold)}
+            amount={fmtRs(s.assets.amount)}
+            goldSmall={splitLine((h) => fmtG(h.gold))}
+            amountSmall={splitLine((h) => fmtRs(h.amount))}
+          />
+          <Box
+            title="Liabilities"
+            gold={fmtG(s.liabilities.gold)}
+            amount={fmtRs(s.liabilities.amount)}
+            footer={s.liabilities.largest ? (
+              <span className="gv-muted">
+                Largest payable: {s.liabilities.largest.name} — {fmtG(s.liabilities.largest.gold)} · {fmtRs(s.liabilities.largest.amount)}
+              </span>
+            ) : undefined}
+          />
+          <Box
+            title="Receivables"
+            gold={fmtG(s.receivables.gold)}
+            amount={fmtRs(s.receivables.amount)}
+            goldSmall={s.receivables.overdueGold > 0
+              ? <span style={{ color: '#b91c1c', fontWeight: 600 }}>Overdue {fmtG(s.receivables.overdueGold)}</span>
+              : 'Overdue 0.000 g'}
+            amountSmall={s.receivables.overdueAmount > 0
+              ? <span style={{ color: '#b91c1c', fontWeight: 600 }}>Overdue {fmtRs(s.receivables.overdueAmount)}</span>
+              : 'Overdue Rs 0.00'}
+            footer={<span className="gv-muted">Part of Assets · Parties with balance: {s.receivables.parties.toLocaleString()}</span>}
+          />
+        </div>
+      )}
+
+      {s && s.missingRateBranchIds.length > 0 && (
+        <p className="gv-muted" style={{ marginTop: '-0.75rem', marginBottom: '1rem' }}>
+          Gold rate not set for {s.missingRateBranchIds.map((id) => branches.find((b) => b.id === id)?.name ?? s.perBranch.find((b) => b.id === id)?.name ?? id).join(', ')} — Amount figures for {s.missingRateBranchIds.length === 1 ? 'that branch' : 'those branches'} exclude gold value.
+        </p>
+      )}
+      {s && selectedIds.length > 1 && s.unallocatedPartyNet && (s.unallocatedPartyNet.gold !== 0 || s.unallocatedPartyNet.amount !== 0) && (
+        <p className="gv-muted" style={{ marginTop: '-0.75rem', marginBottom: '1rem' }}>
+          Unallocated party balance (not tied to a branch): {fmtG(s.unallocatedPartyNet.gold)} · {fmtRs(s.unallocatedPartyNet.amount)}
+        </p>
+      )}
+
       {dashDenied && <p className="gv-muted">The company dashboard is not assigned to your account.</p>}
-      {!dash && !dashDenied && <p className="gv-muted">Loading…</p>}
       {dash && (
         <>
-          <p className="gv-muted">Position for {dash.date}</p>
+          <p className="gv-muted">
+            {branches.find((b) => b.id === detailBranchId)?.name ?? 'Branch'} — position for {dash.date}
+          </p>
           <div className="gv-grid">
             <div className="gv-card" style={{ padding: '1rem' }}>
               <h4 style={{ marginTop: 0 }}>Sales today</h4>
