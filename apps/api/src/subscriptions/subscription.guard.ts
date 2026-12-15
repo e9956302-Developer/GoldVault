@@ -76,7 +76,10 @@ export class SubscriptionGuard implements CanActivate {
     const path: string = req.path ?? '';
     const allowlisted =
       ALLOWLIST_PREFIXES.some((p) => path === p || path.startsWith(`${p}/`)) ||
-      (req.method === 'GET' && (path === '/api/reports' || path.startsWith('/api/reports/')));
+      (req.method === 'GET' && (path === '/api/reports' || path.startsWith('/api/reports/'))) ||
+      // Side-menu company icon stays readable on the renewal path;
+      // logo writes remain gated like other management changes.
+      (req.method === 'GET' && path === '/api/company/logo');
     const today = new Date().toISOString().slice(0, 10);
 
     const companies = await this.db.platformQuery<{ status: string }>(

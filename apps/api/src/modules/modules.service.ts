@@ -570,7 +570,16 @@ export class ModulesService {
   async myCompanyProfile(user: AuthedUser) {
     return this.db.withTenant(user.companyId, async (client) => {
       const comp = await client.query(
-        'SELECT id, name, status, code, software_name, tagline, receipt_footer, theme_key, cnic_threshold, sales_discount_limit_percent, workshop_wastage_method, workshop_wastage_rate FROM companies WHERE id = $1',
+        `SELECT c.id, c.name, c.status, c.code, c.software_name, c.tagline, c.receipt_footer, c.theme_key,
+                c.cnic_threshold, c.sales_discount_limit_percent, c.workshop_wastage_method, c.workshop_wastage_rate,
+                -- Company logo (owner, 15 Dec 2026): only a live logo
+                -- attachment of THIS company counts; anything else is unset.
+                CASE WHEN a.id IS NOT NULL THEN c.logo_attachment_id ELSE NULL END AS logo_attachment_id
+           FROM companies c
+           LEFT JOIN attachments a ON a.id = c.logo_attachment_id
+             AND a.company_id = c.id AND a.entity_table = 'companies'
+             AND a.entity_id = c.id AND a.kind = 'logo' AND a.deleted_at IS NULL
+          WHERE c.id = $1`,
         [user.companyId],
       );
       const branches = await client.query(
@@ -632,8 +641,16 @@ export class ModulesService {
           };
         }
       }
+      const company = comp.rows[0]
+        ? {
+            ...comp.rows[0],
+            // apiRaw-relative (web prepends /api); null -> empty
+            // placeholder beside the company name on the side menu.
+            logo_url: comp.rows[0].logo_attachment_id ? '/company/logo' : null,
+          }
+        : null;
       return {
-        company: comp.rows[0] ?? null, branches: branches.rows, device, canSetTheme,
+        company, branches: branches.rows, device, canSetTheme,
         homeBranch, defaultPlan: def.rows[0] ?? null, subscriptionAlert,
       };
     });

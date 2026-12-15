@@ -251,6 +251,10 @@ export function assertPanelAccess(user: AuthedUser, method: string, rawPath: str
 
   if (SHARED_PREFIXES.some((p) => path === p || path.startsWith(`${p}/`))) return;
   if (path === 'company/profile') return;
+  // Company logo read: every signed-in user of the company sees the icon
+  // beside the company name on the side menu (owner, 15 Dec 2026).
+  // Upload/remove stay on the management surface below.
+  if (path === 'company/logo' && verb === 'GET') return;
   if (path.startsWith('admin/')) return; // requirePlatform in services
 
   // Management surface.

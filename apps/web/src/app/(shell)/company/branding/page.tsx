@@ -1,25 +1,36 @@
 'use client';
 import { ShortcutGuide } from '../page-shortcuts';
-import { useEffect, useState } from 'react';
-import { api } from '@/lib/api';
+import { useEffect, useRef, useState } from 'react';
+import { api, apiRaw } from '@/lib/api';
 import { GV_THEMES, applyGvTheme } from '@/lib/theme';
+import { CompanyLogoMark } from '@/components/company-logo';
+import { ConfirmAction } from '@/components/record-actions';
 
-// Company Profile & Branding. The profile endpoint (GET /company/profile)
-// exposes the company's identity, branding and settings, but there is NO
-// company-side update route — branding is edited by the GoldVault operator
-// from the SaaS Admin side (SB1 lifecycle PATCH /admin/companies/:id). This
-// page is therefore an honest read-only view with a live preview of how the
-// branding appears in the app header and on printed vouchers, plus the
-// operator copy, instead of a form that could never save.
+// Company Profile & Branding. Theme and company icon are the company's
+// own to change (owner, 15 Dec 2026): the icon shows on top of the side
+// menu before the company name, with an empty placeholder place until
+// one is added. The remaining branding values are edited by the
+// GoldVault operator from the SaaS Admin side, so they stay read-only
+// here with a live preview.
+//
+// Company icon contract (API lane, same plan):
+//   GET    /company/profile -> company.logo_attachment_id,
+//                              company.logo_url ('/company/logo'|null),
+//                              canManageLogo (falls back to canSetTheme)
+//   GET    /company/logo    bearer -> image blob (404 when none)
+//   POST   /company/logo    multipart "file", PNG/JPEG/WebP, max 2 MB,
+//                           Owner / company_admin.manage only
+//   DELETE /company/logo    optional reason
 
 interface Company {
   id: string; name: string; status: string; code: string | null;
   software_name: string | null; tagline: string | null; receipt_footer: string | null;
   cnic_threshold: string | null; sales_discount_limit_percent: string | null;
   workshop_wastage_method: string | null; workshop_wastage_rate: string | null;
+  logo_attachment_id?: string | null; logo_url?: string | null;
 }
 interface Branch { id: string; name: string; code: string; is_opened: boolean }
-interface Profile { company: (Company & { theme_key?: string | null }) | null; branches: Branch[]; canSetTheme?: boolean }
+interface Profile { company: (Company & { theme_key?: string | null }) | null; branches: Branch[]; canSetTheme?: boolean; canManageLogo?: boolean }
 
 const STATUS_LABEL: Record<string, string> = {
   active: 'Active',
@@ -41,6 +52,67 @@ export default function BrandingPage() {
   const [error, setError] = useState('');
   const [themeBusy, setThemeBusy] = useState('');
   const [themeMsg, setThemeMsg] = useState('');
+  const [logoBusy, setLogoBusy] = useState(false);
+  const [logoMsg, setLogoMsg] = useState('');
+  const [logoPreview, setLogoPreview] = useState<string | null>(null);
+  const [confirmRemoveLogo, setConfirmRemoveLogo] = useState(false);
+  const logoInputRef = useRef<HTMLInputElement>(null);
+
+  const MAX_LOGO_BYTES = 2 * 1024 * 1024;
+  async function uploadLogo(file: File) {
+    setLogoMsg(''); setError('');
+    if (!/^image\/(png|jpeg|webp)$/.test(file.type)) {
+      setError('Company icon must be a PNG, JPG or WebP image.');
+      return;
+    }
+    if (file.size > MAX_LOGO_BYTES) {
+      setError(`Company icon is ${(file.size / 1024 / 1024).toFixed(1)} MB — the limit is 2 MB.`);
+      return;
+    }
+    const preview = URL.createObjectURL(file);
+    setLogoPreview(preview);
+    setLogoBusy(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = await apiRaw('/company/logo', { method: 'POST', body: fd });
+      const body = await res.json().catch(() => ({}));
+      setProfile((p) => (p && p.company ? {
+        ...p,
+        company: {
+          ...p.company,
+          logo_attachment_id: body.logo_attachment_id ?? body.company?.logo_attachment_id ?? p.company.logo_attachment_id ?? null,
+          logo_url: body.logo_url ?? body.company?.logo_url ?? null,
+        },
+      } : p));
+      // Re-read the profile so the saved icon (not just the local
+      // preview) is what shows here and on the menu at next load.
+      try { setProfile(await api<Profile>('/company/profile')); } catch { /* preview stays */ }
+      setLogoMsg('Company icon saved — it shows on top of the menu before the company name.');
+    } catch (err: any) {
+      setError(err.message);
+      setLogoPreview(null);
+    } finally {
+      setLogoBusy(false);
+      URL.revokeObjectURL(preview);
+      setLogoPreview(null);
+      if (logoInputRef.current) logoInputRef.current.value = '';
+    }
+  }
+
+  async function removeLogo() {
+    setLogoBusy(true); setLogoMsg(''); setError('');
+    try {
+      await api('/company/logo', { method: 'DELETE', body: JSON.stringify({}) });
+      setProfile((p) => (p && p.company
+        ? { ...p, company: { ...p.company, logo_attachment_id: null, logo_url: null } }
+        : p));
+      try { setProfile(await api<Profile>('/company/profile')); } catch { /* local state already cleared */ }
+      setLogoMsg('Company icon removed — the empty place shows on top of the menu.');
+    } catch (err: any) { setError(err.message); }
+    setLogoBusy(false);
+    setConfirmRemoveLogo(false);
+  }
 
   async function chooseTheme(key: string) {
     setThemeBusy(key); setThemeMsg(''); setError('');
@@ -62,6 +134,8 @@ export default function BrandingPage() {
 
   const c = profile?.company;
   const softwareName = c?.software_name?.trim() ? c.software_name : 'GoldVault';
+  const canManageLogo = profile?.canManageLogo ?? profile?.canSetTheme ?? false;
+  const hasLogo = !!(c?.logo_attachment_id || c?.logo_url);
 
   return (
     <div>
@@ -71,6 +145,54 @@ export default function BrandingPage() {
 
       {c && (
         <>
+          <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
+            <h3 style={{ marginTop: 0 }}>Company icon</h3>
+            {logoMsg && <p className="gv-ok" role="status">{logoMsg}</p>}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem', flexWrap: 'wrap' }}>
+              {logoPreview ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img className="gv-company-logo" style={{ width: '3.4rem', height: '3.4rem' }} src={logoPreview} alt={`${c.name} logo preview`} />
+              ) : (
+                <CompanyLogoMark company={c} companyName={c.name} className="gv-company-logo-lg" />
+              )}
+              <span style={{ minWidth: 0 }}>
+                <strong style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {c.name}{c.code ? ` [${c.code}]` : ''}
+                </strong>
+                <span className="gv-muted">{hasLogo ? 'Icon added' : 'No icon added — empty place shows on the menu'}</span>
+              </span>
+              <span style={{ flex: 1 }} />
+              <input
+                ref={logoInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                aria-label="Choose company icon image"
+                style={{ display: 'none' }}
+                onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadLogo(f); }}
+              />
+              <button
+                type="button"
+                className="gv-btn"
+                style={{ width: 'auto' }}
+                disabled={!canManageLogo || logoBusy}
+                onClick={() => logoInputRef.current?.click()}
+              >
+                {logoBusy ? 'Saving…' : hasLogo ? 'Change icon' : 'Add icon'}
+              </button>
+              {hasLogo && (
+                <button
+                  type="button"
+                  className="gv-btn-secondary"
+                  disabled={!canManageLogo || logoBusy}
+                  onClick={() => setConfirmRemoveLogo(true)}
+                >
+                  Remove icon
+                </button>
+              )}
+            </div>
+            {!canManageLogo && <p className="gv-muted" style={{ marginBottom: 0 }}>Only a company admin can change the company icon.</p>}
+          </div>
+
           <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
             <h3 style={{ marginTop: 0 }}>Website theme</h3>
             {themeMsg && <p className="gv-ok" role="status">{themeMsg}</p>}
@@ -110,7 +232,7 @@ export default function BrandingPage() {
 
           <div style={{ border: '1px solid var(--gv-line)', borderLeft: '0.25rem solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '0.75rem 1rem', marginBottom: '1.25rem', background: 'var(--gv-surface)' }}>
             <strong>Set by the GoldVault operator</strong>{' '}
-            <span className="gv-muted">— the details below are changed by the operator; the website theme above is yours to choose.</span>
+            <span className="gv-muted">— the details below are changed by the operator; the company icon and website theme above are yours to choose.</span>
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(22rem, 100%), 1fr))', gap: '1.25rem', marginBottom: '1.25rem' }}>
@@ -154,8 +276,8 @@ export default function BrandingPage() {
                       ? <span style={{ whiteSpace: 'pre-wrap' }}>{c.receipt_footer}</span>
                       : <span className="gv-muted">Not set</span>}
                   </Row>
-                  <Row label="Logo">
-                    <span className="gv-muted">Held by the operator.</span>
+                  <Row label="Company icon">
+                    {hasLogo ? 'Added' : <span className="gv-muted">Not added</span>}
                   </Row>
                 </tbody>
               </table>
@@ -166,8 +288,12 @@ export default function BrandingPage() {
           <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
             <h3 style={{ marginTop: 0 }}>Preview</h3>
             <div style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', overflow: 'hidden' }}>
-              <div className="gv-header">
+              <div className="gv-header" style={{ paddingLeft: '1.25rem' }}>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img className="gv-header-brand-icon" src="/brand/icon-192.webp" alt="" width={192} height={192} />
                 <span className="gv-brand">{softwareName}</span>
+                <span className="gv-header-sep" aria-hidden="true">·</span>
+                <CompanyLogoMark company={c} companyName={c.name} />
                 <span className="gv-company">
                   {c.name}{c.code ? ` [${c.code}]` : ''}{profile.branches[0] ? ` — ${profile.branches[0].name}` : ''}
                 </span>
@@ -210,6 +336,17 @@ export default function BrandingPage() {
             </table>
           </div>
         </>
+      )}
+      {confirmRemoveLogo && c && (
+        <ConfirmAction
+          title="Remove company icon"
+          impact={`The icon for ${c.name} will be removed. The empty place will show on top of the menu before the company name.`}
+          confirmLabel="Remove icon"
+          busyLabel="Removing…"
+          busy={logoBusy}
+          onConfirm={removeLogo}
+          onCancel={() => setConfirmRemoveLogo(false)}
+        />
       )}
     </div>
   );

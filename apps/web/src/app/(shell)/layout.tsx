@@ -4,6 +4,7 @@ import { useRouter, usePathname } from 'next/navigation';
 import { api, getToken, setToken } from '@/lib/api';
 import { applyGvTheme } from '@/lib/theme';
 import NotificationBell from '@/components/notification-bell';
+import { CompanyLogoMark } from '@/components/company-logo';
 import { ShortcutKeysHost } from '@/components/shortcut-keys';
 
 // Separate report pages under Insights (owner, 15 Dec 2026): one page
@@ -98,7 +99,7 @@ const ROUTE_TITLES: Record<string, string> = {
 };
 
 interface Profile {
-  company: { id: string; name: string; status: string; code?: string | null; software_name?: string | null; tagline?: string | null; theme_key?: string | null } | null;
+  company: { id: string; name: string; status: string; code?: string | null; software_name?: string | null; tagline?: string | null; theme_key?: string | null; logo_attachment_id?: string | null; logo_url?: string | null } | null;
   branches: { id: string; name: string; code: string; is_opened: boolean }[];
   device: { id: string; label: string | null } | null;
   canSetTheme?: boolean;
@@ -573,7 +574,16 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
             <path d="M4 6.5h16M4 12h16M4 17.5h16" />
           </svg>
         </button>
-        <span className="gv-brand">{profile.company?.software_name || 'GoldVault'}</span>
+        {/* GoldVault icon + name above the menu (owner, 15 Dec 2026):
+            block width = menu width; rail = icon only + tooltip. */}
+        <span
+          className={`gv-header-brand${collapsed ? ' is-rail' : ''}`}
+          title={profile.company?.software_name || 'GoldVault'}
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img className="gv-header-brand-icon" src="/brand/icon-192.webp" alt="" width={192} height={192} />
+          <span className="gv-header-brand-name">{profile.company?.software_name || 'GoldVault'}</span>
+        </span>
         <span className="gv-header-sep" aria-hidden="true">·</span>
         <h1 className="gv-page-name" title={pageName}>{pageName}</h1>
         <span className="spacer" />
@@ -609,19 +619,10 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
               </svg>
             </button>
           </div>
-          {/* Application icon + name at the top of the menu (owner,
-              15 Dec 2026), above the company/branch lines; collapsed
-              rail shows the icon only with a tooltip. */}
-          <div
-            className="gv-nav-brand"
-            title={profile.company?.software_name || 'GoldVault'}
-            onMouseEnter={(e) => { if (collapsed) setRailTip({ label: profile.company?.software_name || 'GoldVault', top: e.currentTarget.getBoundingClientRect().top + e.currentTarget.offsetHeight / 2 }); }}
-            onMouseLeave={() => setRailTip(null)}
-          >
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img className="gv-nav-brand-icon" src="/brand/icon-192.webp" alt="GoldVault" width={192} height={192} />
-            <span className="gv-nav-brand-name">{profile.company?.software_name || 'GoldVault'}</span>
-          </div>
+          {/* Top of the menu = company icon + company name (owner,
+              15 Dec 2026); empty placeholder place when the company
+              has not added an icon. GoldVault brand lives in the
+              header above the menu, not here. */}
           {companyLine && (
             <div
               className="gv-nav-company"
@@ -629,7 +630,7 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
               onMouseEnter={(e) => { if (collapsed) setRailTip({ label: branchLine ? `${companyLine} — ${branchLine}` : companyLine, top: e.currentTarget.getBoundingClientRect().top + e.currentTarget.offsetHeight / 2 }); }}
               onMouseLeave={() => setRailTip(null)}
             >
-              <span className="gv-nav-company-initial" aria-hidden="true">{companyLine.charAt(0).toUpperCase()}</span>
+              <CompanyLogoMark company={profile.company} companyName={profile.company?.name} />
               <span className="gv-nav-company-text">
                 <span className="gv-nav-company-name">{companyLine}</span>
                 {branchLine && <span className="gv-nav-company-branch">{branchLine}</span>}

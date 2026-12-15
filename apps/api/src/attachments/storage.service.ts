@@ -31,6 +31,16 @@ export class StorageService {
     return fs.readFile(path.join(this.root, storageKey));
   }
 
+  /** Remove a stored file (orphan cleanup after a failed transaction).
+   *  Refuses keys that resolve outside the storage root. */
+  async delete(storageKey: string): Promise<void> {
+    const full = path.resolve(this.root, storageKey);
+    if (!full.startsWith(path.resolve(this.root) + path.sep)) {
+      throw new Error('Storage key outside storage root');
+    }
+    await fs.rm(full, { force: true });
+  }
+
   async copyToCompany(storageKey: string, targetCompanyId: string): Promise<StoredFile> {
     const data = await this.get(storageKey);
     const base = storageKey.split('/').slice(1).join('/');

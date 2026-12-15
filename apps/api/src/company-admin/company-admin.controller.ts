@@ -1,6 +1,9 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Query, Res, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { IsArray, IsBoolean, IsEmail, IsOptional, IsString, IsUUID, MinLength } from 'class-validator';
+import { Response } from 'express';
 import { CompanyAdminService } from './company-admin.service';
+import { CompanyLogoService, COMPANY_LOGO_MAX_BYTES } from './company-logo.service';
 import { CurrentUser } from '../auth/decorators';
 import { AuthedUser } from '../auth/auth.types';
 
@@ -48,10 +51,39 @@ class DeleteRoleDto {
 class SetRightsDto {
   @IsArray() @IsString({ each: true }) rights: string[];
 }
+class RemoveLogoDto {
+  @IsOptional() @IsString() reason?: string;
+}
 
 @Controller('company')
 export class CompanyAdminController {
-  constructor(private readonly admin: CompanyAdminService) {}
+  constructor(
+    private readonly admin: CompanyAdminService,
+    private readonly logo: CompanyLogoService,
+  ) {}
+
+  // ---------- company logo/icon (owner, 15 Dec 2026) ----------
+  // GET is readable by every signed-in user of the company (side-menu
+  // icon beside the company name); writes are Owner/company_admin.manage
+  // only, enforced in CompanyLogoService.
+  @Get('logo')
+  async getLogo(@CurrentUser() user: AuthedUser, @Res() res: Response) {
+    const file = await this.logo.download(user);
+    res.setHeader('Content-Type', file.mimeType);
+    res.setHeader('Content-Disposition', `inline; filename="${file.fileName.replace(/"/g, '')}"`);
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.setHeader('ETag', `"${file.attachmentId}"`);
+    res.send(file.data);
+  }
+  @Post('logo')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: COMPANY_LOGO_MAX_BYTES } }))
+  uploadLogo(@CurrentUser() user: AuthedUser, @UploadedFile() file: any) {
+    return this.logo.upload(user, file);
+  }
+  @Delete('logo')
+  removeLogo(@CurrentUser() user: AuthedUser, @Body() dto: RemoveLogoDto) {
+    return this.logo.remove(user, dto?.reason);
+  }
 
   // ---------- branches (edit only — SaaS Admin adds branches, owner 11 Dec 2026) ----------
   @Get('branches')
