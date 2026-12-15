@@ -1691,3 +1691,37 @@ html[data-gv-theme="midnight"] .gv-profile-item-icon {
   .gv-menu-btn, .gv-notif-bell { width: 2.2rem; height: 2.2rem; }
   .gv-profile-btn .gv-avatar-sm { width: 1.9rem; height: 1.9rem; }
 }
+
+/* Favourites pinning + click-only groups (owner, 15 Dec 2026):
+   pin button on each menu row (hover/focus visible, pinned always
+   shown), Favourites block under Dashboard, rail tooltips immediate. */
+.gv-nav-row { display: flex; align-items: center; min-width: 0; }
+.gv-nav-row .gv-nav-link { flex: 1 1 auto; min-width: 0; }
+.gv-nav-pin {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 1.7rem; height: 1.7rem; padding: 0; margin-right: 0.15rem;
+  background: none; border: 0; border-radius: var(--gv-radius);
+  color: var(--gv-muted); cursor: pointer; opacity: 0;
+  transition: background 120ms ease, color 120ms ease;
+}
+.gv-nav-pin svg { width: 0.95rem; height: 0.95rem; }
+.gv-nav-row:hover .gv-nav-pin, .gv-nav-row:focus-within .gv-nav-pin { opacity: 1; }
+.gv-nav-pin:hover { background: var(--gv-surface-2); color: var(--gv-ink); }
+.gv-nav-pin.is-pinned { opacity: 1; color: var(--gv-accent-strong); }
+.gv-nav-pin:focus-visible { opacity: 1; outline: 2px solid var(--gv-accent); outline-offset: 1px; }
+.gv-nav-favourites-heading { cursor: default; }
+.gv-nav-favourites-heading:hover { background: none; color: var(--gv-muted); }
+.gv-nav-fav-notice {
+  flex: none; margin: 0.4rem 0.5rem 0; font-size: 0.82rem; line-height: 1.35;
+  color: var(--gv-muted);
+}
+.gv-nav-tooltip { transition: none; animation: none; }
+.gv-sidebar.is-rail .gv-nav-pin { display: none; }
+.gv-sidebar.is-rail .gv-nav-row .gv-nav-link { justify-content: center; }
+@media (max-width: 64rem) {
+  /* Touch drawer: no hover, so pins stay visible. */
+  .gv-nav-pin { opacity: 0.55; }
+  .gv-nav-pin.is-pinned { opacity: 1; }
+  .gv-sidebar.is-rail .gv-nav-pin { display: inline-flex; }
+  .gv-sidebar.is-rail .gv-nav-row .gv-nav-link { justify-content: flex-start; }
+}

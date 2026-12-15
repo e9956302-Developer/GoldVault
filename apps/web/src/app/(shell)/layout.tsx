@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import { api, getToken, setToken } from '@/lib/api';
 import { applyGvTheme } from '@/lib/theme';
@@ -21,6 +21,8 @@ const REPORT_PAGES: { href: string; label: string; pageKey: string }[] = [
   { href: '/reports/registers', label: 'Registers', pageKey: 'reports.registers' },
   { href: '/reports/print-templates', label: 'Print Templates', pageKey: 'reports.print_templates' },
 ];
+
+const MAX_FAVOURITES = 8;
 
 // Sidebar icons (build-standards Rule 13, owner 10 Dec 2026): one
 // thin-line SVG per nav link, currentColor, decorative — the label (or
@@ -151,11 +153,14 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
   // early return below — a hook after that return changes the hook count
   // when navigating from / into the app and crashes the shell.
   const [openGroup, setOpenGroup] = useState<string | null>(null);
-  // A click/tap/keyboard toggle pins the group open; hover only previews.
-  // Without the pin, the mouseenter that precedes every mouse click would
-  // open the group and the click would immediately close it again.
-  const [pinnedGroup, setPinnedGroup] = useState<string | null>(null);
-  useEffect(() => { setOpenGroup(null); setPinnedGroup(null); }, [pathname]);
+  // Click-only groups (owner, 15 Dec 2026): hover NEVER expands a
+  // section — it only highlights. null = resting state (the section
+  // holding the current page); '' = user closed every section.
+  useEffect(() => { setOpenGroup(null); }, [pathname]);
+  // Favourites (owner, 15 Dec 2026): hrefs pinned by this account,
+  // in pin order, loaded from the server so they follow the account.
+  const [favourites, setFavourites] = useState<string[]>([]);
+  const [favNotice, setFavNotice] = useState('');
   // Interactive sidebar (build-standards Rule 13, owner 10 Dec 2026):
   // collapsible icon rail on desktop (persisted), slide-over drawer at
   // <=64rem. Breakpoints override the persisted rail choice — the drawer
@@ -261,6 +266,21 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
       .catch(() => { if (alive) setReportGrants({ ready: true, granted: new Set<string>() }); });
     return () => { alive = false; };
   }, [me, pathname, reportGrants.ready]);
+
+  useEffect(() => {
+    if (!me || pathname === '/') return;
+    let alive = true;
+    api<any>('/auth/favourites')
+      .then((res) => {
+        if (!alive) return;
+        // Exact contract: { favourites: [{href,label,page_key,
+        // sort_order}], count, max: 8 } in pin order.
+        const list = res?.favourites ?? [];
+        setFavourites(list.map((f: any) => f?.href).filter(Boolean).slice(0, res?.max ?? MAX_FAVOURITES));
+      })
+      .catch(() => { /* favourites are an enhancement; menu works without */ });
+    return () => { alive = false; };
+  }, [me, pathname]);
 
   // Shortcut keys (owner, 15 Dec 2026): ONE global handler lives in
   // <ShortcutKeysHost/> (components/shortcut-keys.tsx), mounted in
@@ -566,9 +586,10 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
       ? !pathname.startsWith('/admin')
       : !reportPending
         && (pathname.startsWith('/admin') || (guardHref !== null && !linkVisible(guardHref)));
-  // Sidebar sections stay collapsed to their headings; hovering (or tapping /
-  // keyboard-toggling) a heading slides its pages open. The section holding
-  // the current page is the resting state and its heading is tinted.
+  // Sidebar sections stay collapsed to their headings; CLICKING a
+  // heading slides its pages open (hover never expands — owner,
+  // 15 Dec 2026). The section holding the current page is the resting
+  // state and its heading is tinted.
   const activeGroup = visibleGroups.find((g) => g.links.some(([href]) => isActive(href)))?.title ?? visibleGroups[0]?.title ?? '';
   // SaaS Admin (owner, 6 Dec 2026): the Admin menu is FLAT — every page
   // listed at all times, no hover-to-open sections. Other accounts keep
@@ -585,6 +606,30 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
     ? `${profile.company.name}${profile.company.code ? ` [${profile.company.code}]` : ''}`
     : '';
   const branchLine = !isAdmin && homeBranch ? homeBranch.name : '';
+  const toggleFavourite = async (href: string, text: string) => {
+    const pinned = favourites.includes(href);
+    if (!pinned && favourites.length >= MAX_FAVOURITES) {
+      setFavNotice(`Favourites full (${MAX_FAVOURITES}) — unpin a page first.`);
+      return;
+    }
+    const previous = favourites;
+    setFavourites(pinned ? favourites.filter((h) => h !== href) : [...favourites, href]);
+    setFavNotice('');
+    try {
+      // Exact contract: POST {href} pins, POST /unpin {href} unpins.
+      if (pinned) await api('/auth/favourites/unpin', { method: 'POST', body: JSON.stringify({ href }) });
+      else await api('/auth/favourites', { method: 'POST', body: JSON.stringify({ href }) });
+    } catch (err: any) {
+      setFavourites(previous);
+      setFavNotice(err?.message ?? `Could not ${pinned ? 'unpin' : 'pin'} ${text}.`);
+    }
+  };
+  // Favourite rows resolve back to visible menu links: a revoked grant
+  // hides the favourite automatically; Dashboard itself is never pinned
+  // (it already heads the menu).
+  const favouriteLinks = favourites
+    .map((favHref) => navGroups.flatMap((g) => g.links).find(([href]) => href === favHref))
+    .filter((l): l is [string, string] => !!l && l[0] !== '/company' && l[0] !== '/admin' && linkVisible(l[0]));
   const identity: ShellIdentity = {
     name: identityPatch.name ?? me.name ?? me.fullName ?? me.displayName ?? me.roles[0] ?? 'My Account',
     designation: identityPatch.designation ?? me.designation ?? me.roles.join(' · '),
@@ -643,7 +688,6 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
           id="gv-primary-nav"
           aria-label="Primary navigation"
           className={`gv-sidebar${collapsed ? ' is-rail' : ''}${drawerOpen ? ' is-open' : ''}`}
-          onMouseLeave={() => { if (!isAdmin && !collapsed) { setOpenGroup(null); setPinnedGroup(null); } }}
         >
           <div className="gv-nav-drawer-head">
             <span className="gv-nav-drawer-brand">
@@ -685,50 +729,90 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
           {visibleGroups.map((g) => {
             const open = shownGroup === g.title;
             const hasActive = g.title === activeGroup;
-            const links = g.links.map(([href, text]) => (
-              <a
-                key={href}
-                href={href}
-                title={text}
-                data-label={text}
-                aria-current={isActive(href) ? 'page' : undefined}
-                className={`gv-nav-link${isActive(href) ? ' active' : ''}`}
-                onClick={() => setDrawerOpen(false)}
-                onMouseEnter={(e) => { if (collapsed) setRailTip({ label: text, top: e.currentTarget.getBoundingClientRect().top + e.currentTarget.offsetHeight / 2 }); }}
-                onMouseLeave={() => setRailTip(null)}
-                onFocus={(e) => { if (collapsed) setRailTip({ label: text, top: e.currentTarget.getBoundingClientRect().top + e.currentTarget.offsetHeight / 2 }); }}
-                onBlur={() => setRailTip(null)}
-              >
-                <NavIcon href={href} />
-                <span className="gv-nav-label">{text}</span>
-              </a>
-            ));
+            const renderRow = (href: string, text: string, inFavourites: boolean) => {
+              const pinned = favourites.includes(href);
+              const pinnable = href !== '/company' && href !== '/admin';
+              return (
+                <div className="gv-nav-row" key={`${inFavourites ? 'fav-' : ''}${href}`}>
+                  <a
+                    href={href}
+                    title={text}
+                    data-label={text}
+                    aria-current={!inFavourites && isActive(href) ? 'page' : undefined}
+                    className={`gv-nav-link${isActive(href) ? ' active' : ''}`}
+                    onClick={() => setDrawerOpen(false)}
+                    onMouseEnter={(e) => { if (collapsed) setRailTip({ label: text, top: e.currentTarget.getBoundingClientRect().top + e.currentTarget.offsetHeight / 2 }); }}
+                    onMouseLeave={() => setRailTip(null)}
+                    onFocus={(e) => { if (collapsed) setRailTip({ label: text, top: e.currentTarget.getBoundingClientRect().top + e.currentTarget.offsetHeight / 2 }); }}
+                    onBlur={() => setRailTip(null)}
+                  >
+                    <NavIcon href={href} />
+                    <span className="gv-nav-label">{text}</span>
+                  </a>
+                  {pinnable && (
+                    <button
+                      type="button"
+                      className={`gv-nav-pin${pinned ? ' is-pinned' : ''}`}
+                      aria-pressed={pinned}
+                      aria-label={pinned ? `Unpin ${text} from favourites` : `Pin ${text} to favourites`}
+                      title={pinned ? 'Unpin from favourites' : 'Pin to favourites'}
+                      onClick={() => toggleFavourite(href, text)}
+                    >
+                      <svg viewBox="0 0 24 24" fill={pinned ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <path d="M9 4h6l-1 7 3.5 3.5H6.5L10 11Z" /><path d="M12 14.5V21" />
+                      </svg>
+                    </button>
+                  )}
+                </div>
+              );
+            };
+            const links = g.links.map(([href, text]) => renderRow(href, text, false));
+            // Favourites block directly under Dashboard (owner,
+            // 15 Dec 2026); empty = no block, no heading.
+            const favouritesBlock = favouriteLinks.length > 0 ? (
+              <div className="gv-nav-group gv-nav-favourites" key="favourites">
+                <div className="gv-nav-heading gv-nav-favourites-heading" aria-hidden="true"><span>Favourites</span></div>
+                <div className="gv-nav-links open">
+                  <div className="gv-nav-links-inner">
+                    {favouriteLinks.map(([href, text]) => renderRow(href, text, true))}
+                  </div>
+                </div>
+              </div>
+            ) : null;
             if (isAdmin || g.flat) {
               // SaaS Admin: every page is a main menu — one flat list of
               // plain names, no group heading, nothing nested. The
               // Dashboard link at the top is likewise headingless.
+              // Favourites sit directly under Dashboard.
               return (
-                <div className="gv-nav-group" key={g.title}>
-                  <div className="gv-nav-links open">
-                    <div className="gv-nav-links-inner">{links}</div>
+                <Fragment key={g.title || 'dashboard'}>
+                  <div className="gv-nav-group">
+                    <div className="gv-nav-links open">
+                      <div className="gv-nav-links-inner">
+                        {isAdmin ? links.slice(0, 1) : links}
+                      </div>
+                    </div>
                   </div>
-                </div>
+                  {favouritesBlock}
+                  {isAdmin && links.length > 1 && (
+                    <div className="gv-nav-group" key={`${g.title}-rest`}>
+                      <div className="gv-nav-links open">
+                        <div className="gv-nav-links-inner">{links.slice(1)}</div>
+                      </div>
+                    </div>
+                  )}
+                </Fragment>
               );
             }
             return (
-              <div
-                className="gv-nav-group"
-                key={g.title}
-                onMouseEnter={() => { if (!collapsed) setOpenGroup(g.title); }}
-              >
+              <Fragment key={g.title}>
+              {g === visibleGroups[0] && !visibleGroups.some((v) => v.flat) && !isAdmin && favouritesBlock}
+              <div className="gv-nav-group" key={g.title}>
                 <button
                   type="button"
                   className={`gv-nav-heading${hasActive ? ' has-active' : ''}`}
                   aria-expanded={open}
-                  onClick={() => {
-                    if (pinnedGroup === g.title) { setPinnedGroup(null); setOpenGroup(''); }
-                    else { setPinnedGroup(g.title); setOpenGroup(g.title); }
-                  }}
+                  onClick={() => setOpenGroup(open ? '' : g.title)}
                 >
                   <span>{g.title}</span>
                   <span className={`gv-nav-chevron${open ? ' open' : ''}`} aria-hidden="true" />
@@ -737,9 +821,11 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
                   <div className="gv-nav-links-inner">{links}</div>
                 </div>
               </div>
+              </Fragment>
             );
           })}
           </div>
+          {favNotice && <p className="gv-nav-fav-notice" role="status">{favNotice}</p>}
           <div className="gv-sidebar-foot">
             {/* Name + designation at the bottom of the side menu
                 (owner, 15 Dec 2026), pinned below the scrolling nav. */}
