@@ -24,6 +24,13 @@ export interface ModulePage {
 }
 
 export const MODULE_PAGES: Record<string, ModulePage[]> = {
+  // Dashboard (owner, 15 Dec 2026): a separate grantable page so its
+  // access can be granted/revoked per role and per person like any
+  // other page. It is in EVERY plan/package (foundation — never
+  // module-gated in rights.ts, force-included in plan/company grants),
+  // so package availability is unchanged; only the dashboard.view
+  // right decides who sees it.
+  dashboard: [{ page_key: 'dashboard', display_name: 'Dashboard' }],
   gold_cast: [{ page_key: 'gold_cast', display_name: 'Gold Cast' }],
   gold_cast_jewellery: [{ page_key: 'gold_cast_jewellery', display_name: 'Gold Cast Jewellery' }],
   jewellery_order: [{ page_key: 'jewellery_order', display_name: 'Jewellery Order' }],
@@ -80,6 +87,9 @@ export const MODULE_PAGES: Record<string, ModulePage[]> = {
   ],
   sharing: [{ page_key: 'sharing', display_name: 'Design Library' }],
 };
+
+/** Pages granted by every plan/package, whatever else it contains. */
+export const ALWAYS_GRANTED_PAGE_KEYS: string[] = ['dashboard'];
 
 export const MODULE_KEYS_WITH_PAGES: string[] = Object.keys(MODULE_PAGES);
 

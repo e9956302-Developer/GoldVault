@@ -123,14 +123,17 @@ export interface LoginResult {
 
 /**
  * Where an account lands when it opens the app: SaaS Admin -> the Admin
- * dashboard; a Company Admin account (holds '*' or any company_admin.*
- * right) -> the Company Dashboard; everyone else -> the Modules page.
+ * dashboard; an account holding the Dashboard grant (dashboard.view,
+ * or Owner '*') -> the Company Dashboard; everyone else -> the
+ * Modules page, never a refused Dashboard (owner, 15 Dec 2026:
+ * Dashboard is granted separately, company_admin alone no longer
+ * implies it).
  */
 export function landingPathFor(me: { roles?: string[]; rights?: string[] } | null | undefined): string {
   if (!me) return '/home';
   if ((me.roles ?? []).includes('SaaS Admin')) return '/admin';
   const rights = me.rights ?? [];
-  if (rights.includes('*') || rights.some((k) => k.startsWith('company_admin.'))) return '/company';
+  if (rights.includes('*') || rights.includes('dashboard.view')) return '/company';
   return '/home';
 }
 

@@ -15,6 +15,7 @@ ON CONFLICT DO NOTHING;
 
 -- The ONE module registry (spec sections 4, 5, 6, 7, 9, 16).
 INSERT INTO module_registry (module_key, display_name, sort_order) VALUES
+  ('dashboard',            'Dashboard',                 5),
   ('gold_cast',            'Gold Cast',                 10),
   ('gold_cast_jewellery',  'Gold Cast Jewellery',       20),
   ('jewellery_order',      'Jewellery Order',           30),

@@ -10,6 +10,7 @@ import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthedUser } from '../auth/auth.types';
 import {
+  ALWAYS_GRANTED_PAGE_KEYS,
   allPagesForModules,
   deriveModules,
   isKnownPageKey,
@@ -155,17 +156,21 @@ export class SubscriptionsService {
   }
 
   /** Resolve a plan write to its page list + derived module list. pageKeys
-   *  wins when present; otherwise moduleKeys expand to all of their pages. */
+   *  wins when present; otherwise moduleKeys expand to all of their pages.
+   *  Dashboard is in every plan (owner, 15 Dec 2026 — separate grantable
+   *  page, package availability unchanged), so it is force-included
+   *  however the plan was written. */
   private async resolvePlanPages(
     client: PoolClient,
     dto: { moduleKeys?: string[]; pageKeys?: string[] },
   ): Promise<{ pageKeys: string[]; moduleKeys: string[] }> {
     if (dto.pageKeys !== undefined) {
-      const pageKeys = this.validatePageKeys(dto.pageKeys);
+      const pageKeys = [...new Set([...this.validatePageKeys(dto.pageKeys), ...ALWAYS_GRANTED_PAGE_KEYS])];
       return { pageKeys, moduleKeys: deriveModules(pageKeys) };
     }
     const moduleKeys = await this.validateModuleKeys(client, dto.moduleKeys ?? []);
-    return { pageKeys: allPagesForModules(moduleKeys), moduleKeys };
+    const pageKeys = [...new Set([...allPagesForModules(moduleKeys), ...ALWAYS_GRANTED_PAGE_KEYS])];
+    return { pageKeys, moduleKeys: deriveModules(pageKeys) };
   }
 
   private async writePlanGrants(client: PoolClient, planId: string, pageKeys: string[], moduleKeys: string[]) {

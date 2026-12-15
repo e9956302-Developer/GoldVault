@@ -99,6 +99,8 @@ export const ACTION_REGISTRY = {
   markUnread: { color: '#7e22ce', icon: actionIcon(['M4 6h16v12H4Z', 'm4 7 8 6 8-6']) },
   dismiss: { color: '#71717a', icon: actionIcon(['M18 6 6 18', 'm6 6 12 12']) },
   markContacted: { color: '#57534e', icon: actionIcon(['M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 2 .7 2.9a2 2 0 0 1-.5 2.1L8.1 10a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.9.5 2.9.7a2 2 0 0 1 1.6 1.9Z', 'm15 3 2 2 4-4']) },
+  copy: { color: '#0891b2', icon: actionIcon(['M8 8h12v12H8Z', 'M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2']) },
+  download: { color: '#0d9488', icon: actionIcon(['M12 3v12', 'm7 11 5 5 5-5', 'M4 21h16', 'M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2']) },
   // The two design exceptions
   confirm: { color: '#16a34a', icon: actionIcon(['M20 6 9 17l-5-5']) },
   cancel: { color: '#6b7280', icon: actionIcon(['M18 6 6 18', 'm6 6 12 12']) },

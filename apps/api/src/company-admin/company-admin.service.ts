@@ -3,7 +3,7 @@ import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthService } from '../auth/auth.service';
 import { AuthedUser } from '../auth/auth.types';
-import { requireRight, moduleForRight, computeEffectiveRights } from '../auth/rights';
+import { requireRight, moduleForRight, computeEffectiveRights, expandPermissionStatus } from '../auth/rights';
 import { NotificationsService, NotificationRow } from '../notifications/notifications.service';
 import { deriveBranchStatus, BranchSubRow } from '../subscriptions/subscription-status';
 
@@ -480,27 +480,18 @@ export class CompanyAdminService {
       const { rights: effective, revokedRights } = computeEffectiveRights(
         roleRights.rows.map((r: any) => r.right_key), overrides.rows,
       );
-      const sources = new Map<string, { right_key: string; allowed: boolean; source: string; state: string }>();
-      for (const r of roleRights.rows) {
-        if (!sources.has(r.right_key)) {
-          sources.set(r.right_key, { right_key: r.right_key, allowed: effective.includes(r.right_key), source: `Role: ${r.role_name}`, state: 'role' });
-        }
-      }
-      for (const o of overrides.rows) {
-        sources.set(o.right_key, {
-          right_key: o.right_key,
-          allowed: o.effect === 'grant' && effective.includes(o.right_key),
-          source: o.effect === 'grant' ? 'Granted individually' : 'Revoked individually',
-          state: o.effect === 'grant' ? 'granted' : 'revoked',
-        });
-      }
+      // Actual status (owner, 15 Dec 2026): legacy rights expanded
+      // server-side exactly as hasRight enforces, with counts.
+      const expanded = expandPermissionStatus(roleRights.rows, overrides.rows);
       return {
         employee: emp.rows[0],
         roles: roles.rows,
         overrides: overrides.rows,
         effective_rights: effective,
+        expanded_effective_rights: expanded.expanded_effective_rights,
         revoked_rights: revokedRights,
-        permissions: [...sources.values()].sort((a, b) => a.right_key.localeCompare(b.right_key)),
+        permissions: expanded.permissions,
+        counts: expanded.counts,
       };
     });
   }

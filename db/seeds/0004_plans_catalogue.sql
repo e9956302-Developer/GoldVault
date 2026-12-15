@@ -9,7 +9,8 @@
 -- duration); it never touches a subscription.
 --
 -- Module sets (single registry):
---   common to all four: ready_made_sales, old_gold_purchase,
+--   common to all four: dashboard (separate grantable page, in every
+--     package — owner 15 Dec 2026), ready_made_sales, old_gold_purchase,
 --     jewellery_receive, party_accounts, reports, expenses,
 --     counter_transfer (counters themselves are baseline in every plan)
 --   Basic Option 1 adds: gold_cash, gold_cast, products
@@ -36,7 +37,7 @@ WHERE name = 'Basic — Option 1' AND duration_months = 12 AND deleted_at IS NUL
 DELETE FROM plan_modules WHERE plan_id IN (SELECT id FROM subscription_plans WHERE name = 'Basic — Option 1' AND deleted_at IS NULL);
 INSERT INTO plan_modules (plan_id, module_key)
 SELECT p.id, k FROM subscription_plans p, unnest(ARRAY[
-  'ready_made_sales','old_gold_purchase','jewellery_receive','party_accounts','reports','expenses','counter_transfer',
+  'dashboard','ready_made_sales','old_gold_purchase','jewellery_receive','party_accounts','reports','expenses','counter_transfer',
   'gold_cash','gold_cast','products'
 ]) AS k WHERE p.name = 'Basic — Option 1' AND p.deleted_at IS NULL;
 
@@ -54,7 +55,7 @@ WHERE name = 'Basic — Option 2' AND duration_months = 12 AND deleted_at IS NUL
 DELETE FROM plan_modules WHERE plan_id IN (SELECT id FROM subscription_plans WHERE name = 'Basic — Option 2' AND deleted_at IS NULL);
 INSERT INTO plan_modules (plan_id, module_key)
 SELECT p.id, k FROM subscription_plans p, unnest(ARRAY[
-  'ready_made_sales','old_gold_purchase','jewellery_receive','party_accounts','reports','expenses','counter_transfer',
+  'dashboard','ready_made_sales','old_gold_purchase','jewellery_receive','party_accounts','reports','expenses','counter_transfer',
   'gold_cash','gold_cast_jewellery','jewellery_order','products'
 ]) AS k WHERE p.name = 'Basic — Option 2' AND p.deleted_at IS NULL;
 
@@ -100,6 +101,7 @@ INSERT INTO plan_pages (plan_id, page_key)
 SELECT pm.plan_id, pairs.page_key
   FROM plan_modules pm
   JOIN (VALUES
+    ('dashboard', 'dashboard'),
     ('gold_cast', 'gold_cast'),
     ('gold_cast_jewellery', 'gold_cast_jewellery'),
     ('jewellery_order', 'jewellery_order'),

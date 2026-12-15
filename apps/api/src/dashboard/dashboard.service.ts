@@ -1,14 +1,18 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import { DbService } from '../db/db.service';
 import { AuthedUser } from '../auth/auth.types';
+import { hasRight } from '../auth/rights';
 
-/** Three-part structure (owner, 5 Dec 2026): the company dashboard is the
- *  Company Admin's home (Part 2) and reaches an Employee Account (Part 3)
- *  only when the admin assigns the dashboard.view right. */
+/** Dashboard is a separate grantable page (owner, 15 Dec 2026): the
+ *  dashboard.view right alone decides, granted by role or individually
+ *  and revoked individually (revoke wins over role, grant and '*').
+ *  Owner '*' holds it as a management right; SaaS Admin is platform.
+ *  company_admin.manage no longer substitutes — migration 0044 seeds
+ *  dashboard.view to existing holders so nobody loses it at deploy. */
 export function assertDashboardAccess(user: AuthedUser): void {
-  const r = user.rights ?? [];
-  const ok = r.includes('*') || r.includes('dashboard.view') || r.some((k) => k.startsWith('company_admin.'));
-  if (!ok) throw new ForbiddenException('The company dashboard is not assigned to your account.');
+  if (!hasRight(user, 'dashboard.view')) {
+    throw new ForbiddenException('The company dashboard is not assigned to your account.');
+  }
 }
 
 /**

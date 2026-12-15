@@ -6,7 +6,7 @@ import { ShortcutGuide } from '../page-shortcuts';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { SummaryStrip } from '@/components/summary-strip';
-import { PermissionMatrix, type MatrixModule } from '@/components/permission-matrix';
+import { PermissionMatrix, type MatrixModule, type ServerPermissionStatus } from '@/components/permission-matrix';
 import {
   ActionButton, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsDialog,
   InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle,
@@ -31,6 +31,15 @@ interface Role { id: string; name: string; rights?: string[] }
 type ModuleRow = MatrixModule;
 interface Branch { id: string; name: string; code: string }
 interface Override { right_key: string; effect: string }
+interface StaffPermissions {
+  employee?: { id: string; full_name: string };
+  roles?: { id: string; name: string }[];
+  overrides: Override[];
+  effective_rights: string[];
+  revoked_rights: string[];
+  permissions: ServerPermissionStatus[];
+  counts?: { allowed?: number; granted_individually?: number; revoked_individually?: number; pages_with_access?: number };
+}
 
 const inputStyle: React.CSSProperties = { padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' };
 
@@ -60,6 +69,13 @@ export default function CompanyStaffPage() {
   const [confirmRestore, setConfirmRestore] = useState<Staff | null>(null);
   const [detailsId, setDetailsId] = useState<string | null>(null);
   const [detailsOverrides, setDetailsOverrides] = useState<Override[] | null>(null);
+  const [permData, setPermData] = useState<StaffPermissions | null>(null);
+  const [permLoading, setPermLoading] = useState(false);
+  const [permError, setPermError] = useState('');
+  const [baselineOverrides, setBaselineOverrides] = useState<Override[]>([]);
+  const [detailsPerm, setDetailsPerm] = useState<StaffPermissions | null>(null);
+  const [detailsPermError, setDetailsPermError] = useState(false);
+  const [discardConfirm, setDiscardConfirm] = useState<null | (() => void)>(null);
   const [deleteReason, setDeleteReason] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -119,6 +135,20 @@ export default function CompanyStaffPage() {
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
+  async function loadPermissions(id: string): Promise<StaffPermissions> {
+    setPermLoading(true); setPermError('');
+    try {
+      const data = await api<StaffPermissions>(`/company/staff/${id}/permissions`);
+      setPermData(data);
+      setOverrides(data.overrides ?? []);
+      setBaselineOverrides(data.overrides ?? []);
+      return data;
+    } catch (err: any) {
+      setPermError(err.message ?? 'Permissions could not be loaded.');
+      throw err;
+    } finally { setPermLoading(false); }
+  }
+
   async function startEdit(s: Staff) {
     setDetailsId(null);
     setEditing({ ...s, home_branch_id: s.home_branch_id && branches.some((b) => b.id === s.home_branch_id) ? s.home_branch_id : null });
@@ -126,8 +156,8 @@ export default function CompanyStaffPage() {
     setEditBranches(s.branches.map((b) => b.id).filter((id) => branches.some((b) => b.id === id)));
     setError(''); setNotice('');
     setTab('create');
-    try { setOverrides(await api<Override[]>(`/company/staff/${s.id}/rights`)); }
-    catch (err: any) { setError(err.message); }
+    setPermData(null); setOverrides([]); setBaselineOverrides([]);
+    try { await loadPermissions(s.id); } catch { /* error shown with retry in permissions section */ }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
@@ -158,7 +188,11 @@ export default function CompanyStaffPage() {
     setBusy(true); setError(''); setNotice('');
     try {
       await api(`/company/staff/${editing.id}/rights`, { method: 'PUT', body: JSON.stringify({ rights: overrides }) });
-      setNotice('Permissions saved.');
+      const data = await loadPermissions(editing.id);
+      const granted = data.counts?.granted_individually ?? (data.overrides ?? []).filter((o) => o.effect === 'grant').length;
+      const revoked = data.counts?.revoked_individually ?? (data.revoked_rights ?? []).length;
+      const allowed = data.counts?.allowed ?? (data.effective_rights ?? []).length;
+      setNotice(`Permissions saved — Allowed: ${allowed} · Granted individually: ${granted} · Revoked individually: ${revoked}.`);
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
@@ -212,8 +246,12 @@ export default function CompanyStaffPage() {
   async function openDetails(s: Staff) {
     setDetailsId(s.id);
     setDetailsOverrides(null);
-    try { setDetailsOverrides(await api<Override[]>(`/company/staff/${s.id}/rights`)); }
-    catch { setDetailsOverrides([]); }
+    setDetailsPerm(null); setDetailsPermError(false);
+    try {
+      const data = await api<StaffPermissions>(`/company/staff/${s.id}/permissions`);
+      setDetailsPerm(data);
+      setDetailsOverrides(data.overrides ?? []);
+    } catch { setDetailsOverrides([]); setDetailsPermError(true); }
   }
 
 
@@ -230,8 +268,18 @@ export default function CompanyStaffPage() {
       const rest = prev.filter((o) => o.right_key !== key);
       return state === 'role' ? rest : [...rest, { right_key: key, effect: state }];
     });
-  const moduleKeys = new Set(modules.filter((m) => m.granted_to_company).map((m) => m.module_key));
+  // Dashboard is a matrix page in every package (15 Dec 2026), so its
+  // override never also lists under "Other individual permissions".
+  const moduleKeys = new Set([...modules.filter((m) => m.granted_to_company).map((m) => m.module_key), 'dashboard']);
   const otherOverrides = overrides.filter((o) => !moduleKeys.has(o.right_key.split('.')[0]));
+  const permChanged = JSON.stringify([...overrides].sort((a, b) => a.right_key.localeCompare(b.right_key)))
+    !== JSON.stringify([...baselineOverrides].sort((a, b) => a.right_key.localeCompare(b.right_key)));
+  const guardUnsaved = (leave: () => void) => {
+    if (editing && permChanged) setDiscardConfirm(() => leave);
+    else leave();
+  };
+  const rolesUnchanged = !!editing
+    && JSON.stringify([...editRoles].sort()) === JSON.stringify(editing.roles.map((r) => r.id).sort());
 
   const checkRow = (checked: boolean, onChange: () => void, label: string) => (
     <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
@@ -280,13 +328,13 @@ export default function CompanyStaffPage() {
         tab={tab}
         setTab={setTab}
         saveEnabled={!busy && !resetId && !deletingId}
-        onSave={() => { void (editing ? saveEdit : create)({ preventDefault: () => {} } as React.FormEvent); }}
+        onSave={() => { if (editing && permChanged) void saveOverrides(); else void (editing ? saveEdit : create)({ preventDefault: () => {} } as React.FormEvent); }}
         onEscClear={resetId
           ? () => { setResetId(null); setResetPassword(''); }
           : deletingId
             ? () => { setDeletingId(null); setDeleteReason(''); }
             : editing
-              ? () => { setEditing(null); setTab('existing'); }
+              ? () => guardUnsaved(() => { setEditing(null); setTab('existing'); })
               : undefined}
       />
       {error && <p className="gv-error">{error}</p>}
@@ -296,7 +344,7 @@ export default function CompanyStaffPage() {
         createLabel={editing ? 'Edit Employee' : 'Create New Employee'}
         existingLabel={`Existing Employees${rows ? ` (${rows.length})` : ''}`}
         active={tab}
-        onChange={setTab}
+        onChange={(t) => { if (t === 'existing') guardUnsaved(() => setTab(t)); else setTab(t); }}
       />
 
       {tab === 'create' && (editing ? (
@@ -327,12 +375,30 @@ export default function CompanyStaffPage() {
             </div>
             <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
               <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? 'Saving…' : 'Save changes'}</button>
-              <button type="button" className="gv-btn-secondary" onClick={() => { setEditing(null); setTab('existing'); }}>Cancel</button>
+              <button type="button" className="gv-btn-secondary" onClick={() => guardUnsaved(() => { setEditing(null); setTab('existing'); })}>Cancel</button>
             </div>
           </form>
 
           <h4 id="gv-permissions" style={{ marginBottom: '0.4rem' }}>Permissions — {editing.full_name}</h4>
-          <PermissionMatrix mode="individual" modules={modules} roleRights={roleRightsMap} overrides={overrides} onChange={setOverrides} />
+          {permLoading && <p className="gv-muted" aria-busy="true">Loading permissions…</p>}
+          {!permLoading && permError && (
+            <p className="gv-error">{permError}{' '}
+              <button type="button" className="gv-btn-secondary" style={{ width: 'auto' }} onClick={() => void loadPermissions(editing.id).catch(() => {})}>Retry</button>
+            </p>
+          )}
+          {!permLoading && !permError && permData && (
+            <PermissionMatrix
+              mode="individual"
+              modules={modules}
+              roleRights={roleRightsMap}
+              overrides={overrides}
+              onChange={setOverrides}
+              serverPermissions={rolesUnchanged ? permData.permissions : undefined}
+              baselineOverrides={baselineOverrides}
+              employeeName={editing.full_name}
+              roleNames={roles.filter((r) => editRoles.includes(r.id)).map((r) => r.name)}
+            />
+          )}
           {otherOverrides.length > 0 && (
             <div style={{ marginTop: '0.75rem' }}>
               <p style={{ margin: '0 0 0.4rem' }}><strong>Other individual permissions</strong></p>
@@ -498,12 +564,35 @@ export default function CompanyStaffPage() {
                   <span><span className="gv-muted">Authenticator: </span>{detailsStaff.totp_enrolled ? 'Enrolled' : 'Not enrolled'}</span>
                   <span><span className="gv-muted">Last sign-in: </span>{detailsStaff.last_login_at ? new Date(detailsStaff.last_login_at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : 'Never'}</span>
                   <span>
-                    <span className="gv-muted">Individual permissions: </span>
-                    {detailsOverrides === null ? 'Loading…' : detailsOverrides.length === 0 ? 'None' : detailsOverrides.map((o) => `${o.effect} ${o.right_key}`).join(', ')}
+                    <span className="gv-muted">Permissions allowed: </span>
+                    {detailsPerm === null && !detailsPermError ? 'Loading…' : detailsPermError ? 'Could not load' : (detailsPerm?.counts?.allowed ?? detailsPerm?.effective_rights?.length ?? 0)}
+                  </span>
+                  <span>
+                    <span className="gv-muted">Granted individually: </span>
+                    {detailsPerm === null && !detailsPermError ? 'Loading…' : detailsPermError ? '—' : (detailsPerm?.counts?.granted_individually ?? (detailsOverrides ?? []).filter((o) => o.effect === 'grant').length)}
+                  </span>
+                  <span>
+                    <span className="gv-muted">Revoked individually: </span>
+                    {detailsPerm === null && !detailsPermError ? 'Loading…' : detailsPermError ? '—' : (detailsPerm?.counts?.revoked_individually ?? detailsPerm?.revoked_rights?.length ?? 0)}
+                  </span>
+                  <span>
+                    <span className="gv-muted">Revoked permissions: </span>
+                    {detailsPerm === null && !detailsPermError ? 'Loading…' : detailsPermError ? '—' : (detailsPerm?.revoked_rights?.length ? detailsPerm.revoked_rights.join(', ') : 'None')}
                   </span>
                   {showDeleted && detailsStaff.delete_reason && <span><span className="gv-muted">Delete reason: </span>{detailsStaff.delete_reason}</span>}
                 </div>
         </DetailsDialog>
+      )}
+      {discardConfirm && (
+        <ConfirmAction
+          title="Unsaved permission changes"
+          impact="Permission changes have not been saved. Leave without saving?"
+          confirmLabel="Leave without saving"
+          busyLabel="Working…"
+          busy={false}
+          onConfirm={async () => { const leave = discardConfirm; setDiscardConfirm(null); leave(); }}
+          onCancel={() => setDiscardConfirm(null)}
+        />
       )}
       {confirmToggle && (
         <ConfirmAction

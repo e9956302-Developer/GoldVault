@@ -7,10 +7,11 @@ import {
   moduleForPage,
 } from './page-registry';
 
-// The 22 registry modules, exactly as seeded (db/seeds/0001_platform_seed.sql
-// + migration 0037). If a module is added to the registry, it must gain a
+// The 23 registry modules, exactly as seeded (db/seeds/0001_platform_seed.sql
+// + migrations 0037/0044). If a module is added to the registry, it must gain a
 // page entry here too — this test is the tripwire.
 const REGISTRY_MODULES = [
+  'dashboard',
   'gold_cast', 'gold_cast_jewellery', 'jewellery_order', 'jewellery_receive',
   'gold_cash', 'expenses', 'gold_conversion', 'stock_conversion', 'hr_payroll',
   'workshop', 'old_gold_purchase', 'ready_made_sales', 'inter_branch_transfer',
@@ -19,7 +20,7 @@ const REGISTRY_MODULES = [
 ];
 
 describe('page registry', () => {
-  it('covers exactly the 22 registry modules, each with at least one page', () => {
+  it('covers exactly the 23 registry modules, each with at least one page', () => {
     expect(Object.keys(MODULE_PAGES).sort()).toEqual([...REGISTRY_MODULES].sort());
     for (const key of REGISTRY_MODULES) {
       expect(MODULE_PAGES[key].length).toBeGreaterThan(0);
@@ -49,7 +50,7 @@ describe('page registry', () => {
   });
 
   it('reproduces the two Basic options at page level (owner matrix, 5 Dec 2026)', () => {
-    const common = ['ready_made_sales', 'old_gold_purchase', 'jewellery_receive', 'party_accounts', 'reports', 'expenses', 'counter_transfer'];
+    const common = ['dashboard', 'ready_made_sales', 'old_gold_purchase', 'jewellery_receive', 'party_accounts', 'reports', 'expenses', 'counter_transfer'];
     const option1 = allPagesForModules([...common, 'gold_cash', 'gold_cast', 'products']);
     const option2 = allPagesForModules([...common, 'gold_cash', 'gold_cast_jewellery', 'jewellery_order', 'products']);
     // Option 1: Gold Cast in, Gold Cast Jewellery + Jewellery Order out.

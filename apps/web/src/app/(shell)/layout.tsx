@@ -372,9 +372,12 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
   // Three-part structure (owner, 5 Dec 2026): the menu shows an employee
   // only what survives both cuts — the package cut already shaped their
   // rights, so a link appears when they hold any right in its family
-  // ('*' sees everything). The company dashboard appears for company
-  // admins, or for an employee only when dashboard.view is assigned.
-  // While /auth/me is still loading, the full menu renders (no flicker).
+  // ('*' sees everything). Dashboard is its own grantable page (owner,
+  // 15 Dec 2026): the link shows only with the dashboard.view grant
+  // (role or individual; a revoke removes it from effective rights) —
+  // company_admin alone no longer implies it. Owner keeps it as
+  // management. While rights are still loading no section heading
+  // renders at all, so an empty heading can never flash.
   const myRights = me?.rights ?? null;
   const hasFam = (...fams: string[]) =>
     myRights === null || myRights.includes('*') || myRights.some((k) => fams.some((f) => k === f || k.startsWith(`${f}.`)));
@@ -412,10 +415,16 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
       if (href === '/reports') return REPORT_PAGES.some(reportPageVisible);
       return true;
     }
-    // Company Admin accounts open on the Dashboard; the Modules page is
-    // not part of their menu at all (owner, 6 Dec 2026).
-    if (href === '/home') return !(myRights.includes('*') || myRights.some((k) => k.startsWith('company_admin.')));
-    if (href === '/company') return hasFam('dashboard') || hasFam('company_admin');
+    // Dashboard grant only (owner, 15 Dec 2026): dashboard.view from a
+    // role or an individual grant; revoke wins because effective rights
+    // no longer carry it. The Modules page is not part of a Company
+    // Admin's menu (owner, 6 Dec 2026) — unless Dashboard was revoked
+    // from them, when Modules is their landing page and stays linked.
+    const dashboardGranted = myRights.includes('dashboard.view');
+    if (href === '/home') {
+      return !(dashboardGranted && (myRights.includes('*') || myRights.some((k) => k.startsWith('company_admin.'))));
+    }
+    if (href === '/company') return dashboardGranted;
     if (href.startsWith('/admin')) return true; // group only renders for SaaS Admin
     if (href === '/company/branches' || href === '/company/staff' || href === '/company/roles') return hasFam('company_admin');
     if (href === '/company/subscription' || href === '/company/branding' || href === '/company/audit-log') return hasFam('company_admin');
@@ -459,9 +468,16 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
     }
     return true;
   };
-  const visibleGroups = navGroups
-    .map((g) => ({ ...g, links: g.links.filter(([href]) => linkVisible(href)) }))
-    .filter((g) => g.links.length > 0);
+  // Empty menu sections hidden (owner, 15 Dec 2026): a section heading
+  // renders only when at least one of its pages is visible for this
+  // account — expanded, collapsed rail and mobile drawer all read this
+  // same list. While rights load (myRights null) no group renders, so
+  // no heading flashes before the grants are known.
+  const visibleGroups = myRights === null
+    ? []
+    : navGroups
+      .map((g) => ({ ...g, links: g.links.filter(([href]) => linkVisible(href)) }))
+      .filter((g) => g.links.length > 0);
   // Exactly ONE link is ever active: the longest href that matches the
   // current path (exact, or as a parent path for genuine sub-pages). A
   // plain prefix test left section roots lit on every child page —
@@ -491,9 +507,11 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
   // Report pages (15 Dec 2026): the /reports overview has no menu link
   // but is guarded like one; while page grants load, report routes
   // render neither the page nor a refusal — no data calls fire early.
-  const reportPending = !isAdmin
+  const reportPending = (!isAdmin
     && (pathname === '/reports' || pathname.startsWith('/reports/'))
-    && !reportGrants.ready;
+    && !reportGrants.ready)
+    // Rights not known yet: neither page nor refusal renders.
+    || myRights === null;
   const guardHref = pathname === '/reports' ? '/reports' : pageHref;
   // /home is the login landing for every account and itself redirects
   // SaaS Admin -> /admin and Owner/company-admin -> /company

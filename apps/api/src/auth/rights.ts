@@ -93,6 +93,74 @@ export function computeEffectiveRights(
   return { rights, revokedRights: revoked };
 }
 
+export const PERMISSION_ACTIONS = ['add','edit','delete','print','view','post','return','restore','approve','export'] as const;
+const CREATE_IMPLIES = ['add','edit','view','post','print','return'];
+
+export interface PermissionStatusEntry {
+  right_key: string; allowed: boolean; source: string;
+  state: 'role' | 'granted' | 'revoked'; derived_from?: string;
+}
+
+/** Actual-status expansion for the Employee Permissions screen (owner,
+ *  15 Dec 2026): mirrors hasRight exactly — .manage implies use/create
+ *  and every action, .create implies add/edit/view/post/print/return,
+ *  any held right implies .view — so nothing the employee can actually
+ *  do looks unticked. Revoke wins over role, grant and derivation. */
+export function expandPermissionStatus(
+  roleRights: { right_key: string; role_name: string }[],
+  overrides: { right_key: string; effect: string }[],
+): {
+  permissions: PermissionStatusEntry[];
+  expanded_effective_rights: string[];
+  counts: { allowed: number; granted_individually: number; revoked_individually: number; pages_with_access: number };
+} {
+  const revoked = new Set(overrides.filter((o) => o.effect === 'revoke').map((o) => o.right_key));
+  const entries = new Map<string, PermissionStatusEntry>();
+  const put = (e: PermissionStatusEntry) => {
+    const prev = entries.get(e.right_key);
+    // Direct grant/role beats derived; revoked always wins (applied last).
+    if (!prev || (prev.derived_from && !e.derived_from)) entries.set(e.right_key, e);
+  };
+  const expand = (key: string, source: string, state: 'role' | 'granted') => {
+    if (revoked.has(key)) return;
+    put({ right_key: key, allowed: true, source, state });
+    if (key === '*') return;
+    const dot = key.lastIndexOf('.');
+    if (dot < 0) return;
+    const page = key.slice(0, dot); const suffix = key.slice(dot + 1);
+    const derived: string[] = [];
+    if (suffix === 'manage') derived.push(`${page}.use`, `${page}.create`, ...PERMISSION_ACTIONS.map((a) => `${page}.${a}`));
+    else if (suffix === 'create') derived.push(...CREATE_IMPLIES.map((a) => `${page}.${a}`));
+    if (!derived.includes(`${page}.view`)) derived.push(`${page}.view`);
+    for (const d of derived) {
+      if (d !== key && !revoked.has(d)) put({ right_key: d, allowed: true, source, state, derived_from: key });
+    }
+  };
+  for (const r of roleRights) expand(r.right_key, `Role: ${r.role_name}`, 'role');
+  for (const o of overrides.filter((x) => x.effect === 'grant')) expand(o.right_key, 'Granted individually', 'granted');
+  for (const key of revoked) {
+    entries.set(key, { right_key: key, allowed: false, source: 'Revoked individually', state: 'revoked' });
+  }
+  const permissions = [...entries.values()].sort((a, b) => a.right_key.localeCompare(b.right_key));
+  const allowedEntries = permissions.filter((p) => p.allowed);
+  const pageOf = (key: string) => {
+    const dot = key.lastIndexOf('.');
+    if (dot < 0) return key;
+    const suffix = key.slice(dot + 1);
+    return [...PERMISSION_ACTIONS, 'use', 'manage', 'create'].includes(suffix) ? key.slice(0, dot) : key;
+  };
+  return {
+    permissions,
+    expanded_effective_rights: allowedEntries.map((p) => p.right_key),
+    counts: {
+      allowed: allowedEntries.length,
+      granted_individually: overrides.filter((o) => o.effect === 'grant' && !revoked.has(o.right_key)).length,
+      revoked_individually: revoked.size,
+      pages_with_access: new Set(allowedEntries.filter((p) => p.right_key !== '*').map((p) => pageOf(p.right_key))).size,
+    },
+  };
+}
+
 export function hasRight(user: AuthedUser, right: string): boolean {
   if (right === '*') return user.rights.includes('*');
   if ((user.revokedRights ?? []).includes(right)) return false;
@@ -184,7 +252,13 @@ export function assertPanelAccess(user: AuthedUser, method: string, rawPath: str
     return;
   }
   if (path.startsWith('dashboard')) {
-    if (!owner && !hasRight(user, 'dashboard.view') && !hasManage) refuseManagement();
+    // Dashboard is a separate grantable page (owner, 15 Dec 2026):
+    // dashboard.view alone decides — company_admin.manage no longer
+    // substitutes (migration 0044 seeds dashboard.view to existing
+    // company_admin holders so nobody loses it at deploy). Owner '*'
+    // grants it as a management right; an individual revoke wins
+    // even over '*', exactly like every other page.
+    if (!hasRight(user, 'dashboard.view')) refuseManagement();
     return;
   }
   if (path.startsWith('print/templates')) {

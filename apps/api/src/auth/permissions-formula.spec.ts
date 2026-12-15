@@ -68,3 +68,52 @@ describe('action-based permissions per page (owner amendment)', () => {
     expect(() => assertActionAccess(user(['gold_cast.manage']), 'DELETE', '/api/gold-cast/abc')).not.toThrow();
   });
 });
+
+import { expandPermissionStatus } from './rights';
+describe('actual-status expansion (owner, 15 Dec 2026)', () => {
+  const byKey = (r: ReturnType<typeof expandPermissionStatus>) => new Map(r.permissions.map((p) => [p.right_key, p]));
+  it('role only: legacy .create expands to actions, not delete', () => {
+    const r = expandPermissionStatus([{ right_key: 'gold_cast.create', role_name: 'Manager' }], []);
+    const m = byKey(r);
+    for (const a of ['add','edit','view','post','print','return']) {
+      expect(m.get(`gold_cast.${a}`)).toMatchObject({ allowed: true, source: 'Role: Manager', derived_from: 'gold_cast.create' });
+    }
+    expect(m.has('gold_cast.delete')).toBe(false);
+    expect(r.counts.pages_with_access).toBe(1);
+  });
+  it('legacy .manage expands to use/create/every action; .use implies view', () => {
+    const r = expandPermissionStatus(
+      [{ right_key: 'products.manage', role_name: 'Manager' }, { right_key: 'expenses.use', role_name: 'Cashier' }], []);
+    const m = byKey(r);
+    expect(m.get('products.delete')?.allowed).toBe(true);
+    expect(m.get('products.use')?.allowed).toBe(true);
+    expect(m.get('expenses.view')).toMatchObject({ allowed: true, derived_from: 'expenses.use' });
+    expect(r.counts.pages_with_access).toBe(2);
+  });
+  it('individual grant beyond role shows Granted individually + counts', () => {
+    const r = expandPermissionStatus(
+      [{ right_key: 'gold_cast.add', role_name: 'Cashier' }],
+      [{ right_key: 'gold_cast.print', effect: 'grant' }]);
+    expect(byKey(r).get('gold_cast.print')).toMatchObject({ allowed: true, source: 'Granted individually', state: 'granted' });
+    expect(r.counts.granted_individually).toBe(1);
+    expect(r.expanded_effective_rights).toContain('gold_cast.view');
+  });
+  it('revoke wins over role, grant and legacy derivation', () => {
+    const r = expandPermissionStatus(
+      [{ right_key: 'gold_cast.manage', role_name: 'Manager' }],
+      [{ right_key: 'gold_cast.delete', effect: 'revoke' }, { right_key: 'gold_cast.print', effect: 'grant' }, { right_key: 'gold_cast.print', effect: 'revoke' }]);
+    const m = byKey(r);
+    expect(m.get('gold_cast.delete')).toMatchObject({ allowed: false, source: 'Revoked individually', state: 'revoked' });
+    expect(m.get('gold_cast.print')?.allowed).toBe(false);
+    expect(m.get('gold_cast.add')?.allowed).toBe(true);
+    expect(r.counts.revoked_individually).toBe(2);
+    expect(r.expanded_effective_rights).not.toContain('gold_cast.delete');
+  });
+  it('revoking the legacy source removes its derivations', () => {
+    const r = expandPermissionStatus(
+      [{ right_key: 'gold_cast.create', role_name: 'Manager' }],
+      [{ right_key: 'gold_cast.create', effect: 'revoke' }]);
+    expect(r.expanded_effective_rights).toEqual([]);
+    expect(r.counts.allowed).toBe(0);
+  });
+});

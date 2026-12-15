@@ -4,10 +4,10 @@ import { AuditService } from '../audit/audit.service';
 import { seedBranchSampleTemplates } from '../printing/sample-templates';
 import { AuthService } from '../auth/auth.service';
 import { AuthedUser } from '../auth/auth.types';
-import { allPagesForModules, pagesForModule } from './page-registry';
+import { ALWAYS_GRANTED_PAGE_KEYS, allPagesForModules, pagesForModule } from './page-registry';
 import { NotificationsService, NotificationRow } from '../notifications/notifications.service';
 import { snapshotModules, snapshotPages } from '../subscriptions/branch-plan-terms';
-import { isOwner } from '../auth/rights';
+import { hasRight, isOwner } from '../auth/rights';
 import { deriveBranchStatus, daysRemaining, graceEndFor, BranchSubRow } from '../subscriptions/subscription-status';
 
 /**
@@ -69,20 +69,29 @@ export class ModulesService {
       const grantedPages = branchPageSet ?? new Set(pageRes.rows.map((r) => r.page_key));
       const pageGated = grantedPages.size > 0;
       return res.rows.map((row) => {
-        const granted = branchModuleSet ? branchModuleSet.has(row.module_key) : row.granted_to_company;
+        // Dashboard is in every package (owner, 15 Dec 2026): granted
+        // even where an old snapshot/company row predates its registry
+        // entry; the dashboard.view right alone decides usability.
+        const isDashboard = row.module_key === 'dashboard';
+        const granted = isDashboard
+          ? true
+          : branchModuleSet ? branchModuleSet.has(row.module_key) : row.granted_to_company;
         return {
           ...row,
           granted_to_company: granted,
           // Company Admin = management only: '*' makes no operation
-          // module usable by the Owner (reports stand with Owner, D3).
-          usable_by_me:
-            granted &&
-            (user.rights.includes(`${row.module_key}.use`)
-              || (user.rights.includes('*')
-                && (user.isPlatform || !isOwner(user) || row.module_key === 'reports'))),
+          // module usable by the Owner (reports stand with Owner, D3;
+          // dashboard stands with Owner as a management page, subject
+          // to an individual revoke like every other page).
+          usable_by_me: isDashboard
+            ? hasRight(user, 'dashboard.view')
+            : granted &&
+              (user.rights.includes(`${row.module_key}.use`)
+                || (user.rights.includes('*')
+                  && (user.isPlatform || !isOwner(user) || row.module_key === 'reports'))),
           pages: pagesForModule(row.module_key).map((page) => ({
             ...page,
-            granted_to_company: pageGated ? grantedPages.has(page.page_key) : granted,
+            granted_to_company: isDashboard ? true : pageGated ? grantedPages.has(page.page_key) : granted,
           })),
         };
       });
@@ -355,8 +364,11 @@ export class ModulesService {
     );
   }
 
-  async setCompanyModules(user: AuthedUser, companyId: string, moduleKeys: string[]) {
+  async setCompanyModules(user: AuthedUser, companyId: string, moduleKeysIn: string[]) {
     this.requirePlatform(user);
+    // Dashboard is in every package — a manual module edit cannot
+    // remove it (owner, 15 Dec 2026).
+    const moduleKeys = [...new Set([...moduleKeysIn, ...ALWAYS_GRANTED_PAGE_KEYS])];
     return this.db.withTransaction(async (client) => {
       const exists = await client.query('SELECT id FROM companies WHERE id = $1 AND deleted_at IS NULL', [companyId]);
       if (!exists.rows[0]) throw new NotFoundException('Company not found');

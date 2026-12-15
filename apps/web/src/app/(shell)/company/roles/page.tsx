@@ -130,7 +130,9 @@ export default function CompanyRolesPage() {
       return [...rs, ...add.filter((x) => !rs.includes(x))];
     });
 
-  const moduleKeys = new Set(modules.filter((m) => m.granted_to_company).map((m) => m.module_key));
+  // Dashboard is a matrix page in every package (15 Dec 2026), so its
+  // right never also lists under "Other permissions".
+  const moduleKeys = new Set([...modules.filter((m) => m.granted_to_company).map((m) => m.module_key), 'dashboard']);
   const otherRights = rights.filter((r) => r !== '*' && !moduleKeys.has(r.split('.')[0]));
 
   const shownRoles = showDeleted ? deletedRoles : roles;
