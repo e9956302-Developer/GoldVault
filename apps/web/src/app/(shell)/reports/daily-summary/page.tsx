@@ -1,0 +1,107 @@
+'use client';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { api } from '@/lib/api';
+import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import { SummaryStrip } from '@/components/summary-strip';
+import {
+  type DailyResult, selectStyle, filterGrid, fmtDate, fmtGold, fmtRs, today,
+  useBranches, BranchOptions,
+  useReportMessages, ReportMessages, useReportGrant, ReportGate, useReportShortcuts,
+} from '../shared';
+
+// Daily Summary report page (split from /reports, 15 Dec 2026).
+// The API returns per-family NET gold/amount deltas, so Gold/Cash
+// in/out below are the positive/negative family nets summed — true
+// gross in/out would need a read-only API aggregate.
+
+export default function DailySummaryPage() {
+  const { ready, granted } = useReportGrant('reports.daily_summary');
+  const { error, notice, fail } = useReportMessages();
+  const { branches, branchId, setBranchId } = useBranches(fail);
+  const [date, setDate] = useState(today());
+  const [daily, setDaily] = useState<DailyResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const autoLoaded = useRef(false);
+
+  const load = useCallback(async (id: string, d: string) => {
+    if (!id) { fail(new Error('Choose a branch first.')); return; }
+    setBusy(true);
+    try { setDaily(await api<DailyResult>(`/reports/daily?branchId=${id}&date=${d}`)); }
+    catch (err: any) { fail(err); }
+    finally { setBusy(false); }
+  }, [fail]);
+
+  useEffect(() => {
+    if (granted && branchId && !autoLoaded.current) {
+      autoLoaded.current = true;
+      void load(branchId, today());
+    }
+  }, [granted, branchId, load]);
+
+  const families = daily?.families ?? [];
+  const documents = families.reduce((a, f) => a + Number(f.n), 0);
+  const goldIn = families.reduce((a, f) => a + Math.max(0, Number(f.gold_delta ?? 0)), 0);
+  const goldOut = families.reduce((a, f) => a + Math.min(0, Number(f.gold_delta ?? 0)), 0);
+  const cashIn = families.reduce((a, f) => a + Math.max(0, Number(f.amount_delta ?? 0)), 0);
+  const cashOut = families.reduce((a, f) => a + Math.min(0, Number(f.amount_delta ?? 0)), 0);
+
+  const pager = useRecordPager(families, (f) => f.family);
+
+  useReportShortcuts({ hasSearch: families.length > 0 });
+
+  return (
+    <ReportGate ready={ready} granted={granted}>
+      <ReportMessages error={error} notice={notice} />
+      <SummaryStrip
+        loading={daily === null}
+        items={[
+          { label: 'Documents', value: documents },
+          { label: 'Gold in', value: `${fmtGold(goldIn)} g`, tone: 'receive' },
+          { label: 'Gold out', value: `${fmtGold(Math.abs(goldOut))} g`, tone: 'pay' },
+          { label: 'Cash in', value: `Rs ${fmtRs(cashIn)}`, tone: 'receive' },
+          { label: 'Cash out', value: `Rs ${fmtRs(Math.abs(cashOut))}`, tone: 'pay' },
+        ]}
+      />
+      <div className="gv-card" style={{ padding: '1rem' }}>
+        <div data-enter-chain style={{ ...filterGrid, marginBottom: '0.75rem' }}>
+          <div className="gv-field">
+            <label>Branch</label>
+            <select value={branchId} onChange={(e) => setBranchId(e.target.value)} style={selectStyle}>
+              <BranchOptions branches={branches} />
+            </select>
+          </div>
+          <div className="gv-field">
+            <label>Date</label>
+            <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+          </div>
+          <div>
+            <button type="button" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={() => void load(branchId, date)}>
+              {busy ? 'Loading…' : 'Show day'}
+            </button>
+          </div>
+        </div>
+        {daily && families.length === 0 && <p className="gv-muted">Nothing was posted at this branch on {fmtDate(daily.date)}.</p>}
+        {families.length > 0 && (
+          <>
+            <RecordPagerBar pager={pager} noun="families" />
+            <div className="gv-table-wrap">
+              <table className="gv-table" style={{ width: '100%' }}>
+                <thead><tr><th>Family</th><th className="gv-num">Documents</th><th className="gv-num">Gold Δ (g)</th><th className="gv-num">Amount Δ (Rs)</th></tr></thead>
+                <tbody>
+                  {pager.pageRows.map((f) => (
+                    <tr key={f.family}>
+                      <td>{f.family}</td>
+                      <td className="gv-num">{Number(f.n)}</td>
+                      <td className="gv-num">{f.gold_delta !== undefined ? fmtGold(f.gold_delta) : '—'}</td>
+                      <td className="gv-num">{f.amount_delta !== undefined ? fmtRs(f.amount_delta) : '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+      </div>
+    </ReportGate>
+  );
+}

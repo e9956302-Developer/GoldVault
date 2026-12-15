@@ -1,0 +1,133 @@
+'use client';
+import { useCallback, useEffect, useState } from 'react';
+import { api } from '@/lib/api';
+import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import { SummaryStrip } from '@/components/summary-strip';
+import {
+  type PartyOpt, type LedgerResult, selectStyle, filterGrid,
+  fmtDate, fmtGold, fmtRs, fmtPair, today, monthStart,
+  useReportMessages, ReportMessages, useReportGrant, ReportGate, useReportShortcuts,
+} from '../shared';
+
+// Party Ledger report page (split from /reports, 15 Dec 2026).
+// Deep link from the Parties page: /reports/party-ledger?party=<id>
+// (the old /reports?party=<id> link is forwarded by the overview).
+// Debit = movements increasing what the party owes the shop,
+// credit = movements reducing it; both derived from entry deltas.
+
+export default function PartyLedgerPage() {
+  const { ready, granted } = useReportGrant('reports.party_ledger');
+  const { error, notice, fail, note } = useReportMessages();
+  const [parties, setParties] = useState<PartyOpt[]>([]);
+  const [partyId, setPartyId] = useState('');
+  const [from, setFrom] = useState(monthStart());
+  const [to, setTo] = useState(today());
+  const [ledger, setLedger] = useState<LedgerResult | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async (id: string, f: string, t: string) => {
+    if (!id) { fail(new Error('Choose a party first.')); return; }
+    setBusy(true);
+    try { setLedger(await api<LedgerResult>(`/reports/party-ledger/${id}?from=${f}&to=${t}`)); note(''); }
+    catch (err: any) { fail(err); }
+    finally { setBusy(false); }
+  }, [fail, note]);
+
+  useEffect(() => {
+    if (!granted) return;
+    api<PartyOpt[]>('/parties?limit=200').then(setParties).catch(fail);
+    const deepParty = new URLSearchParams(window.location.search).get('party');
+    if (deepParty) {
+      setPartyId(deepParty);
+      void load(deepParty, monthStart(), today());
+    }
+  }, [granted, fail, load]);
+
+  const entries = ledger?.entries ?? [];
+  const debit = entries.reduce(
+    (a, e) => ({ gold: a.gold + Math.max(0, Number(e.d_gold)), cash: a.cash + Math.max(0, Number(e.d_amount)) }),
+    { gold: 0, cash: 0 },
+  );
+  const credit = entries.reduce(
+    (a, e) => ({ gold: a.gold + Math.min(0, Number(e.d_gold)), cash: a.cash + Math.min(0, Number(e.d_amount)) }),
+    { gold: 0, cash: 0 },
+  );
+
+  const pager = useRecordPager(entries, (e) => [
+    e.document_no ?? '', e.entity_table, fmtDate(e.doc_date), e.d_gold, e.d_amount,
+  ].join(' '));
+
+  useReportShortcuts({ hasSearch: entries.length > 0 });
+
+  return (
+    <ReportGate ready={ready} granted={granted}>
+      <ReportMessages error={error} notice={notice} />
+      <SummaryStrip
+        loading={busy}
+        items={[
+          { label: 'Opening balance', value: ledger ? fmtPair(Number(ledger.opening.gold), Number(ledger.opening.amount)) : '—' },
+          { label: 'Closing balance', value: ledger ? fmtPair(Number(ledger.closing.gold), Number(ledger.closing.amount)) : '—', tone: 'ledger' },
+          { label: 'Entries in period', value: ledger ? entries.length : '—' },
+          { label: 'Total debit', value: ledger ? fmtPair(debit.gold, debit.cash) : '—', tone: 'receive' },
+          { label: 'Total credit', value: ledger ? fmtPair(Math.abs(credit.gold), Math.abs(credit.cash)) : '—', tone: 'pay' },
+        ]}
+      />
+      <div className="gv-card" style={{ padding: '1rem' }}>
+        <div data-enter-chain style={{ ...filterGrid, marginBottom: '0.75rem' }}>
+          <div className="gv-field">
+            <label>Party</label>
+            <select value={partyId} onChange={(e) => setPartyId(e.target.value)} style={selectStyle}>
+              <option value="">Choose a party…</option>
+              {parties.map((p) => <option key={p.id} value={p.id}>{p.name}{p.mobile ? ` — ${p.mobile}` : ''}</option>)}
+            </select>
+          </div>
+          <div className="gv-field">
+            <label>From</label>
+            <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+          </div>
+          <div className="gv-field">
+            <label>To</label>
+            <input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+          </div>
+          <div>
+            <button type="button" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={() => void load(partyId, from, to)}>
+              {busy ? 'Loading…' : 'Show ledger'}
+            </button>
+          </div>
+        </div>
+        {ledger && (
+          <>
+            <p style={{ margin: '0 0 0.5rem' }}>
+              <strong>{ledger.party.name}</strong>
+              <span className="gv-muted"> — opening balance: </span>{fmtGold(ledger.opening.gold)} g · Rs {fmtRs(ledger.opening.amount)}
+              <span className="gv-muted"> — closing balance: </span>{fmtGold(ledger.closing.gold)} g · Rs {fmtRs(ledger.closing.amount)}
+            </p>
+            {entries.length === 0 && <p className="gv-muted">No movements in this period.</p>}
+            {entries.length > 0 && (
+              <>
+                <RecordPagerBar pager={pager} noun="entries" />
+                <div className="gv-table-wrap">
+                  <table className="gv-table" style={{ width: '100%' }}>
+                    <thead><tr><th>Date</th><th>Document</th><th className="gv-num">Gold Δ (g)</th><th className="gv-num">Amount Δ (Rs)</th><th className="gv-num">Balance gold (g)</th><th className="gv-num">Balance cash (Rs)</th></tr></thead>
+                    <tbody>
+                      {pager.pageRows.map((e) => (
+                        <tr key={e.id}>
+                          <td>{fmtDate(e.doc_date)}</td>
+                          <td>{e.document_no ?? '—'} <span className="gv-muted">({e.entity_table.replace(/_documents$/, '').replace(/_/g, ' ')})</span></td>
+                          <td className="gv-num">{fmtGold(e.d_gold)}</td>
+                          <td className="gv-num">{fmtRs(e.d_amount)}</td>
+                          <td className="gv-num">{fmtGold(e.running_gold)}</td>
+                          <td className="gv-num">{fmtRs(e.running_amount)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+          </>
+        )}
+      </div>
+    </ReportGate>
+  );
+}

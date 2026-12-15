@@ -35,11 +35,12 @@ export function RecordTabs({
   }
 
   return (
-    <div className="gv-record-tabs" role="tablist" onKeyDown={onKeyDown}>
+    <div className="gv-record-tabs" role="tablist" data-gv-record-tabs data-gv-active-tab={active} onKeyDown={onKeyDown}>
       <button
         ref={createRef}
         type="button"
         role="tab"
+        data-gv-tab="create"
         aria-selected={active === 'create'}
         tabIndex={active === 'create' ? 0 : -1}
         className={`gv-record-tab${active === 'create' ? ' is-active' : ''}`}
@@ -51,6 +52,7 @@ export function RecordTabs({
         ref={existingRef}
         type="button"
         role="tab"
+        data-gv-tab="existing"
         aria-selected={active === 'existing'}
         tabIndex={active === 'existing' ? 0 : -1}
         className={`gv-record-tab${active === 'existing' ? ' is-active' : ''}`}

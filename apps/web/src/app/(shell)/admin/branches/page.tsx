@@ -1,4 +1,5 @@
 'use client';
+import { ShortcutGuide } from '../page-shortcuts';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
@@ -432,6 +433,7 @@ export default function AdminBranchesPage() {
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)', margin: '0.5rem 0' }}>{notice}</p>}
 
+      <ShortcutGuide tab={tab} setTab={setTab} />
       <RecordTabs
         createLabel={editing ? 'Edit Branch' : 'Create New Branch'}
         existingLabel={`Existing Branches${shownBranches ? ` (${shownBranches.length})` : ''}`}

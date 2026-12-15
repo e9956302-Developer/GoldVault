@@ -1,4 +1,5 @@
 'use client';
+import { ShortcutGuide } from '../page-shortcuts';
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
@@ -159,6 +160,7 @@ export default function AdminAccountsPage() {
       {error && <p className="gv-error">{error}</p>}
       {notice && <p className="gv-notice">{notice}</p>}
 
+      <ShortcutGuide tab={tab} setTab={setTab} />
       <RecordTabs
         createLabel="Create New SaaS Admin Account"
         existingLabel={`Existing SaaS Admin Accounts${accounts ? ` (${accounts.length})` : ''}`}

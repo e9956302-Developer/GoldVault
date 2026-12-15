@@ -1,4 +1,5 @@
 'use client';
+import { ShortcutGuide } from '../page-shortcuts';
 import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { GV_THEMES, applyGvTheme } from '@/lib/theme';
@@ -64,6 +65,7 @@ export default function BrandingPage() {
 
   return (
     <div>
+      <ShortcutGuide variant="view" />
       {error && <p className="gv-error">{error}</p>}
       {!profile && !error && <p className="gv-muted">Loading…</p>}
 

@@ -8,6 +8,24 @@ class SetSalaryDto {
   @IsNumberString() monthlySalary: string;
   @IsDateString() effectiveFrom: string;
   @IsOptional() @IsString() note?: string;
+  @IsOptional() @IsBoolean() confirmPaidMonth?: boolean;
+}
+class BulkIncrementDto {
+  @IsOptional() @IsArray() @IsString({ each: true }) employeeIds?: string[];
+  @IsOptional() @IsString() branchId?: string;
+  @IsIn(['percent', 'amount']) mode: string;
+  @IsNumberString() value: string;
+  @IsDateString() effectiveFrom: string;
+  @IsOptional() @IsString() note?: string;
+  @IsOptional() @IsBoolean() preview?: boolean;
+  @IsOptional() @IsBoolean() confirmPaidMonth?: boolean;
+}
+class DeleteSalaryDto {
+  @IsString() @MinLength(1) reason: string;
+  @IsOptional() @IsBoolean() confirmPaidMonth?: boolean;
+}
+class ConfirmPaidMonthDto {
+  @IsOptional() @IsBoolean() confirmPaidMonth?: boolean;
 }
 class AttendanceEntryDto {
   @IsString() employeeId: string;
@@ -80,7 +98,34 @@ export class HrController {
   @Post('employees/:id/salary')
   setSalary(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: SetSalaryDto) { return this.svc.setSalary(user, id, dto); }
   @Get('employees/:id/salary')
-  salaryHistory(@CurrentUser() user: AuthedUser, @Param('id') id: string) { return this.svc.salaryHistory(user, id); }
+  salaryHistory(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Query('deleted') deleted?: string) {
+    return this.svc.salaryHistory(user, id, deleted === '1');
+  }
+
+  // Salary Setup upgrade: overview table, entry record management, bulk.
+  @Get('salary/overview')
+  salaryOverview(@CurrentUser() user: AuthedUser, @Query('branchId') branchId?: string,
+    @Query('search') search?: string, @Query('sort') sort?: string, @Query('includeInactive') includeInactive?: string) {
+    return this.svc.salaryOverview(user, { branchId, search, sort, includeInactive: includeInactive === '1' });
+  }
+  @Post('salary/bulk-increment')
+  bulkIncrement(@CurrentUser() user: AuthedUser, @Body() dto: BulkIncrementDto) {
+    return this.svc.bulkIncrement(user, dto as any);
+  }
+  @Get('salary/entries/:id')
+  getSalaryEntry(@CurrentUser() user: AuthedUser, @Param('id') id: string) { return this.svc.getSalaryEntry(user, id); }
+  @Patch('salary/entries/:id')
+  updateSalaryEntry(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: SetSalaryDto) {
+    return this.svc.updateSalaryEntry(user, id, dto);
+  }
+  @Delete('salary/entries/:id')
+  deleteSalaryEntry(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: DeleteSalaryDto) {
+    return this.svc.deleteSalaryEntry(user, id, dto.reason, dto.confirmPaidMonth);
+  }
+  @Post('salary/entries/:id/restore')
+  restoreSalaryEntry(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: ConfirmPaidMonthDto) {
+    return this.svc.restoreSalaryEntry(user, id, dto?.confirmPaidMonth);
+  }
 
   @Post('attendance')
   upsertAttendance(@CurrentUser() user: AuthedUser, @Body() dto: UpsertAttendanceDto) { return this.svc.upsertAttendance(user, dto); }

@@ -1,8 +1,8 @@
 'use client';
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
-import { focusField, formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
-import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
+import { formEnterChain } from '@/components/use-page-shortcuts';
+import { ShortcutGuide } from '../page-shortcuts';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { SummaryStrip } from '@/components/summary-strip';
@@ -216,26 +216,6 @@ export default function CompanyStaffPage() {
     catch { setDetailsOverrides([]); }
   }
 
-  // REQ-139 shortcuts: the create / edit form lives on the Create tab,
-  // so F2 saves it only while that tab is showing — and never while the
-  // password-reset pop-up or delete-reason prompt is open on the
-  // Existing tab. F8 focuses the form's Full name field on the Create
-  // tab. Esc cancels the reset / delete prompt, else closes the edit
-  // form and returns to the Existing tab.
-  usePageShortcuts({
-    onSave: tab !== 'create' || resetId || deletingId
-      ? undefined
-      : () => { void (editing ? saveEdit : create)({ preventDefault: () => {} } as React.FormEvent); },
-    saveEnabled: !busy,
-    onF8: tab === 'create' ? () => focusField(editing ? editNameRef : createNameRef) : undefined,
-    onEsc: resetId
-      ? () => { setResetId(null); setResetPassword(''); }
-      : deletingId
-        ? () => { setDeletingId(null); setDeleteReason(''); }
-        : editing
-          ? () => { setEditing(null); setTab('existing'); }
-          : undefined,
-  });
 
   // Individual permissions (plan §2): role rights from the roles
   // currently ticked above; the matrix shows From role / Granted /
@@ -296,7 +276,19 @@ export default function CompanyStaffPage() {
 
   return (
     <div>
-      <ShortcutStrip keys={masterStripKeys()} />
+      <ShortcutGuide
+        tab={tab}
+        setTab={setTab}
+        saveEnabled={!busy && !resetId && !deletingId}
+        onSave={() => { void (editing ? saveEdit : create)({ preventDefault: () => {} } as React.FormEvent); }}
+        onEscClear={resetId
+          ? () => { setResetId(null); setResetPassword(''); }
+          : deletingId
+            ? () => { setDeletingId(null); setDeleteReason(''); }
+            : editing
+              ? () => { setEditing(null); setTab('existing'); }
+              : undefined}
+      />
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 

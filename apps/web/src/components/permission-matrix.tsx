@@ -271,6 +271,10 @@ export function hasActionRight(rights: string[] | null, pageKey: string, action:
   if (rights.includes('*')) return true;
   const moduleKey = pageKey.split('.')[0];
   if (rights.includes(`${pageKey}.${action}`) || rights.includes(`${moduleKey}.${action}`)) return true;
+  // Legacy salary right (pre action-based permissions): hr_payroll.salary
+  // grants every Salary Setup action, mirroring the API's
+  // requireSalaryAction — existing roles keep their buttons.
+  if (pageKey === 'hr_payroll.salary_setup' && rights.includes('hr_payroll.salary')) return true;
   const hasAnyActionRight = rights.some((r) =>
     (r.startsWith(`${pageKey}.`) || r.startsWith(`${moduleKey}.`)) &&
     PERMISSION_ACTIONS.includes(r.split('.').pop() as PermissionAction) &&

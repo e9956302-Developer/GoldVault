@@ -4,6 +4,7 @@ import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
+import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { SummaryStrip } from '@/components/summary-strip';
 import { PrintButton } from '@/components/print-button';
@@ -720,6 +721,12 @@ export default function OldGoldPurchasePage() {
   const updGoldTag = balanceView ? balanceTag(balanceView.updGold) : null;
   const updAmtTag = balanceView ? balanceTag(balanceView.updAmount) : null;
   const noBranch = me !== null && !me.branchId;
+  // Existing-tab keys (owner scheme): F2 New, F8 Search, Esc Clear search.
+  // Inactive while the inline Return panel is open; modal pop-ups stand aside in the helper.
+  useExistingShortcuts({
+    active: tab === 'existing' && !noBranch && !returnFor,
+    onNew: () => setTab('create'),
+  });
   const cnicHint = cnicThreshold
     ? `CNIC is required when the purchase total reaches Rs ${fmtRs(cnicThreshold)}.`
     : 'CNIC is required for larger purchases (company threshold).';
@@ -733,8 +740,9 @@ export default function OldGoldPurchasePage() {
         onChange={setTab}
       />
       {tab === 'create' && !noBranch && (
-        <ShortcutStrip keys={entryStripKeys({ f8Label: 'First line field' })} />
+        <ShortcutStrip keys={entryStripKeys({ saveLabel: 'Save', f8Label: 'First line field' })} />
       )}
+      {tab === 'existing' && !noBranch && <EmployeeGuide mode="existing" />}
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
       {noBranch && <p className="gv-error">Your account is not linked to a branch</p>}

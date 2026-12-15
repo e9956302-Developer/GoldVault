@@ -96,7 +96,7 @@ export class PayrollService {
       const employees = await client.query(
         `SELECT e.id, e.full_name, e.pay_method,
                 (SELECT monthly_salary FROM salary_history
-                  WHERE employee_id = e.id AND company_id = $3 AND effective_from < ($2::date + INTERVAL '1 month')
+                  WHERE employee_id = e.id AND company_id = $3 AND deleted_at IS NULL AND effective_from < ($2::date + INTERVAL '1 month')
                   ORDER BY effective_from DESC LIMIT 1) AS salary
            FROM employees e
           WHERE e.branch_id = $1 AND e.company_id = $3 AND e.is_active = true AND e.deleted_at IS NULL

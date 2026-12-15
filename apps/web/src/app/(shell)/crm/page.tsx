@@ -5,6 +5,9 @@ import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { SummaryStrip, type SummaryItem } from '@/components/summary-strip';
 import { useCompanyPages, sectionVisible } from '@/components/use-company-pages';
+import { EmployeeGuide, focusFirstField, useEnterNextField, useExistingShortcuts } from '@/components/employee-shortcuts';
+import { usePageShortcuts } from '@/components/use-page-shortcuts';
+import { ShortcutStrip } from '@/components/shortcut-strip';
 import {
   ActionButton, ActionStack, ConfirmAction, DetailsDialog, IconCheck,
   ListEmpty, ListLoading, ToneBadge,
@@ -177,8 +180,9 @@ export default function CrmPage() {
     })();
   }, [loadTemplates, loadLog, loadFollowups, loadOccasions]);
 
-  async function saveTemplate(e: React.FormEvent) {
-    e.preventDefault();
+  async function saveTemplate(e?: React.FormEvent) {
+    e?.preventDefault();
+    if (!tplBody.trim()) { setError('Enter the message text first.'); return; }
     setTplBusy(true); setError(''); setNotice('');
     try {
       await api('/crm/templates', { method: 'POST', body: JSON.stringify({ kind: tplKind, body: tplBody }) });
@@ -306,6 +310,35 @@ export default function CrmPage() {
     m.recipient, m.channel, kindLabel(m.template_kind), m.status, m.body,
   ].join(' '));
 
+  // Shortcut keys (owner scheme, 15 Dec 2026), bound to the templates
+  // tab pair: Existing F2 = New template + first field, F8 = search,
+  // Esc = clear search; Create F2 = Save template, F8 = first field,
+  // Enter = next field, Esc = cancel edit / clear / back to Existing.
+  const tplVisible = sectionVisible(pages, 'crm_reminders.message_templates');
+  const crmHasSearch =
+    (tplVisible && (templates?.length ?? 0) > 0) ||
+    (sectionVisible(pages, 'crm_reminders.balance_followups') && (followups?.length ?? 0) > 0) ||
+    (sectionVisible(pages, 'crm_reminders.occasions') && (occasions?.length ?? 0) > 0) ||
+    (sectionVisible(pages, 'crm_reminders.ready_for_collection') && (repairs?.length ?? 0) > 0) ||
+    (sectionVisible(pages, 'crm_reminders.message_log') && (log?.length ?? 0) > 0);
+  useExistingShortcuts({
+    active: tplVisible && tplTab === 'existing',
+    onNew: () => { setTplEditing(false); setTplBody(''); setTplTab('create'); },
+  });
+  useEnterNextField(tplVisible && tplTab === 'create');
+  usePageShortcuts({
+    onSave: tplVisible && tplTab === 'create' ? () => void saveTemplate() : undefined,
+    saveEnabled: !tplBusy,
+    onF8: tplVisible && tplTab === 'create' ? focusFirstField : undefined,
+    onEsc: tplVisible && tplTab === 'create'
+      ? () => {
+          if (tplEditing) { setTplBody(''); setTplEditing(false); setTplTab('existing'); }
+          else if (tplBody) setTplBody('');
+          else setTplTab('existing');
+        }
+      : undefined,
+  });
+
   // Summary strips (plan sections 2-3), one per list, whole loaded set.
   // The message log loads the latest 100 rows, so its figures cover that
   // loaded set; "this week" is the last 7 days including today.
@@ -380,6 +413,11 @@ export default function CrmPage() {
       {sectionVisible(pages, 'crm_reminders.message_templates') && (<>
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
         <h3 style={{ marginTop: 0 }}>Message templates</h3>
+        {tplTab === 'create'
+          ? <EmployeeGuide mode="create" saveLabel="Save template" />
+          : crmHasSearch
+            ? <EmployeeGuide mode="existing" />
+            : <ShortcutStrip keys={[{ kbd: 'F2', label: 'New' }]} />}
         <RecordTabs
           createLabel={tplEditing ? 'Edit Message Template' : 'Create New Message Template'}
           existingLabel={`Existing Message Templates${templates ? ` (${templates.length})` : ''}`}

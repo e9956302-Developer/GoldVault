@@ -55,7 +55,9 @@ export function moduleForRight(right: string): string | null {
  *  transactions, masters create/edit, counters, openings, CRM, sharing,
  *  attachments, attendance/advances/bonus/payroll processing. */
 export function isManagementRight(right: string): boolean {
-  if (right === 'hr_payroll.salary') return true;
+  // Salary Setup incl. action rights hr_payroll.salary_setup.<action>
+  // (Add/Edit/Delete/Print ticked separately, owner 15 Dec 2026).
+  if (right === 'hr_payroll.salary' || right.startsWith('hr_payroll.salary_setup')) return true;
   const prefix = right.split('.')[0];
   return ['company_admin', 'audit', 'dashboard', 'gold_rate', 'reports'].includes(prefix);
 }
@@ -189,8 +191,15 @@ export function assertPanelAccess(user: AuthedUser, method: string, rawPath: str
     if (!owner && !hasManage) refuseManagement();
     return;
   }
-  if (/^hr\/employees\/[^/]+\/salary$/.test(path)) {
-    if (!owner && !hasManage) refuseManagement();
+  if (/^hr\/employees\/[^/]+\/salary$/.test(path) || path.startsWith('hr/salary/') || path === 'hr/salary') {
+    // Salary Setup (D2) stands with the Owner; an employee needs an
+    // explicit salary action right / legacy hr_payroll.salary grant —
+    // the service enforces the per-action right, this gate only keeps
+    // ungranted employees out of the management surface.
+    const salaryGranted = hasManage || hasRight(user, 'hr_payroll.salary')
+      || (user.rights ?? []).some((k) => k.startsWith('hr_payroll.salary_setup.')
+        && !(user.revokedRights ?? []).includes(k));
+    if (!owner && !salaryGranted) refuseManagement();
     return;
   }
   if (path === 'gold-rates' && verb !== 'GET') {

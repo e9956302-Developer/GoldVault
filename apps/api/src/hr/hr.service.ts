@@ -1,12 +1,12 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
 import { NumberingService } from '../numbering/numbering.service';
 import { PostingService } from '../posting/posting.service';
 import { summarizeAttendance, AttendanceStatus } from '../posting/hr.formula';
-import { dNeg, MONEY_SCALE } from '../posting/dec';
+import { dAdd, dDiv, dMul, dNeg, dRound, dSub, MONEY_SCALE } from '../posting/dec';
 import { AuthedUser } from '../auth/auth.types';
-import { requireRight } from '../auth/rights';
+import { isManagementOnlyAccount, requireRight } from '../auth/rights';
 import { planFlagEnabled } from '../subscriptions/plan-flags';
 import { vDocDate, vPositive } from '../common/validate';
 
@@ -74,39 +74,375 @@ export class HrService {
   }
 
   // ---------------- Salary history / increments (6.1, 6.4) ----------------
-  async setSalary(user: AuthedUser, employeeId: string, dto: { monthlySalary: string; effectiveFrom: string; note?: string }) {
-    requireRight(user, 'hr_payroll.salary');
+  // Salary Setup upgrade (owner plan 15 Dec 2026, flat salary Option A):
+  // all-employees overview + totals, entry edit/soft-delete/restore,
+  // bulk increment with preview, paid-month protection, joining-date
+  // guard. Action rights Add/Edit/Delete/Print/View ticked separately
+  // (hr_payroll.salary_setup.<action>); legacy hr_payroll.salary keeps
+  // granting every action so existing roles do not break. Revoke of the
+  // specific action wins over legacy and grants.
+  private requireSalaryAction(user: AuthedUser, action: 'view' | 'add' | 'edit' | 'delete' | 'restore' | 'print' | 'export') {
+    const key = `hr_payroll.salary_setup.${action}`;
+    const revoked = user.revokedRights ?? [];
+    if (revoked.includes(key)) throw new ForbiddenException(`Missing right: ${key}`);
+    if (user.modules && user.modules.length > 0 && !user.modules.includes('hr_payroll')) {
+      throw new ForbiddenException("The hr_payroll module is not in your company's package");
+    }
+    if (user.isPlatform || isManagementOnlyAccount(user)) return; // Owner: management (D2)
+    const rights = user.rights ?? [];
+    const granted = rights.includes(key)
+      || rights.includes('hr_payroll.salary_setup.manage')
+      || rights.includes('hr_payroll.manage')
+      || rights.includes('company_admin.manage')
+      || (rights.includes('hr_payroll.salary') && !revoked.includes('hr_payroll.salary'))
+      || (action === 'view' && rights.some((k) => k.startsWith('hr_payroll.salary_setup.') && !revoked.includes(k)));
+    if (!granted) throw new ForbiddenException(`Missing right: ${key}`);
+  }
+
+  private isoDay(v: any): string {
+    if (!v) return '';
+    if (v instanceof Date) return v.toISOString().slice(0, 10);
+    return String(v).slice(0, 10);
+  }
+
+  /** Payroll already prepared/finalised covering this employee in the
+   * month of effectiveFrom. Paid payroll lines are never auto-changed;
+   * the caller must confirm knowingly (confirmPaidMonth) to proceed. */
+  private async paidMonthConflict(client: any, user: AuthedUser, employeeId: string, effectiveFrom: string) {
+    const month = `${effectiveFrom.slice(0, 7)}-01`;
+    const res = await client.query(
+      `SELECT d.id, d.status, d.month, d.company_doc_no, l.monthly_salary, l.net_pay
+         FROM payroll_documents d
+         JOIN payroll_lines l ON l.payroll_id = d.id AND l.employee_id = $1
+        WHERE d.company_id = $3 AND d.month = $2 AND d.deleted_at IS NULL
+        LIMIT 1`, [employeeId, month, user.companyId]);
+    if (!res.rows[0]) return null;
+    const r = res.rows[0];
+    return {
+      code: 'PAID_MONTH', employeeId, month: effectiveFrom.slice(0, 7),
+      payrollId: r.id, payrollStatus: r.status, payrollDocNo: r.company_doc_no ?? null,
+      payrollMonthlySalary: r.monthly_salary, payrollNetPay: r.net_pay,
+    };
+  }
+
+  private async assertSalaryDateAllowed(client: any, user: AuthedUser, employeeId: string,
+    effectiveFrom: string, confirmPaidMonth?: boolean) {
+    const emp = await client.query(
+      'SELECT joining_date FROM employees WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL',
+      [employeeId, user.companyId]);
+    if (!emp.rows[0]) throw new NotFoundException('Employee not found');
+    const joining = this.isoDay(emp.rows[0].joining_date);
+    if (joining && effectiveFrom < joining) {
+      throw new BadRequestException(`Salary cannot be effective before the joining date (${joining})`);
+    }
+    const conflict = await this.paidMonthConflict(client, user, employeeId, effectiveFrom);
+    if (conflict && !confirmPaidMonth) {
+      throw new ConflictException({
+        ...conflict,
+        message: `Payroll for ${conflict.month} is already ${conflict.payrollStatus === 'finalised' ? 'finalised (paid)' : 'prepared'} `
+          + `with monthly salary Rs ${conflict.payrollMonthlySalary}. Saving this entry will not change that payroll. `
+          + 'Confirm to proceed, or pick a later effective date.',
+      });
+    }
+    return conflict;
+  }
+
+  async setSalary(user: AuthedUser, employeeId: string,
+    dto: { monthlySalary: string; effectiveFrom: string; note?: string; confirmPaidMonth?: boolean }) {
+    this.requireSalaryAction(user, 'add');
     // REQ-125: salary > 0. effectiveFrom is deliberately NOT run through
-    // vDocDate — an increment can legitimately be effective in the future
-    // (see the REQ-125 report flag).
-    dto.monthlySalary = vPositive(dto.monthlySalary, 'Monthly salary');
+    // vDocDate — an increment can legitimately be effective in the future.
+    dto.monthlySalary = dRound(vPositive(dto.monthlySalary, 'Monthly salary'), MONEY_SCALE);
     return this.db.withTenant(user.companyId, async (client) => {
       const empRow = await this.assertEmployee(client, user, employeeId);
-      const emp = { rows: [empRow] };
+      const conflict = await this.assertSalaryDateAllowed(client, user, employeeId, dto.effectiveFrom, dto.confirmPaidMonth);
       const prev = await client.query(
         `SELECT monthly_salary FROM salary_history
-          WHERE employee_id = $1 AND company_id = $3 AND effective_from <= $2
-          ORDER BY effective_from DESC LIMIT 1`, [employeeId, dto.effectiveFrom, user.companyId]);
+          WHERE employee_id = $1 AND company_id = $3 AND effective_from <= $2 AND deleted_at IS NULL
+          ORDER BY effective_from DESC, created_at DESC LIMIT 1`, [employeeId, dto.effectiveFrom, user.companyId]);
       const res = await client.query(
         `INSERT INTO salary_history (company_id, employee_id, monthly_salary, effective_from, note, created_by)
          VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
         [user.companyId, employeeId, dto.monthlySalary, dto.effectiveFrom, dto.note ?? null, user.employeeId]);
       await this.audit.log(client, {
-        ...this.ctx(user, 'salary_history'), branchId: emp.rows[0].branch_id, entityId: res.rows[0].id,
+        ...this.ctx(user, 'salary_history'), branchId: empRow.branch_id, entityId: res.rows[0].id,
         action: 'create', oldValue: prev.rows[0]?.monthly_salary ?? null,
         newValue: `${dto.monthlySalary} from ${dto.effectiveFrom}`,
+        reason: conflict ? `Confirmed over ${conflict.payrollStatus} payroll ${conflict.month}` : null,
       });
-      return { id: res.rows[0].id, previousSalary: prev.rows[0]?.monthly_salary ?? null };
+      return { id: res.rows[0].id, previousSalary: prev.rows[0]?.monthly_salary ?? null, paidMonth: conflict };
     });
   }
 
-  async salaryHistory(user: AuthedUser, employeeId: string) {
+  async salaryHistory(user: AuthedUser, employeeId: string, includeDeleted = false) {
+    this.requireSalaryAction(user, 'view');
     return this.db.withTenant(user.companyId, async (client) => {
       await this.assertEmployee(client, user, employeeId);
       const res = await client.query(
-        'SELECT * FROM salary_history WHERE employee_id = $1 AND company_id = $2 ORDER BY effective_from DESC',
-        [employeeId, user.companyId]);
-      return res.rows;
+        `SELECT * FROM salary_history
+          WHERE employee_id = $1 AND company_id = $2
+            AND ($3::boolean OR deleted_at IS NULL)
+          ORDER BY effective_from DESC, created_at DESC`,
+        [employeeId, user.companyId, includeDeleted]);
+      return res.rows.map((r: any) => ({
+        ...r,
+        effective_from: this.isoDay(r.effective_from),
+        is_current: false, // filled below
+      })).map((r: any, _i: number, all: any[]) => ({
+        ...r,
+        is_current: !r.deleted_at && r.effective_from <= new Date().toISOString().slice(0, 10)
+          && all.find((x) => !x.deleted_at && x.effective_from <= new Date().toISOString().slice(0, 10))?.id === r.id,
+      }));
+    });
+  }
+
+  /** All-employees current salary table + summary totals (plan §1). */
+  async salaryOverview(user: AuthedUser, filter: { branchId?: string; search?: string; sort?: string; includeInactive?: boolean } = {}) {
+    this.requireSalaryAction(user, 'view');
+    return this.db.withTenant(user.companyId, async (client) => {
+      if (filter.branchId) await this.assertBranch(client, user, filter.branchId);
+      const res = await client.query(
+        `SELECT e.id AS employee_id, e.full_name, e.branch_id, b.name AS branch_name,
+                e.designation, e.is_active, e.joining_date,
+                (SELECT string_agg(r.name, ', ' ORDER BY r.name)
+                   FROM employee_roles er JOIN roles r ON r.id = er.role_id
+                  WHERE er.employee_id = e.id AND r.deleted_at IS NULL) AS roles,
+                cur.id AS entry_id, cur.monthly_salary AS current_salary,
+                cur.effective_from AS effective_since,
+                prev.monthly_salary AS previous_salary
+           FROM employees e
+           LEFT JOIN branches b ON b.id = e.branch_id AND b.company_id = $2
+           LEFT JOIN LATERAL (
+             SELECT id, monthly_salary, effective_from FROM salary_history
+              WHERE employee_id = e.id AND company_id = $2 AND deleted_at IS NULL
+                AND effective_from <= CURRENT_DATE
+              ORDER BY effective_from DESC, created_at DESC LIMIT 1) cur ON true
+           LEFT JOIN LATERAL (
+             SELECT monthly_salary FROM salary_history
+              WHERE employee_id = e.id AND company_id = $2 AND deleted_at IS NULL
+                AND (effective_from, created_at) < (cur.effective_from, (SELECT created_at FROM salary_history WHERE id = cur.id))
+              ORDER BY effective_from DESC, created_at DESC LIMIT 1) prev ON cur.id IS NOT NULL
+          WHERE e.company_id = $2 AND e.deleted_at IS NULL
+            AND ($1::uuid IS NULL OR e.branch_id = $1)
+            AND ($3::boolean OR e.is_active = true)
+          ORDER BY e.full_name`,
+        [filter.branchId ?? null, user.companyId, !!filter.includeInactive]);
+      const rows = res.rows.map((r: any) => {
+        const cur = r.current_salary !== null && r.current_salary !== undefined ? String(r.current_salary) : null;
+        const prev = r.previous_salary !== null && r.previous_salary !== undefined ? String(r.previous_salary) : null;
+        const incRs = cur !== null && prev !== null ? dSub(cur, prev, MONEY_SCALE) : null;
+        const incPct = incRs !== null && prev !== null && Number(prev) !== 0
+          ? dRound(dMul(dDiv(incRs, prev, 6), '100', 6), 2) : null;
+        return {
+          employee_id: r.employee_id, full_name: r.full_name,
+          branch_id: r.branch_id, branch_name: r.branch_name ?? null,
+          designation: r.designation ?? null, roles: r.roles ?? null,
+          is_active: r.is_active, joining_date: r.joining_date ? this.isoDay(r.joining_date) : null,
+          salary_set: cur !== null, entry_id: r.entry_id ?? null,
+          current_salary: cur,
+          effective_since: r.effective_since ? this.isoDay(r.effective_since) : null,
+          previous_salary: prev, last_increment_rs: incRs, last_increment_pct: incPct,
+        };
+      });
+      const withSalary = rows.filter((r: any) => r.salary_set);
+      const total = withSalary.reduce((acc: string, r: any) => dAdd(acc, r.current_salary, MONEY_SCALE), '0.00');
+      const summary = {
+        employees_total: rows.length,
+        employees_with_salary: withSalary.length,
+        employees_without_salary: rows.length - withSalary.length,
+        total_monthly_burden: total,
+        average_salary: withSalary.length ? dRound(dDiv(total, String(withSalary.length), 6), 2) : null,
+      };
+      let out = rows;
+      if (filter.search?.trim()) {
+        const q = filter.search.trim().toLowerCase();
+        out = out.filter((r: any) => [r.full_name, r.branch_name, r.designation, r.roles]
+          .some((v: any) => String(v ?? '').toLowerCase().includes(q)));
+      }
+      if (filter.sort === 'salary_desc') out = [...out].sort((a: any, b: any) => Number(b.current_salary ?? -1) - Number(a.current_salary ?? -1));
+      if (filter.sort === 'salary_asc') out = [...out].sort((a: any, b: any) => Number(a.current_salary ?? Infinity) - Number(b.current_salary ?? Infinity));
+      return { rows: out, summary };
+    });
+  }
+
+  private async loadSalaryEntry(client: any, user: AuthedUser, id: string, allowDeleted = false) {
+    const res = await client.query(
+      `SELECT s.*, e.branch_id, e.full_name AS employee_name
+         FROM salary_history s JOIN employees e ON e.id = s.employee_id AND e.company_id = $2
+        WHERE s.id = $1 AND s.company_id = $2 FOR UPDATE OF s`, [id, user.companyId]);
+    if (!res.rows[0] || (!allowDeleted && res.rows[0].deleted_at)) {
+      throw new NotFoundException('Salary entry not found');
+    }
+    return res.rows[0];
+  }
+
+  async getSalaryEntry(user: AuthedUser, id: string) {
+    this.requireSalaryAction(user, 'view');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const e = await this.loadSalaryEntry(client, user, id, true);
+      return { ...e, effective_from: this.isoDay(e.effective_from) };
+    });
+  }
+
+  async updateSalaryEntry(user: AuthedUser, id: string,
+    dto: { monthlySalary: string; effectiveFrom: string; note?: string; confirmPaidMonth?: boolean }) {
+    this.requireSalaryAction(user, 'edit');
+    dto.monthlySalary = dRound(vPositive(dto.monthlySalary, 'Monthly salary'), MONEY_SCALE);
+    return this.db.withTenant(user.companyId, async (client) => {
+      const entry = await this.loadSalaryEntry(client, user, id);
+      const oldFrom = this.isoDay(entry.effective_from);
+      // Paid-month check on both the old and new effective months.
+      let conflict = await this.assertSalaryDateAllowed(client, user, entry.employee_id, dto.effectiveFrom, dto.confirmPaidMonth);
+      if (!conflict && oldFrom.slice(0, 7) !== dto.effectiveFrom.slice(0, 7)) {
+        conflict = await this.assertSalaryDateAllowed(client, user, entry.employee_id, oldFrom, dto.confirmPaidMonth);
+      }
+      const before = { monthly_salary: String(entry.monthly_salary), effective_from: oldFrom, note: entry.note ?? '' };
+      const after = { monthly_salary: dto.monthlySalary, effective_from: dto.effectiveFrom, note: dto.note ?? '' };
+      await client.query(
+        `UPDATE salary_history SET monthly_salary = $1, effective_from = $2, note = $3,
+                updated_at = now(), updated_by = $4
+          WHERE id = $5 AND company_id = $6`,
+        [dto.monthlySalary, dto.effectiveFrom, dto.note ?? null, user.employeeId, id, user.companyId]);
+      await this.audit.logDiff(client, {
+        ...this.ctx(user, 'salary_history'), branchId: entry.branch_id, entityId: id,
+      }, before, after, ['monthly_salary', 'effective_from', 'note']);
+      return { id, paidMonth: conflict };
+    });
+  }
+
+  async deleteSalaryEntry(user: AuthedUser, id: string, reason: string, confirmPaidMonth?: boolean) {
+    this.requireSalaryAction(user, 'delete');
+    if (!reason?.trim()) throw new BadRequestException('A reason is required to delete a salary entry');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const entry = await this.loadSalaryEntry(client, user, id);
+      const conflict = await this.assertSalaryDateAllowed(
+        client, user, entry.employee_id, this.isoDay(entry.effective_from), confirmPaidMonth);
+      await client.query(
+        `UPDATE salary_history SET deleted_at = now(), deleted_by = $2, delete_reason = $3
+          WHERE id = $1 AND company_id = $4`,
+        [id, user.employeeId, reason.trim(), user.companyId]);
+      await this.audit.log(client, {
+        ...this.ctx(user, 'salary_history'), branchId: entry.branch_id, entityId: id,
+        action: 'delete', oldValue: `${entry.monthly_salary} from ${this.isoDay(entry.effective_from)}`,
+        reason: reason.trim(),
+      });
+      // Current falls back to the previous live entry automatically —
+      // current/payroll picks exclude deleted rows.
+      const cur = await client.query(
+        `SELECT monthly_salary, effective_from FROM salary_history
+          WHERE employee_id = $1 AND company_id = $2 AND deleted_at IS NULL AND effective_from <= CURRENT_DATE
+          ORDER BY effective_from DESC, created_at DESC LIMIT 1`, [entry.employee_id, user.companyId]);
+      return {
+        id, deleted: true, paidMonth: conflict,
+        currentSalary: cur.rows[0]?.monthly_salary ?? null,
+        currentSince: cur.rows[0] ? this.isoDay(cur.rows[0].effective_from) : null,
+      };
+    });
+  }
+
+  async restoreSalaryEntry(user: AuthedUser, id: string, confirmPaidMonth?: boolean) {
+    this.requireSalaryAction(user, 'restore');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const entry = await this.loadSalaryEntry(client, user, id, true);
+      if (!entry.deleted_at) throw new NotFoundException('Deleted salary entry not found');
+      const conflict = await this.assertSalaryDateAllowed(
+        client, user, entry.employee_id, this.isoDay(entry.effective_from), confirmPaidMonth);
+      await client.query(
+        `UPDATE salary_history SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL
+          WHERE id = $1 AND company_id = $2`, [id, user.companyId]);
+      await this.audit.log(client, {
+        ...this.ctx(user, 'salary_history'), branchId: entry.branch_id, entityId: id,
+        action: 'restore', newValue: `${entry.monthly_salary} from ${this.isoDay(entry.effective_from)}`,
+      });
+      return { id, restored: true, paidMonth: conflict };
+    });
+  }
+
+  /** Bulk increment (plan §3): preview old -> new per employee, then
+   * apply in one transaction — one entry per employee, audit-logged.
+   * Employees with no salary effective at the date are skipped with a
+   * reason, never silently given a made-up base. */
+  async bulkIncrement(user: AuthedUser, dto: {
+    employeeIds?: string[]; branchId?: string; mode: 'percent' | 'amount';
+    value: string; effectiveFrom: string; note?: string;
+    preview?: boolean; confirmPaidMonth?: boolean;
+  }) {
+    this.requireSalaryAction(user, 'add');
+    dto.value = vPositive(dto.value, dto.mode === 'percent' ? 'Increase %' : 'Increase amount');
+    if (dto.mode === 'percent' && Number(dto.value) > 1000) {
+      throw new BadRequestException('Increase % looks too large — check the value');
+    }
+    return this.db.withTenant(user.companyId, async (client) => {
+      if (dto.branchId) await this.assertBranch(client, user, dto.branchId);
+      const ids = [...new Set(dto.employeeIds ?? [])];
+      const emps = await client.query(
+        `SELECT e.id, e.full_name, e.branch_id, e.joining_date,
+                (SELECT monthly_salary FROM salary_history
+                  WHERE employee_id = e.id AND company_id = $4 AND deleted_at IS NULL
+                    AND effective_from <= $3
+                  ORDER BY effective_from DESC, created_at DESC LIMIT 1) AS base_salary
+           FROM employees e
+          WHERE e.company_id = $4 AND e.deleted_at IS NULL AND e.is_active = true
+            AND ($1::uuid[] IS NULL OR e.id = ANY($1))
+            AND ($2::uuid IS NULL OR e.branch_id = $2)
+          ORDER BY e.full_name`,
+        [ids.length ? ids : null, dto.branchId ?? null, dto.effectiveFrom, user.companyId]);
+      if (ids.length && emps.rows.length !== ids.length) {
+        throw new NotFoundException('One or more employees were not found in this company');
+      }
+      const planned: any[] = [];
+      const skipped: any[] = [];
+      const conflicts: any[] = [];
+      for (const e of emps.rows) {
+        if (e.base_salary === null || e.base_salary === undefined) {
+          skipped.push({ employee_id: e.id, full_name: e.full_name, reason: 'No salary set yet' });
+          continue;
+        }
+        const joining = this.isoDay(e.joining_date);
+        if (joining && dto.effectiveFrom < joining) {
+          skipped.push({ employee_id: e.id, full_name: e.full_name, reason: `Effective before joining date (${joining})` });
+          continue;
+        }
+        const oldSalary = String(e.base_salary);
+        const increase = dto.mode === 'percent'
+          ? dRound(dDiv(dMul(oldSalary, dto.value, 6), '100', 6), 2)
+          : dRound(dto.value, 2);
+        const newSalary = dAdd(oldSalary, increase, MONEY_SCALE);
+        const conflict = await this.paidMonthConflict(client, user, e.id, dto.effectiveFrom);
+        if (conflict) conflicts.push({ ...conflict, full_name: e.full_name });
+        planned.push({
+          employee_id: e.id, full_name: e.full_name, branch_id: e.branch_id,
+          old_salary: oldSalary, increase_rs: increase, new_salary: newSalary,
+          effective_from: dto.effectiveFrom, paid_month: conflict,
+        });
+      }
+      if (dto.preview) {
+        return { preview: true, rows: planned, skipped, paidMonthConflicts: conflicts };
+      }
+      if (conflicts.length && !dto.confirmPaidMonth) {
+        throw new ConflictException({
+          code: 'PAID_MONTH', paidMonthConflicts: conflicts,
+          message: `Payroll for ${dto.effectiveFrom.slice(0, 7)} is already prepared/finalised for `
+            + `${conflicts.length} employee(s). Applying will not change that payroll. Confirm to proceed, or pick a later effective date.`,
+        });
+      }
+      const applied: any[] = [];
+      for (const p of planned) {
+        const res = await client.query(
+          `INSERT INTO salary_history (company_id, employee_id, monthly_salary, effective_from, note, created_by)
+           VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
+          [user.companyId, p.employee_id, p.new_salary, dto.effectiveFrom,
+           dto.note ?? `Bulk increment ${dto.mode === 'percent' ? `${dto.value}%` : `Rs ${dto.value}`}`,
+           user.employeeId]);
+        await this.audit.log(client, {
+          ...this.ctx(user, 'salary_history'), branchId: p.branch_id, entityId: res.rows[0].id,
+          action: 'create', oldValue: p.old_salary,
+          newValue: `${p.new_salary} from ${dto.effectiveFrom} (bulk increment +${p.increase_rs})`,
+          reason: p.paid_month ? `Confirmed over ${p.paid_month.payrollStatus} payroll ${p.paid_month.month}` : null,
+        });
+        applied.push({ ...p, entry_id: res.rows[0].id });
+      }
+      return { preview: false, applied, skipped, paidMonthConflicts: conflicts };
     });
   }
 

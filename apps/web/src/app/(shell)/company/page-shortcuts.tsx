@@ -1,0 +1,196 @@
+'use client';
+
+// Page-local shortcut wiring for the SaaS Admin / Company Admin panels
+// (owner shortcut scheme, 15 Dec 2026; plan
+// goldvault-shortcut-keys-plan.md). The shell lane owns the global
+// helper; until it lands, these pages bind the same keys with the same
+// meanings locally:
+//   F2 — Existing tab: switch to Create tab + first field.
+//        Create/Edit form: save (same button/handler as Save).
+//        Confirmation pop-up open: confirm it (pop-up acts first).
+//   F8 — focus Search (switching to Existing first if needed), text
+//        selected; on a form with no search, first lookup field.
+//   Enter — next field in entry order; last field moves to Save.
+//        Textarea keeps newline (Ctrl+Enter moves on).
+//   Esc — pop-ups close themselves first (shared dialog shell); else
+//        clear search, else the page's clear/cancel, else blur.
+// Capture phase + stopPropagation so the shell's data-hotkey dispatch
+// and any form-level Enter chain never double-handle a key.
+import { useEffect, useRef } from 'react';
+
+export type ShortcutGuideVariant = 'record' | 'list' | 'form' | 'view';
+
+const GUIDE: Record<ShortcutGuideVariant, [string, string][]> = {
+  record: [['F2', 'New/Save'], ['F8', 'Search'], ['Enter', 'Next field'], ['Esc', 'Close/Clear']],
+  list: [['F8', 'Search'], ['Enter', 'Next field'], ['Esc', 'Close/Clear']],
+  form: [['F2', 'Save'], ['F8', 'Search'], ['Enter', 'Next field'], ['Esc', 'Close/Clear']],
+  view: [['Enter', 'Next field'], ['Esc', 'Close/Clear']],
+};
+
+/** The one guide line per page (owner-ordered exception to clean
+ *  forms, guide line only): keys + actions, applicable keys only. */
+export function ShortcutGuide({ variant = 'record', ...shortcuts }: { variant?: ShortcutGuideVariant } & RecordPageShortcuts) {
+  useRecordPageShortcuts(shortcuts);
+  return (
+    <p className="gv-gc-strip" data-shortcut-guide>
+      {GUIDE[variant].map(([kbd, label], i) => (
+        <span key={kbd}>
+          {i > 0 && ' · '}
+          <kbd>{kbd}</kbd> {label}
+        </span>
+      ))}
+    </p>
+  );
+}
+
+type Field = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+
+const visible = (el: HTMLElement) => el.offsetParent !== null || el.getClientRects().length > 0;
+
+function fieldsIn(scope: ParentNode): Field[] {
+  return Array.from(
+    scope.querySelectorAll<Field>(
+      'input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled])',
+    ),
+  ).filter((el) => visible(el) && !(el instanceof HTMLInputElement && el.type === 'search'));
+}
+
+function focusSelect(el: Field | HTMLElement | null | undefined) {
+  if (!el) return false;
+  el.focus();
+  if (el instanceof HTMLInputElement) el.select?.();
+  return document.activeElement === el;
+}
+
+function searchInput(): HTMLInputElement | null {
+  const el = document.querySelector<HTMLInputElement>(
+    'main input[type="search"], main input[data-hotkey="search"], main input[placeholder^="Search"]',
+  );
+  return el && visible(el) ? el : null;
+}
+
+function firstFormField(): Field | null {
+  const main = document.querySelector('main') ?? document;
+  return fieldsIn(main).find(
+    (el) => !(el instanceof HTMLInputElement && ['checkbox', 'radio', 'file'].includes(el.type)),
+  ) ?? null;
+}
+
+function saveButton(): HTMLButtonElement | null {
+  const main = document.querySelector('main') ?? document;
+  const submit = main.querySelector<HTMLButtonElement>('form button[type="submit"]:not([disabled])');
+  if (submit && visible(submit)) return submit;
+  return Array.from(main.querySelectorAll<HTMLButtonElement>('button.gv-btn:not([disabled])'))
+    .find((b) => visible(b) && /save|create|record|submit|add/i.test(b.textContent ?? '')) ?? null;
+}
+
+function clearSearch(el: HTMLInputElement) {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+  setter?.call(el, '');
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  el.focus();
+}
+
+export interface RecordPageShortcuts {
+  tab?: 'create' | 'existing';
+  setTab?: (tab: 'create' | 'existing') => void;
+  /** F2 on the form. Default: click the visible Save/submit button. */
+  onSave?: () => void;
+  saveEnabled?: boolean;
+  /** Esc with no pop-up and no search text: clear/cancel the form. */
+  onEscClear?: () => void;
+}
+
+export function useRecordPageShortcuts(opts: RecordPageShortcuts) {
+  const ref = useRef(opts);
+  ref.current = opts;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const o = ref.current;
+      const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+
+      if (e.key === 'F2') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (dialog) {
+          // Confirmation pop-up (has Cancel): F2 confirms. Details
+          // pop-up (Close, no Cancel): F2 does nothing harmful.
+          const buttons = Array.from(dialog.querySelectorAll<HTMLButtonElement>('button:not([disabled])'));
+          if (buttons.some((b) => b.textContent?.trim() === 'Cancel')) {
+            buttons.filter((b) => !['Cancel', 'Close'].includes(b.textContent?.trim() ?? '')).pop()?.click();
+          }
+          return;
+        }
+        if (o.tab === 'existing' && o.setTab) {
+          o.setTab('create');
+          window.setTimeout(() => focusSelect(firstFormField()), 60);
+          return;
+        }
+        if (o.saveEnabled === false) return;
+        if (o.onSave) o.onSave();
+        else saveButton()?.click();
+        return;
+      }
+
+      if (e.key === 'F8') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (dialog) return;
+        const search = searchInput();
+        if (search) { focusSelect(search); return; }
+        if (o.tab === 'create' && o.setTab) {
+          o.setTab('existing');
+          window.setTimeout(() => focusSelect(searchInput()), 60);
+          return;
+        }
+        focusSelect(firstFormField());
+        return;
+      }
+
+      if (e.key === 'Escape') {
+        if (dialog) return; // shared dialog shell closes it first
+        const search = searchInput();
+        if (search && search.value) {
+          e.preventDefault();
+          e.stopPropagation();
+          clearSearch(search);
+          return;
+        }
+        if (o.onEscClear) {
+          e.preventDefault();
+          e.stopPropagation();
+          o.onEscClear();
+          return;
+        }
+        (document.activeElement as HTMLElement | null)?.blur?.();
+        return;
+      }
+
+      if (e.key === 'Enter') {
+        const target = e.target as HTMLElement;
+        if (target instanceof HTMLTextAreaElement && !(e.ctrlKey || e.metaKey)) return;
+        if (target instanceof HTMLInputElement && target.type === 'search') {
+          e.preventDefault();
+          e.stopPropagation();
+          target.blur(); // results are already filtered live
+          return;
+        }
+        if (!(target instanceof HTMLInputElement) && !(target instanceof HTMLSelectElement) && !(target instanceof HTMLTextAreaElement)) return;
+        if (target instanceof HTMLInputElement && ['checkbox', 'radio', 'file', 'button', 'submit'].includes(target.type)) return;
+        const scope = target.closest('form, [data-enter-chain], .gv-card') ?? document.querySelector('main') ?? document;
+        const fields = fieldsIn(scope).filter(
+          (el) => !(el instanceof HTMLInputElement && ['checkbox', 'radio', 'file'].includes(el.type)),
+        );
+        const idx = fields.indexOf(target as Field);
+        if (idx < 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const next = fields[idx + 1];
+        if (next) focusSelect(next);
+        else saveButton()?.focus();
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []);
+}

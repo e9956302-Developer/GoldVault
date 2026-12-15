@@ -4,6 +4,21 @@ import { useRouter, usePathname } from 'next/navigation';
 import { api, getToken, setToken } from '@/lib/api';
 import { applyGvTheme } from '@/lib/theme';
 import NotificationBell from '@/components/notification-bell';
+import { ShortcutKeysHost } from '@/components/shortcut-keys';
+
+// Separate report pages under Insights (owner, 15 Dec 2026): one page
+// per former /reports section, menu order = section order (D3), each
+// link gated by its existing page-grant key. /reports itself stays as
+// the overview (D2) — routable, but no longer a menu link.
+const REPORT_PAGES: { href: string; label: string; pageKey: string }[] = [
+  { href: '/reports/party-balances', label: 'Party Balances', pageKey: 'reports.party_balances' },
+  { href: '/reports/party-ledger', label: 'Party Ledger', pageKey: 'reports.party_ledger' },
+  { href: '/reports/stock', label: 'Stock Report', pageKey: 'reports.stock_report' },
+  { href: '/reports/cash-in-hand', label: 'Cash in Hand', pageKey: 'reports.cash_in_hand' },
+  { href: '/reports/daily-summary', label: 'Daily Summary', pageKey: 'reports.daily_summary' },
+  { href: '/reports/registers', label: 'Registers', pageKey: 'reports.registers' },
+  { href: '/reports/print-templates', label: 'Print Templates', pageKey: 'reports.print_templates' },
+];
 
 // Sidebar icons (build-standards Rule 13, owner 10 Dec 2026): one
 // thin-line SVG per nav link, currentColor, decorative — the label (or
@@ -32,6 +47,13 @@ const NAV_ICON_PATHS: Record<string, ReactNode> = {
   '/workshop': <><path d="m13 11 8.5 8.5a2.1 2.1 0 0 1-3 3L10 14" /><path d="M15.5 5.5 18 3l3 3-2.5 2.5" /><path d="m12 8 4 4" /><path d="M8.5 9.5 11 7l4.5 4.5-2.5 2.5Z" /></>,
   '/hr': <><rect x="2.5" y="7" width="19" height="13" rx="2" /><path d="M9 7V5a2.5 2.5 0 0 1 2.5-2.5h1A2.5 2.5 0 0 1 15 5v2" /><path d="M2.5 13h19" /></>,
   '/reports': <><path d="M4 20.5h16.5" /><path d="M7 20.5v-6M12 20.5V6M17 20.5v-9" /></>,
+  '/reports/party-balances': <><path d="M12 3v18" /><path d="M5 21h14" /><path d="M12 6 5 6l-2.2 5a3.4 3.4 0 0 0 6.4 0L7 6" /><path d="M12 6l7 0 2.2 5a3.4 3.4 0 0 1-6.4 0L17 6" /></>,
+  '/reports/party-ledger': <><path d="M5 3.5h14v17H5Z" /><path d="M9 3.5v17" /><path d="M12.5 8H16M12.5 12H16M12.5 16H16" /></>,
+  '/reports/stock': <><path d="M12 2.8 21 7.5v9L12 21.2 3 16.5v-9Z" /><path d="M3 7.5 12 12l9-4.5" /><path d="M12 12v9.2" /></>,
+  '/reports/cash-in-hand': <><rect x="2.5" y="6" width="19" height="12" rx="2" /><circle cx="12" cy="12" r="2.6" /><path d="M6 12h.01M18 12h.01" /></>,
+  '/reports/daily-summary': <><rect x="3.5" y="5" width="17" height="15.5" rx="2" /><path d="M3.5 10h17M8 3v4M16 3v4" /><path d="M7.5 17.5v-2M12 17.5v-4M16.5 17.5v-3" /></>,
+  '/reports/registers': <><path d="M9 6h11M9 12h11M9 18h11" /><path d="M4 6h.01M4 12h.01M4 18h.01" /></>,
+  '/reports/print-templates': <><path d="M7 8V3.5h10V8" /><rect x="3.5" y="8" width="17" height="8" rx="1.5" /><path d="M7 13.5h10v7H7Z" /></>,
   '/crm': <><path d="M18 15.5c-.8-.9-1.2-2-1.2-3.8V9.5a4.8 4.8 0 1 0-9.6 0v2.2c0 1.8-.4 2.9-1.2 3.8L5 17h14Z" /><path d="M10 20a2.2 2.2 0 0 0 4 0" /></>,
   '/sharing': <><rect x="3" y="4" width="18" height="16" rx="2" /><circle cx="9" cy="10" r="1.8" /><path d="m4.5 18 5-5 3 3 3.5-3.5 3.5 3.5" /></>,
   '/company/branches': <><path d="M4 21V5a1.5 1.5 0 0 1 1.5-1.5h8A1.5 1.5 0 0 1 15 5v16" /><path d="M15 9h3.5A1.5 1.5 0 0 1 20 10.5V21" /><path d="M2.5 21h19" /><path d="M7.5 7.5h.01M11 7.5h.01M7.5 11h.01M11 11h.01M7.5 14.5h.01M11 14.5h.01" /></>,
@@ -70,6 +92,8 @@ function NavIcon({ href }: { href: string }) {
 // name is never blank.
 const ROUTE_TITLES: Record<string, string> = {
   '/notifications': 'Notifications',
+  '/reports': 'Reports',
+  ...Object.fromEntries(REPORT_PAGES.map((p) => [p.href, p.label])),
 };
 
 interface Profile {
@@ -91,6 +115,12 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const [profile, setProfile] = useState<Profile | null>(null);
   const [me, setMe] = useState<Me | null>(null);
+  // Page-grant state for the report links/guard. Fetched shell-locally
+  // AFTER sign-in (effect below): the shared useCompanyPages cache must
+  // not be primed by a signed-out landing visit.
+  const [reportGrants, setReportGrants] = useState<{ ready: boolean; granted: Set<string> }>({
+    ready: false, granted: new Set<string>(),
+  });
   const [label, setLabel] = useState('');
   const [labelSaved, setLabelSaved] = useState(false);
   const [error, setError] = useState('');
@@ -187,26 +217,33 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
     })();
   }, [router, pathname]);
 
-  // Keyboard scheme (DM360 adoption): F2 posts/saves the open document,
-  // F8 focuses the scan/search field, F9 the discount field, F10 the amount
-  // received/paid field — pages mark targets with data-hotkey attributes.
+  // Report page grants (15 Dec 2026): once signed in, resolve which
+  // report pages the package grants — the Insights links and the route
+  // guard for /reports/* read this. Failure = no report links (the API
+  // enforces the same cut server-side regardless).
   useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      const map: Record<string, string> = { F2: 'post', F8: 'search', F9: 'discount', F10: 'received' };
-      const target = map[e.key];
-      if (!target) return;
-      const el = document.querySelector<HTMLElement>(`[data-hotkey="${target}"]`);
-      if (!el) return;
-      e.preventDefault();
-      if (target === 'post') el.click();
-      else {
-        el.focus();
-        if (el instanceof HTMLInputElement) el.select();
-      }
-    }
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
+    if (!me || pathname === '/' || reportGrants.ready) return;
+    let alive = true;
+    api<{ pages?: { page_key: string; granted_to_company: boolean }[] }[]>('/modules')
+      .then((modules) => {
+        if (!alive) return;
+        const granted = new Set<string>();
+        for (const mod of modules) {
+          for (const page of mod.pages ?? []) {
+            if (page.granted_to_company) granted.add(page.page_key);
+          }
+        }
+        setReportGrants({ ready: true, granted });
+      })
+      .catch(() => { if (alive) setReportGrants({ ready: true, granted: new Set<string>() }); });
+    return () => { alive = false; };
+  }, [me, pathname, reportGrants.ready]);
+
+  // Shortcut keys (owner, 15 Dec 2026): ONE global handler lives in
+  // <ShortcutKeysHost/> (components/shortcut-keys.tsx), mounted in
+  // <main> below — F2 New/Save, F8 Search, Enter Next field, Esc
+  // Close/Clear, pop-up priority, guide line. The old shell
+  // data-hotkey handler is subsumed as its legacy fallback.
 
   // Public mode: render the landing page bare — no header, sidebar or
   // loading gate. All other routes keep the full shell below.
@@ -250,6 +287,7 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
     '/company', '/company/branches', '/company/staff', '/company/roles',
     '/company/subscription', '/company/sessions', '/company/audit-log',
     '/company/branding', '/reports', '/hr',
+    ...REPORT_PAGES.map((p) => p.href),
   ]);
   const navGroups: { title: string; links: [string, string][] }[] = [
     {
@@ -296,7 +334,7 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
     {
       title: 'Insights',
       links: [
-        ['/reports', 'Reports'],
+        ...REPORT_PAGES.map((p) => [p.href, p.label] as [string, string]),
         ['/crm', 'CRM'],
         ['/sharing', 'Design Library'],
       ],
@@ -340,6 +378,24 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
   const myRights = me?.rights ?? null;
   const hasFam = (...fams: string[]) =>
     myRights === null || myRights.includes('*') || myRights.some((k) => fams.some((f) => k === f || k.startsWith(`${f}.`)));
+  // One report page (15 Dec 2026): shown only when the package grants
+  // that page (same page-grant key its section used) and the reports
+  // module is in the package. Employees holding explicit reports.*
+  // action rights need that page's right; employees with none keep
+  // today's access (any right + page grant). Owner '*' keeps reports.
+  const reportPageVisible = (page: (typeof REPORT_PAGES)[number]): boolean => {
+    if (myRights === null || !reportGrants.ready) return false;
+    if (!reportGrants.granted.has(page.pageKey)) return false;
+    const mods = me?.modules ?? [];
+    if (mods.length > 0 && !mods.includes('reports')) return false;
+    if (isOwner || myRights.includes('*')) return true;
+    const reportRights = myRights.filter((k) => k.startsWith('reports.'));
+    if (reportRights.length === 0) return myRights.length > 0;
+    return reportRights.some((k) =>
+      k === page.pageKey || k.startsWith(`${page.pageKey}.`)
+      || k === 'reports.view' || k === 'reports.use' || k === 'reports.manage'
+      || (page.pageKey === 'reports.print_templates' && k.startsWith('reports.templates')));
+  };
   const linkVisible = (href: string): boolean => {
     if (myRights === null) return true;
     // Owner rule (5 Dec 2026): an account sees ONLY the pages it is
@@ -348,11 +404,12 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
     if (isAdmin) return href.startsWith('/admin');
     if (isOwner) {
       if (!MANAGEMENT_HREFS.has(href)) return false;
-      // Reports stand with the Owner, still inside the package cut.
-      if (href === '/reports') {
-        const mods = me?.modules ?? [];
-        if (mods.length > 0 && !mods.includes('reports')) return false;
-      }
+      // Reports stand with the Owner, still inside the package cut:
+      // each report page needs its page grant; the /reports overview
+      // needs at least one granted report.
+      const reportPage = REPORT_PAGES.find((p) => p.href === href);
+      if (reportPage) return reportPageVisible(reportPage);
+      if (href === '/reports') return REPORT_PAGES.some(reportPageVisible);
       return true;
     }
     // Company Admin accounts open on the Dashboard; the Modules page is
@@ -364,7 +421,9 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
     if (href === '/company/subscription' || href === '/company/branding' || href === '/company/audit-log') return hasFam('company_admin');
     if (href === '/company/sessions') return true; // the account's own sessions
     if (href.startsWith('/company/')) return hasFam('company_admin');
-    if (href === '/reports') return myRights.includes('*') || myRights.length > 0;
+    const reportPage = REPORT_PAGES.find((p) => p.href === href);
+    if (reportPage) return reportPageVisible(reportPage);
+    if (href === '/reports') return REPORT_PAGES.some(reportPageVisible);
     const fam: Record<string, string[]> = {
       '/parties': ['parties'], '/products': ['products'], '/counters': ['counters'], '/openings': ['openings'],
       '/gold-cash': ['gold_cash'], '/gold-cast': ['gold_cast'], '/gold-cast-jewellery': ['gold_cast_jewellery'],
@@ -429,11 +488,19 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
   // notifications right to grant (plan §6), so /notifications is
   // exempt from the guard for SaaS Admin and company accounts alike.
   // Deep links FROM a notification still land on the guard above.
+  // Report pages (15 Dec 2026): the /reports overview has no menu link
+  // but is guarded like one; while page grants load, report routes
+  // render neither the page nor a refusal — no data calls fire early.
+  const reportPending = !isAdmin
+    && (pathname === '/reports' || pathname.startsWith('/reports/'))
+    && !reportGrants.ready;
+  const guardHref = pathname === '/reports' ? '/reports' : pageHref;
   const routeDenied = pathname === '/notifications' || pathname.startsWith('/notifications/')
     ? false
     : isAdmin
       ? !pathname.startsWith('/admin')
-      : pathname.startsWith('/admin') || (pageHref !== null && !linkVisible(pageHref));
+      : !reportPending
+        && (pathname.startsWith('/admin') || (guardHref !== null && !linkVisible(guardHref)));
   // Sidebar sections stay collapsed to their headings; hovering (or tapping /
   // keyboard-toggling) a heading slides its pages open. The section holding
   // the current page is the resting state and its heading is tinted.
@@ -642,7 +709,10 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
             );
           })()}
           <main className="gv-main">
-            {routeDenied ? (
+            {!routeDenied && !reportPending && <ShortcutKeysHost />}
+            {reportPending ? (
+              <p className="gv-muted">Loading…</p>
+            ) : routeDenied ? (
               <div className="gv-card" style={{ padding: '1rem' }}>
                 <h2 style={{ marginTop: 0 }}>Access not granted</h2>
                 <p className="gv-muted">This page is not assigned to your account.</p>

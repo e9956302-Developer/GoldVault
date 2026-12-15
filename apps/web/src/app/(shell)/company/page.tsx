@@ -1,4 +1,5 @@
 'use client';
+import { ShortcutGuide } from './page-shortcuts';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 
@@ -61,6 +62,7 @@ export default function CompanyDashboardPage() {
 
   return (
     <div>
+      <ShortcutGuide variant="view" />
       {error && <p className="gv-error">{error}</p>}
       <div className="gv-field" style={{ maxWidth: '20rem' }}>
         <label>Branch</label>

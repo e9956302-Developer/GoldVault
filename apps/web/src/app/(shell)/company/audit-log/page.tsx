@@ -1,4 +1,5 @@
 'use client';
+import { ShortcutGuide } from '../page-shortcuts';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 
@@ -96,6 +97,7 @@ export default function AuditLogPage() {
 
   return (
     <div>
+      <ShortcutGuide variant="list" />
       {error && <p className="gv-error">{error}</p>}
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1rem' }}>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(11rem, 100%), 1fr))', gap: '0 1rem' }}>

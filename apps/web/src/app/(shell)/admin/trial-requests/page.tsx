@@ -1,4 +1,5 @@
 'use client';
+import { ShortcutGuide } from '../page-shortcuts';
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
@@ -246,6 +247,7 @@ export default function TrialRequestsPage() {
 
   return (
     <div>
+      <ShortcutGuide variant="form" />
       <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'center', marginBottom: '1rem' }}>
         <label>
           Status{' '}

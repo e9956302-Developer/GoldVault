@@ -4,6 +4,7 @@ import { api } from '@/lib/api';
 import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, type StripKey } from '@/components/shortcut-strip';
+import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { SummaryStrip } from '@/components/summary-strip';
 import { PrintButton } from '@/components/print-button';
@@ -576,6 +577,24 @@ export default function TransfersPage() {
     // line rows ARE the cart here — there is no separate entry row to clear.
   });
 
+  // Existing-tab keys (owner scheme): F2 New / F8 Search / Esc Clear
+  // search. Both entities stack on this page, so F2-new is single-target:
+  // it fires only while BOTH lists show Existing (either Create form open
+  // keeps F2 Save / F8 first-field) — opening both forms at once would
+  // leave two saves armed. The target defaults to Inter-Branch and
+  // follows whichever Existing tab was last clicked. Gated off while a
+  // receive/return/view/details/confirm panel is open. Focus is re-aimed
+  // at the target form's first field after the helper's first-field
+  // focus, which would otherwise land on the other list's pager.
+  const [newTarget, setNewTarget] = useState<'tr' | 'ct'>('tr');
+  useExistingShortcuts({
+    active: trTab === 'existing' && ctTab === 'existing' && !confirmOpen && !receiveFor && !returnFor && !view && !ctView,
+    onNew: () => {
+      if (newTarget === 'ct') { setCtTab('create'); setTimeout(() => ctBranchRef.current?.focus(), 80); }
+      else { setTrTab('create'); setTimeout(() => fromBranchRef.current?.focus(), 80); }
+    },
+  });
+
   const trStripKeys: StripKey[] = [
     { kbd: 'Enter', label: 'Next field · on the last line field, adds the line' },
     { kbd: 'F2', label: 'Save Transaction' },
@@ -673,7 +692,7 @@ export default function TransfersPage() {
         createLabel="Create New Inter-Branch Transfer"
         existingLabel={`Existing Inter-Branch Transfers${trExistingCount !== undefined ? ` (${trExistingCount})` : ''}`}
         active={trTab}
-        onChange={setTrTab}
+        onChange={(next) => { setTrTab(next); if (next === 'existing') setNewTarget('tr'); }}
       />
       <div style={{ display: trTab === 'create' ? undefined : 'none' }}>
         <form onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
@@ -746,6 +765,7 @@ export default function TransfersPage() {
         </form>
       </div>
       <div style={{ display: trTab === 'existing' ? undefined : 'none' }}>
+        <EmployeeGuide mode="existing" />
         {(() => {
           const rows = docs ?? [];
           const t = new Date().toLocaleDateString('en-CA'); const m = t.slice(0, 7);
@@ -1021,7 +1041,7 @@ export default function TransfersPage() {
         createLabel="Create New Counter Transfer"
         existingLabel={`Existing Counter Transfers${ctExistingCount !== undefined ? ` (${ctExistingCount})` : ''}`}
         active={ctTab}
-        onChange={setCtTab}
+        onChange={(next) => { setCtTab(next); if (next === 'existing') setNewTarget('ct'); }}
       />
       <div style={{ display: ctTab === 'create' ? undefined : 'none' }}>
         <form onSubmit={saveCtDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
@@ -1101,6 +1121,7 @@ export default function TransfersPage() {
         </form>
       </div>
       <div style={{ display: ctTab === 'existing' ? undefined : 'none' }}>
+        <EmployeeGuide mode="existing" />
         {(() => {
           const rows = ctDocs ?? [];
           const t = new Date().toLocaleDateString('en-CA'); const m = t.slice(0, 7);

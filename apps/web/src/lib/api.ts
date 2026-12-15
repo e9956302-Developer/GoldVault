@@ -81,7 +81,11 @@ export async function api<T = any>(path: string, options: RequestInit & { auth?:
   }
   if (!res.ok) {
     const message = (body as any)?.message ?? `Request failed (${res.status})`;
-    throw new Error(Array.isArray(message) ? message.join(', ') : message);
+    const err: any = new Error(Array.isArray(message) ? message.join(', ') : message);
+    // Preserve the structured error body (e.g. 409 {code:'PAID_MONTH',...})
+    // so callers can branch on it; message behaviour is unchanged.
+    err.status = res.status; err.body = body; err.code = (body as any)?.code;
+    throw err;
   }
   return body as T;
 }
@@ -103,7 +107,9 @@ export async function apiRaw(path: string, options: RequestInit = {}): Promise<R
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     const message = (body as any)?.message ?? `Request failed (${res.status})`;
-    throw new Error(Array.isArray(message) ? message.join(', ') : message);
+    const err: any = new Error(Array.isArray(message) ? message.join(', ') : message);
+    err.status = res.status; err.body = body; err.code = (body as any)?.code;
+    throw err;
   }
   return res;
 }

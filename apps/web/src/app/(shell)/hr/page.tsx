@@ -3,6 +3,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { api } from '@/lib/api';
 import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
 import { formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
+import { useExistingShortcuts } from '@/components/employee-shortcuts';
 import { ShortcutStrip, type StripKey } from '@/components/shortcut-strip';
 import { useCompanyPages, sectionVisible } from '@/components/use-company-pages';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
@@ -39,10 +40,21 @@ interface StaffOpt {
   id: string; full_name: string; is_active: boolean;
   home_branch_id: string | null; branches: StaffBranch[];
   pay_method?: string | null; employee_code?: string | null;
+  roles?: { id: string; name: string }[];
 }
 interface CounterRow { id: string; branch_id: string; name: string; open_session_id: string | null; opened_at: string | null }
 
-interface SalaryRow { id: string; monthly_salary: string; effective_from: string; note: string | null; created_at: string }
+interface SalaryRow {
+  id: string; monthly_salary: string; effective_from: string; note: string | null; created_at: string;
+  deleted_at?: string | null; delete_reason?: string | null; is_current?: boolean;
+}
+// One row of the all-employees Salary Setup table (plan §1), normalised
+// from GET /hr/salary/overview rows.
+interface SalaryOverviewRow {
+  employeeId: string; fullName: string; branchId: string | null; branchName: string;
+  roleName: string; currentSalary: number | null; effectiveFrom: string | null;
+  lastIncrementRs: number | null; lastIncrementPct: number | null;
+}
 interface AttSummaryRow {
   employeeId: string; fullName: string;
   present: number; absent: number; leavePaid: number; leaveUnpaid: number; halfDays: number; payableDays: string;
@@ -98,6 +110,11 @@ function fmtNum(v: string | number): string {
 }
 function today(): string { return new Date().toLocaleDateString('en-CA'); }
 function thisMonth(): string { return today().slice(0, 7); }
+function firstOfNextMonth(): string {
+  const d = new Date();
+  return new Date(d.getFullYear(), d.getMonth() + 1, 1).toLocaleDateString('en-CA');
+}
+function round2(n: number): number { return Math.round(n * 100) / 100; }
 function monthLabel(m: string): string {
   const d = new Date(`${m.slice(0, 7)}-01T00:00:00`);
   return Number.isNaN(d.getTime()) ? m.slice(0, 7) : d.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
@@ -148,6 +165,8 @@ export default function HrPage() {
   const advEmpRef = useRef<HTMLSelectElement>(null);
   const bonusBranchRef = useRef<HTMLSelectElement>(null);
   const bonusDateRef = useRef<HTMLInputElement>(null);
+  const salAmountRef = useRef<HTMLInputElement>(null);
+  const payBranchRef = useRef<HTMLSelectElement>(null);
 
   const fail = useCallback((msg: string) => { setNotice(''); setError(msg); }, []);
   const notify = useCallback((msg: string) => { setError(''); setNotice(msg); }, []);
@@ -204,28 +223,177 @@ export default function HrPage() {
   }
 
   // ================= SALARY SETUP =================
+  // Upgrade (owner-approved plan, 15 Dec 2026, flat salary): all-employees
+  // table first, history drill-in per employee, edit/delete/restore entry,
+  // increment Rs/% helper, bulk increment preview, paid-month warning.
   const [salEmployeeId, setSalEmployeeId] = useState('');
   const [salHistory, setSalHistory] = useState<SalaryRow[] | null>(null);
+  const [salDeleted, setSalDeleted] = useState<SalaryRow[] | null>(null);
+  const [salShowDeleted, setSalShowDeleted] = useState(false);
   const [salAmount, setSalAmount] = useState('');
-  const [salFrom, setSalFrom] = useState(today());
+  const [salIncRs, setSalIncRs] = useState('');
+  const [salIncPct, setSalIncPct] = useState('');
+  const [salFrom, setSalFrom] = useState(firstOfNextMonth());
   const [salNote, setSalNote] = useState('');
   const [salTab, setSalTab] = useState<RecordTabKey>('existing');
   const [salDetailsId, setSalDetailsId] = useState<string | null>(null);
+  const [salEditingId, setSalEditingId] = useState<string | null>(null);
+  const [salDeleting, setSalDeleting] = useState<SalaryRow | null>(null);
+  const [salDeleteReason, setSalDeleteReason] = useState('');
+  const [salRestoring, setSalRestoring] = useState<SalaryRow | null>(null);
+  // Paid-month warning (plan §4): set when the API asks for confirmation
+  // (requiresConfirmation payload) or refuses with a paid/prepared-payroll
+  // message; confirming re-sends with confirmPaidMonth: true.
+  const [salPaidWarn, setSalPaidWarn] = useState<{ message: string; retry: () => Promise<void> } | null>(null);
+  const [salSummary, setSalSummary] = useState<{ withSalary: number; withoutSalary: number; total: number; average: number } | null>(null);
+  const [bulkPreview, setBulkPreview] = useState<{ rows: any[]; skipped: any[]; paidMonthConflicts: any[] } | null>(null);
+
+  const [salOverview, setSalOverview] = useState<SalaryOverviewRow[] | null>(null);
+  const [salBranchFilter, setSalBranchFilter] = useState('');
+  const [salSort, setSalSort] = useState<'name' | 'salaryDesc' | 'salaryAsc'>('name');
+  const [salStatusFilter, setSalStatusFilter] = useState<'' | 'set' | 'unset'>('');
+  const [salSelected, setSalSelected] = useState<Set<string>>(new Set());
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkMode, setBulkMode] = useState<'percent' | 'amount'>('percent');
+  const [bulkValue, setBulkValue] = useState('');
+  const [bulkFrom, setBulkFrom] = useState(firstOfNextMonth());
+  const [bulkNote, setBulkNote] = useState('');
+  const [bulkConfirm, setBulkConfirm] = useState(false);
+
+  const salSectionVisible = sectionVisible(pages, 'hr_payroll.salary_setup');
+  const loadSalOverview = useCallback(async () => {
+    try {
+      const q = new URLSearchParams();
+      if (salBranchFilter) q.set('branchId', salBranchFilter);
+      if (salSort === 'salaryDesc') q.set('sort', 'salary_desc');
+      if (salSort === 'salaryAsc') q.set('sort', 'salary_asc');
+      const qs = q.toString();
+      const r = await api<any>(`/hr/salary/overview${qs ? `?${qs}` : ''}`);
+      setSalOverview((r.rows ?? []).map((row: any) => ({
+        employeeId: String(row.employee_id),
+        fullName: String(row.full_name ?? '—'),
+        branchId: (row.branch_id ?? null) as string | null,
+        branchName: String(row.branch_name ?? '—'),
+        roleName: String(row.roles ?? row.designation ?? '—'),
+        currentSalary: row.current_salary === null || row.current_salary === undefined ? null : Number(row.current_salary),
+        effectiveFrom: (row.effective_since ?? null) as string | null,
+        lastIncrementRs: row.last_increment_rs === null || row.last_increment_rs === undefined ? null : Number(row.last_increment_rs),
+        lastIncrementPct: row.last_increment_pct === null || row.last_increment_pct === undefined ? null : Number(row.last_increment_pct),
+      })));
+      const sum = r.summary ?? {};
+      setSalSummary({
+        withSalary: Number(sum.employees_with_salary ?? 0),
+        withoutSalary: Number(sum.employees_without_salary ?? 0),
+        total: Number(sum.total_monthly_burden ?? 0),
+        average: sum.average_salary === null || sum.average_salary === undefined ? 0 : Number(sum.average_salary),
+      });
+    } catch (err: any) { fail(err.message); }
+  }, [salBranchFilter, salSort, fail]);
+  useEffect(() => {
+    if (salSectionVisible) void loadSalOverview();
+  }, [salSectionVisible, loadSalOverview]);
 
   const loadSalary = useCallback(async (employeeId: string) => {
     if (!employeeId) { setSalHistory(null); return; }
     try { setSalHistory(await api<SalaryRow[]>(`/hr/employees/${employeeId}/salary`)); }
     catch (err: any) { fail(err.message); }
   }, [fail]);
+  const loadSalDeleted = useCallback(async (employeeId: string) => {
+    if (!employeeId) { setSalDeleted(null); return; }
+    try { setSalDeleted(await api<SalaryRow[]>(`/hr/employees/${employeeId}/salary?deleted=1`)); }
+    catch (err: any) { fail(err.message); }
+  }, [fail]);
   useEffect(() => { loadSalary(salEmployeeId); }, [salEmployeeId, loadSalary]);
+  useEffect(() => { if (salShowDeleted) loadSalDeleted(salEmployeeId); }, [salShowDeleted, salEmployeeId, loadSalDeleted]);
 
+  const salShownHistory = salShowDeleted ? salDeleted : salHistory;
   const currentSalary = useMemo(() => {
     if (!salHistory || salHistory.length === 0) return null;
     const t = today();
-    return salHistory.find((r) => String(r.effective_from).slice(0, 10) <= t) ?? null;
+    return salHistory.find((r) => r.is_current)
+      ?? salHistory.filter((r) => !r.deleted_at).find((r) => String(r.effective_from).slice(0, 10) <= t) ?? null;
   }, [salHistory]);
+  const salCurrentAmt = currentSalary ? Number(currentSalary.monthly_salary) : null;
 
-  async function saveSalary(e?: React.FormEvent) {
+  const salOverviewFiltered = useMemo(() => {
+    let rows = salOverview ?? [];
+    if (salBranchFilter) rows = rows.filter((r) => r.branchId === salBranchFilter);
+    if (salStatusFilter === 'set') rows = rows.filter((r) => r.currentSalary !== null);
+    if (salStatusFilter === 'unset') rows = rows.filter((r) => r.currentSalary === null);
+    const sorted = [...rows];
+    if (salSort === 'name') sorted.sort((a, b) => a.fullName.localeCompare(b.fullName));
+    if (salSort === 'salaryDesc') sorted.sort((a, b) => (b.currentSalary ?? -1) - (a.currentSalary ?? -1));
+    if (salSort === 'salaryAsc') sorted.sort((a, b) => (a.currentSalary ?? Number.MAX_SAFE_INTEGER) - (b.currentSalary ?? Number.MAX_SAFE_INTEGER));
+    return sorted;
+  }, [salOverview, salBranchFilter, salStatusFilter, salSort]);
+  const salOverviewPager = useRecordPager(salOverviewFiltered, (r: SalaryOverviewRow) => [
+    r.fullName, r.branchName, r.roleName, r.currentSalary ?? 'not set',
+    r.effectiveFrom ? fmtDate(r.effectiveFrom) : '',
+  ].join(' '));
+  const salTotals = salSummary ?? { withSalary: 0, withoutSalary: 0, total: 0, average: 0 };
+
+  function openSalEmployee(employeeId: string, tab: RecordTabKey) {
+    setActiveForm('salary');
+    setSalEmployeeId(employeeId);
+    setSalDetailsId(null); setSalEditingId(null); setSalShowDeleted(false);
+    setSalTab(tab);
+    if (tab === 'create') window.setTimeout(() => salAmountRef.current?.focus(), 120);
+  }
+  function resetSalForm() {
+    setSalAmount(''); setSalIncRs(''); setSalIncPct(''); setSalNote('');
+    setSalFrom(firstOfNextMonth()); setSalEditingId(null);
+  }
+  // Increment helper (plan §3): typing any one of new salary / increase
+  // Rs / increase % recalculates the other two from the current salary.
+  function salAmountChanged(v: string) {
+    setSalAmount(v);
+    const amt = parseNum(v);
+    if (salCurrentAmt && amt !== null && !Number.isNaN(amt)) {
+      setSalIncRs(String(round2(amt - salCurrentAmt)));
+      setSalIncPct(String(round2(((amt - salCurrentAmt) / salCurrentAmt) * 100)));
+    } else { setSalIncRs(''); setSalIncPct(''); }
+  }
+  function salIncRsChanged(v: string) {
+    setSalIncRs(v);
+    const inc = parseNum(v);
+    if (salCurrentAmt && inc !== null && !Number.isNaN(inc)) {
+      setSalAmount(String(round2(salCurrentAmt + inc)));
+      setSalIncPct(String(round2((inc / salCurrentAmt) * 100)));
+    }
+  }
+  function salIncPctChanged(v: string) {
+    setSalIncPct(v);
+    const pct = parseNum(v);
+    if (salCurrentAmt && pct !== null && !Number.isNaN(pct)) {
+      const inc = round2((salCurrentAmt * pct) / 100);
+      setSalIncRs(String(inc));
+      setSalAmount(String(round2(salCurrentAmt + inc)));
+    }
+  }
+
+  // Paid-month 409 (plan §4): {code:'PAID_MONTH', month, payrollStatus,
+  // payrollDocNo, payrollMonthlySalary, payrollNetPay, message} — bulk
+  // carries paidMonthConflicts[] instead. Returns the warning text with
+  // real figures, or null when the error is something else.
+  const paidMonthError = (err: any): string | null => {
+    const body = err?.body ?? {};
+    if (err?.status !== 409 || (err?.code ?? body.code) !== 'PAID_MONTH') return null;
+    const parts: string[] = [];
+    if (Array.isArray(body.paidMonthConflicts) && body.paidMonthConflicts.length > 0) {
+      parts.push(body.message ?? 'Payroll is already prepared/finalised for this month.');
+      for (const c of body.paidMonthConflicts) {
+        parts.push(`${c.full_name ?? 'Employee'}: ${monthLabel(String(c.month ?? ''))} payroll ${c.payrollStatus ?? ''}${c.payrollDocNo ? ` (${c.payrollDocNo})` : ''}, salary Rs ${fmtRs(c.payrollMonthlySalary)}.`);
+      }
+    } else {
+      parts.push(body.message ?? `Payroll for ${monthLabel(String(body.month ?? ''))} is already ${body.payrollStatus ?? 'prepared'}.`);
+      if (body.payrollDocNo) parts.push(`Payroll document: ${body.payrollDocNo}.`);
+      if (body.payrollNetPay !== null && body.payrollNetPay !== undefined) parts.push(`Net pay on that payroll: Rs ${fmtRs(body.payrollNetPay)}.`);
+    }
+    parts.push('Paid payroll never changes automatically — the difference is handled manually in the next payroll. Continue?');
+    return parts.join(' ');
+  };
+
+  async function saveSalary(e?: React.FormEvent, confirmPaidMonth = false) {
     e?.preventDefault();
     if (!salEmployeeId) { fail('Choose the employee.'); return; }
     const amt = parseNum(salAmount);
@@ -234,16 +402,147 @@ export default function HrPage() {
     if (!salFrom) { fail('Choose the effective-from date.'); return; }
     setBusy(true); fail(''); setNotice('');
     try {
-      const r = await api<any>(`/hr/employees/${salEmployeeId}/salary`, {
-        method: 'POST',
-        body: JSON.stringify({ monthlySalary: String(amt), effectiveFrom: salFrom, note: salNote.trim() || undefined }),
+      const body = JSON.stringify({
+        monthlySalary: String(amt), effectiveFrom: salFrom,
+        note: salNote.trim() || undefined, confirmPaidMonth,
       });
-      notify(r.previousSalary !== null && r.previousSalary !== undefined
-        ? `Salary set to Rs ${fmtRs(salAmount)} from ${fmtDate(salFrom)} (was Rs ${fmtRs(r.previousSalary)}). Payroll uses the salary effective in each month.`
-        : `Salary set to Rs ${fmtRs(salAmount)} from ${fmtDate(salFrom)}.`);
-      setSalAmount(''); setSalNote('');
+      const r = salEditingId
+        ? await api<any>(`/hr/salary/entries/${salEditingId}`, { method: 'PATCH', body })
+        : await api<any>(`/hr/employees/${salEmployeeId}/salary`, { method: 'POST', body });
+      notify(salEditingId
+        ? `Salary entry updated — Rs ${fmtRs(amt)} from ${fmtDate(salFrom)}.`
+        : r.previousSalary !== null && r.previousSalary !== undefined
+          ? `Salary set to Rs ${fmtRs(amt)} from ${fmtDate(salFrom)} (was Rs ${fmtRs(r.previousSalary)}). Payroll uses the salary effective in each month.`
+          : `Salary set to Rs ${fmtRs(amt)} from ${fmtDate(salFrom)}.`);
+      const wasEditing = !!salEditingId;
+      resetSalForm();
+      if (wasEditing) setSalTab('existing');
       await loadSalary(salEmployeeId);
+      await loadSalOverview();
+    } catch (err: any) {
+      const warn = !confirmPaidMonth ? paidMonthError(err) : null;
+      if (warn) setSalPaidWarn({ message: warn, retry: () => saveSalary(undefined, true) });
+      else fail(err.message);
+    } finally { setBusy(false); }
+  }
+
+  function openSalEdit(r: SalaryRow) {
+    setSalEditingId(r.id); setSalDetailsId(null); setSalTab('create'); setActiveForm('salary');
+    setSalAmount(String(r.monthly_salary)); setSalFrom(String(r.effective_from).slice(0, 10));
+    setSalNote(r.note ?? ''); setSalIncRs(''); setSalIncPct('');
+    window.setTimeout(() => salAmountRef.current?.focus(), 120);
+  }
+  async function doSalDelete(confirmPaidMonth = false) {
+    if (!salDeleting) return;
+    if (salDeleteReason.trim().length < 3) { fail('A delete reason is required.'); return; }
+    setBusy(true); fail('');
+    try {
+      await api(`/hr/salary/entries/${salDeleting.id}`, {
+        method: 'DELETE', body: JSON.stringify({ reason: salDeleteReason.trim(), confirmPaidMonth }),
+      });
+      setSalDeleting(null); setSalDeleteReason(''); setSalDetailsId(null);
+      notify('Salary entry deleted (restorable from the deleted view).');
+      await loadSalary(salEmployeeId);
+      if (salShowDeleted) await loadSalDeleted(salEmployeeId);
+      await loadSalOverview();
+    } catch (err: any) {
+      const warn = !confirmPaidMonth ? paidMonthError(err) : null;
+      if (warn) setSalPaidWarn({ message: warn, retry: () => doSalDelete(true) });
+      else fail(err.message);
+    } finally { setBusy(false); }
+  }
+  async function doSalRestore(confirmPaidMonth = false) {
+    if (!salRestoring) return;
+    setBusy(true); fail('');
+    try {
+      await api(`/hr/salary/entries/${salRestoring.id}/restore`, {
+        method: 'POST', body: JSON.stringify({ confirmPaidMonth }),
+      });
+      setSalRestoring(null); setSalDetailsId(null);
+      notify('Salary entry restored.');
+      await loadSalary(salEmployeeId);
+      await loadSalDeleted(salEmployeeId);
+      await loadSalOverview();
+    } catch (err: any) {
+      const warn = !confirmPaidMonth ? paidMonthError(err) : null;
+      if (warn) setSalPaidWarn({ message: warn, retry: () => doSalRestore(true) });
+      else fail(err.message);
+    } finally { setBusy(false); }
+  }
+
+  // Bulk increment (plan §3): preview old → new for every selected
+  // employee, one confirm, one entry per employee server-side.
+  const bulkRows = useMemo(() => {
+    const val = parseNum(bulkValue);
+    return (salOverview ?? [])
+      .filter((r) => salSelected.has(r.employeeId) && r.currentSalary !== null)
+      .map((r) => {
+        const oldSalary = r.currentSalary as number;
+        const inc = val === null || Number.isNaN(val) ? 0
+          : bulkMode === 'percent' ? round2((oldSalary * val) / 100) : val;
+        return { ...r, oldSalary, inc, newSalary: round2(oldSalary + inc) };
+      });
+  }, [salOverview, salSelected, bulkValue, bulkMode]);
+
+  const bulkPayload = (preview: boolean, confirmPaidMonth: boolean) => JSON.stringify({
+    employeeIds: bulkRows.map((x) => x.employeeId),
+    mode: bulkMode, value: String(parseNum(bulkValue) ?? 0), effectiveFrom: bulkFrom,
+    note: bulkNote.trim() || undefined, preview, confirmPaidMonth,
+  });
+  // Server preview first (old -> new, skipped, paid-month conflicts from
+  // the API), then the confirm pop-up shows those exact figures.
+  async function doBulkPreview() {
+    const val = parseNum(bulkValue);
+    if (bulkRows.length === 0) { fail('Select at least one employee with a salary set.'); return; }
+    if (val === null || Number.isNaN(val) || val === 0) { fail('Enter the increment value.'); return; }
+    if (!bulkFrom) { fail('Choose the effective-from date.'); return; }
+    setBusy(true); fail(''); setNotice('');
+    try {
+      const r = await api<any>('/hr/salary/bulk-increment', { method: 'POST', body: bulkPayload(true, false) });
+      setBulkPreview({ rows: r.rows ?? [], skipped: r.skipped ?? [], paidMonthConflicts: r.paidMonthConflicts ?? [] });
+      setBulkConfirm(true);
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+  async function doBulkIncrement(confirmPaidMonth = false) {
+    setBusy(true); fail(''); setNotice('');
+    try {
+      const r = await api<any>('/hr/salary/bulk-increment', { method: 'POST', body: bulkPayload(false, confirmPaidMonth) });
+      const applied = (r.applied ?? []).length;
+      const skipped = (r.skipped ?? []).length;
+      setBulkConfirm(false); setBulkPreview(null); setBulkOpen(false); setSalSelected(new Set()); setBulkValue(''); setBulkNote('');
+      notify(`Increment applied to ${applied} employee(s) from ${fmtDate(bulkFrom)}${skipped ? `; ${skipped} skipped (no salary set / before joining)` : ''}.`);
+      await loadSalOverview();
+      if (salEmployeeId) await loadSalary(salEmployeeId);
+    } catch (err: any) {
+      setBulkConfirm(false);
+      const warn = !confirmPaidMonth ? paidMonthError(err) : null;
+      if (warn) setSalPaidWarn({ message: warn, retry: () => doBulkIncrement(true) });
+      else fail(err.message);
+    } finally { setBusy(false); }
+  }
+
+  function exportSalaryCsv() {
+    const head = 'Employee,Branch,Role,Current salary (Rs),Effective since,Last increment (Rs),Last increment (%)';
+    const lines = salOverviewFiltered.map((r) => [
+      r.fullName, r.branchName, r.roleName,
+      r.currentSalary === null ? '' : r.currentSalary.toFixed(2),
+      r.effectiveFrom ? String(r.effectiveFrom).slice(0, 10) : '',
+      r.lastIncrementRs === null ? '' : r.lastIncrementRs.toFixed(2),
+      r.lastIncrementPct === null ? '' : r.lastIncrementPct.toFixed(2),
+    ].map((c) => `"${String(c).replace(/"/g, '""')}"`).join(','));
+    const blob = new Blob([[head, ...lines].join('\n')], { type: 'text/csv' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = `salary-list-${today()}.csv`; a.click();
+    URL.revokeObjectURL(url);
+  }
+  function printSalaryList() {
+    const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    const rows = salOverviewFiltered.map((r) => `<tr><td>${esc(r.fullName)}</td><td>${esc(r.branchName)}</td><td>${esc(r.roleName)}</td><td style="text-align:right">${r.currentSalary === null ? 'Not set' : fmtRs(r.currentSalary)}</td><td>${r.effectiveFrom ? fmtDate(r.effectiveFrom) : '—'}</td></tr>`).join('');
+    const w = window.open('', '_blank');
+    if (!w) { fail('Allow pop-ups to print the salary list.'); return; }
+    w.document.write(`<html><head><title>Salary list</title><style>body{font-family:sans-serif}table{border-collapse:collapse;width:100%}th,td{border:1px solid #999;padding:6px;text-align:left}</style></head><body><h2>Salary list — ${fmtDate(today())}</h2><table><thead><tr><th>Employee</th><th>Branch</th><th>Role</th><th>Current salary (Rs)</th><th>Effective since</th></tr></thead><tbody>${rows}</tbody></table><p>Total monthly salary: Rs ${fmtRs(salTotals.total)}</p></body></html>`);
+    w.document.close(); w.focus(); w.print();
   }
 
   // ================= ATTENDANCE =================
@@ -719,9 +1018,9 @@ export default function HrPage() {
   // lines are saved with their own Save lines button).
   const formRendered: Record<HrForm, boolean> = {
     salary: sectionVisible(pages, 'hr_payroll.salary_setup') && !!salEmployeeId && salTab === 'create',
-    attendance: sectionVisible(pages, 'hr_payroll.attendance') && attTab === 'create',
-    advance: sectionVisible(pages, 'hr_payroll.advances') && advTab === 'create',
-    bonus: sectionVisible(pages, 'hr_payroll.bonuses') && bonusTab === 'create',
+    attendance: isOwner === false && sectionVisible(pages, 'hr_payroll.attendance') && attTab === 'create',
+    advance: isOwner === false && sectionVisible(pages, 'hr_payroll.advances') && advTab === 'create',
+    bonus: isOwner === false && sectionVisible(pages, 'hr_payroll.bonuses') && bonusTab === 'create',
   };
   const boundForm: HrForm | null = (advPostConfirm || payDetail)
     ? null
@@ -757,7 +1056,7 @@ export default function HrPage() {
   const attEmployees = attBranchId ? staffForBranch(attBranchId) : activeStaff;
   const paySessions = payDetail ? openSessionsFor(payDetail.branch_id) : [];
 
-  const salPager = useRecordPager(salHistory ?? [], (r: SalaryRow) => [
+  const salPager = useRecordPager(salShownHistory ?? [], (r: SalaryRow) => [
     fmtDate(r.effective_from), r.monthly_salary, r.note ?? '', fmtDate(r.created_at),
   ].join(' '));
   const attSummaryPager = useRecordPager(attSummary ?? [], (r: AttSummaryRow) => [
@@ -790,6 +1089,79 @@ export default function HrPage() {
   const payShown = payShowDeleted ? payDeleted : payStatusFilter ? (payRows ? payRows.filter((d) => d.status === payStatusFilter) : null) : payRows;
   const payPager = useRecordPager(payShown ?? [], payText);
 
+  // Existing-tab F2 = New (owner scheme, 15 Dec 2026). Several sections
+  // stack on this page with independent tab pairs, so F2 New binds
+  // only while NO create form is bound above (F2 Save wins whenever a
+  // create form is open) and no payroll document / advance post
+  // confirmation is open. The target is the section the user last
+  // opened or focused (activeForm) when it sits on its Existing tab,
+  // otherwise the first visible section on its Existing tab, in page
+  // order. F8/Esc search keys ride along in that same state.
+  type HrSection = HrForm | 'payroll';
+  const hrExistingSections: { key: HrSection; label: string; open: () => void; focus: () => void }[] = [];
+  if (sectionVisible(pages, 'hr_payroll.salary_setup') && salTab === 'existing') {
+    hrExistingSections.push({
+      key: 'salary', label: 'New salary entry',
+      open: () => { setActiveForm('salary'); if (salEmployeeId) setSalTab('create'); },
+      focus: () => (salEmployeeId ? salAmountRef.current : salEmpRef.current)?.focus(),
+    });
+  }
+  if (isOwner === false && sectionVisible(pages, 'hr_payroll.attendance') && attTab === 'existing') {
+    hrExistingSections.push({
+      key: 'attendance', label: 'New attendance entry',
+      open: () => { setAttTab('create'); setActiveForm('attendance'); },
+      focus: () => attEmpRef.current?.focus(),
+    });
+  }
+  if (isOwner === false && sectionVisible(pages, 'hr_payroll.advances') && advTab === 'existing') {
+    hrExistingSections.push({
+      key: 'advance', label: 'New salary advance',
+      open: () => { setAdvTab('create'); setActiveForm('advance'); },
+      focus: () => (advBranchRef.current ?? advEmpRef.current)?.focus(),
+    });
+  }
+  if (isOwner === false && sectionVisible(pages, 'hr_payroll.bonuses') && bonusTab === 'existing') {
+    hrExistingSections.push({
+      key: 'bonus', label: 'New bonus',
+      open: () => { setBonusTab('create'); setActiveForm('bonus'); },
+      focus: () => (bonusBranchRef.current ?? bonusDateRef.current)?.focus(),
+    });
+  }
+  if (isOwner === false && sectionVisible(pages, 'hr_payroll.payroll') && payTab === 'existing') {
+    hrExistingSections.push({
+      key: 'payroll', label: 'New payroll',
+      open: () => setPayTab('create'),
+      focus: () => payBranchRef.current?.focus(),
+    });
+  }
+  const hrNewTarget = hrExistingSections.find((s) => s.key === activeForm) ?? hrExistingSections[0] ?? null;
+  const hrExistingActive = !boundForm && !advPostConfirm && !payDetail && hrNewTarget !== null;
+  const hrHasSearch =
+    (sectionVisible(pages, 'hr_payroll.salary_setup') && salTab === 'existing' && ((salOverview?.length ?? 0) > 0 || (salHistory?.length ?? 0) > 0)) ||
+    (isOwner === false && sectionVisible(pages, 'hr_payroll.attendance') && attTab === 'existing' && ((attSummary?.length ?? 0) > 0 || (showDaily && (attDaily?.length ?? 0) > 0))) ||
+    (isOwner === false && sectionVisible(pages, 'hr_payroll.advances') && advTab === 'existing' && ((outstanding?.length ?? 0) > 0 || (advShown?.length ?? 0) > 0)) ||
+    (isOwner === false && sectionVisible(pages, 'hr_payroll.bonuses') && bonusTab === 'existing' && (bonusShown?.length ?? 0) > 0) ||
+    (isOwner === false && sectionVisible(pages, 'hr_payroll.payroll') && payTab === 'existing' && (payShown?.length ?? 0) > 0);
+  useExistingShortcuts({
+    active: hrExistingActive,
+    onNew: hrNewTarget
+      ? () => {
+          hrNewTarget.open();
+          // The helper focuses the page's first field; re-focus the
+          // target section's own first field once it has rendered.
+          window.setTimeout(() => hrNewTarget.focus(), 120);
+        }
+      : undefined,
+  });
+  const hrExistingKeys: StripKey[] = hrNewTarget
+    ? [
+        { kbd: 'F2', label: hrNewTarget.label },
+        ...(hrHasSearch
+          ? [{ kbd: 'F8', label: 'Search' }, { kbd: 'Esc', label: 'Clear search' }]
+          : []),
+      ]
+    : [];
+
   // Summary strips (plan sections 2-3): one per Existing list, figures from
   // the whole loaded set (deleted excluded unless Show-deleted is on, when
   // the Deleted card replaces the last card), click-to-filter where a card
@@ -797,9 +1169,16 @@ export default function HrPage() {
   // employees + present today on Attendance, advances outstanding on
   // Advances, payroll this month on Payroll.
   const salSummaryItems: SummaryItem[] = [
+    { label: 'Employees with salary', value: salTotals.withSalary, onClick: () => setSalStatusFilter(salStatusFilter === 'set' ? '' : 'set'), active: salStatusFilter === 'set' },
+    { label: 'Without salary', value: salTotals.withoutSalary, tone: 'delete', onClick: () => setSalStatusFilter(salStatusFilter === 'unset' ? '' : 'unset'), active: salStatusFilter === 'unset' },
+    { label: 'Total monthly salary (Rs)', value: fmtRs(salTotals.total), tone: 'pay' },
+    { label: 'Average salary (Rs)', value: fmtRs(salTotals.average) },
+  ];
+  const salHistorySummaryItems: SummaryItem[] = [
     { label: 'Salary entries', value: salHistory?.length ?? 0 },
     { label: 'Current salary (Rs)', value: currentSalary ? fmtRs(currentSalary.monthly_salary) : '—' },
     { label: 'Future entries', value: (salHistory ?? []).filter((r) => String(r.effective_from).slice(0, 10) > today()).length },
+    ...(salShowDeleted ? [{ label: 'Deleted', value: salDeleted?.length ?? 0, tone: 'delete' as const }] : []),
   ];
   const attIsThisMonth = attMonth === thisMonth();
   const attTodayCount = (statuses: string[]) =>
@@ -916,14 +1295,16 @@ export default function HrPage() {
     );
   }
 
-  const detailsSalary = salDetailsId ? (salHistory ?? []).find((r) => r.id === salDetailsId) ?? null : null;
+  const detailsSalary = salDetailsId ? (salShownHistory ?? []).find((r) => r.id === salDetailsId) ?? null : null;
   const detailsAdvance = advDetailsId ? (advShown ?? []).find((d) => d.id === advDetailsId) ?? null : null;
   const detailsBonus = bonusDetailsId ? (bonusShown ?? []).find((d) => d.id === bonusDetailsId) ?? null : null;
   const detailsPayroll = payDetailsId ? (payShown ?? []).find((d) => d.id === payDetailsId) ?? null : null;
 
   return (
     <div>
-      {boundForm && <ShortcutStrip keys={hrKeys} />}
+      {boundForm
+        ? <ShortcutStrip keys={hrKeys} />
+        : hrExistingActive && <ShortcutStrip keys={hrExistingKeys} />}
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
@@ -931,17 +1312,154 @@ export default function HrPage() {
       {sectionVisible(pages, 'hr_payroll.salary_setup') && (<>
       <h2>Salary Setup</h2>
       <div className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
+        <SummaryStrip items={salSummaryItems} loading={salOverview === null} />
+        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'end', flexWrap: 'wrap', marginBottom: '1rem' }}>
+          <div className="gv-field" style={{ minWidth: 'min(14rem, 100%)', marginBottom: 0 }}>
+            <label>Branch</label>
+            <select value={salBranchFilter} onChange={(e) => setSalBranchFilter(e.target.value)} style={selectStyle} aria-label="Filter by branch">
+              <option value="">All branches</option>
+              {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
+            </select>
+          </div>
+          <div className="gv-field" style={{ minWidth: 'min(12rem, 100%)', marginBottom: 0 }}>
+            <label>Sort</label>
+            <select value={salSort} onChange={(e) => setSalSort(e.target.value as typeof salSort)} style={selectStyle} aria-label="Sort employees">
+              <option value="name">Name</option>
+              <option value="salaryDesc">Salary (high to low)</option>
+              <option value="salaryAsc">Salary (low to high)</option>
+            </select>
+          </div>
+          <button type="button" className="gv-btn-secondary" disabled={salSelected.size === 0} onClick={() => { setBulkOpen((o) => !o); setActiveForm('salary'); }}>
+            Bulk increment{salSelected.size > 0 ? ` (${salSelected.size} selected)` : ''}
+          </button>
+          <button type="button" className="gv-btn-secondary" onClick={exportSalaryCsv}>Export CSV</button>
+          <ActionButton action="print" pageKey="hr_payroll.salary_setup" onClick={printSalaryList}>Print list</ActionButton>
+        </div>
+
+        {bulkOpen && (
+          <div style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginBottom: '1rem' }}>
+            <h3 style={{ marginTop: 0 }}>Bulk increment</h3>
+            <form onSubmit={(e) => { e.preventDefault(); void doBulkPreview(); }} onKeyDown={formEnterChain}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(14rem, 100%), 1fr))', gap: '0 1rem' }}>
+                <div className="gv-field">
+                  <label>Increment type</label>
+                  <select value={bulkMode} onChange={(e) => setBulkMode(e.target.value as typeof bulkMode)} style={selectStyle}>
+                    <option value="percent">Percent (%)</option>
+                    <option value="amount">Fixed amount (Rs)</option>
+                  </select>
+                </div>
+                <div className="gv-field">
+                  <label>{bulkMode === 'percent' ? 'Increase (%)' : 'Increase (Rs)'}</label>
+                  <input inputMode="decimal" value={bulkValue} onChange={(e) => setBulkValue(e.target.value)} placeholder="0" aria-label="Bulk increment value" />
+                </div>
+                <div className="gv-field">
+                  <label>Effective from</label>
+                  <input type="date" value={bulkFrom} onChange={(e) => setBulkFrom(e.target.value)} />
+                </div>
+                <div className="gv-field">
+                  <label>Note</label>
+                  <input value={bulkNote} onChange={(e) => setBulkNote(e.target.value)} placeholder="e.g. Annual increment" />
+                </div>
+              </div>
+            </form>
+            {bulkRows.length === 0
+              ? <ListEmpty>Tick employees in the table below to preview the increment.</ListEmpty>
+              : (
+                <div className="gv-table-wrap">
+                  <table className="gv-table" style={{ width: '100%' }}>
+                    <thead><tr><th>Employee</th><th className="gv-num">Current (Rs)</th><th className="gv-num">Increase (Rs)</th><th className="gv-num">New salary (Rs)</th></tr></thead>
+                    <tbody>
+                      {bulkRows.map((r) => (
+                        <tr key={r.employeeId}>
+                          <td>{r.fullName}</td>
+                          <td className="gv-num">{fmtRs(r.oldSalary)}</td>
+                          <td className="gv-num">{fmtRs(r.inc)}</td>
+                          <td className="gv-num"><strong>{fmtRs(r.newSalary)}</strong></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.75rem' }}>
+              <button type="button" className="gv-btn" style={{ width: 'auto' }} disabled={busy || bulkRows.length === 0} onClick={() => void doBulkPreview()}>
+                Apply to {bulkRows.length} employee(s)
+              </button>
+              <button type="button" className="gv-btn-secondary" onClick={() => setBulkOpen(false)}>Close</button>
+            </div>
+          </div>
+        )}
+
+        {salOverview === null && <ListLoading />}
+        {salOverview !== null && salOverviewFiltered.length === 0 && <ListEmpty>No employees match.</ListEmpty>}
+        {salOverview !== null && salOverviewFiltered.length > 0 && (
+          <>
+          <RecordPagerBar pager={salOverviewPager} noun="employees" />
+          <div className="gv-table-wrap">
+            <table className="gv-table" style={{ width: '100%' }}>
+              <thead><tr>
+                <th>
+                  <input
+                    type="checkbox" aria-label="Select all employees with salary"
+                    checked={salOverviewFiltered.filter((r) => r.currentSalary !== null).every((r) => salSelected.has(r.employeeId)) && salOverviewFiltered.some((r) => r.currentSalary !== null)}
+                    onChange={(e) => setSalSelected(e.target.checked
+                      ? new Set(salOverviewFiltered.filter((r) => r.currentSalary !== null).map((r) => r.employeeId))
+                      : new Set())}
+                  />
+                </th>
+                <th>Employee</th><th>Branch</th><th>Role</th>
+                <th className="gv-num">Current salary (Rs)</th><th>Effective since</th>
+                <th className="gv-num">Last increment</th><th>Status</th><th>Action</th>
+              </tr></thead>
+              <tbody>
+                {salOverviewPager.pageRows.map((r) => (
+                  <tr key={r.employeeId} style={r.currentSalary === null ? { background: 'color-mix(in srgb, var(--gv-danger) 6%, transparent)' } : undefined}>
+                    <td>
+                      <input
+                        type="checkbox" aria-label={`Select ${r.fullName} for bulk increment`}
+                        disabled={r.currentSalary === null}
+                        checked={salSelected.has(r.employeeId)}
+                        onChange={(e) => setSalSelected((prev) => {
+                          const next = new Set(prev);
+                          if (e.target.checked) next.add(r.employeeId); else next.delete(r.employeeId);
+                          return next;
+                        })}
+                      />
+                    </td>
+                    <td><strong>{r.fullName}</strong></td>
+                    <td>{r.branchName}</td>
+                    <td>{r.roleName}</td>
+                    <td className="gv-num">{r.currentSalary === null ? '—' : fmtRs(r.currentSalary)}</td>
+                    <td>{r.effectiveFrom ? fmtDate(r.effectiveFrom) : '—'}</td>
+                    <td className="gv-num">{r.lastIncrementRs === null ? '—' : `Rs ${fmtRs(r.lastIncrementRs)}${r.lastIncrementPct !== null ? ` (${fmtNum(r.lastIncrementPct)}%)` : ''}`}</td>
+                    <td>{r.currentSalary === null ? <ToneBadge tone="danger">Not set</ToneBadge> : <ToneBadge tone="ok">Set</ToneBadge>}</td>
+                    <td>
+                      <ActionStack>
+                        <ActionButton action="history" onClick={() => openSalEmployee(r.employeeId, 'existing')}>History</ActionButton>
+                        <ActionButton action="edit" pageKey="hr_payroll.salary_setup" onClick={() => openSalEmployee(r.employeeId, 'create')}>
+                          {r.currentSalary === null ? 'Set salary' : 'New entry'}
+                        </ActionButton>
+                      </ActionStack>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          </>
+        )}
+
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem', marginTop: '1.25rem' }}>
           <div className="gv-field">
             <label>Employee</label>
-            <select ref={salEmpRef} value={salEmployeeId} onFocus={() => setActiveForm('salary')} onChange={(e) => { setActiveForm('salary'); setSalEmployeeId(e.target.value); setSalDetailsId(null); }} style={selectStyle}>
+            <select ref={salEmpRef} value={salEmployeeId} onFocus={() => setActiveForm('salary')} onChange={(e) => { setActiveForm('salary'); setSalEmployeeId(e.target.value); setSalDetailsId(null); setSalEditingId(null); setSalShowDeleted(false); }} style={selectStyle}>
               <option value="">Select employee…</option>
               {activeStaff.map((s) => <option key={s.id} value={s.id}>{s.full_name}</option>)}
             </select>
             {salEmployeeId && (
               <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
-                Current salary: {currentSalary ? <>Rs {fmtRs(currentSalary.monthly_salary)} since {fmtDate(currentSalary.effective_from)}</> : 'no salary set yet — add the first entry in Create New Salary Entry.'}
-                {' '}Pay method: {staffById.get(salEmployeeId)?.pay_method === 'daily' ? 'Daily' : staffById.get(salEmployeeId)?.pay_method ? 'Monthly' : '—'}{staffById.get(salEmployeeId)?.employee_code ? ` · Code: ${staffById.get(salEmployeeId)?.employee_code}` : ''}.
+                Current salary: {currentSalary ? <>Rs {fmtRs(currentSalary.monthly_salary)} since {fmtDate(currentSalary.effective_from)}</> : 'not set'}
+                {' '}· Pay method: {staffById.get(salEmployeeId)?.pay_method === 'daily' ? 'Daily' : staffById.get(salEmployeeId)?.pay_method ? 'Monthly' : '—'}{staffById.get(salEmployeeId)?.employee_code ? ` · Code: ${staffById.get(salEmployeeId)?.employee_code}` : ''}
               </span>
             )}
           </div>
@@ -949,20 +1467,23 @@ export default function HrPage() {
         {salEmployeeId && (
           <>
             <RecordTabs
-              createLabel="Create New Salary Entry"
+              createLabel={salEditingId ? 'Edit Salary Entry' : 'Create New Salary Entry'}
               existingLabel={`Existing Salary Entries${salHistory ? ` (${salHistory.length})` : ''}`}
               active={salTab}
-              onChange={(t) => { setSalTab(t); if (t === 'create') setActiveForm('salary'); }}
+              onChange={(t) => { setSalTab(t); if (t === 'create') setActiveForm('salary'); if (t === 'existing') { setSalEditingId(null); } }}
             />
             {salTab === 'existing' && (
             <>
-            <SummaryStrip items={salSummaryItems} loading={salHistory === null} />
+            <SummaryStrip items={salHistorySummaryItems} loading={salHistory === null} />
             <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
-              <h3 style={{ margin: 0 }}>Existing salary entries</h3>
+              <h3 style={{ margin: 0 }}>{salShowDeleted ? 'Deleted salary entries' : 'Existing salary entries'}</h3>
+              <ShowDeletedToggle showDeleted={salShowDeleted} onToggle={() => setSalShowDeleted((v) => !v)} noun="entries" />
             </div>
-            {salHistory === null && <ListLoading />}
-            {salHistory !== null && salHistory.length === 0 && <ListEmpty>No salary entries yet for this employee.</ListEmpty>}
-            {salHistory !== null && salHistory.length > 0 && (
+            {salShownHistory === null && <ListLoading />}
+            {salShownHistory !== null && salShownHistory.length === 0 && (
+              <ListEmpty>{salShowDeleted ? 'No deleted salary entries.' : 'No salary entries yet for this employee.'}</ListEmpty>
+            )}
+            {salShownHistory !== null && salShownHistory.length > 0 && (
               <>
               <RecordPagerBar pager={salPager} noun="entries" />
               <div className="gv-table-wrap">
@@ -970,21 +1491,26 @@ export default function HrPage() {
                   <thead><tr><th>Effective from</th><th>Status</th><th className="gv-num">Monthly salary (Rs)</th><th>Note</th><th>Action</th></tr></thead>
                   <tbody>
                     {salPager.pageRows.map((r) => (
-                      <Fragment key={r.id}>
-                        <tr>
-                          <td><strong>{fmtDate(r.effective_from)}</strong><br /><span className="gv-muted">Recorded {fmtDate(r.created_at)}</span></td>
-                          <td>{currentSalary?.id === r.id ? <ToneBadge tone="ok">Current</ToneBadge> : <ToneBadge tone="muted">Not current</ToneBadge>}</td>
-                          <td className="gv-num">{fmtRs(r.monthly_salary)}</td>
-                          <td>{r.note ?? '—'}</td>
-                          <td>
-                            <ActionStack>
-                              <ActionButton action="details" onClick={() => setSalDetailsId(r.id)}>
-                                Details
-                              </ActionButton>
-                            </ActionStack>
-                          </td>
-                        </tr>
-                      </Fragment>
+                      <tr key={r.id}>
+                        <td><strong>{fmtDate(r.effective_from)}</strong><br /><span className="gv-muted">Recorded {fmtDate(r.created_at)}</span></td>
+                        <td>{r.deleted_at ? <DeletedBadge /> : currentSalary?.id === r.id ? <ToneBadge tone="ok">Current</ToneBadge> : <ToneBadge tone="muted">Not current</ToneBadge>}</td>
+                        <td className="gv-num">{fmtRs(r.monthly_salary)}</td>
+                        <td>{r.note ?? '—'}{r.delete_reason ? <><br /><span className="gv-muted">Deleted: {r.delete_reason}</span></> : null}</td>
+                        <td>
+                          <ActionStack>
+                            <ActionButton action="details" onClick={() => setSalDetailsId(r.id)}>Details</ActionButton>
+                            {!salShowDeleted && (
+                              <>
+                                <ActionButton action="edit" pageKey="hr_payroll.salary_setup" onClick={() => openSalEdit(r)}>Edit</ActionButton>
+                                <ActionButton action="delete" pageKey="hr_payroll.salary_setup" onClick={() => { setSalDeleting(r); setSalDeleteReason(''); }}>Delete</ActionButton>
+                              </>
+                            )}
+                            {salShowDeleted && (
+                              <ActionButton action="restore" pageKey="hr_payroll.salary_setup" disabled={busy} onClick={() => setSalRestoring(r)}>Restore</ActionButton>
+                            )}
+                          </ActionStack>
+                        </td>
+                      </tr>
                     ))}
                   </tbody>
                 </table>
@@ -996,24 +1522,44 @@ export default function HrPage() {
             {detailsSalary && (
               <DetailsDialog
                 title={staffById.get(salEmployeeId)?.full_name ?? 'Salary entry'}
-                badge={currentSalary?.id === detailsSalary.id ? <ToneBadge tone="ok">Current</ToneBadge> : <ToneBadge tone="muted">Not current</ToneBadge>}
+                badge={detailsSalary.deleted_at ? <DeletedBadge /> : currentSalary?.id === detailsSalary.id ? <ToneBadge tone="ok">Current</ToneBadge> : <ToneBadge tone="muted">Not current</ToneBadge>}
                 onClose={() => setSalDetailsId(null)}
+                actions={salShowDeleted ? (
+                  <ActionButton action="restore" pageKey="hr_payroll.salary_setup" disabled={busy} onClick={() => setSalRestoring(detailsSalary)}>Restore</ActionButton>
+                ) : (
+                  <>
+                    <ActionButton action="edit" pageKey="hr_payroll.salary_setup" onClick={() => openSalEdit(detailsSalary)}>Edit</ActionButton>
+                    <ActionButton action="delete" pageKey="hr_payroll.salary_setup" onClick={() => { setSalDeleting(detailsSalary); setSalDeleteReason(''); }}>Delete</ActionButton>
+                  </>
+                )}
               >
-                            <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
-                              <span><span className="gv-muted">Effective from: </span>{fmtDate(detailsSalary.effective_from)}</span>
-                              <span><span className="gv-muted">Monthly salary: </span>Rs {fmtRs(detailsSalary.monthly_salary)}</span>
-                              <span><span className="gv-muted">Recorded: </span>{fmtDate(detailsSalary.created_at)}</span>
-                              {detailsSalary.note && <span><span className="gv-muted">Note: </span>{detailsSalary.note}</span>}
-                            </div>
-                          
+                <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+                  <span><span className="gv-muted">Effective from: </span>{fmtDate(detailsSalary.effective_from)}</span>
+                  <span><span className="gv-muted">Monthly salary: </span>Rs {fmtRs(detailsSalary.monthly_salary)}</span>
+                  <span><span className="gv-muted">Recorded: </span>{fmtDate(detailsSalary.created_at)}</span>
+                  {detailsSalary.note && <span><span className="gv-muted">Note: </span>{detailsSalary.note}</span>}
+                  {detailsSalary.delete_reason && <span><span className="gv-muted">Delete reason: </span>{detailsSalary.delete_reason}</span>}
+                </div>
               </DetailsDialog>
             )}
             {salTab === 'create' && (
             <form onSubmit={saveSalary} onFocus={() => setActiveForm('salary')} onKeyDown={formEnterChain}>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(14rem, 100%), 1fr))', gap: '0 1rem' }}>
                 <div className="gv-field">
-                  <label>Monthly salary (Rs)</label>
-                  <input inputMode="decimal" value={salAmount} onChange={(e) => setSalAmount(e.target.value)} placeholder="0.00" />
+                  <label>Current salary (Rs)</label>
+                  <input value={salCurrentAmt === null ? 'Not set' : fmtRs(salCurrentAmt)} readOnly aria-label="Current salary" />
+                </div>
+                <div className="gv-field">
+                  <label>Increase by (Rs)</label>
+                  <input inputMode="decimal" value={salIncRs} onChange={(e) => salIncRsChanged(e.target.value)} placeholder="0.00" disabled={salCurrentAmt === null} aria-label="Increase by rupees" />
+                </div>
+                <div className="gv-field">
+                  <label>Increase by (%)</label>
+                  <input inputMode="decimal" value={salIncPct} onChange={(e) => salIncPctChanged(e.target.value)} placeholder="0" disabled={salCurrentAmt === null} aria-label="Increase by percent" />
+                </div>
+                <div className="gv-field">
+                  <label>New monthly salary (Rs)</label>
+                  <input ref={salAmountRef} inputMode="decimal" value={salAmount} onChange={(e) => salAmountChanged(e.target.value)} placeholder="0.00" />
                 </div>
                 <div className="gv-field">
                   <label>Effective from</label>
@@ -1024,10 +1570,64 @@ export default function HrPage() {
                   <input value={salNote} onChange={(e) => setSalNote(e.target.value)} placeholder="e.g. Annual increment" />
                 </div>
               </div>
-              <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? 'Saving…' : 'Save salary entry'}</button>
+              <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
+                  {busy ? 'Saving…' : salEditingId ? 'Save changes' : 'Save salary entry'}
+                </button>
+                {salEditingId && (
+                  <button type="button" className="gv-btn-secondary" onClick={() => { resetSalForm(); setSalTab('existing'); }}>Cancel edit</button>
+                )}
+              </div>
             </form>
             )}
           </>
+        )}
+
+        {salDeleting && (
+          <InlineDeleteConfirm
+            title="Delete this salary entry?"
+            impact={`Salary Rs ${fmtRs(salDeleting.monthly_salary)} effective ${fmtDate(salDeleting.effective_from)} for ${staffById.get(salEmployeeId)?.full_name ?? 'this employee'} will be deleted${currentSalary?.id === salDeleting.id ? ' — the previous entry becomes current' : ''}. It can be restored from the deleted view.`}
+            reason={salDeleteReason}
+            onReasonChange={setSalDeleteReason}
+            onConfirm={() => void doSalDelete()}
+            onCancel={() => setSalDeleting(null)}
+            busy={busy}
+            confirmLabel="Delete entry"
+            reasonLabel="Reason for deleting this salary entry"
+          />
+        )}
+        {salRestoring && (
+          <ConfirmAction
+            title="Restore this salary entry?"
+            impact={`Salary Rs ${fmtRs(salRestoring.monthly_salary)} effective ${fmtDate(salRestoring.effective_from)} for ${staffById.get(salEmployeeId)?.full_name ?? 'this employee'} returns to the history.`}
+            confirmLabel="Restore"
+            busyLabel="Restoring…"
+            busy={busy}
+            onConfirm={() => void doSalRestore()}
+            onCancel={() => setSalRestoring(null)}
+          />
+        )}
+        {bulkConfirm && (
+          <ConfirmAction
+            title="Apply bulk increment?"
+            impact={`${bulkMode === 'percent' ? `${bulkValue}%` : `Rs ${fmtRs(parseNum(bulkValue) ?? 0)}`} increase for ${(bulkPreview?.rows ?? bulkRows).length} employee(s) from ${fmtDate(bulkFrom)} — total monthly salary rises by Rs ${fmtRs(bulkPreview ? bulkPreview.rows.reduce((sum: number, r: any) => sum + Number(r.increase_rs ?? 0), 0) : bulkRows.reduce((sum, r) => sum + r.inc, 0))}. One salary entry is created per employee.${bulkPreview && bulkPreview.skipped.length > 0 ? ` Skipped: ${bulkPreview.skipped.map((x: any) => `${x.full_name} (${x.reason})`).join('; ')}.` : ''}${bulkPreview && bulkPreview.paidMonthConflicts.length > 0 ? ` Payroll already prepared/finalised for ${bulkPreview.paidMonthConflicts.length} employee(s) in ${monthLabel(bulkFrom.slice(0, 7))} — you will be asked to confirm.` : ''}`}
+            confirmLabel="Apply increment"
+            busyLabel="Applying…"
+            busy={busy}
+            onConfirm={() => void doBulkIncrement()}
+            onCancel={() => { setBulkConfirm(false); setBulkPreview(null); }}
+          />
+        )}
+        {salPaidWarn && (
+          <ConfirmAction
+            title="Payroll already prepared for this month"
+            impact={salPaidWarn.message}
+            confirmLabel="Save anyway"
+            busyLabel="Saving…"
+            busy={busy}
+            onConfirm={() => { const retry = salPaidWarn.retry; setSalPaidWarn(null); void retry(); }}
+            onCancel={() => setSalPaidWarn(null)}
+          />
         )}
       </div>
 
@@ -1569,7 +2169,7 @@ export default function HrPage() {
       <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'end', flexWrap: 'wrap', marginBottom: '1rem' }}>
         <div className="gv-field" style={{ minWidth: 'min(16rem, 100%)' }}>
           <label>Branch</label>
-          <select value={payBranchId} onChange={(e) => setPayBranchId(e.target.value)} style={selectStyle}>
+          <select ref={payBranchRef} value={payBranchId} onChange={(e) => setPayBranchId(e.target.value)} style={selectStyle}>
             <option value="">Select branch…</option>
             {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
           </select>

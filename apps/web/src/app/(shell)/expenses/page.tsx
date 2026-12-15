@@ -4,6 +4,7 @@ import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
+import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
 import {
   ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsDialog,
   InlineDeleteConfirm, ListEmpty, ListLoading,
@@ -546,6 +547,12 @@ export default function ExpensesPage() {
     saveEnabled: !busy && !discardConfirm,
     onF8: tab === 'create' && !discardConfirm ? () => { (editingId ? dateRef : branchRef).current?.focus(); } : undefined,
   });
+  // Existing-tab keys (owner scheme): F2 New, F8 Search, Esc Clear search.
+  // Inactive while the inline Return panel is open; modal pop-ups stand aside in the helper.
+  useExistingShortcuts({
+    active: tab === 'existing' && !returnFor && !renamingType,
+    onNew: () => setTab('create'),
+  });
 
   return (
     <div>
@@ -574,13 +581,14 @@ export default function ExpensesPage() {
         active={tab}
         onChange={setTab}
       />
+      {tab === 'existing' && <EmployeeGuide mode="existing" />}
 
       {/* ---------- Create tab: create / edit panel (kept mounted so the
           in-progress form survives tab switches) ---------- */}
       <div style={{ display: tab === 'create' ? undefined : 'none' }}>
         <form ref={formRef} onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
           <h3 style={{ marginTop: 0 }}>{editingId ? `Edit draft — ${KIND_LABEL[kind]}` : `New ${KIND_LABEL[kind]}`}</h3>
-          <ShortcutStrip keys={entryStripKeys({ f8Label: 'First field', enterLabel: 'Next field', escLabel: null })} />
+          <ShortcutStrip keys={entryStripKeys({ saveLabel: 'Save', f8Label: 'First field', enterLabel: 'Next field', escLabel: null })} />
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             {!editingId && (
               <div className="gv-field">

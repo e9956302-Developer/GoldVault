@@ -3,7 +3,7 @@ import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { AttachmentsSection } from '@/components/attachments';
 import { focusField, formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
-import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
+import { EmployeeGuide, useEnterNextField, useExistingShortcuts } from '@/components/employee-shortcuts';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { useCompanyPages, sectionVisible } from '@/components/use-company-pages';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
@@ -297,6 +297,33 @@ export default function ProductsPage() {
             : () => { pager.setQuery(''); setCatFilter(''); },
   });
 
+  // Existing-tab keys (owner scheme): F2 New / F8 Search / Esc Clear
+  // search. Categories and Products stack on this page, so F2-new is
+  // single-target: it fires only while BOTH lists show Existing (either
+  // Create form open keeps F2/F8 with that form) — opening both forms at
+  // once would leave the category entry stranded above a second armed
+  // form. The target defaults to Product, the page's primary entity,
+  // and follows whichever Existing tab was last clicked. Gated off while
+  // an inline prompt / details / restore confirm is open. Product focus
+  // is re-aimed at the name field after the helper's first-field focus,
+  // which would otherwise land on the category list's pager.
+  const [newTarget, setNewTarget] = useState<'prod' | 'cat'>('prod');
+  useExistingShortcuts({
+    active: prodTab === 'existing' && catTab === 'existing'
+      && (newTarget === 'cat'
+        ? sectionVisible(pages, 'products.categories')
+        : sectionVisible(pages, 'products.products'))
+      && !inlinePromptOpen && !catDetailsId && !prodDetailsId && !restoring && !restoringCat,
+    onNew: () => {
+      if (newTarget === 'cat') setCatTab('create');
+      else { setProdTab('create'); setTimeout(() => focusField(nameRef), 80); }
+    },
+  });
+  // The category Create form is a bare input row with no Enter chain of
+  // its own (the product form has formEnterChain), so Enter = next field
+  // is wired only while that row shows and the product form does not.
+  useEnterNextField(catTab === 'create' && prodTab !== 'create' && !inlinePromptOpen);
+
   const num = (v: string | null, dp = 2) => (v === null || v === undefined ? '—' : Number(v).toFixed(dp));
 
   // Each record's action set (Details excluded), rendered identically
@@ -417,7 +444,6 @@ export default function ProductsPage() {
 
   return (
     <div>
-      <ShortcutStrip keys={masterStripKeys()} />
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
@@ -427,8 +453,9 @@ export default function ProductsPage() {
         createLabel="Create New Category"
         existingLabel={`Existing Categories (${categories.length})`}
         active={catTab}
-        onChange={setCatTab}
+        onChange={(next) => { setCatTab(next); if (next === 'existing') setNewTarget('cat'); }}
       />
+      <EmployeeGuide mode={catTab === 'create' ? 'create' : 'existing'} />
       {catTab === 'create' && (
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
         <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
@@ -524,8 +551,9 @@ export default function ProductsPage() {
         createLabel={editingId ? 'Edit Product' : 'Create New Product'}
         existingLabel={`Existing Products${rows ? ` (${rows.length})` : ''}`}
         active={prodTab}
-        onChange={setProdTab}
+        onChange={(next) => { setProdTab(next); if (next === 'existing') setNewTarget('prod'); }}
       />
+      <EmployeeGuide mode={prodTab === 'create' ? 'create' : 'existing'} />
       {prodTab === 'create' && (
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
         <form onSubmit={save} onKeyDown={formEnterChain} data-enter-chain>

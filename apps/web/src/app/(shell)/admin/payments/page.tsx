@@ -1,4 +1,5 @@
 'use client';
+import { ShortcutGuide } from '../page-shortcuts';
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api, getToken } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
@@ -525,6 +526,7 @@ export default function AdminPaymentsPage() {
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)', margin: '0.5rem 0' }}>{notice}</p>}
 
+      <ShortcutGuide tab={tab} setTab={setTab} />
       <RecordTabs
         createLabel="Create New Payment"
         existingLabel={`Existing Payments${ledger ? ` (${ledger.length})` : ''}`}

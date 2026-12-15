@@ -12,6 +12,7 @@ import { SummaryStrip } from '@/components/summary-strip';
 import { PrintButton } from '@/components/print-button';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
+import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
 
 // Stock Conversion (SC / SCR) — spec section 5, generalized by decision 24.
 // One document carries TWO line sets in a single branch: OUT lines (stock
@@ -420,6 +421,12 @@ export default function StockConversionsPage() {
     setTab(next);
     if (next === 'create') setTimeout(() => (branchRef.current ?? dateRef.current)?.focus(), 60);
   }
+  // Existing-tab keys (owner scheme): F2 New, F8 Search, Esc Clear search.
+  // Inactive while the inline Return panel is open; modal pop-ups stand aside in the helper.
+  useExistingShortcuts({
+    active: tab === 'existing' && !returnFor,
+    onNew: () => changeTab('create'),
+  });
 
   // The record's action set (Details excluded), rendered identically
   // in the table row and in the Details pop-up footer.
@@ -547,11 +554,12 @@ export default function StockConversionsPage() {
         active={tab}
         onChange={changeTab}
       />
+      {tab === 'existing' && <EmployeeGuide mode="existing" />}
 
       {/* ================= CREATE TAB ================= */}
       <div style={{ display: tab === 'create' ? undefined : 'none' }}>
         <form ref={formRef} onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
-          <ShortcutStrip keys={entryStripKeys({ f8Label: 'Product field', escLabel: null })} />
+          <ShortcutStrip keys={entryStripKeys({ saveLabel: 'Save', f8Label: 'Product field', escLabel: null })} />
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             {!editingId && (
               <div className="gv-field">

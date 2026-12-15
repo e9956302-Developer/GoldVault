@@ -5,6 +5,7 @@ import { AttachmentsSection, uploadAttachment } from '@/components/attachments';
 import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
 import { formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, type StripKey } from '@/components/shortcut-strip';
+import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { SummaryStrip } from '@/components/summary-strip';
 import { PrintButton } from '@/components/print-button';
@@ -368,6 +369,14 @@ export default function RepairsPage() {
     onF8: () => { branchRef.current?.focus(); },
   } : {});
 
+  // Existing-tab keys (owner scheme): F2 New / F8 Search / Esc Clear
+  // search. Gated off while a deliver/return/details/confirm panel is
+  // open, so F2-new never abandons that entry.
+  useExistingShortcuts({
+    active: tab === 'existing' && !deliverFor && !returnFor && !detailsId && !statusConfirm && !deliverConfirm && !returnConfirm,
+    onNew: () => changeTab('create'),
+  });
+
   function changeTab(next: RecordTabKey) {
     setTab(next);
     if (next === 'create') setTimeout(() => branchRef.current?.focus(), 60);
@@ -500,6 +509,7 @@ export default function RepairsPage() {
 
       {/* ================= EXISTING TAB ================= */}
       <div style={{ display: tab === 'existing' ? undefined : 'none' }}>
+        <EmployeeGuide mode="existing" />
         {(() => {
           const rows = jobs ?? [];
           const t = new Date().toLocaleDateString('en-CA'); const m = t.slice(0, 7);

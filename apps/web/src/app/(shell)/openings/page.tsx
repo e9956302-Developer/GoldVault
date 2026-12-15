@@ -2,7 +2,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { focusField, formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
-import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
+import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { SummaryStrip } from '@/components/summary-strip';
@@ -88,6 +88,13 @@ interface SectionShared {
   /** REQ-139: sections report their draft-form panel opening/closing so
    * the page-level F8 (branch picker) yields while a form is open. */
   onFormOpenChange?: (delta: number) => void;
+  /** Owner shortcut scheme: sections report their tab so the page can
+   * arm F2-new on one section only (see OpeningsPage). */
+  onTabChange?: (tab: RecordTabKey) => void;
+  /** This section's Existing tab was clicked: it becomes the F2-new target. */
+  onExistingSelected?: () => void;
+  /** F2-new is armed for this section (both lists Existing, this section targeted). */
+  existingNewEnabled?: boolean;
 }
 
 export default function OpeningsPage() {
@@ -106,6 +113,15 @@ export default function OpeningsPage() {
   const [busy, setBusy] = useState(false);
   const branchSelectRef = useRef<HTMLSelectElement | null>(null);
   const [openForms, setOpenForms] = useState(0);
+  // Owner shortcut scheme: Opening Balances and Opening Stock stack on
+  // this page, so F2-new is single-target — it fires only while BOTH
+  // lists show Existing (either Create form open keeps F2 Save / F8
+  // first-field; opening both forms at once would arm two saves). The
+  // target defaults to Opening Balances and follows whichever Existing
+  // tab was last clicked.
+  const [balTab, setBalTab] = useState<RecordTabKey>('existing');
+  const [stockTab, setStockTab] = useState<RecordTabKey>('existing');
+  const [newTarget, setNewTarget] = useState<'balance' | 'stock'>('balance');
   const reportFormOpen = useCallback((delta: number) => {
     setOpenForms((n) => Math.max(0, n + delta));
   }, []);
@@ -180,7 +196,6 @@ export default function OpeningsPage() {
 
   return (
     <div>
-      <ShortcutStrip keys={masterStripKeys()} />
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
@@ -242,6 +257,9 @@ export default function OpeningsPage() {
 
           <BalanceSection
             {...shared}
+            onTabChange={setBalTab}
+            onExistingSelected={() => setNewTarget('balance')}
+            existingNewEnabled={balTab === 'existing' && stockTab === 'existing' && newTarget === 'balance'}
             docs={balDocs}
             deletedDocs={balDeleted}
             showDeleted={showBalDeleted}
@@ -250,6 +268,9 @@ export default function OpeningsPage() {
           />
           <StockSection
             {...shared}
+            onTabChange={setStockTab}
+            onExistingSelected={() => setNewTarget('stock')}
+            existingNewEnabled={balTab === 'existing' && stockTab === 'existing' && newTarget === 'stock'}
             docs={stockDocs}
             deletedDocs={stockDeleted}
             showDeleted={showStockDeleted}
@@ -491,6 +512,24 @@ function BalanceSection(props: SectionShared & {
             : undefined,
   });
 
+  // Existing-tab keys (owner scheme): F2 New / F8 Search / Esc Clear
+  // search, armed by the page on one section at a time (see
+  // OpeningsPage). Gated off while a post-confirm / view / delete /
+  // details / restore panel is open, so F2-new never abandons that
+  // entry and Esc keeps closing it first. Focus is re-aimed at the
+  // as-of date after the helper's first-field focus, which would
+  // otherwise land on the branch picker / the other list's pager.
+  useEffect(() => { props.onTabChange?.(tab); }, [tab]); // eslint-disable-line react-hooks/exhaustive-deps
+  useExistingShortcuts({
+    active: Boolean(props.existingNewEnabled) && tab === 'existing'
+      && !confirm && !view && !deletingId && !detailsId && !restoring,
+    onNew: () => {
+      setTab('create');
+      props.onToggleDeleted(false);
+      setTimeout(() => focusField(dateRef), 80);
+    },
+  });
+
   // The record's action set (Details excluded), rendered identically
   // in the table row and in the Details pop-up footer. Edit closes the
   // pop-up into the form; Post/Delete/Restore stack their Rule 14
@@ -578,8 +617,13 @@ function BalanceSection(props: SectionShared & {
         createLabel={editingId ? 'Edit Opening Balance' : 'Create New Opening Balance'}
         existingLabel={`Existing Opening Balances (${docs.length})`}
         active={tab}
-        onChange={(next) => { setTab(next); if (next === 'create') props.onToggleDeleted(false); }}
+        onChange={(next) => {
+          setTab(next);
+          if (next === 'create') props.onToggleDeleted(false);
+          if (next === 'existing') props.onExistingSelected?.();
+        }}
       />
+      <EmployeeGuide mode={tab === 'create' ? 'create' : 'existing'} />
 
       {tab === 'create' && (
             <form onSubmit={saveDraft} onKeyDown={formEnterChain} data-enter-chain style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginBottom: '1rem' }}>
@@ -1031,6 +1075,24 @@ function StockSection(props: SectionShared & {
             : undefined,
   });
 
+  // Existing-tab keys (owner scheme): F2 New / F8 Search / Esc Clear
+  // search, armed by the page on one section at a time (see
+  // OpeningsPage). Gated off while a post-confirm / view / delete /
+  // details / restore panel is open, so F2-new never abandons that
+  // entry and Esc keeps closing it first. Focus is re-aimed at the
+  // as-of date after the helper's first-field focus, which would
+  // otherwise land on the branch picker / the other list's pager.
+  useEffect(() => { props.onTabChange?.(tab); }, [tab]); // eslint-disable-line react-hooks/exhaustive-deps
+  useExistingShortcuts({
+    active: Boolean(props.existingNewEnabled) && tab === 'existing'
+      && !confirm && !view && !deletingId && !detailsId && !restoring,
+    onNew: () => {
+      setTab('create');
+      props.onToggleDeleted(false);
+      setTimeout(() => focusField(dateRef), 80);
+    },
+  });
+
   // The record's action set (Details excluded), rendered identically
   // in the table row and in the Details pop-up footer. Edit closes the
   // pop-up into the form; Post/Delete/Restore stack their Rule 14
@@ -1117,8 +1179,13 @@ function StockSection(props: SectionShared & {
         createLabel={editingId ? 'Edit Opening Stock' : 'Create New Opening Stock'}
         existingLabel={`Existing Opening Stock (${docs.length})`}
         active={tab}
-        onChange={(next) => { setTab(next); if (next === 'create') props.onToggleDeleted(false); }}
+        onChange={(next) => {
+          setTab(next);
+          if (next === 'create') props.onToggleDeleted(false);
+          if (next === 'existing') props.onExistingSelected?.();
+        }}
       />
+      <EmployeeGuide mode={tab === 'create' ? 'create' : 'existing'} />
 
       {tab === 'create' && (
             <form onSubmit={saveDraft} onKeyDown={formEnterChain} data-enter-chain style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginBottom: '1rem' }}>

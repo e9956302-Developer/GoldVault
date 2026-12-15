@@ -4,6 +4,7 @@ import { api } from '@/lib/api';
 import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
 import { formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
+import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { SummaryStrip } from '@/components/summary-strip';
 import { PrintButton } from '@/components/print-button';
@@ -646,6 +647,14 @@ export default function WorkshopPage() {
     if (next === 'create') setTimeout(() => (branchRef.current ?? karigarTypeRef.current)?.focus(), 60);
   }
 
+  // Existing-tab keys (owner scheme): F2 New / F8 Search / Esc Clear
+  // search. Gated off while a return/close/details/confirm panel is
+  // open, so F2-new never abandons that entry.
+  useExistingShortcuts({
+    active: jobCardsVisible && tab === 'existing' && !returnFor && !closeFor && !detailsId && !deletingId && !postConfirm && !restoring && !returnConfirm && !closeConfirm,
+    onNew: () => changeJobTab('create'),
+  });
+
   return (
     <div>
       {jobFormActive && <ShortcutStrip keys={entryStripKeys({ f8Label: editingId ? 'Karigar type' : 'Branch' })} />}
@@ -778,6 +787,7 @@ export default function WorkshopPage() {
 
       {/* ================= EXISTING TAB ================= */}
       <div style={{ display: tab === 'existing' ? undefined : 'none' }}>
+        <EmployeeGuide mode="existing" />
         {(() => {
           const rows = jobs ?? [];
           const t = new Date().toLocaleDateString('en-CA'); const m = t.slice(0, 7);

@@ -2,7 +2,7 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { focusField, formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
-import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
+import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { SummaryStrip } from '@/components/summary-strip';
@@ -174,6 +174,15 @@ export default function PartiesPage() {
           : undefined,
   });
 
+  // Existing-tab keys (owner scheme): F2 New / F8 Search / Esc Clear
+  // search. Gated off while a delete prompt / details / restore confirm
+  // is open, so F2-new never abandons that entry and Esc keeps
+  // cancelling the prompt first.
+  useExistingShortcuts({
+    active: tab === 'existing' && !deletingId && !detailsId && !restoring,
+    onNew: () => setTab('create'),
+  });
+
   // Positive balance = the party owes the shop (opening direction
   // party_owes posts positive); negative = the shop owes the party.
   const balanceWord = (v: string) => {
@@ -275,7 +284,7 @@ export default function PartiesPage() {
 
   return (
     <div>
-      <ShortcutStrip keys={masterStripKeys()} />
+      <EmployeeGuide mode={tab === 'create' ? 'create' : 'existing'} />
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 

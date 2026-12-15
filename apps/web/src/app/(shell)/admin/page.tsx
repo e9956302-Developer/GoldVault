@@ -1,4 +1,5 @@
 'use client';
+import { ShortcutGuide } from './page-shortcuts';
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { api } from '@/lib/api';
@@ -116,6 +117,7 @@ export default function AdminDashboardPage() {
 
   return (
     <div>
+      <ShortcutGuide variant="view" />
       <div style={{ display: 'flex', alignItems: 'baseline', gap: '1rem', flexWrap: 'wrap' }}>
         <span style={{ flex: 1 }} />
         {updatedAt && (

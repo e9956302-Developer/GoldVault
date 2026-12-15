@@ -12,6 +12,7 @@ import {
 } from '@/components/record-actions';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
+import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
 import { useCompanyPages, sectionVisible } from '@/components/use-company-pages';
 
 // Ready-made Sales (spec section 9.2) + Return (section 5A) — SL / SLR,
@@ -683,6 +684,13 @@ export default function SalesPage() {
     setSaleTab(next);
     if (next === 'create') setTimeout(() => tagRef.current?.focus(), 60);
   }
+  // Existing-tab keys (owner scheme): F2 New, F8 Search, Esc Clear search.
+  // Inactive while the inline Return panel is open; modal pop-ups stand aside in the helper.
+  // Documents Existing view only (the stock-items tabs above keep their own state).
+  useExistingShortcuts({
+    active: saleTab === 'existing' && sectionVisible(pages, 'ready_made_sales.counter') && !returnFor,
+    onNew: () => changeSaleTab('create'),
+  });
 
   const formOpen = saleTab === 'create' && sectionVisible(pages, 'ready_made_sales.counter');
   usePageShortcuts({
@@ -892,12 +900,13 @@ export default function SalesPage() {
         active={saleTab}
         onChange={changeSaleTab}
       />
+      {saleTab === 'existing' && <EmployeeGuide mode="existing" />}
 
       {/* ---------- create / edit panel ---------- */}
       <div style={{ display: saleTab === 'create' ? undefined : 'none' }}>
         <form onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
           <h3 style={{ marginTop: 0 }}>{editingId ? 'Edit draft — Ready-made Sale (SL)' : 'New Ready-made Sale (SL)'}</h3>
-          <ShortcutStrip keys={entryStripKeys({ f8Label: 'Tag number', f9Label: 'Discount', f10Label: 'Payment' })} />
+          <ShortcutStrip keys={entryStripKeys({ saveLabel: 'Save', f8Label: 'Tag number', f9Label: 'Discount', f10Label: 'Payment' })} />
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             {!editingId && (
               <div className="gv-field">

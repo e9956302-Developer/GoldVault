@@ -2,7 +2,7 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { focusField, formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
-import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
+import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { SummaryStrip } from '@/components/summary-strip';
@@ -213,6 +213,16 @@ export default function CountersPage() {
           : undefined,
   });
 
+  // Existing-tab keys (owner scheme): F2 New / F8 Search / Esc Clear
+  // search. Gated off while a session panel / rename / delete prompt /
+  // details / confirm is open, so F2-new never abandons that entry and
+  // Esc keeps closing the panel/prompt first. Focus lands on the name
+  // field, matching this page's F8 on the Create tab.
+  useExistingShortcuts({
+    active: tab === 'existing' && !panelId && !renamingId && !deletingId && !detailsId && !restoring && !pendingConfirm,
+    onNew: () => { setTab('create'); setTimeout(() => focusField(nameRef), 80); },
+  });
+
   const branchName = (id: string) => branches.find((b) => b.id === id)?.name ?? '';
 
   const pager = useRecordPager(rows ?? [], (c) => [
@@ -360,7 +370,7 @@ export default function CountersPage() {
 
   return (
     <div>
-      <ShortcutStrip keys={masterStripKeys()} />
+      <EmployeeGuide mode={tab === 'create' ? 'create' : 'existing'} />
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 

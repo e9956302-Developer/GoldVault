@@ -1,4 +1,5 @@
 'use client';
+import { ShortcutGuide } from '../page-shortcuts';
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { api, setToken } from '@/lib/api';
@@ -84,6 +85,7 @@ export default function SessionsPage() {
 
   return (
     <div>
+      <ShortcutGuide variant="list" />
       <p className="gv-muted">
         If you see a session you don&apos;t recognise, revoke it and change your password.
       </p>

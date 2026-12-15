@@ -4,6 +4,7 @@ import { api } from '@/lib/api';
 import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, type StripKey } from '@/components/shortcut-strip';
+import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { SummaryStrip } from '@/components/summary-strip';
 import { PrintButton } from '@/components/print-button';
@@ -493,6 +494,14 @@ export default function MeltingPage() {
     // line rows ARE the cart here — there is no separate entry row to clear.
   });
 
+  // Existing-tab keys (owner scheme): F2 New / F8 Search / Esc Clear
+  // search. Gated off while a view/return/delete/details/confirm panel
+  // is open, so F2-new never abandons that entry.
+  useExistingShortcuts({
+    active: tab === 'existing' && !view && !returnFor && !deletingId && !detailsId && !issueConfirm && !restoreConfirm,
+    onNew: () => changeTab('create'),
+  });
+
   function changeTab(next: RecordTabKey) {
     // A closed form panel (after save/cancel) reopens blank on the Create
     // tab; an open one (mid-entry or mid-edit) is preserved as-is.
@@ -664,6 +673,7 @@ export default function MeltingPage() {
 
       {/* ================= EXISTING TAB ================= */}
       <div style={{ display: tab === 'existing' ? undefined : 'none' }}>
+        <EmployeeGuide mode="existing" />
         {(() => {
           const rows = jobs ?? [];
           const t = new Date().toLocaleDateString('en-CA'); const m = t.slice(0, 7);

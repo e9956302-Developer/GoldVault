@@ -17,6 +17,7 @@ import {
   ListEmpty, ListLoading, ShowDeletedToggle, ToneBadge, useEscapeClose,
 } from '@/components/record-actions';
 import { toneColor, toneWord, type NotificationItem } from '@/components/notification-bell';
+import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
 
 interface NotificationType { type_key: string; label: string }
 
@@ -63,6 +64,11 @@ export default function NotificationsPage() {
     n.title, n.body ?? '', typeLabel(n.type_key), n.type_key, toneWord(n.tone),
     n.read_at ? 'Read' : 'Unread', new Date(n.created_at).toLocaleString(),
   ].join(' '));
+
+  // Shortcut keys (owner scheme, 15 Dec 2026): view-only list, so no
+  // F2 New/Save — F8 focuses the search, Esc clears it (an open
+  // pop-up closes first; the helper stands aside while one is open).
+  useExistingShortcuts({ active: true });
 
   useEscapeClose(deleting !== null || restoring !== null, () => {
     setDeleting(null);
@@ -125,6 +131,7 @@ export default function NotificationsPage() {
 
   return (
     <div>
+      {rows !== null && rows.length > 0 && <EmployeeGuide mode="view" />}
       {error && <p className="gv-error">{error}</p>}
       {notice && <p className="gv-ok">{notice}</p>}
       <div className="gv-card" style={{ padding: '1rem' }}>

@@ -1,8 +1,8 @@
 'use client';
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
-import { focusField, formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
-import { ShortcutStrip, masterStripKeys } from '@/components/shortcut-strip';
+import { formEnterChain } from '@/components/use-page-shortcuts';
+import { ShortcutGuide } from '../page-shortcuts';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { SummaryStrip } from '@/components/summary-strip';
 import {
@@ -183,23 +183,6 @@ export default function CompanyBranchesPage() {
     fmtSetAt(h.effective_at), h.rate, h.set_by_name ?? '', h.source,
   ].join(' '));
 
-  // REQ-139 shortcuts: F2 saves the edit form while it is showing
-  // (except while the inline rate form is open). F8 focuses the
-  // rate-history From filter while that panel is open, else the edit
-  // form's name field. Esc cancels, innermost first: rate form, edit,
-  // then the rate-history pop-up (its own Esc handling runs first).
-  usePageShortcuts({
-    onSave: !editingId || rateFormBranch ? undefined : () => { void save({ preventDefault: () => {} } as React.FormEvent); },
-    saveEnabled: !busy,
-    onF8: () => focusField(historyBranch ? histFromRef : nameRef),
-    onEsc: rateFormBranch
-      ? () => setRateFormBranch(null)
-      : editingId
-        ? cancelEdit
-        : historyBranch
-          ? () => setHistoryBranch(null)
-          : undefined,
-  });
 
   // The record's action set (Details excluded), rendered identically
   // in the table row and in the Details pop-up footer. Edit and
@@ -229,7 +212,18 @@ export default function CompanyBranchesPage() {
 
   return (
     <div>
-      <ShortcutStrip keys={masterStripKeys()} />
+      <ShortcutGuide
+        variant="form"
+        saveEnabled={!busy && !!editingId && !rateFormBranch}
+        onSave={() => { void save({ preventDefault: () => {} } as React.FormEvent); }}
+        onEscClear={rateFormBranch
+          ? () => setRateFormBranch(null)
+          : editingId
+            ? cancelEdit
+            : historyBranch
+              ? () => setHistoryBranch(null)
+              : undefined}
+      />
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 

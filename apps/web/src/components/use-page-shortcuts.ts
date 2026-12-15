@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useShortcutKeys } from './shortcut-keys';
 
 /**
  * The one shared page-shortcut hook (REQ-139). Extracted from the Gold Cast
@@ -13,9 +13,11 @@ import { useEffect, useRef } from 'react';
  * Enter chaining stays with each page's fields (or the shared form chain
  * helper below for master forms).
  *
- * The latest registered handlers are kept in a ref, so a key press always
- * calls the CURRENT handler with the CURRENT page state, while the window
- * listener itself is bound once.
+ * Delegates to the shell shortcut registry (shortcut-keys.tsx, owner
+ * 15 Dec 2026): one global handler, modal pop-up priority, legacy
+ * data-hotkey fallback. New/migrated pages should prefer
+ * useRecordTabShortcuts, which adds F2 Existing->Create+first field
+ * and the shell guide line.
  */
 export interface PageShortcuts {
   /** F2 / Ctrl+Enter. Omit on views with no save (lists). */
@@ -29,28 +31,17 @@ export interface PageShortcuts {
 }
 
 export function usePageShortcuts(opts: PageShortcuts) {
-  const ref = useRef(opts);
-  ref.current = opts;
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const o = ref.current;
-      if (e.key === 'F2' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) {
-        e.preventDefault();
-        if (o.onSave && o.saveEnabled !== false) o.onSave();
-      } else if (e.key === 'F8') {
-        e.preventDefault();
-        o.onF8?.();
-      } else if (e.key === 'F9') {
-        if (o.onF9) { e.preventDefault(); o.onF9(); }
-      } else if (e.key === 'F10') {
-        if (o.onF10) { e.preventDefault(); o.onF10(); }
-      } else if (e.key === 'Escape') {
-        o.onEsc?.();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  useShortcutKeys({
+    onSave: opts.onSave,
+    saveEnabled: opts.saveEnabled,
+    onSearch: opts.onF8,
+    onF9: opts.onF9,
+    onF10: opts.onF10,
+    onClear: opts.onEsc,
+    // Legacy pages print their own ShortcutStrip; the shell guide line
+    // takes over when a page migrates to useRecordTabShortcuts.
+    guideKeys: null,
+  });
 }
 
 /** Focus helper: focus + select a field by ref. */

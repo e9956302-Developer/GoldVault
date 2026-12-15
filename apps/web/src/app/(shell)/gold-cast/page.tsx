@@ -12,6 +12,7 @@ import {
 } from '@/components/record-actions';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
+import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
 
 // Gold Cast (spec section 4) + Gold Cast Return (section 5A) — GC / GCR.
 // Fast data-entry rebuild (REQ-135, owner decision 26, 4 Dec 2026): two tabs
@@ -747,6 +748,12 @@ export default function GoldCastPage() {
   const updGoldTag = balanceView ? balanceTag(balanceView.updGold) : null;
   const updAmtTag = balanceView ? balanceTag(balanceView.updAmount) : null;
   const noBranch = me !== null && !me.branchId;
+  // Existing-tab keys (owner scheme): F2 New, F8 Search, Esc Clear search.
+  // Inactive while the inline Return panel is open; modal pop-ups stand aside in the helper.
+  useExistingShortcuts({
+    active: tab === 'existing' && !noBranch && !returnFor,
+    onNew: () => changeTab('create'),
+  });
   const existingCount = showDeleted ? deletedDocs?.length : docs?.length;
 
   return (
@@ -762,8 +769,9 @@ export default function GoldCastPage() {
         onChange={changeTab}
       />
       {tab === 'create' && !noBranch && (
-        <ShortcutStrip keys={entryStripKeys({ f8Label: 'Product field' })} />
+        <ShortcutStrip keys={entryStripKeys({ saveLabel: 'Save', f8Label: 'Product field' })} />
       )}
+      {tab === 'existing' && !noBranch && <EmployeeGuide mode="existing" />}
 
       {/* ================= CREATE TAB ================= */}
       {!noBranch && (

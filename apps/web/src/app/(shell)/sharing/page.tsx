@@ -4,6 +4,9 @@ import { api, getToken } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { SummaryStrip, type SummaryItem } from '@/components/summary-strip';
+import { EmployeeGuide, focusFirstField, useEnterNextField, useExistingShortcuts } from '@/components/employee-shortcuts';
+import { usePageShortcuts } from '@/components/use-page-shortcuts';
+import { ShortcutStrip } from '@/components/shortcut-strip';
 import {
   ActionButton, ActionStack, ConfirmAction, DetailsDialog,
   ListEmpty, ListLoading, ToneBadge,
@@ -273,6 +276,30 @@ export default function SharingPage() {
   const detailsCard = detailsId ? (cards ?? []).find((c) => c.id === detailsId) ?? null : null;
   const detailsOwn = detailsCard ? !!(myCompanyId && detailsCard.company_id === myCompanyId) : false;
 
+  // Shortcut keys (owner scheme, 15 Dec 2026): Existing F2 = New
+  // shared design + first field, F8 = search, Esc = clear search;
+  // Create F2 = Share design (same confirmation as the button),
+  // F8 = Product, Enter = next field, Esc = clear / back to Existing.
+  const sharingHasSearch =
+    (shareView !== 'cross' && ownCards.length > 0) ||
+    (shareView !== 'own' && crossCards.length > 0);
+  useExistingShortcuts({
+    active: tab === 'existing',
+    onNew: () => setTab('create'),
+  });
+  useEnterNextField(tab === 'create');
+  usePageShortcuts({
+    onSave: tab === 'create' ? () => confirmApplyFlag(true) : undefined,
+    saveEnabled: !flagBusy,
+    onF8: tab === 'create' ? focusFirstField : undefined,
+    onEsc: tab === 'create'
+      ? () => {
+          if (flagProduct || flagCategory) { setFlagProduct(''); setFlagCategory(''); }
+          else setTab('existing');
+        }
+      : undefined,
+  });
+
   function cardTable(list: Card[], own: boolean) {
     return (
       <div className="gv-table-wrap">
@@ -348,6 +375,11 @@ export default function SharingPage() {
         )}
       </div>
 
+      {tab === 'create'
+        ? <EmployeeGuide mode="create" saveLabel="Share design" f8Label="Product" />
+        : sharingHasSearch
+          ? <EmployeeGuide mode="existing" />
+          : <ShortcutStrip keys={[{ kbd: 'F2', label: 'New' }]} />}
       <RecordTabs
         createLabel="Create New Shared Design"
         existingLabel={`Existing Designs${cards ? ` (${cards.length})` : ''}`}
@@ -357,7 +389,8 @@ export default function SharingPage() {
 
       {/* ---------- Flag a design ---------- */}
       {tab === 'create' && (
-      <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
+      <form className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}
+        onSubmit={(e) => { e.preventDefault(); confirmApplyFlag(true); }}>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(15rem, 100%), 1fr))', gap: '0 1rem' }}>
           <div className="gv-field">
             <label>Product</label>
@@ -380,14 +413,14 @@ export default function SharingPage() {
           </label>
         </div>
         <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-          <button className="gv-btn" type="button" disabled={flagBusy} style={{ width: 'auto' }} onClick={() => confirmApplyFlag(true)}>
+          <button className="gv-btn" type="submit" disabled={flagBusy} style={{ width: 'auto' }}>
             {flagBusy ? 'Working…' : 'Share design'}
           </button>
           <button className="gv-btn-secondary" type="button" disabled={flagBusy} onClick={() => confirmApplyFlag(false)}>
             Stop sharing
           </button>
         </div>
-      </div>
+      </form>
 
       )}
 

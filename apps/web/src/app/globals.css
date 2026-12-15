@@ -1431,3 +1431,10 @@ html[data-gv-theme="midnight"] .gv-summary-value {
   .gv-branches-table .gv-action-stack > button { min-width: max-content; white-space: nowrap; }
 }
 .gv-branches-wrap { width: 100%; max-width: 100%; min-width: 0; overflow-x: auto; }
+
+/* Shortcut guide line (owner, 15 Dec 2026): one small muted line above
+   the page tabs — F2 New/Save · F8 Search · Enter Next field · Esc
+   Close/Clear, applicable keys only. Owner-ordered exception to the
+   clean-forms rule, this line only. Wraps within page width. */
+.gv-guide-line { font-size: 0.8rem; color: var(--gv-muted); margin: 0 0 0.75rem; line-height: 1.9; overflow-wrap: anywhere; }
+.gv-guide-line kbd { font-family: var(--gv-font-mono); background: var(--gv-surface-2); border: 1px solid var(--gv-line); border-radius: var(--gv-radius); padding: 0.05rem 0.35rem; font-size: 0.78rem; color: var(--gv-ink); white-space: nowrap; }

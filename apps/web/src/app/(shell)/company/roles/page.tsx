@@ -1,16 +1,18 @@
 'use client';
+import { ShortcutGuide } from '../page-shortcuts';
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { SummaryStrip } from '@/components/summary-strip';
+import { PermissionMatrix, type MatrixModule } from '@/components/permission-matrix';
 import {
   ActionButton, ActionStack, ConfirmAction, DeletedBadge, DetailsDialog,
   InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle, ToneBadge,
 } from '@/components/record-actions';
 
 interface Role { id: string; name: string; rights: string[]; employee_count: number; deleted_at?: string | null; delete_reason?: string | null }
-interface ModuleRow { module_key: string; display_name: string; granted_to_company: boolean }
+type ModuleRow = MatrixModule;
 
 const inputStyle: React.CSSProperties = { padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' };
 const SUFFIXES = ['use', 'manage'] as const;
@@ -43,7 +45,7 @@ export default function CompanyRolesPage() {
     try {
       const [r, m] = await Promise.all([api<Role[]>('/company/roles'), api<ModuleRow[]>('/modules')]);
       setRoles(r);
-      setModules(m.filter((x) => x.granted_to_company));
+      setModules(m);
     } catch (err: any) { setError(err.message); }
   }, []);
 
@@ -116,10 +118,19 @@ export default function CompanyRolesPage() {
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
+  // D3: Manage implies Use — checking Manage also checks Use;
+  // unchecking Use also unchecks Manage.
   const toggleRight = (key: string) =>
-    setRights((rs) => (rs.includes(key) ? rs.filter((x) => x !== key) : [...rs, key]));
+    setRights((rs) => {
+      if (rs.includes(key)) {
+        const drop = key.endsWith('.use') ? [key, key.replace(/\.use$/, '.manage')] : [key];
+        return rs.filter((x) => !drop.includes(x));
+      }
+      const add = key.endsWith('.manage') ? [key, key.replace(/\.manage$/, '.use')] : [key];
+      return [...rs, ...add.filter((x) => !rs.includes(x))];
+    });
 
-  const moduleKeys = new Set(modules.map((m) => m.module_key));
+  const moduleKeys = new Set(modules.filter((m) => m.granted_to_company).map((m) => m.module_key));
   const otherRights = rights.filter((r) => r !== '*' && !moduleKeys.has(r.split('.')[0]));
 
   const shownRoles = showDeleted ? deletedRoles : roles;
@@ -174,6 +185,7 @@ export default function CompanyRolesPage() {
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
+      <ShortcutGuide tab={tab} setTab={setTab} />
       <RecordTabs
         createLabel={rightsRole ? 'Edit Role' : 'Create New Role'}
         existingLabel={`Existing Roles${roles ? ` (${roles.length})` : ''}`}
@@ -196,20 +208,7 @@ export default function CompanyRolesPage() {
           {rights.includes('*') && (
             <p>This role holds <strong>* (all rights)</strong>.{rightsRole.name !== 'Owner' ? ' Only the Owner role may hold it — saving will be refused by the server unless it is removed.' : ''}</p>
           )}
-          {modules.length === 0 && <p className="gv-muted">No modules are in this company&apos;s package yet.</p>}
-          {modules.map((m) => (
-            <div key={m.module_key} style={{ display: 'flex', gap: '1rem', alignItems: 'center', flexWrap: 'wrap', padding: '0.35rem 0', borderBottom: '1px solid var(--gv-line)' }}>
-              <span style={{ flex: '1 1 12rem' }}>{m.display_name}</span>
-              {SUFFIXES.map((s) => {
-                const key = `${m.module_key}.${s}`;
-                return (
-                  <label key={key} style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
-                    <input type="checkbox" checked={rights.includes(key)} onChange={() => toggleRight(key)} /> {s}
-                  </label>
-                );
-              })}
-            </div>
-          ))}
+          <PermissionMatrix mode="role" modules={modules} rights={rights} onChange={setRights} />
           {otherRights.length > 0 && (
             <div style={{ marginTop: '0.75rem' }}>
               <p style={{ margin: '0 0 0.4rem' }}><strong>Other rights on this role</strong> (kept as-is unless removed):</p>
@@ -255,7 +254,7 @@ export default function CompanyRolesPage() {
               loading={!roles || (showDeleted && !deletedRoles)}
               items={[
                 { label: 'Total roles', value: roles?.length ?? 0, onClick: () => { setShowDeleted(false); pager.setQuery(''); }, active: !showDeleted && pager.query === '' },
-                { label: 'Members', value: (roles ?? []).reduce((n, r) => n + r.employee_count, 0), tone: 'details' },
+                { label: 'Holders', value: (roles ?? []).reduce((n, r) => n + r.employee_count, 0), tone: 'details' },
                 { label: 'Rights assigned', value: (roles ?? []).reduce((n, r) => n + r.rights.length, 0), tone: 'permissions' },
                 { label: 'No rights', value: (roles ?? []).filter((r) => r.rights.length === 0).length, tone: 'dismiss', onClick: () => { setShowDeleted(false); pager.setQuery('no-rights'); }, active: !showDeleted && pager.query === 'no-rights' },
                 ...(showDeleted && (deletedRoles?.length ?? 0) > 0
@@ -271,7 +270,7 @@ export default function CompanyRolesPage() {
             <RecordPagerBar pager={pager} noun="roles" />
             <div className="gv-table-wrap">
             <table className="gv-table" style={{ width: '100%' }}>
-              <thead><tr><th>Role</th><th className="gv-num">Members</th><th>Modules</th><th>Action</th></tr></thead>
+              <thead><tr><th>Role</th><th className="gv-num">Holders</th><th>Modules</th><th>Action</th></tr></thead>
               <tbody>
                 {pager.pageRows.map((r) => (
                   <Fragment key={r.id}>
@@ -283,7 +282,7 @@ export default function CompanyRolesPage() {
                       <div className="gv-muted">{r.rights.includes('*') ? 'All rights (*)' : r.rights.length === 0 ? 'No rights' : `${r.rights.length} right${r.rights.length === 1 ? '' : 's'}`}</div>
                     </td>
                     <td className="gv-num">{r.employee_count}</td>
-                    <td>{r.rights.includes('*') ? 'All' : `${modulesCovered(r)} of ${modules.length}`}</td>
+                    <td>{r.rights.includes('*') ? 'All' : `${modulesCovered(r)} of ${modules.filter((m) => m.granted_to_company).length}`}</td>
                     <td style={{ whiteSpace: 'nowrap' }}>
                       {deletingId === r.id ? (
                         <InlineDeleteConfirm
@@ -339,7 +338,7 @@ export default function CompanyRolesPage() {
         >
                   <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap', marginBottom: '0.5rem' }}>
                     <span><span className="gv-muted">Role: </span>{detailsRole.name}</span>
-                    <span><span className="gv-muted">Members: </span>{detailsRole.employee_count}</span>
+                    <span><span className="gv-muted">Holders: </span>{detailsRole.employee_count}</span>
                     <span><span className="gv-muted">Rights: </span>{detailsRole.rights.includes('*') ? 'All rights (*)' : detailsRole.rights.length}</span>
                     {showDeleted && detailsRole.delete_reason && <span><span className="gv-muted">Delete reason: </span>{detailsRole.delete_reason}</span>}
                   </div>
