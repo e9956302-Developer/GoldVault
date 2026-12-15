@@ -495,7 +495,13 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
     && (pathname === '/reports' || pathname.startsWith('/reports/'))
     && !reportGrants.ready;
   const guardHref = pathname === '/reports' ? '/reports' : pageHref;
-  const routeDenied = pathname === '/notifications' || pathname.startsWith('/notifications/')
+  // /home is the login landing for every account and itself redirects
+  // SaaS Admin -> /admin and Owner/company-admin -> /company
+  // (landingPathFor); the guard must not refuse it before that redirect
+  // can run, or Owner lands on "Access not granted" (15 Dec 2026).
+  // The Modules menu link stays hidden for those accounts as before.
+  const routeDenied = pathname === '/home'
+    || pathname === '/notifications' || pathname.startsWith('/notifications/')
     ? false
     : isAdmin
       ? !pathname.startsWith('/admin')

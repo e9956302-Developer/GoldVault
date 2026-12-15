@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { DbService } from '../db/db.service';
 import { AuthedUser } from '../auth/auth.types';
 
@@ -113,28 +113,46 @@ export class ReportsService {
 
   /** Daily Report — documents posted on a date, per family, with totals. */
   async daily(user: AuthedUser, branchId: string, date: string) {
+    if (!branchId) throw new BadRequestException('Choose a branch first.');
+    const parsed = /^\d{4}-\d{2}-\d{2}$/.test(date ?? '') ? new Date(`${date}T00:00:00Z`) : null;
+    if (!parsed || parsed.toISOString().slice(0, 10) !== date) {
+      throw new BadRequestException('Choose a valid date.');
+    }
     return this.db.withTenant(user.companyId, async (client) => {
-      const families: [string, string][] = [
-        ['Gold/Cash', 'gold_cash_documents'],
-        ['Gold Cast', 'gold_cast_documents'],
-        ['Gold Cast Jewellery', 'gold_cast_jewellery_documents'],
-        ['Jewellery Order', 'jewellery_order_documents'],
-        ['Jewellery Receive', 'jewellery_receive_documents'],
-        ['Old Gold Purchase', 'old_gold_purchase_documents'],
-        ['Ready-made Sales', 'sales_documents'],
-        ['Expenses', 'expense_documents'],
-        ['Repairs delivered', 'repair_documents'],
+      // Third flag: table carries posted_gold_delta. Jewellery Order, Old
+      // Gold Purchase and Ready-made Sales post cash only — their tables
+      // have posted_amount_delta but NO posted_gold_delta column, so
+      // summing it raised "column does not exist" (500 on every load).
+      const families: [string, string, boolean][] = [
+        ['Gold/Cash', 'gold_cash_documents', true],
+        ['Gold Cast', 'gold_cast_documents', true],
+        ['Gold Cast Jewellery', 'gold_cast_jewellery_documents', true],
+        ['Jewellery Order', 'jewellery_order_documents', false],
+        ['Jewellery Receive', 'jewellery_receive_documents', true],
+        ['Old Gold Purchase', 'old_gold_purchase_documents', false],
+        ['Ready-made Sales', 'sales_documents', false],
+        ['Expenses', 'expense_documents', false],
+        ['Repairs delivered', 'repair_documents', false],
       ];
       const out: any[] = [];
-      for (const [label, table] of families) {
+      for (const [label, table, hasGoldDelta] of families) {
         const hasDelta = !['expense_documents', 'repair_documents'].includes(table);
         const statusClause = table === 'repair_documents' ? "status = 'delivered'" : "status IN ('posted','open','closed','finalised')";
         const dateColumn = table === 'repair_documents' ? 'DATE(delivered_at)' : 'doc_date';
+        const deltaCols = hasDelta
+          ? `, COALESCE(SUM(posted_amount_delta),0) AS amount_delta, ${hasGoldDelta ? 'COALESCE(SUM(posted_gold_delta),0)' : '0'} AS gold_delta`
+          : '';
         const res = await client.query(
-          `SELECT COUNT(*) AS n ${hasDelta ? ', COALESCE(SUM(posted_amount_delta),0) AS amount_delta, COALESCE(SUM(posted_gold_delta),0) AS gold_delta' : ''}
+          `SELECT COUNT(*) AS n ${deltaCols}
              FROM ${table} WHERE branch_id = $1 AND company_id = $3 AND ${dateColumn} = $2::date AND deleted_at IS NULL AND ${statusClause}`,
           [branchId, date, user.companyId]);
-        if (Number(res.rows[0].n) > 0) out.push({ family: label, ...res.rows[0] });
+        const row = res.rows[0] ?? { n: 0 };
+        if (Number(row.n) > 0) {
+          out.push({
+            family: label, ...row,
+            ...(hasDelta ? { amount_delta: row.amount_delta ?? 0, gold_delta: row.gold_delta ?? 0 } : {}),
+          });
+        }
       }
       return { branchId, date, families: out };
     });
