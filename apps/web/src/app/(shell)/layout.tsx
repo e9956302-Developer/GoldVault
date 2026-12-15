@@ -7,6 +7,7 @@ import NotificationBell from '@/components/notification-bell';
 import { CompanyLogoMark } from '@/components/company-logo';
 import { ProfileMenu, SidebarIdentity, type ProfileAction, type ShellIdentity } from '@/components/profile-menu';
 import { ShortcutKeysHost } from '@/components/shortcut-keys';
+import { VisitBar } from '@/components/visit-bar';
 
 // Separate report pages under Insights (owner, 15 Dec 2026): one page
 // per former /reports section, menu order = section order (D3), each
@@ -35,6 +36,7 @@ const NAV_ICON_PATHS: Record<string, ReactNode> = {
   '/products/categories': <><path d="M4 6h16M4 12h16M4 18h10" /><circle cx="19" cy="18" r="2.2" /></>,
   '/counters': <><rect x="2.5" y="6" width="19" height="12" rx="2" /><circle cx="12" cy="12" r="2.6" /><path d="M6 12h.01M18 12h.01" /></>,
   '/openings': <><path d="M12 3v18" /><path d="M5 21h14" /><path d="M12 6 5 6l-2.2 5a3.4 3.4 0 0 0 6.4 0L7 6" /><path d="M12 6l7 0 2.2 5a3.4 3.4 0 0 1-6.4 0L17 6" /></>,
+  '/visits': <><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20c.8-3.2 3.4-5 6.5-5s5.7 1.8 6.5 5" /><path d="M16 3.5h5.5V9" /><path d="M21.5 3.5 15 10" /></>,
   '/gold-cash': <><path d="M4 7h13l-3.5-3.5" /><path d="M20 17H7l3.5 3.5" /></>,
   '/gold-cast': <><path d="M12 3c1 3-2.5 4.6-2.5 7.5a2.5 2.5 0 0 0 5 0C14.5 8 13 6.5 13.8 4.6c2.3 1.7 3.7 4 3.7 6.9a5.5 5.5 0 0 1-11 0C6.5 7.6 10.2 6 12 3Z" /></>,
   '/gold-cast-jewellery': <><path d="M6 3h12l3.5 5.5L12 21 2.5 8.5Z" /><path d="M2.5 8.5h19" /><path d="M12 21 8.5 8.5 12 3l3.5 5.5Z" /></>,
@@ -329,7 +331,7 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
   const MANAGEMENT_HREFS = new Set([
     '/company', '/company/branches', '/company/staff', '/company/roles',
     '/company/subscription', '/company/sessions', '/company/audit-log',
-    '/company/branding', '/reports', '/hr',
+    '/company/branding', '/reports', '/hr', '/visits',
     ...REPORT_PAGES.map((p) => p.href),
   ]);
   const navGroups: { title: string; flat?: boolean; links: [string, string][] }[] = [
@@ -357,6 +359,7 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
     {
       title: 'Transactions',
       links: [
+        ['/visits', 'Customer Visits'],
         ['/gold-cash', 'Gold / Cash'],
         ['/gold-cast', 'Gold Cast'],
         ['/gold-cast-jewellery', 'Gold Cast Jewellery'],
@@ -490,7 +493,7 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
       if (prodRights.length === 0) return false;
     }
     const fam: Record<string, string[]> = {
-      '/parties': ['parties'], '/counters': ['counters'], '/openings': ['openings'],
+      '/parties': ['parties'], '/counters': ['counters'], '/openings': ['openings'], '/visits': ['visits'],
       '/gold-cash': ['gold_cash'], '/gold-cast': ['gold_cast'], '/gold-cast-jewellery': ['gold_cast_jewellery'],
       '/jewellery-order': ['jewellery_order'], '/jewellery-receive': ['jewellery_receive'],
       '/old-gold-purchase': ['old_gold_purchase'], '/sales': ['ready_made_sales'], '/expenses': ['expenses'],
@@ -511,6 +514,7 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
     if (myRights !== null && mods.length > 0) {
       const modMap: Record<string, string[]> = {
         '/parties': ['party_accounts'], '/products': ['products'], '/products/categories': ['products'],
+        '/visits': ['gold_cast', 'gold_cast_jewellery', 'gold_cash', 'jewellery_order', 'ready_made_sales'],
         '/gold-cash': ['gold_cash'], '/gold-cast': ['gold_cast'], '/gold-cast-jewellery': ['gold_cast_jewellery'],
         '/jewellery-order': ['jewellery_order'], '/jewellery-receive': ['jewellery_receive'],
         '/old-gold-purchase': ['old_gold_purchase'], '/sales': ['ready_made_sales'], '/expenses': ['expenses'],
@@ -908,6 +912,7 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
           })()}
           <main className="gv-main">
             {!routeDenied && !reportPending && pathname !== '/home' && <ShortcutKeysHost />}
+            {!routeDenied && ['/gold-cash', '/gold-cast', '/gold-cast-jewellery', '/jewellery-order', '/jewellery-receive', '/old-gold-purchase', '/sales'].includes(pathname) && <VisitBar />}
             {pathname === '/home' ? (
               !homeReady ? (
                 <p className="gv-muted">Loading…</p>

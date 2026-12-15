@@ -31,6 +31,7 @@ export const FAVOURITE_PAGES: FavouritePage[] = [
   { href: '/counters', label: 'Counters', page_key: null },
   { href: '/openings', label: 'Openings', page_key: null },
   { href: '/gold-cash', label: 'Gold / Cash', page_key: 'gold_cash' },
+  { href: '/visits', label: 'Customer Visits', page_key: 'visits' },
   { href: '/gold-cast', label: 'Gold Cast', page_key: 'gold_cast' },
   { href: '/gold-cast-jewellery', label: 'Gold Cast Jewellery', page_key: 'gold_cast_jewellery' },
   { href: '/jewellery-order', label: 'Jewellery Order', page_key: 'jewellery_order' },
@@ -95,13 +96,13 @@ const REPORT_PAGE_KEYS: Record<string, string> = Object.fromEntries(
 const MANAGEMENT_HREFS = new Set([
   '/company', '/company/branches', '/company/staff', '/company/roles',
   '/company/subscription', '/company/sessions', '/company/audit-log',
-  '/company/branding', '/hr',
+  '/company/branding', '/hr', '/visits',
   ...Object.keys(REPORT_PAGE_KEYS),
 ]);
 
 const RIGHT_FAMILIES: Record<string, string[]> = {
   '/parties': ['parties'], '/counters': ['counters'], '/openings': ['openings'],
-  '/gold-cash': ['gold_cash'], '/gold-cast': ['gold_cast'],
+  '/gold-cash': ['gold_cash'], '/visits': ['visits'], '/gold-cast': ['gold_cast'],
   '/gold-cast-jewellery': ['gold_cast_jewellery'],
   '/jewellery-order': ['jewellery_order'], '/jewellery-receive': ['jewellery_receive'],
   '/old-gold-purchase': ['old_gold_purchase'], '/sales': ['ready_made_sales'],
@@ -115,7 +116,7 @@ const RIGHT_FAMILIES: Record<string, string[]> = {
 
 const MODULES: Record<string, string[]> = {
   '/parties': ['party_accounts'], '/products': ['products'],
-  '/products/categories': ['products'], '/gold-cash': ['gold_cash'],
+  '/products/categories': ['products'], '/gold-cash': ['gold_cash'], '/visits': ['visits'],
   '/gold-cast': ['gold_cast'], '/gold-cast-jewellery': ['gold_cast_jewellery'],
   '/jewellery-order': ['jewellery_order'], '/jewellery-receive': ['jewellery_receive'],
   '/old-gold-purchase': ['old_gold_purchase'], '/sales': ['ready_made_sales'],

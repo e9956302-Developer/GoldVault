@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { PoolClient } from 'pg';
+import { ensureVisitForPosting } from '../visits/visit-posting';
 
 /**
  * THE central posting service (build rule 1, spec section 15 rule 1).
@@ -49,6 +50,16 @@ export class PostingService {
     ref?: { entityTable: string; entityId: string; documentNo: string | null; docDate: string },
   ) {
     await this.assertPartyOwned(client, companyId, partyId);
+    // Customer Visit grouping (owner, 16 Dec 2026): a party document
+    // joins the party's open visit for this branch/shift, auto-created
+    // silently when none is open. Before the balance moves so a new
+    // visit snapshots the opening balances. Grouping only — the
+    // document's posting below is exactly as before.
+    if (ref) {
+      await ensureVisitForPosting(client, {
+        companyId, partyId, entityTable: ref.entityTable, entityId: ref.entityId,
+      });
+    }
     const upsert = await client.query(
       `INSERT INTO party_balances (party_id, company_id, gold_balance, amount_balance) VALUES ($1,$2,$3,$4)
        ON CONFLICT (company_id, party_id) DO UPDATE SET gold_balance = party_balances.gold_balance + EXCLUDED.gold_balance,

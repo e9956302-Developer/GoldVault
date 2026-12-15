@@ -22,6 +22,7 @@ export interface BalanceRow {
 export interface LedgerEntry {
   id: string; entity_table: string; entity_id: string; document_no: string | null;
   doc_date: string; d_gold: string; d_amount: string; running_gold: string; running_amount: string;
+  visit_id?: string | null; visit_no?: string | null;
 }
 export interface LedgerResult {
   party: { id: string; name: string }; from: string; to: string;

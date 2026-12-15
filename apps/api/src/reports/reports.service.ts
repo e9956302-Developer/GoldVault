@@ -49,8 +49,15 @@ export class ReportsService {
         `SELECT COALESCE(SUM(d_gold),0) AS g, COALESCE(SUM(d_amount),0) AS a FROM party_ledger_entries
           WHERE party_id = $1 AND company_id = $3 AND doc_date > $2::date`, [partyId, to, user.companyId]);
       const entries = await client.query(
-        `SELECT * FROM party_ledger_entries WHERE party_id = $1 AND company_id = $4 AND doc_date >= $2::date AND doc_date <= $3::date
-          ORDER BY doc_date, created_at`, [partyId, from, to, user.companyId]);
+        `SELECT e.*, v.id AS visit_id, v.visit_no
+           FROM party_ledger_entries e
+           LEFT JOIN customer_visit_documents l
+             ON l.company_id = e.company_id AND l.entity_table = e.entity_table
+            AND l.entity_id = e.entity_id AND l.deleted_at IS NULL
+           LEFT JOIN customer_visits v
+             ON v.id = l.visit_id AND v.company_id = e.company_id AND v.deleted_at IS NULL
+          WHERE e.party_id = $1 AND e.company_id = $4 AND e.doc_date >= $2::date AND e.doc_date <= $3::date
+          ORDER BY e.doc_date, e.created_at`, [partyId, from, to, user.companyId]);
       const current = balance.rows[0] ?? { g: '0', a: '0' };
       const opening = {
         gold: (Number(current.g) - Number(after.rows[0].g)).toFixed(3),

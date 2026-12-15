@@ -37,7 +37,7 @@ WHERE name = 'Basic — Option 1' AND duration_months = 12 AND deleted_at IS NUL
 DELETE FROM plan_modules WHERE plan_id IN (SELECT id FROM subscription_plans WHERE name = 'Basic — Option 1' AND deleted_at IS NULL);
 INSERT INTO plan_modules (plan_id, module_key)
 SELECT p.id, k FROM subscription_plans p, unnest(ARRAY[
-  'dashboard','ready_made_sales','old_gold_purchase','jewellery_receive','party_accounts','reports','expenses','counter_transfer',
+  'dashboard','visits','ready_made_sales','old_gold_purchase','jewellery_receive','party_accounts','reports','expenses','counter_transfer',
   'gold_cash','gold_cast','products'
 ]) AS k WHERE p.name = 'Basic — Option 1' AND p.deleted_at IS NULL;
 
@@ -55,7 +55,7 @@ WHERE name = 'Basic — Option 2' AND duration_months = 12 AND deleted_at IS NUL
 DELETE FROM plan_modules WHERE plan_id IN (SELECT id FROM subscription_plans WHERE name = 'Basic — Option 2' AND deleted_at IS NULL);
 INSERT INTO plan_modules (plan_id, module_key)
 SELECT p.id, k FROM subscription_plans p, unnest(ARRAY[
-  'dashboard','ready_made_sales','old_gold_purchase','jewellery_receive','party_accounts','reports','expenses','counter_transfer',
+  'dashboard','visits','ready_made_sales','old_gold_purchase','jewellery_receive','party_accounts','reports','expenses','counter_transfer',
   'gold_cash','gold_cast_jewellery','jewellery_order','products'
 ]) AS k WHERE p.name = 'Basic — Option 2' AND p.deleted_at IS NULL;
 
@@ -107,6 +107,7 @@ SELECT pm.plan_id, pairs.page_key
     ('jewellery_order', 'jewellery_order'),
     ('jewellery_receive', 'jewellery_receive'),
     ('gold_cash', 'gold_cash'),
+    ('visits', 'visits'),
     ('expenses', 'expenses'),
     ('gold_conversion', 'gold_conversion'),
     ('stock_conversion', 'stock_conversion'),

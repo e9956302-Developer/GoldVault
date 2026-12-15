@@ -291,6 +291,15 @@ export class CountersService {
         `UPDATE counter_sessions SET closed_by = $1, closed_at = now(), counted_gold = $2, counted_cash = $3, difference_note = $4 WHERE id = $5 AND company_id = $6`,
         [user.employeeId, dto.countedGold, dto.countedCash, dto.differenceNote ?? null, sessionId, user.companyId],
       );
+      // Customer Visits (owner, 16 Dec 2026): shift end auto-closes
+      // this session's open visits, marked auto.
+      const autoClosedVisits = await client.query(
+        `UPDATE customer_visits
+            SET status = 'closed', closed_at = now(), closed_by = $3, auto_closed = true
+          WHERE counter_session_id = $1 AND company_id = $2
+            AND status = 'open' AND deleted_at IS NULL`,
+        [sessionId, user.companyId, user.employeeId],
+      );
       await this.audit.log(client, {
         companyId: user.companyId, branchId: s.branch_id, employeeId: user.employeeId, sessionId: user.sessionId,
         deviceId: user.deviceId, entityTable: 'counter_sessions', entityId: sessionId, action: 'counter_close',
@@ -310,7 +319,10 @@ export class CountersService {
         entityId: sessionId,
         excludeEmployeeId: user.employeeId,
       });
-      return { ok: true, difference: { gold: dGold, cash: dCash } };
+      return {
+        ok: true, difference: { gold: dGold, cash: dCash },
+        autoClosedVisits: autoClosedVisits.rowCount ?? 0,
+      };
     });
     await this.notifications.emit(noteRows);
     return result;

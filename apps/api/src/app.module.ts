@@ -33,6 +33,7 @@ import { AttachmentsModule } from './attachments/attachments.module';
 import { CrmModule } from './crm/crm.module';
 import { SharingModule } from './sharing/sharing.module';
 import { DashboardModule } from './dashboard/dashboard.module';
+import { VisitsModule } from './visits/visits.module';
 import { CompanyAdminModule } from './company-admin/company-admin.module';
 import { AdminLifecycleModule } from './admin-lifecycle/admin-lifecycle.module';
 import { SubscriptionsModule } from './subscriptions/subscriptions.module';
@@ -43,7 +44,7 @@ import { AuthGuard } from './auth/auth.guard';
 import { SubscriptionGuard } from './subscriptions/subscription.guard';
 
 @Module({
-  imports: [ConfigModule.forRoot({ isGlobal: true }), DbModule, AuditModule, AuthModule, ModulesModule, FoundationModule, PostingModule, GoldCashModule, GoldCastModule, GoldRatesModule, GoldCastJewelleryModule, JewelleryOrderModule, JewelleryReceiveModule, ExpensesModule, ConversionsModule, OldGoldPurchaseModule, ReadyMadeSalesModule, TransfersModule, MeltingModule, RepairsModule, HrModule, PayrollModule, WorkshopModule, ReportsModule, PrintingModule, AttachmentsModule, CrmModule, SharingModule, DashboardModule, CompanyAdminModule, AdminLifecycleModule, SubscriptionsModule, SubscriptionsOpsModule, PaymentsModule, AdminOverviewModule, MarketModule, TrialRequestsModule, NotificationsModule],
+  imports: [ConfigModule.forRoot({ isGlobal: true }), DbModule, AuditModule, AuthModule, ModulesModule, FoundationModule, PostingModule, GoldCashModule, GoldCastModule, GoldRatesModule, GoldCastJewelleryModule, JewelleryOrderModule, JewelleryReceiveModule, ExpensesModule, ConversionsModule, OldGoldPurchaseModule, ReadyMadeSalesModule, TransfersModule, MeltingModule, RepairsModule, HrModule, PayrollModule, WorkshopModule, ReportsModule, PrintingModule, AttachmentsModule, CrmModule, SharingModule, DashboardModule, VisitsModule, CompanyAdminModule, AdminLifecycleModule, SubscriptionsModule, SubscriptionsOpsModule, PaymentsModule, AdminOverviewModule, MarketModule, TrialRequestsModule, NotificationsModule],
   controllers: [HealthController],
   providers: [
     { provide: APP_GUARD, useClass: AuthGuard },

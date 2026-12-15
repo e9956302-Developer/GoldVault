@@ -54,7 +54,7 @@ export default function PartyLedgerPage() {
   );
 
   const pager = useRecordPager(entries, (e) => [
-    e.document_no ?? '', e.entity_table, fmtDate(e.doc_date), e.d_gold, e.d_amount,
+    e.document_no ?? '', e.visit_no ?? '', e.entity_table, fmtDate(e.doc_date), e.d_gold, e.d_amount,
   ].join(' '));
 
   useReportShortcuts({ hasSearch: entries.length > 0 });
@@ -108,12 +108,15 @@ export default function PartyLedgerPage() {
                 <RecordPagerBar pager={pager} noun="entries" />
                 <div className="gv-table-wrap">
                   <table className="gv-table" style={{ width: '100%' }}>
-                    <thead><tr><th>Date</th><th>Document</th><th className="gv-num">Gold Δ (g)</th><th className="gv-num">Amount Δ (Rs)</th><th className="gv-num">Balance gold (g)</th><th className="gv-num">Balance cash (Rs)</th></tr></thead>
+                    <thead><tr><th>Date</th><th>Document</th><th>Visit</th><th className="gv-num">Gold Δ (g)</th><th className="gv-num">Amount Δ (Rs)</th><th className="gv-num">Balance gold (g)</th><th className="gv-num">Balance cash (Rs)</th></tr></thead>
                     <tbody>
                       {pager.pageRows.map((e) => (
                         <tr key={e.id}>
                           <td>{fmtDate(e.doc_date)}</td>
                           <td>{e.document_no ?? '—'} <span className="gv-muted">({e.entity_table.replace(/_documents$/, '').replace(/_/g, ' ')})</span></td>
+                          <td>{e.visit_no
+                            ? <a href={`/visits?visit=${e.visit_id ?? ''}`}>{e.visit_no}</a>
+                            : '—'}</td>
                           <td className="gv-num">{fmtGold(e.d_gold)}</td>
                           <td className="gv-num">{fmtRs(e.d_amount)}</td>
                           <td className="gv-num">{fmtGold(e.running_gold)}</td>

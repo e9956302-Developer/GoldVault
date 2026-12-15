@@ -7,6 +7,7 @@ import { dAdd, dSub } from '../posting/dec';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
 import { planFlagEnabled } from '../subscriptions/plan-flags';
+import { loadVisitEntries } from '../visits/visit-entries';
 
 /**
  * Printing (spec section 10): per-company HTML/CSS templates over fixed
@@ -72,7 +73,7 @@ const VOUCHER_TABLES: Record<string, VoucherCfg> = {
 };
 
 /** Print doc types the API serves (web print buttons key off these). */
-export const PRINT_DOC_TYPES = [...Object.keys(VOUCHER_TABLES), 'payslip'];
+export const PRINT_DOC_TYPES = [...Object.keys(VOUCHER_TABLES), 'payslip', 'visit_summary'];
 
 @Injectable()
 export class PrintingService {
@@ -247,6 +248,26 @@ export class PrintingService {
       if (!res.rows[0]) throw new NotFoundException('Payslip line not found');
       return { company_name: company.rows[0].name, company_code: company.rows[0].code, company_tagline: company.rows[0].tagline, company_receipt_footer: company.rows[0].receipt_footer, company_software_name: company.rows[0].software_name, ...res.rows[0], lines: [] };
     }
+    if (docType === 'visit_summary') {
+      const res = await client.query(
+        `SELECT v.*, p.name AS party_name, p.mobile AS party_mobile, b.name AS branch_name
+           FROM customer_visits v
+           JOIN parties p ON p.id = v.party_id AND p.company_id = v.company_id
+           JOIN branches b ON b.id = v.branch_id AND b.company_id = v.company_id
+          WHERE v.id = $1 AND v.company_id = $2 AND v.deleted_at IS NULL`,
+        [docId, companyId]);
+      if (!res.rows[0]) throw new NotFoundException('Visit not found');
+      const v = res.rows[0];
+      const { entries, totals } = await loadVisitEntries(client, companyId, v);
+      return {
+        company_name: company.rows[0].name, company_code: company.rows[0].code,
+        company_tagline: company.rows[0].tagline,
+        company_receipt_footer: company.rows[0].receipt_footer,
+        company_software_name: company.rows[0].software_name,
+        doc_no: v.visit_no, branch_serial: v.branch_serial_no,
+        doc_date: v.visit_date, ...v, ...totals, lines: entries, in_lines: [],
+      };
+    }
     const cfg = VOUCHER_TABLES[docType];
     if (!cfg) throw new BadRequestException(`Unknown voucher type: ${docType}`);
     const head = await client.query(
@@ -324,6 +345,8 @@ export class PrintingService {
    *  page view. Payslip rides payroll prepare. */
   private assertPrintRight(user: AuthedUser, docType: string) {
     if (docType === 'payslip') { requireRight(user, 'hr_payroll.prepare'); return; }
+    // Visit Summary stands with the Owner (visits.print management right).
+    if (docType === 'visit_summary') { requireRight(user, 'visits.print'); return; }
     const cfg = VOUCHER_TABLES[docType];
     if (!cfg) throw new BadRequestException(`Unknown voucher type: ${docType}`);
     requireRight(user, cfg.right);

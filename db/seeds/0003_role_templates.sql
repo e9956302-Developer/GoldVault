@@ -33,7 +33,8 @@ SELECT r.id, k FROM roles r, unnest(ARRAY[
   'counter_transfer.create','counter_transfer.post',
   'melting_refining.create','melting_refining.post','melting_refining.receive','melting_refining.return','melting_refining.close',
   'repair_jobs.create','repair_jobs.status','repair_jobs.deliver','repair_jobs.return',
-  'dashboard.view','audit.view'
+  'dashboard.view','audit.view',
+  'visits.view','visits.add','visits.edit','visits.close','visits.reopen','visits.print','visits.export','visits.delete','visits.restore'
 ]) AS k
 WHERE r.company_id IS NULL AND r.name = 'Manager'
 ON CONFLICT DO NOTHING;
@@ -46,7 +47,8 @@ SELECT r.id, k FROM roles r, unnest(ARRAY[
   'ready_made_sales.create','ready_made_sales.post','ready_made_sales.tag',
   'expenses.create',
   'counter_transfer.create','counter_transfer.post',
-  'repair_jobs.create','repair_jobs.status','repair_jobs.deliver'
+  'repair_jobs.create','repair_jobs.status','repair_jobs.deliver',
+  'visits.view','visits.add','visits.edit','visits.close','visits.print'
 ]) AS k
 WHERE r.company_id IS NULL AND r.name = 'Cashier'
 ON CONFLICT DO NOTHING;

@@ -31,6 +31,7 @@ export const RIGHT_MODULE: Record<string, string> = {
   attachments: 'photos_attachments',
   reports: 'reports',
   sharing: 'sharing',
+  visits: 'visits',
 };
 
 /** Per-branch packages (Batch 3): the company Owner account's home
@@ -58,6 +59,9 @@ export function isManagementRight(right: string): boolean {
   // Salary Setup incl. action rights hr_payroll.salary_setup.<action>
   // (Add/Edit/Delete/Print ticked separately, owner 15 Dec 2026).
   if (right === 'hr_payroll.salary' || right.startsWith('hr_payroll.salary_setup')) return true;
+  // Customer Visits (owner, 16 Dec 2026): viewing/printing/exporting
+  // visits stands with the Owner; running visits is an operation.
+  if (['visits.view', 'visits.print', 'visits.export'].includes(right)) return true;
   const prefix = right.split('.')[0];
   return ['company_admin', 'audit', 'dashboard', 'gold_rate', 'reports'].includes(prefix);
 }
@@ -274,6 +278,12 @@ export function assertPanelAccess(user: AuthedUser, method: string, rawPath: str
     // grants it as a management right; an individual revoke wins
     // even over '*', exactly like every other page.
     if (!hasRight(user, 'dashboard.view')) refuseManagement();
+    return;
+  }
+  if (path === 'visits' || path.startsWith('visits/')) {
+    // Customer Visits: Owner view/print/export (GET) only; running
+    // visits is an employee operation. Per-action rights in service.
+    if (owner && verb !== 'GET') refuseOperation();
     return;
   }
   if (path.startsWith('print/templates')) {

@@ -36,6 +36,10 @@ export const MODULE_PAGES: Record<string, ModulePage[]> = {
   jewellery_order: [{ page_key: 'jewellery_order', display_name: 'Jewellery Order' }],
   jewellery_receive: [{ page_key: 'jewellery_receive', display_name: 'Jewellery Receive' }],
   gold_cash: [{ page_key: 'gold_cash', display_name: 'Gold/Cash Receive & Payment' }],
+  // Customer Visits (owner, 16 Dec 2026): grouping layer over the
+  // transaction families, in EVERY plan/package like Dashboard —
+  // package availability unchanged; visits.* rights decide use.
+  visits: [{ page_key: 'visits', display_name: 'Customer Visits' }],
   expenses: [{ page_key: 'expenses', display_name: 'Expenses' }],
   gold_conversion: [{ page_key: 'gold_conversion', display_name: 'Gold Conversion' }],
   stock_conversion: [{ page_key: 'stock_conversion', display_name: 'Stock Conversion' }],
@@ -89,7 +93,7 @@ export const MODULE_PAGES: Record<string, ModulePage[]> = {
 };
 
 /** Pages granted by every plan/package, whatever else it contains. */
-export const ALWAYS_GRANTED_PAGE_KEYS: string[] = ['dashboard'];
+export const ALWAYS_GRANTED_PAGE_KEYS: string[] = ['dashboard', 'visits'];
 
 export const MODULE_KEYS_WITH_PAGES: string[] = Object.keys(MODULE_PAGES);
 

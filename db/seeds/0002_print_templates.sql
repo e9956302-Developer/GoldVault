@@ -49,3 +49,17 @@ SELECT NULL, 'payslip', 'Standard Payslip', $body$
 <p style="margin-top:24px">Signature: ______________________</p>
 $body$, '', 'A5'
 WHERE NOT EXISTS (SELECT 1 FROM print_templates t WHERE t.company_id IS NULL AND t.doc_type = 'payslip');
+
+-- Customer Visit Summary (owner, 16 Dec 2026): combined visit print.
+INSERT INTO print_templates (company_id, doc_type, name, html_body, css, paper_size)
+SELECT NULL, 'visit_summary', 'Customer Visit Summary',
+  '<div class="head"><div class="shop">{{company_name}}</div><div class="branch">{{branch_name}}</div><div class="title">CUSTOMER VISIT SUMMARY</div></div>'
+  || '<table class="meta"><tr><td><strong>Visit No:</strong> {{doc_no}}</td><td class="r"><strong>Branch Serial:</strong> {{branch_serial}}</td></tr>'
+  || '<tr><td><strong>Party:</strong> {{party_name}} · {{party_mobile}}</td><td class="r"><strong>Date:</strong> {{doc_date}}</td></tr></table>'
+  || '<table class="lines"><thead><tr><th>Document</th><th>Type</th><th class="r">Gold (g)</th><th class="r">Amount (Rs)</th><th class="r">Gold Balance (g)</th><th class="r">Amount Balance (Rs)</th></tr></thead>'
+  || '<tbody>{{#each lines}}<tr><td>{{document_no}}</td><td>{{type_label}}</td><td class="r">{{gold_delta}}</td><td class="r">{{cash_delta}}</td><td class="r">{{running_gold}}</td><td class="r">{{running_cash}}</td></tr>{{/each}}</tbody></table>'
+  || '<table class="meta"><tr><td>Opening balance</td><td class="r">{{opening_gold}} g · Rs {{opening_cash}}</td></tr>'
+  || '<tr><td><strong>Closing balance</strong></td><td class="r"><strong>{{closing_gold}} g · Rs {{closing_cash}}</strong></td></tr></table>',
+  'body{font-family:Arial,sans-serif;color:#111}.head{text-align:center;margin-bottom:8px}.shop{font-size:20px;font-weight:700}.branch{font-size:12px}.title{font-size:14px;font-weight:700;letter-spacing:1px;margin-top:4px}table{width:100%;border-collapse:collapse;font-size:12px}.meta td{padding:2px 0}.lines th,.lines td{border-bottom:1px solid #ccc;padding:4px 2px;text-align:left}.r{text-align:right!important}',
+  'A4'
+WHERE NOT EXISTS (SELECT 1 FROM print_templates t WHERE t.company_id IS NULL AND t.doc_type = 'visit_summary');

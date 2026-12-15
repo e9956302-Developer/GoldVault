@@ -1,6 +1,7 @@
 'use client';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
+import { adoptVisitFromQuery } from '@/components/visit-bar';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
@@ -158,6 +159,8 @@ export default function OldGoldPurchasePage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [sellerMode, setSellerMode] = useState<'party' | 'walkin'>('party');
   const [fPartyId, setFPartyId] = useState('');
+  // Visit Add Entry deep link: prefill party + adopt active visit.
+  useEffect(() => { const pid = adoptVisitFromQuery(); if (pid) { setFPartyId(pid); setSellerMode('party'); } }, []);
   const [walkName, setWalkName] = useState('');
   const [walkPhone, setWalkPhone] = useState('');
   const [walkCnic, setWalkCnic] = useState('');

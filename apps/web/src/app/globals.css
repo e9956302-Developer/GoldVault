@@ -1828,3 +1828,23 @@ html[data-gv-theme="midnight"] .gv-profile-item-icon {
 @media (prefers-reduced-motion: reduce) {
   .gv-menu-toggle, .gv-menu-toggle-chevron { transition: none; }
 }
+
+/* Customer Visit bar (owner, 16 Dec 2026): slim strip on transaction
+   pages while a visit is open — party, visit no., entries, running
+   net gold/cash, Close Visit. Relative sizing, wraps, never widens
+   the page (Rule 12). */
+.gv-visit-bar {
+  display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap;
+  padding: 0.55rem 0.9rem; margin-bottom: 0.9rem;
+  border: 1px solid var(--gv-accent); border-radius: var(--gv-radius);
+  background: var(--gv-surface); color: var(--gv-ink);
+  font-size: 0.92rem; max-width: 100%; box-sizing: border-box;
+}
+.gv-visit-bar-label {
+  text-transform: uppercase; letter-spacing: 0.06em; font-size: 0.72rem;
+  color: var(--gv-accent); font-weight: 700;
+}
+.gv-visit-bar-party { font-weight: 600; overflow-wrap: anywhere; }
+.gv-visit-bar-spacer { flex: 1; }
+.gv-visit-bar-link { color: var(--gv-accent); white-space: nowrap; }
+.gv-visit-add-entry { display: flex; gap: 0.5rem; flex-wrap: wrap; margin: 0.6rem 0; }

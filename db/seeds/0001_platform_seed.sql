@@ -21,6 +21,7 @@ INSERT INTO module_registry (module_key, display_name, sort_order) VALUES
   ('jewellery_order',      'Jewellery Order',           30),
   ('jewellery_receive',    'Jewellery Receive',         40),
   ('gold_cash',            'Gold/Cash Receive & Payment', 50),
+  ('visits',               'Customer Visits',         55),
   ('expenses',             'Expenses',                  60),
   ('gold_conversion',      'Gold Conversion',           70),
   ('stock_conversion',     'Stock Conversion',          80),

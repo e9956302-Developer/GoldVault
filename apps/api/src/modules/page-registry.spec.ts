@@ -7,20 +7,20 @@ import {
   moduleForPage,
 } from './page-registry';
 
-// The 23 registry modules, exactly as seeded (db/seeds/0001_platform_seed.sql
-// + migrations 0037/0044). If a module is added to the registry, it must gain a
+// The 24 registry modules, exactly as seeded (db/seeds/0001_platform_seed.sql
+// + migrations 0037/0044/0049). If a module is added to the registry, it must gain a
 // page entry here too — this test is the tripwire.
 const REGISTRY_MODULES = [
   'dashboard',
   'gold_cast', 'gold_cast_jewellery', 'jewellery_order', 'jewellery_receive',
-  'gold_cash', 'expenses', 'gold_conversion', 'stock_conversion', 'hr_payroll',
+  'gold_cash', 'visits', 'expenses', 'gold_conversion', 'stock_conversion', 'hr_payroll',
   'workshop', 'old_gold_purchase', 'ready_made_sales', 'inter_branch_transfer',
   'party_accounts', 'counter_transfer', 'melting_refining', 'repair_jobs',
   'photos_attachments', 'crm_reminders', 'reports', 'products', 'sharing',
 ];
 
 describe('page registry', () => {
-  it('covers exactly the 23 registry modules, each with at least one page', () => {
+  it('covers exactly the 24 registry modules, each with at least one page', () => {
     expect(Object.keys(MODULE_PAGES).sort()).toEqual([...REGISTRY_MODULES].sort());
     for (const key of REGISTRY_MODULES) {
       expect(MODULE_PAGES[key].length).toBeGreaterThan(0);

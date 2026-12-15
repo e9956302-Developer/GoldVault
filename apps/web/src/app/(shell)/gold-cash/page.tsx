@@ -1,6 +1,7 @@
 'use client';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
+import { adoptVisitFromQuery } from '@/components/visit-bar';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
@@ -120,6 +121,8 @@ export default function GoldCashPage() {
   const [fBranchId, setFBranchId] = useState('');
   const [fKind, setFKind] = useState<'receive' | 'payment'>('receive');
   const [fPartyId, setFPartyId] = useState('');
+  // Visit Add Entry deep link: prefill party + adopt active visit.
+  useEffect(() => { const pid = adoptVisitFromQuery(); if (pid) { setFPartyId(pid); } }, []);
   const [fDate, setFDate] = useState(today());
   const [fGold1, setFGold1] = useState('');
   const [fAmount1, setFAmount1] = useState('');

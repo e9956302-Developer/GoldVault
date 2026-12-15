@@ -1,6 +1,7 @@
 'use client';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
+import { adoptVisitFromQuery } from '@/components/visit-bar';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { SummaryStrip } from '@/components/summary-strip';
@@ -174,6 +175,8 @@ export default function GoldCastPage() {
   // create-form state (preserved across tab switches)
   const [editingId, setEditingId] = useState<string | null>(null);
   const [fPartyId, setFPartyId] = useState('');
+  // Visit Add Entry deep link: prefill party + adopt active visit.
+  useEffect(() => { const pid = adoptVisitFromQuery(); if (pid) { setFPartyId(pid); } }, []);
   const [fDate, setFDate] = useState(today());
   const [fGoldRate, setFGoldRate] = useState('');
   const [entry, setEntry] = useState<EntryState>({ ...EMPTY_ENTRY });

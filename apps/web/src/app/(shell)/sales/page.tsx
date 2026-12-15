@@ -1,6 +1,7 @@
 'use client';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
+import { adoptVisitFromQuery } from '@/components/visit-bar';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { SummaryStrip } from '@/components/summary-strip';
@@ -182,6 +183,8 @@ export default function SalesPage() {
   const [fBranchId, setFBranchId] = useState('');
   const [customerMode, setCustomerMode] = useState<'party' | 'walkin'>('party');
   const [fPartyId, setFPartyId] = useState('');
+  // Visit Add Entry deep link: prefill party + adopt active visit.
+  useEffect(() => { const pid = adoptVisitFromQuery(); if (pid) { setFPartyId(pid); setCustomerMode('party'); } }, []);
   const [fCustomerName, setFCustomerName] = useState('');
   const [fDate, setFDate] = useState(today());
   const [fReceivedAmount, setFReceivedAmount] = useState('');
@@ -518,7 +521,7 @@ export default function SalesPage() {
       narration: fNarration.trim() || undefined,
       lines: outLines,
     };
-    if (customerMode === 'party') body.partyId = fPartyId;
+    if (customerMode === 'party') { body.partyId = fPartyId; }
     else body.customerName = fCustomerName.trim();
     if (!editingId) body.branchId = fBranchId;
     return body;
