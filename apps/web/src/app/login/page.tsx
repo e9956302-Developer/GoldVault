@@ -30,9 +30,10 @@ export default function LoginPage() {
       setToken(result.accessToken);
       if (result.totpPending) { router.replace('/totp'); return; }
       // Land each account type on its own first page: SaaS Admin -> Admin
-      // dashboard, Company Admin -> Company Dashboard, staff -> Modules.
+      // dashboard, Dashboard grant -> Company Dashboard, else /home
+      // redirects to the first granted page in menu order.
       try {
-        const me = await api<{ roles?: string[]; rights?: string[] }>('/auth/me');
+        const me = await api<{ roles?: string[]; rights?: string[]; revokedRights?: string[] }>('/auth/me');
         router.replace(landingPathFor(me));
       } catch {
         router.replace('/home');

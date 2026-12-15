@@ -124,16 +124,18 @@ export interface LoginResult {
 /**
  * Where an account lands when it opens the app: SaaS Admin -> the Admin
  * dashboard; an account holding the Dashboard grant (dashboard.view,
- * or Owner '*') -> the Company Dashboard; everyone else -> the
- * Modules page, never a refused Dashboard (owner, 15 Dec 2026:
- * Dashboard is granted separately, company_admin alone no longer
- * implies it).
+ * or Owner '*' without a dashboard.view revoke) -> the Company
+ * Dashboard; everyone else -> /home, the landing redirector, which
+ * sends them to their first granted page in menu order (owner,
+ * 15 Dec 2026: no Modules page; Dashboard is granted separately and
+ * company_admin alone no longer implies it).
  */
-export function landingPathFor(me: { roles?: string[]; rights?: string[] } | null | undefined): string {
+export function landingPathFor(me: { roles?: string[]; rights?: string[]; revokedRights?: string[] } | null | undefined): string {
   if (!me) return '/home';
   if ((me.roles ?? []).includes('SaaS Admin')) return '/admin';
   const rights = me.rights ?? [];
-  if (rights.includes('*') || rights.includes('dashboard.view')) return '/company';
+  const dashboardRevoked = (me.revokedRights ?? []).includes('dashboard.view');
+  if (!dashboardRevoked && (rights.includes('*') || rights.includes('dashboard.view'))) return '/company';
   return '/home';
 }
 

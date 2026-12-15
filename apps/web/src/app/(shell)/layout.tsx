@@ -27,7 +27,6 @@ const REPORT_PAGES: { href: string; label: string; pageKey: string }[] = [
 // the rail tooltip) carries the name. One icon per href in one map
 // beside the nav definition; a future page adds its icon here.
 const NAV_ICON_PATHS: Record<string, ReactNode> = {
-  '/home': <><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" /></>,
   '/company': <><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M3 9h18" /><path d="M9 21V9" /></>,
   '/parties': <><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20c.8-3.2 3.4-5 6.5-5s5.7 1.8 6.5 5" /><path d="M16 5.2a3.5 3.5 0 0 1 0 5.9" /><path d="M17.8 15.3c2 .7 3.3 2.3 3.7 4.7" /></>,
   '/products': <><path d="M12.6 2.6 21.4 11.4a2 2 0 0 1 0 2.8l-7.2 7.2a2 2 0 0 1-2.8 0L2.6 12.6A2 2 0 0 1 2 11.2V4a2 2 0 0 1 2-2h7.2a2 2 0 0 1 1.4.6Z" /><circle cx="7.5" cy="7.5" r="1" fill="currentColor" /></>,
@@ -112,13 +111,22 @@ interface Profile {
   } | null;
 }
 interface Me {
-  employeeId: string; roles: string[]; totpPending: boolean; rights?: string[]; modules?: string[];
+  employeeId: string; roles: string[]; totpPending: boolean; rights?: string[]; revokedRights?: string[]; modules?: string[];
   // Identity for the menu-bottom block + profile menu (owner,
   // 15 Dec 2026). Name variants tolerated until the API contract
   // settles; designation falls back to the role list.
   name?: string | null; fullName?: string | null; displayName?: string | null;
   email?: string | null; phone?: string | null;
   designation?: string | null; totpEnrolled?: boolean;
+}
+
+// Landing redirector for /home (owner, 15 Dec 2026: no Modules page):
+// the shell sends the account to its first granted page in menu order
+// — Dashboard at the top when granted.
+function HomeRedirect({ target }: { target: string }) {
+  const router = useRouter();
+  useEffect(() => { router.replace(target); }, [router, target]);
+  return <p className="gv-muted">Loading…</p>;
 }
 
 export default function ShellLayout({ children }: { children: ReactNode }) {
@@ -304,11 +312,15 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
     '/company/branding', '/reports', '/hr',
     ...REPORT_PAGES.map((p) => p.href),
   ]);
-  const navGroups: { title: string; links: [string, string][] }[] = [
+  const navGroups: { title: string; flat?: boolean; links: [string, string][] }[] = [
+    // Dashboard at the top, no section heading above it and no Modules
+    // page (owner, 15 Dec 2026): the menu starts with Dashboard when
+    // granted, then every section in its existing order. SaaS Admin's
+    // Dashboard (/admin) heads the flat Admin list below.
     {
-      title: 'Overview',
+      title: '',
+      flat: true,
       links: [
-        ...(isAdmin ? [] : [['/home', 'Modules']] as [string, string][]),
         ['/company', 'Dashboard'],
       ],
     },
@@ -421,7 +433,13 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
     // granted. A SaaS Admin's grant is the platform — the Admin section
     // and nothing else (no shop, company or module pages).
     if (isAdmin) return href.startsWith('/admin');
+    // Dashboard grant (owner, 15 Dec 2026): dashboard.view decides for
+    // every company account, Owner included — an individual revoke of
+    // dashboard.view wins over the Owner '*'. 
+    const dashboardGranted = !(me?.revokedRights ?? []).includes('dashboard.view')
+      && (myRights.includes('dashboard.view') || myRights.includes('*'));
     if (isOwner) {
+      if (href === '/company') return dashboardGranted;
       if (!MANAGEMENT_HREFS.has(href)) return false;
       // Reports stand with the Owner, still inside the package cut:
       // each report page needs its page grant; the /reports overview
@@ -430,15 +448,6 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
       if (reportPage) return reportPageVisible(reportPage);
       if (href === '/reports') return REPORT_PAGES.some(reportPageVisible);
       return true;
-    }
-    // Dashboard grant only (owner, 15 Dec 2026): dashboard.view from a
-    // role or an individual grant; revoke wins because effective rights
-    // no longer carry it. The Modules page is not part of a Company
-    // Admin's menu (owner, 6 Dec 2026) — unless Dashboard was revoked
-    // from them, when Modules is their landing page and stays linked.
-    const dashboardGranted = myRights.includes('dashboard.view');
-    if (href === '/home') {
-      return !(dashboardGranted && (myRights.includes('*') || myRights.some((k) => k.startsWith('company_admin.'))));
     }
     if (href === '/company') return dashboardGranted;
     if (href.startsWith('/admin')) return true; // group only renders for SaaS Admin
@@ -505,6 +514,12 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
     : navGroups
       .map((g) => ({ ...g, links: g.links.filter(([href]) => linkVisible(href)) }))
       .filter((g) => g.links.length > 0);
+  // Landing target for /home: first granted page in menu order
+  // (Dashboard first when granted; SaaS Admin /admin). Report grants
+  // must be known first, or a report-only account could be sent to a
+  // later page before its Insights links resolve.
+  const firstVisibleHref = visibleGroups.flatMap((g) => g.links.map(([href]) => href))[0] ?? null;
+  const homeReady = myRights !== null && (isAdmin || reportGrants.ready);
   // Exactly ONE link is ever active: the longest href that matches the
   // current path (exact, or as a parent path for genuine sub-pages). A
   // plain prefix test left section roots lit on every child page —
@@ -540,11 +555,10 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
     // Rights not known yet: neither page nor refusal renders.
     || myRights === null;
   const guardHref = pathname === '/reports' ? '/reports' : pageHref;
-  // /home is the login landing for every account and itself redirects
-  // SaaS Admin -> /admin and Owner/company-admin -> /company
-  // (landingPathFor); the guard must not refuse it before that redirect
-  // can run, or Owner lands on "Access not granted" (15 Dec 2026).
-  // The Modules menu link stays hidden for those accounts as before.
+  // /home is only a landing redirector now (owner, 15 Dec 2026: no
+  // Modules page): it sends the account to Dashboard when granted,
+  // else its first granted page in menu order, else a plain no-access
+  // notice. The guard must not refuse it before that redirect runs.
   const routeDenied = pathname === '/home'
     || pathname === '/notifications' || pathname.startsWith('/notifications/')
     ? false
@@ -689,9 +703,10 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
                 <span className="gv-nav-label">{text}</span>
               </a>
             ));
-            if (isAdmin) {
+            if (isAdmin || g.flat) {
               // SaaS Admin: every page is a main menu — one flat list of
-              // plain names, no group heading, nothing nested.
+              // plain names, no group heading, nothing nested. The
+              // Dashboard link at the top is likewise headingless.
               return (
                 <div className="gv-nav-group" key={g.title}>
                   <div className="gv-nav-links open">
@@ -802,8 +817,21 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
             );
           })()}
           <main className="gv-main">
-            {!routeDenied && !reportPending && <ShortcutKeysHost />}
-            {reportPending ? (
+            {!routeDenied && !reportPending && pathname !== '/home' && <ShortcutKeysHost />}
+            {pathname === '/home' ? (
+              !homeReady ? (
+                <p className="gv-muted">Loading…</p>
+              ) : firstVisibleHref ? (
+                <HomeRedirect target={firstVisibleHref} />
+              ) : (
+                <div className="gv-card" style={{ padding: '1rem' }}>
+                  <h2 style={{ marginTop: 0 }}>{identity.name}</h2>
+                  {identity.designation && <p className="gv-muted">{identity.designation}</p>}
+                  <p className="gv-muted">No pages are assigned to your account yet.</p>
+                  <button type="button" className="gv-btn-secondary" onClick={signOut}>Logout</button>
+                </div>
+              )
+            ) : reportPending ? (
               <p className="gv-muted">Loading…</p>
             ) : routeDenied ? (
               <div className="gv-card" style={{ padding: '1rem' }}>
