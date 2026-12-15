@@ -78,7 +78,7 @@ function harness(seed: Partial<Row>[] = []) {
 const manager: any = {
   employeeId: 'emp-1', companyId: 'co-1', branchId: 'br-1', sessionId: 'ses-1',
   deviceId: null, isPlatform: false, roles: ['Manager'],
-  rights: ['dashboard.view', 'gold_cast.create', 'gold_cash.create', 'parties.view',
+  rights: ['dashboard.view', 'gold_cast.create', 'gold_cash.receive.create','gold_cash.payment.create', 'parties.view',
     'expenses.create', 'sales.view', 'ready_made_sales.create', 'products.view',
     'products.categories.view', 'counters.view', 'openings.view', 'company_admin.manage'],
   revokedRights: [], modules: [], pages: [], totpPending: false,

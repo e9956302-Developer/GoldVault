@@ -1,0 +1,126 @@
+// Shared numeric field rules (owner, 16 Dec 2026): every field where a
+// number is expected is checked in the form and again on the server.
+// Kinds mirror the server limits: weight 3dp, gold 4dp, amount/rate
+// numeric(18,2), factors/waste numeric(16,4), purity out of 96.
+export type NumericKind =
+  | 'weight' | 'gold' | 'signedWeight' | 'signedGold' | 'qty'
+  | 'amount' | 'signedAmount' | 'rate'
+  | 'percent' | 'purity96' | 'count'
+  | 'factor' | 'factorOrZero' | 'waste' | 'decimal';
+
+export interface NumericRules {
+  decimals: number;
+  min: number;          // inclusive unless minExclusive
+  minExclusive?: boolean;
+  max: number;
+  allowNegative?: boolean;
+  whole?: boolean;
+}
+
+export const NUMERIC_RULES: Record<NumericKind, NumericRules> = {
+  weight:       { decimals: 3, min: 0, max: 1_000_000 },
+  gold:         { decimals: 4, min: 0, max: 1_000_000 },
+  signedWeight: { decimals: 3, min: -1_000_000, max: 1_000_000, allowNegative: true },
+  signedGold:   { decimals: 4, min: -1_000_000, max: 1_000_000, allowNegative: true },
+  qty:          { decimals: 3, min: 0, max: 1_000_000 },
+  amount:       { decimals: 2, min: 0, max: 999_999_999_999 },
+  signedAmount: { decimals: 2, min: -999_999_999_999, max: 999_999_999_999, allowNegative: true },
+  rate:         { decimals: 2, min: 0, minExclusive: true, max: 10_000_000 },
+  percent:      { decimals: 2, min: 0, max: 100 },
+  purity96:     { decimals: 4, min: 0, max: 96 },
+  count:        { decimals: 0, min: 0, max: 1_000_000, whole: true },
+  factor:       { decimals: 4, min: 0, minExclusive: true, max: 10_000 },
+  factorOrZero: { decimals: 4, min: 0, max: 10_000 },
+  waste:        { decimals: 4, min: 0, max: 100 },
+  decimal:      { decimals: 3, min: 0, max: 999_999_999_999 },
+};
+
+export interface NumericOptions {
+  kind?: NumericKind;
+  label?: string;
+  required?: boolean;
+  minValue?: number;
+  maxValue?: number;
+  decimals?: number;
+}
+
+export function numericRules(opts: NumericOptions): NumericRules {
+  const base = NUMERIC_RULES[opts.kind ?? 'decimal'];
+  return {
+    ...base,
+    decimals: opts.decimals ?? base.decimals,
+    min: opts.minValue ?? base.min,
+    // An explicit minimum is inclusive (e.g. count min 1, amount min 0.01).
+    minExclusive: opts.minValue !== undefined ? false : base.minExclusive,
+    max: opts.maxValue ?? base.max,
+  };
+}
+
+const fmtBound = (n: number) => n.toLocaleString('en-PK', { maximumFractionDigits: 4 });
+
+/** Validate a raw field value. Returns a plain error message or null. */
+export function validateNumeric(raw: string | number | null | undefined, opts: NumericOptions = {}): string | null {
+  const label = opts.label || 'Value';
+  const rules = numericRules(opts);
+  const text = raw === null || raw === undefined ? '' : String(raw).trim();
+  if (text === '') return opts.required ? `${label} is required.` : null;
+  const cleaned = text.replace(/,/g, '');
+  if (!/^-?(\d+\.?\d*|\.\d+)$/.test(cleaned)) return `${label} must be a number.`;
+  const n = Number(cleaned);
+  if (!Number.isFinite(n)) return `${label} must be a number.`;
+  if (!rules.allowNegative && n < 0) return `${label} cannot be negative.`;
+  const dot = cleaned.indexOf('.');
+  const places = dot === -1 ? 0 : cleaned.length - dot - 1;
+  if (rules.whole && places > 0) return `${label} must be a whole number.`;
+  if (places > rules.decimals) {
+    return `${label} can have at most ${rules.decimals} decimal place${rules.decimals === 1 ? '' : 's'}.`;
+  }
+  if (rules.minExclusive ? n <= rules.min : n < rules.min) {
+    return rules.minExclusive && rules.min === 0
+      ? `${label} must be greater than zero.`
+      : `${label} must be at least ${fmtBound(rules.min)}.`;
+  }
+  if (n > rules.max) return `${label} must not be more than ${fmtBound(rules.max)}.`;
+  return null;
+}
+
+/**
+ * Partial-typing check used by NumericInput: is this in-progress text
+ * allowed to enter the field at all? Returns the rejection message.
+ */
+export function numericTypingError(next: string, opts: NumericOptions = {}): string | null {
+  const label = opts.label || 'Value';
+  const rules = numericRules(opts);
+  if (next === '' || next === '.') return null;
+  if (next === '-') return rules.allowNegative ? null : `${label} cannot be negative.`;
+  if (next.includes('-') && !rules.allowNegative) return `${label} cannot be negative.`;
+  if (!/^-?[\d,]*(\.\d*)?$/.test(next)) return `${label} must be a number.`;
+  const dot = next.indexOf('.');
+  if (dot !== -1) {
+    if (rules.whole) return `${label} must be a whole number.`;
+    if (next.length - dot - 1 > rules.decimals) {
+      return `${label} can have at most ${rules.decimals} decimal place${rules.decimals === 1 ? '' : 's'}.`;
+    }
+  }
+  const intDigits = next.replace(/^-/, '').split('.')[0].replace(/,/g, '').length;
+  const maxIntDigits = String(Math.floor(Math.abs(rules.max))).length;
+  if (intDigits > maxIntDigits) return `${label} must not be more than ${fmtBound(rules.max)}.`;
+  return null;
+}
+
+/**
+ * Save-time guard: collect every visible NumericInput error on the page
+ * (all listed together), reveal them, focus the first, return messages.
+ * Empty array = all numeric fields valid, save may proceed.
+ */
+export function numericFieldErrors(): string[] {
+  if (typeof document === 'undefined') return [];
+  const inputs = [...document.querySelectorAll<HTMLInputElement>('input[data-numeric-kind]')]
+    .filter((el) => !el.readOnly && !el.disabled && el.offsetParent !== null);
+  const bad = inputs.filter((el) => el.dataset.numericError);
+  if (bad.length === 0) return [];
+  for (const el of bad) el.dispatchEvent(new CustomEvent('gv-numeric-show'));
+  bad[0].focus();
+  bad[0].scrollIntoView({ block: 'center', behavior: 'smooth' });
+  return [...new Set(bad.map((el) => el.dataset.numericError as string))];
+}

@@ -12,6 +12,8 @@ import {
   ActionButton, ActionStack, ConfirmAction, DeletedBadge, DetailsDialog,
   InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle,
 } from '@/components/record-actions';
+import { NumericInput } from '@/components/numeric-input';
+import { numericFieldErrors } from '@/lib/numeric';
 
 interface Product {
   id: string;
@@ -131,22 +133,9 @@ export default function ProductsPage() {
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
+    { const numErrs = numericFieldErrors(); if (numErrs.length) { setError(numErrs.join(' ')); return; } }
+    e.preventDefault();
     if (!form.name.trim()) { setError('Name is required.'); return; }
-    const factorError = (label: string, raw: string, mustBePositive: boolean): string | null => {
-      if (raw.trim() === '') return null;
-      const n = Number(raw);
-      if (!Number.isFinite(n)) return `${label} must be a number.`;
-      if (mustBePositive ? n <= 0 : n < 0) return mustBePositive ? `${label} must be greater than zero.` : `${label} cannot be negative.`;
-      return null;
-    };
-    const numError =
-      factorError('Wastage (per 10 g)', form.waste, false) ??
-      factorError('Purity factor', form.impurity, false) ??
-      factorError('Div factor', form.div_factor, true) ??
-      factorError('Mul factor', form.mul_factor, false) ??
-      factorError('Labour per gram', form.per_gram_lab, false) ??
-      factorError('Jeweller labour', form.labour_jeweller, false);
-    if (numError) { setError(numError); return; }
     setBusy(true); setError(''); setNotice('');
     try {
       const wasEditing = Boolean(editingId);
@@ -318,12 +307,12 @@ export default function ProductsPage() {
                 {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
               </select>
             </div>
-            <div className="gv-field"><label>Wastage (per 10 g)</label><input inputMode="decimal" value={form.waste} onChange={(e) => set('waste', e.target.value)} /></div>
-            <div className="gv-field"><label>Purity factor (of 96)</label><input inputMode="decimal" value={form.impurity} onChange={(e) => set('impurity', e.target.value)} /></div>
-            <div className="gv-field"><label>Div factor (GCJ)</label><input inputMode="decimal" value={form.div_factor} onChange={(e) => set('div_factor', e.target.value)} /></div>
-            <div className="gv-field"><label>Mul factor (GCJ)</label><input inputMode="decimal" value={form.mul_factor} onChange={(e) => set('mul_factor', e.target.value)} /></div>
-            <div className="gv-field"><label>Labour per gram (Rs)</label><input inputMode="decimal" value={form.per_gram_lab} onChange={(e) => set('per_gram_lab', e.target.value)} /></div>
-            <div className="gv-field"><label>Jeweller labour (Rs)</label><input inputMode="decimal" value={form.labour_jeweller} onChange={(e) => set('labour_jeweller', e.target.value)} /></div>
+            <div className="gv-field"><label>Wastage (per 10 g)</label><NumericInput kind="waste" label="Wastage (per 10 g)" value={form.waste} onChange={(e) => set('waste', e.target.value)} /></div>
+            <div className="gv-field"><label>Purity factor (of 96)</label><NumericInput kind="purity96" label="Purity factor (of 96)" value={form.impurity} onChange={(e) => set('impurity', e.target.value)} /></div>
+            <div className="gv-field"><label>Div factor (GCJ)</label><NumericInput kind="factor" label="Div factor (GCJ)" value={form.div_factor} onChange={(e) => set('div_factor', e.target.value)} /></div>
+            <div className="gv-field"><label>Mul factor (GCJ)</label><NumericInput kind="factorOrZero" label="Mul factor (GCJ)" value={form.mul_factor} onChange={(e) => set('mul_factor', e.target.value)} /></div>
+            <div className="gv-field"><label>Labour per gram (Rs)</label><NumericInput kind="amount" label="Labour per gram (Rs)" value={form.per_gram_lab} onChange={(e) => set('per_gram_lab', e.target.value)} /></div>
+            <div className="gv-field"><label>Jeweller labour (Rs)</label><NumericInput kind="amount" label="Jeweller labour (Rs)" value={form.labour_jeweller} onChange={(e) => set('labour_jeweller', e.target.value)} /></div>
           </div>
           <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer', marginBottom: '0.75rem' }}>
             <input type="checkbox" checked={form.is_scrap} onChange={(e) => set('is_scrap', e.target.checked)} />

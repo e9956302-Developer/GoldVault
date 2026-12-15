@@ -17,7 +17,8 @@ INSERT INTO role_rights (role_id, right_key)
 SELECT r.id, k FROM roles r, unnest(ARRAY[
   'parties.manage','products.manage','products.categories.manage','counters.manage','counters.verify','openings.manage','openings.post',
   'company_admin.manage','dashboard.view','attachments.upload','crm.manage','crm.send','sharing.share',
-  'gold_cash.create','gold_cash.post','gold_cash.return',
+  'gold_cash.receive.create','gold_cash.receive.post','gold_cash.receive.return',
+  'gold_cash.payment.create','gold_cash.payment.post','gold_cash.payment.return',
   'gold_cast.create','gold_cast.post','gold_cast.return','gold_rate.set','gold_rate.view',
   'gold_cast_jewellery.create','gold_cast_jewellery.post','gold_cast_jewellery.return',
   'jewellery_order.create','jewellery_order.post','jewellery_order.return',
@@ -43,7 +44,8 @@ ON CONFLICT DO NOTHING;
 INSERT INTO role_rights (role_id, right_key)
 SELECT r.id, k FROM roles r, unnest(ARRAY[
   'parties.manage','attachments.upload','gold_rate.view',
-  'gold_cash.create','gold_cash.post',
+  'gold_cash.receive.create','gold_cash.receive.post',
+  'gold_cash.payment.create','gold_cash.payment.post',
   'ready_made_sales.create','ready_made_sales.post','ready_made_sales.tag',
   'expenses.create',
   'counter_transfer.create','counter_transfer.post',

@@ -10,6 +10,8 @@ import {
   InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle, StatusSwitch,
 } from '@/components/record-actions';
 import { SummaryStrip } from '@/components/summary-strip';
+import { NumericInput } from '@/components/numeric-input';
+import { numericFieldErrors } from '@/lib/numeric';
 
 // Page placement map (owner, 10 Dec 2026): the plan form and Details draw
 // one box per group, and every page is assigned to exactly one box in a
@@ -30,7 +32,8 @@ const PLAN_BOXES: { name: string; entries: BoxEntry[] }[] = [
     entries: [
       { kind: 'page', pageKey: 'ready_made_sales.counter' },
       { kind: 'page', pageKey: 'old_gold_purchase' },
-      { kind: 'page', pageKey: 'gold_cash' },
+      { kind: 'page', pageKey: 'gold_cash.receive', label: 'Gold/Cash Receive' },
+      { kind: 'page', pageKey: 'gold_cash.payment', label: 'Gold/Cash Payment' },
       { kind: 'page', pageKey: 'counter_transfer' },
     ],
   },
@@ -313,6 +316,8 @@ export default function AdminPlansPage() {
 
   async function submitPlan(e: React.FormEvent) {
     e.preventDefault();
+    { const numErrs = numericFieldErrors(); if (numErrs.length) { setError(numErrs.join(' ')); return; } }
+    e.preventDefault();
     setError('');
     setNotice('');
 
@@ -572,23 +577,23 @@ export default function AdminPlansPage() {
             </div>
             <div className="gv-field">
               <label>Price per branch (Rs)</label>
-              <input required type="number" min="0" step="0.01" value={form.price} onChange={(e) => set('price', e.target.value)} placeholder="e.g. 60000" />
+              <NumericInput kind="amount" label="Price per branch (Rs)" required min="0" value={form.price} onChange={(e) => set('price', e.target.value)} placeholder="e.g. 60000" />
             </div>
             <div className="gv-field">
               <label>Employee limit (blank = no limit)</label>
-              <input type="number" min="1" step="1" value={form.employeeLimit} onChange={(e) => set('employeeLimit', e.target.value)} />
+              <NumericInput kind="count" label="Employee limit (blank = no limit)" min="1" value={form.employeeLimit} onChange={(e) => set('employeeLimit', e.target.value)} />
             </div>
             <div className="gv-field">
               <label>Counters per branch (blank = no limit)</label>
-              <input type="number" min="1" step="1" value={form.counterLimit} onChange={(e) => set('counterLimit', e.target.value)} />
+              <NumericInput kind="count" label="Counters per branch (blank = no limit)" min="1" value={form.counterLimit} onChange={(e) => set('counterLimit', e.target.value)} />
             </div>
             <div className="gv-field">
               <label>Trial days</label>
-              <input required type="number" min="0" step="1" value={form.trialDays} onChange={(e) => set('trialDays', e.target.value)} />
+              <NumericInput kind="count" label="Trial days" required min="0" value={form.trialDays} onChange={(e) => set('trialDays', e.target.value)} />
             </div>
             <div className="gv-field">
               <label>Grace days</label>
-              <input required type="number" min="0" step="1" value={form.graceDays} onChange={(e) => set('graceDays', e.target.value)} />
+              <NumericInput kind="count" label="Grace days" required min="0" value={form.graceDays} onChange={(e) => set('graceDays', e.target.value)} />
             </div>
           </div>
 

@@ -52,14 +52,16 @@ const DOC_PAGE_KEY: Record<string, string> = {
   payslip: 'hr_payroll.payroll',
 };
 
-export function PrintButton({ docType, id, disabled }: {
+export function PrintButton({ docType, id, disabled, pageKey }: {
   docType: PrintDocType | string;
   id: string;
   disabled?: boolean;
+  /** Direction page key override (gold_cash.receive / .payment). */
+  pageKey?: string;
 }) {
   const rights = useMyRights();
   // Hidden when the Print action is not granted for this page.
-  if (!hasActionRight(rights, DOC_PAGE_KEY[docType] ?? docType, 'print')) return null;
+  if (!hasActionRight(rights, pageKey ?? DOC_PAGE_KEY[docType] ?? docType, 'print')) return null;
   return (
     <ActionButton
       action="print"

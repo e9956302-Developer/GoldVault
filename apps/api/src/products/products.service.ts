@@ -3,7 +3,7 @@ import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthedUser } from '../auth/auth.types';
 import { hasRight, isManagementOnlyAccount, requireRight } from '../auth/rights';
-import { vNonNeg, vPositive, vText } from '../common/validate';
+import { vAmount, vFactor, vText } from '../common/validate';
 
 const EDITABLE = ['name', 'sku', 'waste', 'impurity', 'div_factor', 'mul_factor', 'per_gram_lab', 'labour_jeweller', 'is_scrap'];
 
@@ -110,12 +110,12 @@ export class ProductsService {
    *  set (waste/impurity/mul/labour >= 0, div factor > 0 — it divides). */
   private validateProduct(dto: Record<string, any>, partial: boolean) {
     if (!partial || dto.name !== undefined) vText(dto.name, 'Name', { required: true, max: 80 });
-    if (dto.waste !== undefined && dto.waste !== null) vNonNeg(dto.waste, 'Waste');
-    if (dto.impurity !== undefined && dto.impurity !== null) vNonNeg(dto.impurity, 'Impurity');
-    if (dto.mul_factor !== undefined && dto.mul_factor !== null) vNonNeg(dto.mul_factor, 'Mul factor');
-    if (dto.div_factor !== undefined && dto.div_factor !== null) vPositive(dto.div_factor, 'Div factor');
-    if (dto.per_gram_lab !== undefined && dto.per_gram_lab !== null) vNonNeg(dto.per_gram_lab, 'Labour per gram');
-    if (dto.labour_jeweller !== undefined && dto.labour_jeweller !== null) vNonNeg(dto.labour_jeweller, 'Labour (jeweller)');
+    if (dto.waste !== undefined && dto.waste !== null) dto.waste = vFactor(dto.waste, 'Waste');
+    if (dto.impurity !== undefined && dto.impurity !== null) dto.impurity = vFactor(dto.impurity, 'Impurity');
+    if (dto.mul_factor !== undefined && dto.mul_factor !== null) dto.mul_factor = vFactor(dto.mul_factor, 'Mul factor');
+    if (dto.div_factor !== undefined && dto.div_factor !== null) dto.div_factor = vFactor(dto.div_factor, 'Div factor', { positive: true });
+    if (dto.per_gram_lab !== undefined && dto.per_gram_lab !== null) dto.per_gram_lab = vAmount(dto.per_gram_lab, 'Labour per gram');
+    if (dto.labour_jeweller !== undefined && dto.labour_jeweller !== null) dto.labour_jeweller = vAmount(dto.labour_jeweller, 'Labour (jeweller)');
   }
 
   async create(user: AuthedUser, dto: Record<string, any>) {

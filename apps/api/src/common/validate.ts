@@ -10,18 +10,48 @@ import { dIsNegative, dIsZero, dSub } from '../posting/dec';
  * The full rule table lives in docs/phase6/VALIDATION_MATRIX.md.
  */
 const DECIMAL_RE = /^-?\d+(\.\d+)?$/;
+const GROUPED_RE = /^-?\d{1,3}(,\d{3})+(\.\d+)?$/;
 
-export function vDec(
-  value: unknown,
-  field: string,
-  opts: { min?: string; max?: string; minExclusive?: boolean; required?: boolean } = {},
-): string {
+/** Normalise a numeric input: comma grouping accepted ("1,234.50" ->
+ *  "1234.50"); text, exponents, NaN/Infinity, booleans and objects refused.
+ *  Returns null when the value is not a plain decimal at all. */
+export function normalizeNumeric(value: unknown): string | null {
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) return null;
+    const s = String(value);
+    return DECIMAL_RE.test(s) ? s : null;
+  }
+  if (typeof value !== 'string') return null;
+  const s = value.trim();
+  if (DECIMAL_RE.test(s)) return s;
+  if (GROUPED_RE.test(s)) return s.replace(/,/g, '');
+  return null;
+}
+
+export interface VDecOpts {
+  min?: string;
+  max?: string;
+  minExclusive?: boolean;
+  required?: boolean;
+  /** Maximum decimal places (stored scale); excess is refused, never rounded silently. */
+  maxDecimals?: number;
+}
+
+export function vDec(value: unknown, field: string, opts: VDecOpts = {}): string {
   if (value === undefined || value === null || value === '') {
     if (opts.required) throw new BadRequestException(`${field} is required`);
     return '0';
   }
-  const s = String(value).trim();
-  if (!DECIMAL_RE.test(s)) throw new BadRequestException(`${field} must be a number`);
+  const s = normalizeNumeric(value);
+  if (s === null) throw new BadRequestException(`${field} must be a number`);
+  if (opts.maxDecimals !== undefined) {
+    const decimals = s.includes('.') ? s.split('.')[1].length : 0;
+    if (decimals > opts.maxDecimals) {
+      throw new BadRequestException(
+        `${field} can have at most ${opts.maxDecimals} decimal place${opts.maxDecimals === 1 ? '' : 's'}`,
+      );
+    }
+  }
   if (opts.min !== undefined) {
     const diff = dSub(s, opts.min, 10);
     if (dIsNegative(diff, 10) || (opts.minExclusive && dIsZero(diff, 10))) {
@@ -48,6 +78,47 @@ export const vPct = (value: unknown, field: string) => vDec(value, field, { min:
 /** Purity on the 96 scale: > 0 and <= 96. */
 export const vPurity96 = (value: unknown, field: string) => vDec(value, field, { min: '0', minExclusive: true, max: '96' });
 
+/**
+ * Numeric field classes (owner, 16 Dec 2026 — checks on every field where a
+ * number is expected, whole application). Decimal places follow the stored
+ * scales; upper bounds are generous sanity ceilings, far above real trade,
+ * so an extra typed zero is caught instead of posting.
+ */
+export const NUMERIC_LIMITS = {
+  weight: '10000000', // grams (10 tonnes)
+  amount: '1000000000000', // Rs 1 trillion
+  rate: '10000000', // Rs per gram/tola
+  factor: '100000',
+  count: 100000,
+} as const;
+
+/** Weight in grams: >= 0 (or > 0 when required), max 3 decimals. */
+export const vWeight = (value: unknown, field: string, opts: { positive?: boolean; required?: boolean } = {}) =>
+  vDec(value, field, {
+    min: '0', minExclusive: !!opts.positive, required: opts.required,
+    max: NUMERIC_LIMITS.weight, maxDecimals: 3,
+  });
+/** Gold leg in grams: stored at 4 decimals on balances, >= 0. */
+export const vGold = (value: unknown, field: string, opts: { positive?: boolean; required?: boolean } = {}) =>
+  vDec(value, field, {
+    min: '0', minExclusive: !!opts.positive, required: opts.required,
+    max: NUMERIC_LIMITS.weight, maxDecimals: 4,
+  });
+/** Money (Rs): >= 0 (or > 0 when required), max 2 decimals. */
+export const vAmount = (value: unknown, field: string, opts: { positive?: boolean; required?: boolean } = {}) =>
+  vDec(value, field, {
+    min: '0', minExclusive: !!opts.positive, required: opts.required,
+    max: NUMERIC_LIMITS.amount, maxDecimals: 2,
+  });
+/** Gold/conversion rate: > 0, max 2 decimals, sane ceiling. */
+export const vRate = (value: unknown, field: string) =>
+  vDec(value, field, { min: '0', minExclusive: true, required: true, max: NUMERIC_LIMITS.rate, maxDecimals: 2 });
+/** Factor (div/mul, waste, impurity): max 4 decimals; div factors > 0. */
+export const vFactor = (value: unknown, field: string, opts: { positive?: boolean } = {}) =>
+  vDec(value, field, {
+    min: '0', minExclusive: !!opts.positive, max: NUMERIC_LIMITS.factor, maxDecimals: 4,
+  });
+
 export function vInt(
   value: unknown,
   field: string,
@@ -57,7 +128,8 @@ export function vInt(
     if (opts.required) throw new BadRequestException(`${field} is required`);
     return 0;
   }
-  const n = Number(value);
+  const normalized = normalizeNumeric(value);
+  const n = normalized === null ? NaN : Number(normalized);
   if (!Number.isInteger(n)) throw new BadRequestException(`${field} must be a whole number`);
   if (opts.min !== undefined && n < opts.min) throw new BadRequestException(`${field} cannot be less than ${opts.min}`);
   if (opts.max !== undefined && n > opts.max) throw new BadRequestException(`${field} cannot be more than ${opts.max}`);
@@ -100,4 +172,105 @@ export function vDocDate(value: unknown, field = 'Date') {
   tomorrow.setDate(tomorrow.getDate() + 1);
   if (d > tomorrow) throw new BadRequestException(`${field} cannot be in the future`);
   return s;
+}
+
+/** Human label for a DTO field name: castWeight -> "Cast weight", per_gram_lab -> "Per gram lab". */
+export function numericFieldLabel(key: string): string {
+  const words = key
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/[_-]+/g, ' ')
+    .trim()
+    .toLowerCase();
+  return words ? words[0].toUpperCase() + words.slice(1) : key;
+}
+
+type NumericClass = 'weight' | 'gold' | 'amount' | 'rate' | 'factor' | 'divFactor' | 'pct' | 'purity' | 'count' | 'qty' | 'signedGold' | 'signedAmount';
+
+/** Classify a field name into a numeric class, or null when the field is not
+ *  a number the guard owns (ids, codes, phones, dates, free text, ambiguous
+ *  generic names like `value` stay with their service checks). */
+export function numericClassFor(key: string, urlPath = ''): NumericClass | null {
+  const k = key.toLowerCase();
+  if (/(^|_)(id|code|sku|phone|mobile|cnic|date|month|year|name|note|reason|status|type|mode|source|reference)$/.test(k)) return null;
+  if (k === 'value' || k === 'deductionvalue') return null; // mode-dependent; service-owned
+  const inOpenings = urlPath.includes('/openings');
+  if (inOpenings && (k === 'gold')) return 'signedGold';
+  if (inOpenings && (k === 'amount')) return 'signedAmount';
+  if (k === 'adjustment') return 'signedAmount';
+  if (k.endsWith('delta')) return k.includes('gold') ? 'signedGold' : 'signedAmount';
+  if (/(percent|percentage)$/.test(k)) return 'pct';
+  if (k === 'purity') return 'purity';
+  if (k.startsWith('div') && k.includes('factor')) return 'divFactor';
+  if (k.includes('factor') || k === 'waste' || k === 'wasteperten' || k === 'impurity') return 'factor';
+  if (/(days|months|pieces|count|limit|offset|page|brancheswanted|qtyup)$/.test(k) || k === 'noofpieces') return 'count';
+  if (k === 'qty' || k === 'quantity' || k.endsWith('qty')) return 'qty';
+  if (k === 'goldrate' || k === 'conversionrate' || k === 'rate') return 'rate';
+  if (k.includes('weight')) return 'weight';
+  if (k === 'waive') return 'gold'; // workshop loss settlement is grams
+  if (urlPath.includes('/workshop') && k === 'amount') return 'gold'; // settle.amount is grams
+  if (
+    k === 'gold' || /^gold\d$/.test(k) || k.endsWith('gold') || k === 'goldconvert' ||
+    k === 'openinggold' || k === 'countedgold'
+  ) return 'gold';
+  if (
+    /(amount|cash|price|salary|charges|charge|discount|bonus|advance|deduction|labour)$/.test(k) ||
+    k === 'per_gram_lab' || k === 'labour_jeweller' || k === 'amountconvert' || k === 'convamount' ||
+    k === 'labourrate' || k === 'polishrate' || k === 'pergramlab' || k === 'labourpergram'
+  ) return 'amount';
+  return null;
+}
+
+function checkNumericClass(cls: NumericClass, value: unknown, label: string): string {
+  switch (cls) {
+    case 'weight': return vWeight(value, label);
+    case 'gold': return vGold(value, label);
+    case 'amount': return vAmount(value, label);
+    case 'rate': return vRate(value, label);
+    case 'factor': return vFactor(value, label);
+    case 'divFactor': return vFactor(value, label, { positive: true });
+    case 'pct': return vDec(value, label, { min: '0', max: '100', maxDecimals: 2 });
+    case 'purity': return vDec(value, label, { min: '0', max: '96', maxDecimals: 4 });
+    case 'qty': return vDec(value, label, { min: '0', max: String(NUMERIC_LIMITS.count), maxDecimals: 3 });
+    case 'count': return String(vInt(value, label, { min: 0, max: NUMERIC_LIMITS.count }));
+    case 'signedGold':
+      return vDec(value, label, { min: `-${NUMERIC_LIMITS.weight}`, max: NUMERIC_LIMITS.weight, maxDecimals: 4 });
+    case 'signedAmount':
+      return vDec(value, label, { min: `-${NUMERIC_LIMITS.amount}`, max: NUMERIC_LIMITS.amount, maxDecimals: 2 });
+  }
+}
+
+/**
+ * App-wide numeric sweep (owner, 16 Dec 2026): walk a request body/query,
+ * check every field whose name marks it numeric against its class rule,
+ * normalise comma grouping in place, and return ALL errors together
+ * (field + rule) so nothing is partially saved. Required-ness and
+ * business cross-checks stay with DTOs/services.
+ */
+export function validateNumericPayload(payload: unknown, urlPath = ''): string[] {
+  const errors: string[] = [];
+  const walk = (node: unknown, context: string) => {
+    if (Array.isArray(node)) {
+      node.forEach((item, i) => walk(item, `Line ${i + 1} `));
+      return;
+    }
+    if (!node || typeof node !== 'object') return;
+    for (const [key, value] of Object.entries(node as Record<string, unknown>)) {
+      if (value !== null && typeof value === 'object') {
+        walk(value, context);
+        continue;
+      }
+      if (value === undefined || value === null || value === '') continue;
+      const cls = numericClassFor(key, urlPath);
+      if (!cls) continue;
+      const label = `${context}${numericFieldLabel(key)}`;
+      try {
+        const normalized = checkNumericClass(cls, value, label);
+        if (typeof value === 'string') (node as Record<string, unknown>)[key] = normalized;
+      } catch (err) {
+        errors.push(err instanceof Error ? err.message : `${label} must be a number`);
+      }
+    }
+  };
+  walk(payload, '');
+  return errors;
 }

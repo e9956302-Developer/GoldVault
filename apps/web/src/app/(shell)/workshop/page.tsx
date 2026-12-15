@@ -14,6 +14,8 @@ import {
   ShowDeletedToggle, ToneBadge,
 } from '@/components/record-actions';
 import { useCompanyPages, sectionVisible } from '@/components/use-company-pages';
+import { NumericInput } from '@/components/numeric-input';
+import { numericFieldErrors } from '@/lib/numeric';
 
 // Jewellery Workshop (spec section 7) — job cards (WJ) and returns (WR).
 // A job card issues gold/products to a karigar — an employee, or an outside
@@ -289,24 +291,24 @@ export default function WorkshopPage() {
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(13rem, 100%), 1fr))', gap: '0 1rem' }}>
         <div className="gv-field">
           <label>Loss settled (g)</label>
-          <input inputMode="decimal" value={s.amount} readOnly={amountReadOnly} onChange={(e) => set({ ...s, amount: e.target.value })} placeholder="0.000" style={inputStyle} />
+          <NumericInput kind="gold" label="Loss settled (g)" value={s.amount} readOnly={amountReadOnly} onChange={(e) => set({ ...s, amount: e.target.value })} placeholder="0.000" style={inputStyle} />
         </div>
         <div className="gv-field">
           <label>Waive (g)</label>
-          <input inputMode="decimal" value={s.waive} onChange={(e) => set({ ...s, waive: e.target.value })} placeholder="0.000" style={inputStyle} />
+          <NumericInput kind="gold" label="Waive (g)" value={s.waive} onChange={(e) => set({ ...s, waive: e.target.value })} placeholder="0.000" style={inputStyle} />
         </div>
         <div className="gv-field">
           <label>Charge in gold (g)</label>
-          <input inputMode="decimal" value={s.chargeGold} onChange={(e) => set({ ...s, chargeGold: e.target.value })} placeholder="0.000" style={inputStyle} />
+          <NumericInput kind="gold" label="Charge in gold (g)" value={s.chargeGold} onChange={(e) => set({ ...s, chargeGold: e.target.value })} placeholder="0.000" style={inputStyle} />
           <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Goes back onto the karigar&apos;s material balance as gold he owes.</span>
         </div>
         <div className="gv-field">
           <label>Charge in cash (g of gold)</label>
-          <input inputMode="decimal" value={s.chargeCashWeight} onChange={(e) => set({ ...s, chargeCashWeight: e.target.value })} placeholder="0.000" style={inputStyle} />
+          <NumericInput kind="gold" label="Charge in cash (g of gold)" value={s.chargeCashWeight} onChange={(e) => set({ ...s, chargeCashWeight: e.target.value })} placeholder="0.000" style={inputStyle} />
         </div>
         <div className="gv-field">
           <label>Gold rate (Rs/g) — for the cash charge</label>
-          <input inputMode="decimal" value={s.goldRate} onChange={(e) => set({ ...s, goldRate: e.target.value })} placeholder="0.00" style={inputStyle} />
+          <NumericInput kind="rate" label="Gold rate (Rs/g) — for the cash charge" value={s.goldRate} onChange={(e) => set({ ...s, goldRate: e.target.value })} placeholder="0.00" style={inputStyle} />
           {(parseNum(s.chargeCashWeight) ?? 0) > 0 && (parseNum(s.goldRate) ?? 0) > 0 && (
             <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
               Cash charge = Rs {fmtRs((parseNum(s.chargeCashWeight) ?? 0) * (parseNum(s.goldRate) ?? 0))}.
@@ -378,6 +380,7 @@ export default function WorkshopPage() {
   }
 
   function validateForm(): Record<string, unknown> | null {
+    { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return null; } }
     if (!editingId && !fBranchId) { fail('Choose the branch.'); return null; }
     if (!fKarigarId) { fail(fKarigarType === 'employee' ? 'Choose the karigar (employee).' : 'Choose the karigar (outside worker / party).'); return null; }
     if (!fDate) { fail('Choose the issue date.'); return null; }
@@ -443,6 +446,7 @@ export default function WorkshopPage() {
   }
 
   async function doReturn() {
+    { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return; } }
     if (!returnFor) return;
     if (!retDate) { fail('Choose the return date.'); return; }
     if (retDate > today()) { fail('The return date cannot be in the future.'); return; }
@@ -534,6 +538,7 @@ export default function WorkshopPage() {
   }
 
   function confirmClose() {
+    { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return; } }
     if (!closeFor) return;
     const unsettled = Number(closeFor.figures.unsettled);
     if (unsettled > 0) {
@@ -751,9 +756,9 @@ export default function WorkshopPage() {
                         {products.map((p) => <option key={p.id} value={p.id}>{p.name}{p.sku ? ` (${p.sku})` : ''}</option>)}
                       </select>
                     </td>
-                    <td><input inputMode="decimal" value={l.purity} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, purity: e.target.value } : x))} style={inputStyle} placeholder="96" /></td>
-                    <td><input inputMode="decimal" value={l.qty} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, qty: e.target.value } : x))} style={inputStyle} placeholder="0.00" /></td>
-                    <td><input inputMode="decimal" value={l.weight} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, weight: e.target.value } : x))} style={inputStyle} placeholder="0.000" /></td>
+                    <td><NumericInput kind="purity96" label="Purity (of 96)" value={l.purity} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, purity: e.target.value } : x))} style={inputStyle} placeholder="96" /></td>
+                    <td><NumericInput kind="qty" label="Quantity" value={l.qty} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, qty: e.target.value } : x))} style={inputStyle} placeholder="0.00" /></td>
+                    <td><NumericInput kind="weight" label="Weight (g)" value={l.weight} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, weight: e.target.value } : x))} style={inputStyle} placeholder="0.000" /></td>
                     <td>
                       <select value={l.source} onKeyDown={(e) => lineSourceEnter(e, i === lines.length - 1)} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, source: e.target.value } : x))} style={selectStyle}>
                         <option value="stock">Branch stock</option>
@@ -1063,8 +1068,8 @@ export default function WorkshopPage() {
                         <option value="extra">Extra material</option>
                       </select>
                     </td>
-                    <td><input inputMode="decimal" value={l.qty} onChange={(e) => setRetLines((ls) => ls.map((x, j) => j === i ? { ...x, qty: e.target.value } : x))} style={inputStyle} placeholder="0.00" /></td>
-                    <td><input inputMode="decimal" value={l.weight} onChange={(e) => setRetLines((ls) => ls.map((x, j) => j === i ? { ...x, weight: e.target.value } : x))} style={inputStyle} placeholder="0.000" /></td>
+                    <td><NumericInput kind="qty" label="Quantity" value={l.qty} onChange={(e) => setRetLines((ls) => ls.map((x, j) => j === i ? { ...x, qty: e.target.value } : x))} style={inputStyle} placeholder="0.00" /></td>
+                    <td><NumericInput kind="weight" label="Weight (g)" value={l.weight} onChange={(e) => setRetLines((ls) => ls.map((x, j) => j === i ? { ...x, weight: e.target.value } : x))} style={inputStyle} placeholder="0.000" /></td>
                     <td><button type="button" className="gv-btn-secondary" disabled={retLines.length === 1} onClick={() => setRetLines((ls) => ls.filter((_, j) => j !== i))}>Remove</button></td>
                   </tr>
                 ))}

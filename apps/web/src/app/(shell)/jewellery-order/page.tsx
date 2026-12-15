@@ -14,6 +14,8 @@ import {
   InlineDeleteConfirm, ListEmpty, ListLoading,
   ShowDeletedToggle, ToneBadge,
 } from '@/components/record-actions';
+import { NumericInput } from '@/components/numeric-input';
+import { numericFieldErrors } from '@/lib/numeric';
 
 // Jewellery Order (spec section 4) + Jewellery Order Return (section 5A) —
 // JO / JOR. Compact fast-entry rebuild (REQ-137): two tabs (Create New
@@ -518,6 +520,7 @@ export default function JewelleryOrderPage() {
   }
 
   function validateForSave(focus = true): Record<string, unknown> | null {
+    { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return null; } }
     const bad = (msg: string, el?: HTMLElement | null) => {
       fail(msg);
       if (focus && el) el.focus();
@@ -816,7 +819,7 @@ export default function JewelleryOrderPage() {
               </div>
               <div className="gv-field">
                 <label>Gold rate (Rs per gram)</label>
-                <input ref={rateRef} inputMode="decimal" value={fGoldRate}
+                <NumericInput kind="rate" label="Gold rate (Rs per gram)" ref={rateRef} value={fGoldRate}
                   onChange={(e) => { setFGoldRate(e.target.value); setRatePristine(false); }}
                   onKeyDown={enterTo(productRef)} placeholder="0.00" />
                 {!currentRate && !rateEntry ? (
@@ -873,25 +876,25 @@ export default function JewelleryOrderPage() {
               </div>
               <div className="gv-field gv-gc-f-narrow">
                 <label>Item weight (g)</label>
-                <input ref={itemWtRef} inputMode="decimal" value={entry.itemWeight}
+                <NumericInput kind="weight" label="Item weight (g)" ref={itemWtRef} value={entry.itemWeight}
                   onChange={(e) => setEntry((cur) => ({ ...cur, itemWeight: e.target.value }))}
                   onKeyDown={enterTo(polishRef)} placeholder="0.000" />
               </div>
               <div className="gv-field gv-gc-f-narrow">
                 <label>Polish rate (per 12 g)</label>
-                <input ref={polishRef} inputMode="decimal" value={entry.polishRate}
+                <NumericInput kind="waste" label="Polish rate (per 12 g)" ref={polishRef} value={entry.polishRate}
                   onChange={(e) => setEntry((cur) => ({ ...cur, polishRate: e.target.value }))}
                   onKeyDown={enterTo(labourRef)} placeholder="Product default" />
               </div>
               <div className="gv-field gv-gc-f-narrow">
                 <label>Labour rate (per 12 g, Rs)</label>
-                <input ref={labourRef} inputMode="decimal" value={entry.labourRate}
+                <NumericInput kind="amount" label="Labour rate (per 12 g, Rs)" ref={labourRef} value={entry.labourRate}
                   onChange={(e) => setEntry((cur) => ({ ...cur, labourRate: e.target.value }))}
                   onKeyDown={enterTo(piecesRef)} placeholder="Product default" />
               </div>
               <div className="gv-field gv-gc-f-narrow">
                 <label>Pieces</label>
-                <input ref={piecesRef} inputMode="decimal" value={entry.noOfPieces}
+                <NumericInput kind="count" label="Pieces" ref={piecesRef} value={entry.noOfPieces}
                   onChange={(e) => setEntry((cur) => ({ ...cur, noOfPieces: e.target.value }))}
                   onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addToCart(); } }}
                   placeholder="0" />
@@ -990,17 +993,17 @@ export default function JewelleryOrderPage() {
               </div>
               <div className="gv-field">
                 <label>Discount (%)</label>
-                <input ref={discountRef} inputMode="decimal" value={fDiscountPercent} onChange={(e) => setFDiscountPercent(e.target.value)}
+                <NumericInput kind="percent" label="Discount (%)" ref={discountRef} value={fDiscountPercent} onChange={(e) => setFDiscountPercent(e.target.value)}
                   onKeyDown={enterTo(otherRef)} placeholder="0" />
               </div>
               <div className="gv-field">
                 <label>Other charges (Rs)</label>
-                <input ref={otherRef} inputMode="decimal" value={fOtherAmount} onChange={(e) => setFOtherAmount(e.target.value)}
+                <NumericInput kind="amount" label="Other charges (Rs)" ref={otherRef} value={fOtherAmount} onChange={(e) => setFOtherAmount(e.target.value)}
                   onKeyDown={enterTo(receiveRef)} placeholder="0.00" />
               </div>
               <div className="gv-field">
                 <label>Amount received (Rs)</label>
-                <input ref={receiveRef} inputMode="decimal" value={fReceiveAmount} onChange={(e) => setFReceiveAmount(e.target.value)}
+                <NumericInput kind="amount" label="Amount received (Rs)" ref={receiveRef} value={fReceiveAmount} onChange={(e) => setFReceiveAmount(e.target.value)}
                   onKeyDown={enterTo(commentsRef)} placeholder="0.00" />
               </div>
               <div className="gv-field">

@@ -11,6 +11,7 @@ import { AuditService } from '../audit/audit.service';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
 import { NotificationsService, NotificationRow } from '../notifications/notifications.service';
+import { vAmount } from '../common/validate';
 
 export interface PaymentInput {
   invoiceId: string;
@@ -61,9 +62,7 @@ export class PaymentsService {
   }
 
   private assertPayableAmount(amount: unknown) {
-    if (typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0) {
-      throw new BadRequestException('amount must be a positive number');
-    }
+    vAmount(amount, 'Amount', { positive: true, required: true });
   }
 
   private assertReason(reason: unknown, action: string) {

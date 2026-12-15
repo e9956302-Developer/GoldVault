@@ -10,6 +10,8 @@ import {
   ActionButton, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsDialog,
   InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle, ToneBadge,
 } from '@/components/record-actions';
+import { NumericInput } from '@/components/numeric-input';
+import { numericFieldErrors } from '@/lib/numeric';
 
 // Openings (spec 9.11, Gate 0): load a branch's starting position — party
 // gold/cash balances (Opening Balance, OB) and product stock (Opening Stock,
@@ -392,7 +394,8 @@ function BalanceSection(props: SectionShared & {
     } catch (err: any) { props.fail(err.message); }
   }
 
-  function validate(): { partyId: string; gold: string; amount: string }[] | null {
+  function validate(): {
+    partyId: string; gold: string; amount: string }[] | null {
     if (!asOfDate) { props.fail('Choose the as-of date.'); return null; }
     if (asOfDate > today()) { props.fail('The as-of date cannot be in the future.'); return null; }
     if (effectiveAdjustment && adjustmentReason.trim().length < 3) {
@@ -684,8 +687,8 @@ function BalanceSection(props: SectionShared & {
                             {isDup && <div className="gv-error" style={{ margin: '0.25rem 0 0' }}>Same party twice — the lines will be added together.</div>}
                             {isZero && <div className="gv-error" style={{ margin: '0.25rem 0 0' }}>Both values are zero — remove this line or confirm it below.</div>}
                           </td>
-                          <td><input inputMode="decimal" value={l.gold} onChange={(e) => setLines((ls) => ls.map((x) => x.key === l.key ? { ...x, gold: e.target.value } : x))} style={{ ...cellInputStyle, textAlign: 'right' }} placeholder="0.000" /></td>
-                          <td><input inputMode="decimal" value={l.amount} onChange={(e) => setLines((ls) => ls.map((x) => x.key === l.key ? { ...x, amount: e.target.value } : x))} style={{ ...cellInputStyle, textAlign: 'right' }} placeholder="0.00" /></td>
+                          <td><NumericInput kind="signedGold" label="Opening gold (g)" value={l.gold} onChange={(e) => setLines((ls) => ls.map((x) => x.key === l.key ? { ...x, gold: e.target.value } : x))} style={{ ...cellInputStyle, textAlign: 'right' }} placeholder="0.000" /></td>
+                          <td><NumericInput kind="signedAmount" label="Opening amount (Rs)" value={l.amount} onChange={(e) => setLines((ls) => ls.map((x) => x.key === l.key ? { ...x, amount: e.target.value } : x))} style={{ ...cellInputStyle, textAlign: 'right' }} placeholder="0.00" /></td>
                           <td><button type="button" className="gv-btn-secondary" onClick={() => setLines((ls) => ls.length > 1 ? ls.filter((x) => x.key !== l.key) : ls)}>Remove</button></td>
                         </tr>
                       );
@@ -952,7 +955,8 @@ function StockSection(props: SectionShared & {
     } catch (err: any) { props.fail(err.message); }
   }
 
-  function validate(): { productId: string; qty: string; weight: string }[] | null {
+  function validate(): {
+    productId: string; qty: string; weight: string }[] | null {
     if (!asOfDate) { props.fail('Choose the as-of date.'); return null; }
     if (asOfDate > today()) { props.fail('The as-of date cannot be in the future.'); return null; }
     if (effectiveAdjustment && adjustmentReason.trim().length < 3) {
@@ -1246,8 +1250,8 @@ function StockSection(props: SectionShared & {
                             {isDup && <div className="gv-error" style={{ margin: '0.25rem 0 0' }}>Same product twice — the lines will be added together.</div>}
                             {isZero && <div className="gv-error" style={{ margin: '0.25rem 0 0' }}>Both values are zero — remove this line or confirm it below.</div>}
                           </td>
-                          <td><input inputMode="decimal" value={l.qty} onChange={(e) => setLines((ls) => ls.map((x) => x.key === l.key ? { ...x, qty: e.target.value } : x))} style={{ ...cellInputStyle, textAlign: 'right' }} placeholder="0.000" /></td>
-                          <td><input inputMode="decimal" value={l.weight} onChange={(e) => setLines((ls) => ls.map((x) => x.key === l.key ? { ...x, weight: e.target.value } : x))} style={{ ...cellInputStyle, textAlign: 'right' }} placeholder="0.000" /></td>
+                          <td><NumericInput kind="qty" label="Quantity" value={l.qty} onChange={(e) => setLines((ls) => ls.map((x) => x.key === l.key ? { ...x, qty: e.target.value } : x))} style={{ ...cellInputStyle, textAlign: 'right' }} placeholder="0.000" /></td>
+                          <td><NumericInput kind="weight" label="Weight (g)" value={l.weight} onChange={(e) => setLines((ls) => ls.map((x) => x.key === l.key ? { ...x, weight: e.target.value } : x))} style={{ ...cellInputStyle, textAlign: 'right' }} placeholder="0.000" /></td>
                           <td><button type="button" className="gv-btn-secondary" onClick={() => setLines((ls) => ls.length > 1 ? ls.filter((x) => x.key !== l.key) : ls)}>Remove</button></td>
                         </tr>
                       );

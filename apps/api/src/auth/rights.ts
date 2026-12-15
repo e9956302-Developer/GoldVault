@@ -342,7 +342,11 @@ export function assertPanelAccess(user: AuthedUser, method: string, rawPath: str
 const ROUTE_RIGHT_PREFIX: Record<string, string> = {
   'gold-cast': 'gold_cast', 'gold-cast-jewellery': 'gold_cast_jewellery',
   'jewellery-order': 'jewellery_order', 'jewellery-receive': 'jewellery_receive',
-  'old-gold-purchase': 'old_gold_purchase', 'gold-cash': 'gold_cash',
+  'old-gold-purchase': 'old_gold_purchase',
+  // 'gold-cash' deliberately unmapped: Receive/Payment are separate
+  // grants (owner, 16 Dec 2026) and direction lives in the document
+  // kind / request body, so GoldCashService enforces
+  // gold_cash.<kind>.<action> per document (list/get included).
   sales: 'ready_made_sales', 'stock-items': 'products',
   expenses: 'expenses', 'gold-expenses': 'gold_expense', 'expense-types': 'expenses',
   'gold-conversions': 'gold_conversion', 'stock-conversions': 'stock_conversion',
@@ -360,6 +364,9 @@ export function actionForRoute(method: string, rawPath: string): string | null {
   const verb = (method || 'GET').toUpperCase();
   if (path.startsWith('print/voucher/') || path.startsWith('print/data/')) {
     const doc = path.split('/')[2] ?? '';
+    // Gold/Cash print direction is on the document; PrintingService
+    // enforces gold_cash.<kind>.print after loading it.
+    if (doc === 'gold_cash') return null;
     return doc ? `${doc}.print` : null;
   }
   const head = path.split('/')[0];

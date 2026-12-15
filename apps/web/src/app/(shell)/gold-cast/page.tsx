@@ -14,6 +14,8 @@ import {
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
 import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
+import { NumericInput } from '@/components/numeric-input';
+import { numericFieldErrors } from '@/lib/numeric';
 
 // Gold Cast (spec section 4) + Gold Cast Return (section 5A) — GC / GCR.
 // Fast data-entry rebuild (REQ-135, owner decision 26, 4 Dec 2026): two tabs
@@ -504,6 +506,7 @@ export default function GoldCastPage() {
   }
 
   function validateForSave(focus = true): Record<string, unknown> | null {
+    { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return null; } }
     const bad = (msg: string, el?: HTMLElement | null) => {
       fail(msg);
       if (focus && el) el.focus();
@@ -809,7 +812,7 @@ export default function GoldCastPage() {
               </div>
               <div className="gv-field">
                 <label>Gold rate (Rs per gram)</label>
-                <input ref={rateRef} inputMode="decimal" value={fGoldRate}
+                <NumericInput kind="rate" label="Gold rate (Rs per gram)" ref={rateRef} value={fGoldRate}
                   onChange={(e) => { setFGoldRate(e.target.value); setRatePristine(false); }}
                   onKeyDown={enterTo(productRef)} placeholder="0.00" />
                 {!currentRate && !rateEntry ? (
@@ -866,19 +869,19 @@ export default function GoldCastPage() {
               </div>
               <div className="gv-field gv-gc-f-narrow">
                 <label>Cast weight (g)</label>
-                <input ref={castRef} inputMode="decimal" value={entry.castWeight}
+                <NumericInput kind="weight" label="Cast weight (g)" ref={castRef} value={entry.castWeight}
                   onChange={(e) => setEntry((cur) => ({ ...cur, castWeight: e.target.value }))}
                   onKeyDown={enterTo(wasteRef)} placeholder="0.000" />
               </div>
               <div className="gv-field gv-gc-f-narrow">
                 <label>Waste (per 10 g)</label>
-                <input ref={wasteRef} inputMode="decimal" value={entry.wastePerTen}
+                <NumericInput kind="waste" label="Waste (per 10 g)" ref={wasteRef} value={entry.wastePerTen}
                   onChange={(e) => setEntry((cur) => ({ ...cur, wastePerTen: e.target.value }))}
                   onKeyDown={enterTo(purityRef)} placeholder="Product default" />
               </div>
               <div className="gv-field gv-gc-f-narrow">
                 <label>Impurity</label>
-                <input ref={purityRef} inputMode="decimal" value={entry.purityFactor}
+                <NumericInput kind="purity96" label="Impurity" ref={purityRef} value={entry.purityFactor}
                   onChange={(e) => setEntry((cur) => ({ ...cur, purityFactor: e.target.value }))}
                   onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addToCart(); } }}
                   placeholder="Product default" />
@@ -968,12 +971,12 @@ export default function GoldCastPage() {
             <div className="gv-gc-settle">
               <div className="gv-field">
                 <label>Amount received (Rs)</label>
-                <input ref={amountRef} inputMode="decimal" value={fAmount} onChange={(e) => setFAmount(e.target.value)}
+                <NumericInput kind="amount" label="Amount received (Rs)" ref={amountRef} value={fAmount} onChange={(e) => setFAmount(e.target.value)}
                   onKeyDown={enterTo(goldRef)} placeholder="0.00" />
               </div>
               <div className="gv-field">
                 <label>Gold received (g)</label>
-                <input ref={goldRef} inputMode="decimal" value={goldText}
+                <NumericInput kind="gold" label="Gold received (g)" ref={goldRef} value={goldText}
                   onChange={(e) => onGoldChange(e.target.value)}
                   onFocus={() => setGoldEditing(true)}
                   onBlur={() => setGoldEditing(false)}

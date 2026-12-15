@@ -11,6 +11,8 @@ import {
   savedMode,
   type LandingMode,
 } from '@/components/landing-mode';
+import { NumericInput } from '@/components/numeric-input';
+import { numericFieldErrors } from '@/lib/numeric';
 
 // Scroll parallax (9 Dec 2026): landing page only, applied to the hero
 // visual, the #screens panels and the hero rates card. Disabled — zero
@@ -133,6 +135,8 @@ function TrialForm() {
 
   async function submit(e: FormEvent) {
     e.preventDefault();
+    { const numErrs = numericFieldErrors(); if (numErrs.length) { setError(numErrs.join(' ')); return; } }
+    e.preventDefault();
     setError('');
     const whatsapp = sameAsPhone ? form.phone.trim() : form.whatsapp.trim();
     if (form.fullName.trim().length < 2) return setError('Enter your full name');
@@ -218,7 +222,7 @@ function TrialForm() {
         </label>
         <label style={trialField}>
           Number of branches
-          <input type="number" min={1} max={1000} step={1} inputMode="numeric" value={form.branchesWanted} onChange={set('branchesWanted')} style={trialInput} />
+          <NumericInput kind="count" label="Branches wanted" min={1} max={1000} inputMode="numeric" value={form.branchesWanted} onChange={set('branchesWanted')} style={trialInput} />
         </label>
       </div>
       <label style={trialField}>

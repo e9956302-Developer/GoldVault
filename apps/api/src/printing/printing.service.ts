@@ -45,7 +45,9 @@ const VOUCHER_TABLES: Record<string, VoucherCfg> = {
   gold_cast_jewellery: { right: 'gold_cast_jewellery.create', head: 'gold_cast_jewellery_documents', lines: 'gold_cast_jewellery_lines', linesFk: 'document_id' },
   jewellery_order: { right: 'jewellery_order.create', head: 'jewellery_order_documents', lines: 'jewellery_order_lines', linesFk: 'document_id' },
   jewellery_receive: { right: 'jewellery_receive.create', head: 'jewellery_receive_documents', lines: 'jewellery_receive_lines', linesFk: 'document_id' },
-  gold_cash: { right: 'gold_cash.create', head: 'gold_cash_documents' },
+  // Direction grant checked after load (gold_cash.<kind>.print):
+  // Receive and Payment are separate pages/grants (owner, 16 Dec 2026).
+  gold_cash: { right: 'gold_cash.receive.print', head: 'gold_cash_documents' },
   old_gold_purchase: { right: 'old_gold_purchase.create', head: 'old_gold_purchase_documents', lines: 'old_gold_purchase_lines', linesFk: 'document_id', linesProduct: null },
   ready_made_sale: { right: 'ready_made_sales.create', head: 'sales_documents', lines: 'sales_lines', linesFk: 'document_id', linesProduct: 'stock_item' },
   repair_job: { right: 'repair_jobs.create', head: 'repair_documents' },
@@ -349,7 +351,16 @@ export class PrintingService {
     if (docType === 'visit_summary') { requireRight(user, 'visits.print'); return; }
     const cfg = VOUCHER_TABLES[docType];
     if (!cfg) throw new BadRequestException(`Unknown voucher type: ${docType}`);
+    if (docType === 'gold_cash') return; // direction checked on the loaded document
     requireRight(user, cfg.right);
+  }
+
+  /** Gold/Cash print: the document's own direction decides the grant. */
+  private assertGoldCashPrintRight(user: AuthedUser, docType: string, record: any) {
+    if (docType !== 'gold_cash') return;
+    const kind = record?.kind;
+    if (kind !== 'receive' && kind !== 'payment') throw new BadRequestException('Unknown Gold/Cash kind');
+    requireRight(user, `gold_cash.${kind}.print`);
   }
 
   /** Print-data for the web print view: the saved record exactly as stored
@@ -360,6 +371,7 @@ export class PrintingService {
     this.assertPrintRight(user, docType);
     return this.db.withTenant(user.companyId, async (client) => {
       const record = await this.voucherData(client, user.companyId, docType, docId);
+      this.assertGoldCashPrintRight(user, docType, record);
       const t = await this.resolveTemplate(client, user.companyId, docType,
         docType === 'payslip' ? null : (record as any).branch_id ?? null);
       const body = renderTemplate(t.html_body, record);
@@ -393,6 +405,7 @@ export class PrintingService {
     this.assertPrintRight(user, docType);
     return this.db.withTenant(user.companyId, async (client) => {
       const data = await this.voucherData(client, user.companyId, docType, docId);
+      this.assertGoldCashPrintRight(user, docType, data);
       const template = await this.resolveTemplate(client, user.companyId, docType,
         docType === 'payslip' ? null : (data as any).branch_id ?? null);
       const body = renderTemplate(template.html_body, data);

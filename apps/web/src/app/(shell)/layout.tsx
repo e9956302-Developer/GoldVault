@@ -37,7 +37,8 @@ const NAV_ICON_PATHS: Record<string, ReactNode> = {
   '/counters': <><rect x="2.5" y="6" width="19" height="12" rx="2" /><circle cx="12" cy="12" r="2.6" /><path d="M6 12h.01M18 12h.01" /></>,
   '/openings': <><path d="M12 3v18" /><path d="M5 21h14" /><path d="M12 6 5 6l-2.2 5a3.4 3.4 0 0 0 6.4 0L7 6" /><path d="M12 6l7 0 2.2 5a3.4 3.4 0 0 1-6.4 0L17 6" /></>,
   '/visits': <><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20c.8-3.2 3.4-5 6.5-5s5.7 1.8 6.5 5" /><path d="M16 3.5h5.5V9" /><path d="M21.5 3.5 15 10" /></>,
-  '/gold-cash': <><path d="M4 7h13l-3.5-3.5" /><path d="M20 17H7l3.5 3.5" /></>,
+  '/gold-cash/receive': <><path d="M12 3v10M7.5 8.5 12 13l4.5-4.5" /><path d="M4 17v2.5A1.5 1.5 0 0 0 5.5 21h13a1.5 1.5 0 0 0 1.5-1.5V17" /></>,
+  '/gold-cash/payment': <><path d="M12 13V3M7.5 7.5 12 3l4.5 4.5" /><path d="M4 17v2.5A1.5 1.5 0 0 0 5.5 21h13a1.5 1.5 0 0 0 1.5-1.5V17" /></>,
   '/gold-cast': <><path d="M12 3c1 3-2.5 4.6-2.5 7.5a2.5 2.5 0 0 0 5 0C14.5 8 13 6.5 13.8 4.6c2.3 1.7 3.7 4 3.7 6.9a5.5 5.5 0 0 1-11 0C6.5 7.6 10.2 6 12 3Z" /></>,
   '/gold-cast-jewellery': <><path d="M6 3h12l3.5 5.5L12 21 2.5 8.5Z" /><path d="M2.5 8.5h19" /><path d="M12 21 8.5 8.5 12 3l3.5 5.5Z" /></>,
   '/jewellery-order': <><rect x="5" y="4" width="14" height="17" rx="2" /><path d="M9 4a3 3 0 0 1 6 0" /><path d="M9 11h6M9 15h4" /></>,
@@ -360,11 +361,12 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
       title: 'Transactions',
       links: [
         ['/visits', 'Customer Visits'],
-        ['/gold-cash', 'Gold / Cash'],
         ['/gold-cast', 'Gold Cast'],
         ['/gold-cast-jewellery', 'Gold Cast Jewellery'],
         ['/jewellery-order', 'Jewellery Order'],
         ['/jewellery-receive', 'Jewellery Receive'],
+        ['/gold-cash/receive', 'Gold/Cash Receive'],
+        ['/gold-cash/payment', 'Gold/Cash Payment'],
         ['/old-gold-purchase', 'Old Gold Purchase'],
         ['/sales', 'Sales'],
         ['/expenses', 'Expenses'],
@@ -492,9 +494,22 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
       const prodRights = (myRights ?? []).filter((k) => k.startsWith('products.') && !k.startsWith('products.categories.'));
       if (prodRights.length === 0) return false;
     }
+    // Gold/Cash Receive / Payment are separate pages with separate
+    // grants (owner, 16 Dec 2026): each needs its own
+    // gold_cash.<direction>.* right (legacy gold_cash.* holders keep
+    // both until seeded/revoked); a use/view revoke hides that page.
+    if (href === '/gold-cash/receive' || href === '/gold-cash/payment') {
+      const dir = href.endsWith('/receive') ? 'receive' : 'payment';
+      const revoked = me?.revokedRights ?? [];
+      if (revoked.includes(`gold_cash.${dir}.use`) || revoked.includes(`gold_cash.${dir}.view`)) return false;
+      const own = (myRights ?? []).some((k) => k.startsWith(`gold_cash.${dir}.`));
+      const legacy = (myRights ?? []).some((k) => k.startsWith('gold_cash.')
+        && !k.startsWith('gold_cash.receive.') && !k.startsWith('gold_cash.payment.'));
+      if (!own && !legacy) return false;
+    }
     const fam: Record<string, string[]> = {
       '/parties': ['parties'], '/counters': ['counters'], '/openings': ['openings'], '/visits': ['visits'],
-      '/gold-cash': ['gold_cash'], '/gold-cast': ['gold_cast'], '/gold-cast-jewellery': ['gold_cast_jewellery'],
+      '/gold-cash/receive': ['gold_cash'], '/gold-cash/payment': ['gold_cash'], '/gold-cast': ['gold_cast'], '/gold-cast-jewellery': ['gold_cast_jewellery'],
       '/jewellery-order': ['jewellery_order'], '/jewellery-receive': ['jewellery_receive'],
       '/old-gold-purchase': ['old_gold_purchase'], '/sales': ['ready_made_sales'], '/expenses': ['expenses'],
       '/gold-conversions': ['gold_conversion'], '/stock-conversions': ['stock_conversion'],
@@ -515,7 +530,7 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
       const modMap: Record<string, string[]> = {
         '/parties': ['party_accounts'], '/products': ['products'], '/products/categories': ['products'],
         '/visits': ['gold_cast', 'gold_cast_jewellery', 'gold_cash', 'jewellery_order', 'ready_made_sales'],
-        '/gold-cash': ['gold_cash'], '/gold-cast': ['gold_cast'], '/gold-cast-jewellery': ['gold_cast_jewellery'],
+        '/gold-cash/receive': ['gold_cash'], '/gold-cash/payment': ['gold_cash'], '/gold-cast': ['gold_cast'], '/gold-cast-jewellery': ['gold_cast_jewellery'],
         '/jewellery-order': ['jewellery_order'], '/jewellery-receive': ['jewellery_receive'],
         '/old-gold-purchase': ['old_gold_purchase'], '/sales': ['ready_made_sales'], '/expenses': ['expenses'],
         '/gold-conversions': ['gold_conversion'], '/stock-conversions': ['stock_conversion'],
@@ -912,7 +927,7 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
           })()}
           <main className="gv-main">
             {!routeDenied && !reportPending && pathname !== '/home' && <ShortcutKeysHost />}
-            {!routeDenied && ['/gold-cash', '/gold-cast', '/gold-cast-jewellery', '/jewellery-order', '/jewellery-receive', '/old-gold-purchase', '/sales'].includes(pathname) && <VisitBar />}
+            {!routeDenied && ['/gold-cash/receive', '/gold-cash/payment', '/gold-cast', '/gold-cast-jewellery', '/jewellery-order', '/jewellery-receive', '/old-gold-purchase', '/sales'].includes(pathname) && <VisitBar />}
             {pathname === '/home' ? (
               !homeReady ? (
                 <p className="gv-muted">Loading…</p>

@@ -1,5 +1,7 @@
 import 'reflect-metadata';
-import { ValidationPipe } from '@nestjs/common';
+import { BadRequestException, ValidationPipe } from '@nestjs/common';
+import { NumericGuardInterceptor } from './common/numeric-guard.interceptor';
+import { numericFieldLabel } from './common/validate';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 
@@ -20,7 +22,31 @@ async function bootstrap() {
     methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
   });
   app.setGlobalPrefix('api');
-  app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
+  // Numeric checks everywhere (owner, 16 Dec 2026): guard runs before the
+  // DTO pipe; DTO errors name the field + rule and arrive all together.
+  app.useGlobalInterceptors(new NumericGuardInterceptor());
+  app.useGlobalPipes(
+    new ValidationPipe({
+      whitelist: true,
+      transform: true,
+      exceptionFactory: (errors) => {
+        const messages: string[] = [];
+        const collect = (list: typeof errors, prefix: string) => {
+          for (const e of list) {
+            const label = `${prefix}${numericFieldLabel(e.property)}`;
+            for (const [rule, message] of Object.entries(e.constraints ?? {})) {
+              if (rule === 'isNumberString' || rule === 'isNumber') messages.push(`${label} must be a number`);
+              else if (rule === 'isInt') messages.push(`${label} must be a whole number`);
+              else messages.push(message.replace(e.property, label));
+            }
+            if (e.children?.length) collect(e.children, prefix);
+          }
+        };
+        collect(errors, '');
+        return new BadRequestException(messages.length ? messages : ['Invalid request']);
+      },
+    }),
+  );
   const port = Number(process.env.PORT ?? 3001);
   await app.listen(port);
   // eslint-disable-next-line no-console

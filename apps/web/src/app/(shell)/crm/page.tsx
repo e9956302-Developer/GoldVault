@@ -12,6 +12,8 @@ import {
   ActionButton, ActionStack, ConfirmAction, DetailsDialog, IconCheck,
   ListEmpty, ListLoading, ToneBadge,
 } from '@/components/record-actions';
+import { NumericInput } from '@/components/numeric-input';
+import { numericFieldErrors } from '@/lib/numeric';
 
 // CRM — Reminders & Messages (spec 9.9). Everything is generated from data
 // the system already holds. Until the company connects its own WhatsApp/SMS
@@ -181,6 +183,8 @@ export default function CrmPage() {
   }, [loadTemplates, loadLog, loadFollowups, loadOccasions]);
 
   async function saveTemplate(e?: React.FormEvent) {
+    e?.preventDefault();
+    { const numErrs = numericFieldErrors(); if (numErrs.length) { setError(numErrs.join(' ')); return; } }
     e?.preventDefault();
     if (!tplBody.trim()) { setError('Enter the message text first.'); return; }
     setTplBusy(true); setError(''); setNotice('');
@@ -531,7 +535,7 @@ export default function CrmPage() {
         <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'end', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
           <div className="gv-field" style={{ marginBottom: 0, width: '10rem' }}>
             <label>No movement for (days)</label>
-            <input type="number" min="1" value={days} onChange={(e) => setDays(e.target.value)} />
+            <NumericInput kind="count" label="No movement for (days)" min="1" value={days} onChange={(e) => setDays(e.target.value)} />
           </div>
           <button className="gv-btn-secondary" onClick={() => { setFollowups(null); setFuFilter(''); loadFollowups(days); }}>Refresh list</button>
         </div>

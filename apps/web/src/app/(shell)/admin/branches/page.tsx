@@ -12,6 +12,8 @@ import {
 import { useSuggestedCode } from '@/components/suggested-code';
 import { CompanyPicker, type CompanyOption } from '@/components/company-picker';
 import { SummaryStrip } from '@/components/summary-strip';
+import { NumericInput } from '@/components/numeric-input';
+import { numericFieldErrors } from '@/lib/numeric';
 
 // SaaS Admin portal — Branches (owner plan, 11 Dec 2026): the single
 // home for adding/editing/deleting/suspending a branch against a
@@ -305,6 +307,8 @@ export default function AdminBranchesPage() {
 
   async function createBranch(e: React.FormEvent) {
     e.preventDefault();
+    { const numErrs = numericFieldErrors(); if (numErrs.length) { setError(numErrs.join(' ')); return; } }
+    e.preventDefault();
     if (!createCompanyId) { setError('Select a company.'); return; }
     if (!createName.trim()) { setError('Branch name is required.'); return; }
     if (!createCode.code.trim()) { setError('Branch code is required.'); return; }
@@ -349,6 +353,8 @@ export default function AdminBranchesPage() {
   }
 
   async function saveEdit(e: React.FormEvent) {
+    e.preventDefault();
+    { const numErrs = numericFieldErrors(); if (numErrs.length) { setError(numErrs.join(' ')); return; } }
     e.preventDefault();
     if (!editing) return;
     if (!editName.trim()) { setError('Branch name is required.'); return; }
@@ -762,7 +768,7 @@ export default function AdminBranchesPage() {
               </p>
               <div className="gv-field">
                 <label>Months to add</label>
-                <input type="number" min={1} max={24} step={1} value={extendMonths} onChange={(e) => setExtendMonths(e.target.value)} />
+                <NumericInput kind="count" label="Months to add" min={1} max={24} value={extendMonths} onChange={(e) => setExtendMonths(e.target.value)} />
               </div>
             </>
           )}

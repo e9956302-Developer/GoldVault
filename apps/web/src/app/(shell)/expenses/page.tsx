@@ -13,6 +13,8 @@ import {
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { SummaryStrip } from '@/components/summary-strip';
 import { PrintButton } from '@/components/print-button';
+import { NumericInput } from '@/components/numeric-input';
+import { numericFieldErrors } from '@/lib/numeric';
 
 // Expenses (EXP / EXPR) and Gold Expenses (GE / GER) — spec section 5.
 // Expenses are shop costs: posting moves cash (and/or gold) OUT of the
@@ -285,6 +287,7 @@ export default function ExpensesPage() {
   }
 
   function validateForm(): Record<string, unknown> | null {
+    { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return null; } }
     if (!editingId && !fBranchId) { fail('Choose the branch.'); return null; }
     if (!fDate) { fail('Choose the document date.'); return null; }
     if (fDate > today()) { fail('The document date cannot be in the future.'); return null; }
@@ -645,12 +648,12 @@ export default function ExpensesPage() {
               <>
                 <div className="gv-field">
                   <label>Amount paid out (Rs)</label>
-                  <input ref={amountRef} data-hotkey="received" inputMode="decimal" value={fAmount} onChange={(e) => setFAmount(e.target.value)} placeholder="0.00"
+                  <NumericInput kind="amount" label="Amount paid out (Rs)" ref={amountRef} data-hotkey="received" value={fAmount} onChange={(e) => setFAmount(e.target.value)} placeholder="0.00"
                     onKeyDown={enterTo(goldWeightRef)} />
                 </div>
                 <div className="gv-field">
                   <label>Gold paid out (g, optional)</label>
-                  <input ref={goldWeightRef} inputMode="decimal" value={fGoldWeight} onChange={(e) => setFGoldWeight(e.target.value)} placeholder="0.000"
+                  <NumericInput kind="gold" label="Gold paid out (g, optional)" ref={goldWeightRef} value={fGoldWeight} onChange={(e) => setFGoldWeight(e.target.value)} placeholder="0.000"
                     onKeyDown={enterTo(descRef)} />
                 </div>
               </>
@@ -659,12 +662,12 @@ export default function ExpensesPage() {
               <>
                 <div className="gv-field">
                   <label>Gold weight paid out (g)</label>
-                  <input ref={goldWeightRef} inputMode="decimal" value={fGoldWeight} onChange={(e) => setFGoldWeight(e.target.value)} placeholder="0.000"
+                  <NumericInput kind="gold" label="Gold weight paid out (g)" ref={goldWeightRef} value={fGoldWeight} onChange={(e) => setFGoldWeight(e.target.value)} placeholder="0.000"
                     onKeyDown={enterTo(goldRateRef)} />
                 </div>
                 <div className="gv-field">
                   <label>Gold rate (Rs per gram)</label>
-                  <input ref={goldRateRef} inputMode="decimal" value={fGoldRate} onChange={(e) => setFGoldRate(e.target.value)} placeholder="0.00"
+                  <NumericInput kind="rate" label="Gold rate (Rs per gram)" ref={goldRateRef} value={fGoldRate} onChange={(e) => setFGoldRate(e.target.value)} placeholder="0.00"
                     onKeyDown={enterTo(descRef)} />
                   {equivalentPreview !== null && (
                     <span className="gv-muted" style={{ fontSize: '0.85rem' }}>

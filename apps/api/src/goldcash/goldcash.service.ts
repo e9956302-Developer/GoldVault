@@ -7,13 +7,18 @@ import { goldCashDeltas } from '../posting/gold-cash.formula';
 import { dAdd, dIsZero, dNeg, GOLD_SCALE, MONEY_SCALE } from '../posting/dec';
 import { vDocDate, vNonNeg } from '../common/validate';
 import { AuthedUser } from '../auth/auth.types';
-import { requireRight } from '../auth/rights';
+import { hasRight, requireRight } from '../auth/rights';
 
 const PREFIX = { receive: 'GR', payment: 'GP' } as const;
 const RETURN_PREFIX = { receive: 'GRR', payment: 'GPR' } as const;
 
 /**
  * Gold/Cash Receive & Payment (spec sections 4/5A; conversion decision 21).
+ * Receive and Payment are separate pages/grants (owner, 16 Dec 2026):
+ * every action requires gold_cash.<kind>.<action> for the document's own
+ * direction — a Receive grant can never create/post/return/view a
+ * Payment document and vice versa. Legacy combined gold_cash.* holders
+ * were copied to both directions by migration 0050.
  * Posted documents are never edited: correction = a Return document that
  * negates the RECORDED posted deltas of the original (section 5A), so the
  * reversal is exact whatever the balance has done since.
@@ -34,6 +39,16 @@ export class GoldCashService {
     };
   }
 
+
+  private right(kind: string, action: string): string {
+    return `gold_cash.${kind}.${action}`;
+  }
+  private requireKind(user: AuthedUser, kind: string, action: string): void {
+    if (kind !== 'receive' && kind !== 'payment') {
+      throw new BadRequestException(`Unknown Gold/Cash kind: ${kind}`);
+    }
+    requireRight(user, this.right(kind, action));
+  }
 
   /** Tenant isolation (Lane A1): RLS is ENABLEd, not FORCEd, and the app
    *  connects as table owner, so only an explicit company_id predicate
@@ -64,7 +79,9 @@ export class GoldCashService {
   }
 
   async create(user: AuthedUser, dto: any) {
-    requireRight(user, 'gold_cash.create');
+    // .add is implied by legacy .create/.manage (hasRight derivation),
+    // so action-ticked and legacy holders both pass — direction only.
+    this.requireKind(user, dto.kind, 'add');
     this.validateWrite(dto);
     return this.db.withTenant(user.companyId, async (client) => {
       await this.assertOwned(client, user.companyId, 'branches', dto.branchId, 'Branch');
@@ -87,11 +104,11 @@ export class GoldCashService {
   }
 
   async post(user: AuthedUser, id: string) {
-    requireRight(user, 'gold_cash.post');
     return this.db.withTenant(user.companyId, async (client) => {
       const docRes = await client.query('SELECT * FROM gold_cash_documents WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL FOR UPDATE', [id, user.companyId]);
       const doc = docRes.rows[0];
       if (!doc) throw new NotFoundException('Document not found');
+      this.requireKind(user, doc.kind, 'post');
       if (doc.status !== 'draft') throw new BadRequestException('Only a draft can be posted');
       if (doc.is_return) throw new BadRequestException('Return documents are posted through the return action');
 
@@ -135,12 +152,12 @@ export class GoldCashService {
 
   /** Full return of a posted document (spec section 5A): posts the exact inverse. */
   async returnDocument(user: AuthedUser, originalId: string, dto: { docDate: string; counterSessionId?: string; narration?: string }) {
-    requireRight(user, 'gold_cash.return');
     vDocDate(dto.docDate);
     return this.db.withTenant(user.companyId, async (client) => {
       const origRes = await client.query('SELECT * FROM gold_cash_documents WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL FOR UPDATE', [originalId, user.companyId]);
       const orig = origRes.rows[0];
       if (!orig) throw new NotFoundException('Original document not found');
+      this.requireKind(user, orig.kind, 'return');
       if (orig.status !== 'posted' || orig.is_return) throw new BadRequestException('Only a posted document can be returned');
       const existing = await client.query(
         "SELECT id FROM gold_cash_documents WHERE original_document_id = $1 AND company_id = $2 AND is_return = true AND status = 'posted'",
@@ -190,6 +207,17 @@ export class GoldCashService {
   }
 
   async list(user: AuthedUser, filter: { kind?: string; status?: string; deleted?: boolean } = {}) {
+    // Direction view grants decide what the list may show: an explicit
+    // kind needs that direction's .view; no kind returns only the
+    // directions the account may view (never the other page's rows).
+    let kinds: string[];
+    if (filter.kind) {
+      this.requireKind(user, filter.kind, 'view');
+      kinds = [filter.kind];
+    } else {
+      kinds = ['receive', 'payment'].filter((k) => hasRight(user, this.right(k, 'view')));
+      if (kinds.length === 0) requireRight(user, 'gold_cash.receive.view'); // throws, naming a right
+    }
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT d.id, d.kind, d.party_id, p.name AS party_name, d.company_doc_no, d.branch_serial_no, d.doc_date, d.status,
@@ -197,10 +225,10 @@ export class GoldCashService {
                 d.is_return, d.original_document_id, d.deleted_at, d.delete_reason
            FROM gold_cash_documents d JOIN parties p ON p.id = d.party_id AND p.company_id = d.company_id
           WHERE ($3::boolean AND d.deleted_at IS NOT NULL OR NOT $3::boolean AND d.deleted_at IS NULL)
-            AND ($1::text IS NULL OR d.kind = $1) AND ($2::text IS NULL OR d.status = $2)
+            AND d.kind = ANY($1::text[]) AND ($2::text IS NULL OR d.status = $2)
             AND d.company_id = $4
           ORDER BY d.created_at DESC LIMIT 100`,
-        [filter.kind ?? null, filter.status ?? null, !!filter.deleted, user.companyId],
+        [kinds, filter.status ?? null, !!filter.deleted, user.companyId],
       );
       return res.rows;
     });
@@ -219,6 +247,7 @@ export class GoldCashService {
         [id, user.companyId],
       );
       if (!res.rows[0]) throw new NotFoundException('Document not found');
+      this.requireKind(user, res.rows[0].kind, 'view');
       return res.rows[0];
     });
   }
@@ -233,10 +262,10 @@ export class GoldCashService {
   }
 
   async update(user: AuthedUser, id: string, dto: any) {
-    requireRight(user, 'gold_cash.create');
     this.validateWrite(dto);
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await this.loadDraft(client, user.companyId, id);
+      this.requireKind(user, doc.kind, 'edit');
       await this.assertOwned(client, user.companyId, 'parties', dto.partyId, 'Party');
       if (dto.counterSessionId) await this.assertOwned(client, user.companyId, 'counter_sessions', dto.counterSessionId, 'Counter session');
       await client.query(
@@ -256,10 +285,10 @@ export class GoldCashService {
   }
 
   async delete(user: AuthedUser, id: string, reason: string) {
-    requireRight(user, 'gold_cash.create');
     if (!reason?.trim()) throw new BadRequestException('A reason is required to delete a document');
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await this.loadDraft(client, user.companyId, id);
+      this.requireKind(user, doc.kind, 'delete');
       await client.query(
         'UPDATE gold_cash_documents SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1 AND company_id = $4',
         [id, user.employeeId, reason, user.companyId],
@@ -270,10 +299,10 @@ export class GoldCashService {
   }
 
   async restore(user: AuthedUser, id: string) {
-    requireRight(user, 'gold_cash.create');
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query('SELECT * FROM gold_cash_documents WHERE id = $1 AND company_id = $2 FOR UPDATE', [id, user.companyId]);
       if (!res.rows[0] || !res.rows[0].deleted_at) throw new NotFoundException('Deleted document not found');
+      this.requireKind(user, res.rows[0].kind, 'restore');
       await client.query(
         'UPDATE gold_cash_documents SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND company_id = $2',
         [id, user.companyId],

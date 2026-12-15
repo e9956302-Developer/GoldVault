@@ -11,6 +11,8 @@ import {
 } from '@/components/record-actions';
 import { useSuggestedCode } from '@/components/suggested-code';
 import { SummaryStrip } from '@/components/summary-strip';
+import { NumericInput } from '@/components/numeric-input';
+import { numericFieldErrors } from '@/lib/numeric';
 
 interface Company {
   id: string;
@@ -206,6 +208,8 @@ export default function AdminCompaniesPage() {
   }
 
   async function createCompany(e: React.FormEvent) {
+    e.preventDefault();
+    { const numErrs = numericFieldErrors(); if (numErrs.length) { setError(numErrs.join(' ')); return; } }
     e.preventDefault();
     if (!form.name.trim()) { setError('Company name is required.'); return; }
     if (!form.branchName.trim()) { setError('Branch name is required.'); return; }
@@ -1016,7 +1020,7 @@ export default function AdminCompaniesPage() {
                               </p>
                               <div className="gv-field">
                                 <label>Days to add</label>
-                                <input type="number" min={1} max={366} step={1} value={extendDays} onChange={(e) => setExtendDays(e.target.value)} placeholder="e.g. 30" />
+                                <NumericInput kind="count" label="Days to add" min={1} max={366} value={extendDays} onChange={(e) => setExtendDays(e.target.value)} placeholder="e.g. 30" />
                               </div>
                               <div className="gv-field">
                                 <label>Reason (recorded in the audit log)</label>

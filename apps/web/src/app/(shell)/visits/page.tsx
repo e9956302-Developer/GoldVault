@@ -37,7 +37,8 @@ const ENTRY_TYPES: { href: string; label: string; family: string }[] = [
   { href: '/gold-cast-jewellery', label: 'Gold Cast Jewellery', family: 'gold_cast_jewellery' },
   { href: '/jewellery-order', label: 'Jewellery Order', family: 'jewellery_order' },
   { href: '/jewellery-receive', label: 'Jewellery Receive', family: 'jewellery_receive' },
-  { href: '/gold-cash', label: 'Gold / Cash', family: 'gold_cash' },
+  { href: '/gold-cash/receive', label: 'Gold/Cash Receive', family: 'gold_cash.receive' },
+  { href: '/gold-cash/payment', label: 'Gold/Cash Payment', family: 'gold_cash.payment' },
   { href: '/old-gold-purchase', label: 'Old Gold Purchase', family: 'old_gold_purchase' },
   { href: '/sales', label: 'Sales', family: 'ready_made_sales' },
 ];
@@ -48,7 +49,7 @@ const DOC_HREF: Record<string, string> = {
   gold_cast_jewellery: '/gold-cast-jewellery', gold_cast_jewellery_return: '/gold-cast-jewellery',
   jewellery_order: '/jewellery-order', jewellery_order_return: '/jewellery-order',
   jewellery_receive: '/jewellery-receive', jewellery_receive_return: '/jewellery-receive',
-  gold_cash: '/gold-cash', gold_cash_return: '/gold-cash',
+  gold_cash: '/gold-cash/receive', gold_cash_return: '/gold-cash/receive',
   old_gold_purchase: '/old-gold-purchase', old_gold_purchase_return: '/old-gold-purchase',
   ready_made_sale: '/sales', ready_made_sale_return: '/sales',
 };
@@ -198,7 +199,10 @@ export default function VisitsPage() {
     v.status === 'open' && !v.deleted_at
       ? ENTRY_TYPES.filter((t) =>
           rights !== null && !rights.includes('*')
-          && rights.some((k) => k === t.family || k.startsWith(`${t.family}.`)))
+          && (rights.some((k) => k === t.family || k.startsWith(`${t.family}.`))
+            // Legacy gold_cash.* holders keep both directions.
+            || (t.family.startsWith('gold_cash.') && rights.some((k) => k.startsWith('gold_cash.')
+              && !k.startsWith('gold_cash.receive.') && !k.startsWith('gold_cash.payment.')))))
       : [];
 
   const addEntryLinks = (v: Visit) => (
@@ -450,7 +454,12 @@ export default function VisitsPage() {
                         <ActionStack>
                           {DOC_HREF[e.doc_type] && (
                             <ActionButton action="open"
-                              onClick={() => { window.location.href = `${DOC_HREF[e.doc_type]}?doc=${e.document_id}`; }}>
+                              onClick={() => {
+                                const href = e.doc_type.startsWith('gold_cash')
+                                  && (/payment/i.test(e.type_label ?? '') || /^GP/.test(e.document_no ?? ''))
+                                  ? '/gold-cash/payment' : DOC_HREF[e.doc_type];
+                                window.location.href = `${href}?doc=${e.document_id}`;
+                              }}>
                               Open
                             </ActionButton>
                           )}

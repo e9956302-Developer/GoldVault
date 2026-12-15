@@ -10,6 +10,8 @@ import {
   ActionButton, ConfirmAction, DeletedBadge, DetailsDialog,
   InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle,
 } from '@/components/record-actions';
+import { NumericInput } from '@/components/numeric-input';
+import { numericFieldErrors } from '@/lib/numeric';
 
 interface Party {
   id: string;
@@ -98,6 +100,8 @@ export default function PartiesPage() {
   function set<K extends keyof typeof form>(k: K, v: any) { setForm((f) => ({ ...f, [k]: v })); }
 
   async function save(e: React.FormEvent) {
+    e.preventDefault();
+    { const numErrs = numericFieldErrors(); if (numErrs.length) { setError(numErrs.join(' ')); return; } }
     e.preventDefault();
     if (!form.name.trim()) { setError('Name is required.'); return; }
     const mobileDigits = form.mobile.replace(/[\s+\-]/g, '');
@@ -315,8 +319,8 @@ export default function PartiesPage() {
             <>
               <h4 style={{ margin: '0.25rem 0 0.5rem' }}>Opening balance</h4>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(15rem, 100%), 1fr))', gap: '0 1rem' }}>
-                <div className="gv-field"><label>Opening amount (Rs)</label><input inputMode="decimal" value={opening.amount} onChange={(e) => setOpening((o) => ({ ...o, amount: e.target.value }))} /></div>
-                <div className="gv-field"><label>Opening gold (g)</label><input inputMode="decimal" value={opening.gold} onChange={(e) => setOpening((o) => ({ ...o, gold: e.target.value }))} /></div>
+                <div className="gv-field"><label>Opening amount (Rs)</label><NumericInput kind="signedAmount" label="Opening amount (Rs)" value={opening.amount} onChange={(e) => setOpening((o) => ({ ...o, amount: e.target.value }))} /></div>
+                <div className="gv-field"><label>Opening gold (g)</label><NumericInput kind="signedGold" label="Opening gold (g)" value={opening.gold} onChange={(e) => setOpening((o) => ({ ...o, gold: e.target.value }))} /></div>
               </div>
               <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
                 <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>

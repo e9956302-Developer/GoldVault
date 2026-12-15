@@ -13,6 +13,8 @@ import { PrintButton } from '@/components/print-button';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
 import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
+import { NumericInput } from '@/components/numeric-input';
+import { numericFieldErrors } from '@/lib/numeric';
 
 // Stock Conversion (SC / SCR) — spec section 5, generalized by decision 24.
 // One document carries TWO line sets in a single branch: OUT lines (stock
@@ -286,6 +288,7 @@ export default function StockConversionsPage() {
   }
 
   function validateForm(): Record<string, unknown> | null {
+    { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return null; } }
     if (!editingId && !fBranchId) { fail('Choose the branch.'); return null; }
     if (!fDate) { fail('Choose the document date.'); return null; }
     if (fDate > today()) { fail('The document date cannot be in the future.'); return null; }
@@ -494,8 +497,8 @@ export default function StockConversionsPage() {
                       {products.map((p) => <option key={p.id} value={p.id}>{p.name}{p.sku ? ` — ${p.sku}` : ''}</option>)}
                     </select>
                   </td>
-                  <td><input inputMode="decimal" value={l.qty} onChange={(e) => updateLine(setter, l.key, { qty: e.target.value })} placeholder="0.000" style={cellInput} onKeyDown={lineEnter(which)} /></td>
-                  <td><input inputMode="decimal" value={l.weight} onChange={(e) => updateLine(setter, l.key, { weight: e.target.value })} placeholder="0.000" style={cellInput} onKeyDown={lineEnter(which)} /></td>
+                  <td><NumericInput kind="qty" label="Quantity" value={l.qty} onChange={(e) => updateLine(setter, l.key, { qty: e.target.value })} placeholder="0.000" style={cellInput} onKeyDown={lineEnter(which)} /></td>
+                  <td><NumericInput kind="weight" label="Weight (g)" value={l.weight} onChange={(e) => updateLine(setter, l.key, { weight: e.target.value })} placeholder="0.000" style={cellInput} onKeyDown={lineEnter(which)} /></td>
                   <td>
                     <button type="button" className="gv-btn-secondary" disabled={lines.length <= 1} onClick={() => removeLine(setter, l.key)}>Remove</button>
                   </td>

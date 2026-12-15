@@ -11,6 +11,8 @@ import {
   InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle,
   ToneBadge, useEscapeClose,
 } from '@/components/record-actions';
+import { NumericInput } from '@/components/numeric-input';
+import { numericFieldErrors } from '@/lib/numeric';
 
 interface Counter {
   id: string;
@@ -108,6 +110,8 @@ export default function CountersPage() {
 
   async function create(e: React.FormEvent) {
     e.preventDefault();
+    { const numErrs = numericFieldErrors(); if (numErrs.length) { setError(numErrs.join(' ')); return; } }
+    e.preventDefault();
     if (newName.trim() === '') { setError('Enter the counter name.'); return; }
     setBusy(true); setError(''); setNotice('');
     try {
@@ -117,6 +121,7 @@ export default function CountersPage() {
   }
 
   async function open(c: Counter) {
+    { const numErrs = numericFieldErrors(); if (numErrs.length) { setError(numErrs.join(' ')); return; } }
     const f = openForm[c.id] ?? { gold: '0', cash: '0' };
     const g = f.gold.trim() === '' ? 0 : Number(f.gold);
     const ca = f.cash.trim() === '' ? 0 : Number(f.cash);
@@ -132,6 +137,7 @@ export default function CountersPage() {
   }
 
   async function close(c: Counter) {
+    { const numErrs = numericFieldErrors(); if (numErrs.length) { setError(numErrs.join(' ')); return; } }
     const f = closeForm[c.open_session_id!] ?? { gold: '', cash: '', note: '' };
     const g = f.gold.trim() === '' ? 0 : Number(f.gold);
     const ca = f.cash.trim() === '' ? 0 : Number(f.cash);
@@ -468,8 +474,8 @@ export default function CountersPage() {
                     </ActionStack>
                   ) : panelId === c.id && !c.open_session_id ? (
                     <div style={{ minWidth: 'min(14rem, 70vw)', whiteSpace: 'normal' }}>
-                      <input autoFocus inputMode="decimal" aria-label="Opening gold in grams" placeholder="Opening gold (g)" value={of.gold} onChange={(e) => setOpenForm((s) => ({ ...s, [c.id]: { ...of, gold: e.target.value } }))} style={{ ...panelInput, marginBottom: '0.45rem' }} />
-                      <input inputMode="decimal" aria-label="Opening cash in rupees" placeholder="Opening cash (Rs)" value={of.cash} onChange={(e) => setOpenForm((s) => ({ ...s, [c.id]: { ...of, cash: e.target.value } }))} style={{ ...panelInput, marginBottom: '0.45rem' }} />
+                      <NumericInput kind="gold" label="Opening gold in grams" autoFocus aria-label="Opening gold in grams" placeholder="Opening gold (g)" value={of.gold} onChange={(e) => setOpenForm((s) => ({ ...s, [c.id]: { ...of, gold: e.target.value } }))} style={{ ...panelInput, marginBottom: '0.45rem' }} />
+                      <NumericInput kind="amount" label="Opening cash in rupees" aria-label="Opening cash in rupees" placeholder="Opening cash (Rs)" value={of.cash} onChange={(e) => setOpenForm((s) => ({ ...s, [c.id]: { ...of, cash: e.target.value } }))} style={{ ...panelInput, marginBottom: '0.45rem' }} />
                       <ActionStack>
                         <ActionButton action="openSession" disabled={busy} onClick={() => void open(c)}>
                           
@@ -483,8 +489,8 @@ export default function CountersPage() {
                     </div>
                   ) : panelId === c.id && c.open_session_id ? (
                     <div style={{ minWidth: 'min(14rem, 70vw)', whiteSpace: 'normal' }}>
-                      <input autoFocus inputMode="decimal" aria-label="Counted gold in grams" placeholder="Counted gold (g)" value={cf.gold} onChange={(e) => setCloseForm((s) => ({ ...s, [c.open_session_id!]: { ...cf, gold: e.target.value } }))} style={{ ...panelInput, marginBottom: '0.45rem' }} />
-                      <input inputMode="decimal" aria-label="Counted cash in rupees" placeholder="Counted cash (Rs)" value={cf.cash} onChange={(e) => setCloseForm((s) => ({ ...s, [c.open_session_id!]: { ...cf, cash: e.target.value } }))} style={{ ...panelInput, marginBottom: '0.45rem' }} />
+                      <NumericInput kind="gold" label="Counted gold in grams" autoFocus aria-label="Counted gold in grams" placeholder="Counted gold (g)" value={cf.gold} onChange={(e) => setCloseForm((s) => ({ ...s, [c.open_session_id!]: { ...cf, gold: e.target.value } }))} style={{ ...panelInput, marginBottom: '0.45rem' }} />
+                      <NumericInput kind="amount" label="Counted cash in rupees" aria-label="Counted cash in rupees" placeholder="Counted cash (Rs)" value={cf.cash} onChange={(e) => setCloseForm((s) => ({ ...s, [c.open_session_id!]: { ...cf, cash: e.target.value } }))} style={{ ...panelInput, marginBottom: '0.45rem' }} />
                       <input aria-label="Difference note" placeholder="Difference note (if any)" value={cf.note} onChange={(e) => setCloseForm((s) => ({ ...s, [c.open_session_id!]: { ...cf, note: e.target.value } }))} style={{ ...panelInput, marginBottom: '0.45rem' }} />
                       <ActionStack>
                         <ActionButton action="closeSession" disabled={busy} onClick={() => {

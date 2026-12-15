@@ -13,6 +13,8 @@ import {
   InlineDeleteConfirm, ListEmpty, ListLoading,
   ShowDeletedToggle, ToneBadge,
 } from '@/components/record-actions';
+import { NumericInput } from '@/components/numeric-input';
+import { numericFieldErrors } from '@/lib/numeric';
 
 // Transfers (spec sections 9.3 + 9.5). Two entities on one page, each
 // with its own Create New / Existing tab pair (owner rule, 10 Dec 2026),
@@ -285,6 +287,7 @@ export default function TransfersPage() {
   }
 
   function validateForm(): Record<string, unknown> | null {
+    { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return null; } }
     if (!fFromBranchId || !fToBranchId) { fail('Choose the source and destination branches.'); return null; }
     if (fFromBranchId === fToBranchId) { fail('Source and destination branches must differ.'); return null; }
     if (!fDate) { fail('Choose the document date.'); return null; }
@@ -435,6 +438,7 @@ export default function TransfersPage() {
   }
 
   function validateCtForm(): Record<string, unknown> | null {
+    { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return null; } }
     if (!ctBranchId) { fail('Choose the branch.'); return null; }
     if (!ctFromSessionId || !ctToSessionId) { fail('Choose both counters — each needs an open session.'); return null; }
     if (ctFromSessionId === ctToSessionId) { fail('Source and destination counters must differ.'); return null; }
@@ -737,8 +741,8 @@ export default function TransfersPage() {
                         {products.map((p) => <option key={p.id} value={p.id}>{p.name}{p.sku ? ` (${p.sku})` : ''}</option>)}
                       </select>
                     </td>
-                    <td><input ref={rowRef(i, 'qty')} inputMode="decimal" value={l.qty} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, qty: e.target.value } : x))} onKeyDown={enterToRow(i, 'weight')} style={inputStyle} placeholder="0.00" /></td>
-                    <td><input ref={rowRef(i, 'weight')} inputMode="decimal" value={l.weight} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, weight: e.target.value } : x))} onKeyDown={(e) => { if (e.key !== 'Enter') return; e.preventDefault(); if (i < lines.length - 1) focusRow(i + 1, 'product'); else addLineAndFocus(); }} style={inputStyle} placeholder="0.000" /></td>
+                    <td><NumericInput kind="qty" label="Quantity" ref={rowRef(i, 'qty')} value={l.qty} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, qty: e.target.value } : x))} onKeyDown={enterToRow(i, 'weight')} style={inputStyle} placeholder="0.00" /></td>
+                    <td><NumericInput kind="weight" label="Weight (g)" ref={rowRef(i, 'weight')} value={l.weight} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, weight: e.target.value } : x))} onKeyDown={(e) => { if (e.key !== 'Enter') return; e.preventDefault(); if (i < lines.length - 1) focusRow(i + 1, 'product'); else addLineAndFocus(); }} style={inputStyle} placeholder="0.000" /></td>
                     <td>
                       <button type="button" className="gv-btn-secondary" disabled={lines.length === 1} onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}>Remove</button>
                     </td>
@@ -980,9 +984,9 @@ export default function TransfersPage() {
                     <tr key={l.id}>
                       <td>{l.product_name}{l.product_sku ? ` (${l.product_sku})` : ''}</td>
                       <td className="gv-num">{fmtQty(l.qty)}</td>
-                      <td><input inputMode="decimal" value={r.qty} onChange={(e) => setReceiveLines((s) => ({ ...s, [l.id]: { ...r, qty: e.target.value } }))} style={inputStyle} /></td>
+                      <td><NumericInput kind="qty" label="Qty" value={r.qty} onChange={(e) => setReceiveLines((s) => ({ ...s, [l.id]: { ...r, qty: e.target.value } }))} style={inputStyle} /></td>
                       <td className="gv-num">{fmtGold(l.weight)}</td>
-                      <td><input inputMode="decimal" value={r.weight} onChange={(e) => setReceiveLines((s) => ({ ...s, [l.id]: { ...r, weight: e.target.value } }))} style={inputStyle} /></td>
+                      <td><NumericInput kind="weight" label="Weight" value={r.weight} onChange={(e) => setReceiveLines((s) => ({ ...s, [l.id]: { ...r, weight: e.target.value } }))} style={inputStyle} /></td>
                       <td>{short && <ToneBadge tone="danger">Shortage</ToneBadge>}</td>
                     </tr>
                   );
@@ -1101,11 +1105,11 @@ export default function TransfersPage() {
             </div>
             <div className="gv-field">
               <label>Gold (g)</label>
-              <input ref={(el) => { ctGoldRef.current = el; }} inputMode="decimal" value={ctGold} onChange={(e) => setCtGold(e.target.value)} onKeyDown={enterTo(ctCashRef)} placeholder="0.000" />
+              <NumericInput kind="gold" label="Gold (g)" ref={(el) => { ctGoldRef.current = el; }} value={ctGold} onChange={(e) => setCtGold(e.target.value)} onKeyDown={enterTo(ctCashRef)} placeholder="0.000" />
             </div>
             <div className="gv-field">
               <label>Cash (Rs)</label>
-              <input ref={(el) => { ctCashRef.current = el; }} inputMode="decimal" value={ctCash} onChange={(e) => setCtCash(e.target.value)} onKeyDown={enterTo(ctNarrationRef)} placeholder="0.00" />
+              <NumericInput kind="amount" label="Cash (Rs)" ref={(el) => { ctCashRef.current = el; }} value={ctCash} onChange={(e) => setCtCash(e.target.value)} onKeyDown={enterTo(ctNarrationRef)} placeholder="0.00" />
             </div>
             <div className="gv-field">
               <label>Narration</label>

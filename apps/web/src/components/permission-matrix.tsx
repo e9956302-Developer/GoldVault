@@ -51,7 +51,7 @@ function actionsForPage(pageKey: string): PermissionAction[] {
 // Same bands/order as SaaS Admin Plans page-grants.
 const BANDS: { name: string; pageKeys: string[] }[] = [
   { name: 'Overview', pageKeys: ['dashboard'] },
-  { name: 'Counter & Sales', pageKeys: ['ready_made_sales.counter', 'old_gold_purchase', 'gold_cash', 'counter_transfer'] },
+  { name: 'Counter & Sales', pageKeys: ['ready_made_sales.counter', 'old_gold_purchase', 'gold_cash.receive', 'gold_cash.payment', 'counter_transfer'] },
   { name: 'Gold Work', pageKeys: ['gold_cast', 'gold_cast_jewellery', 'jewellery_order', 'jewellery_receive', 'gold_conversion', 'melting_refining'] },
   { name: 'Workshop & Repairs', pageKeys: ['workshop.job_cards', 'workshop.karigar_balances', 'workshop.charges', 'workshop.loss_entries', 'repair_jobs'] },
   { name: 'Parties & Stock', pageKeys: ['stock_conversion', 'inter_branch_transfer', 'products.categories', 'products.products', 'ready_made_sales.stock_items', 'party_accounts'] },
@@ -68,13 +68,30 @@ export function grantedPages(modules: MatrixModule[]): MatrixPage[] {
   for (const m of modules) {
     if (!m.granted_to_company) continue;
     const list = m.pages?.length ? m.pages.filter((p) => p.granted_to_company) : [{ page_key: m.module_key, display_name: m.display_name, granted_to_company: true }];
-    for (const p of list) pages.push({
-      page_key: p.page_key,
-      // Products and Product Categories are separate pages (owner,
-      // 15 Dec 2026) — label the categories row by its page name.
-      display_name: p.page_key === 'products.categories' ? 'Product Categories' : p.display_name,
-      module_key: m.module_key,
-    });
+    for (const p of list) {
+      // Gold/Cash Receive and Payment are separate pages (owner,
+      // 16 Dec 2026): a legacy combined gold_cash registry page
+      // expands into the two direction rows until the registry split
+      // lands; split pages are labelled by direction.
+      if (p.page_key === 'gold_cash' && !list.some((x) => x.page_key.startsWith('gold_cash.'))) {
+        pages.push(
+          { page_key: 'gold_cash.receive', display_name: 'Gold/Cash Receive', module_key: m.module_key },
+          { page_key: 'gold_cash.payment', display_name: 'Gold/Cash Payment', module_key: m.module_key },
+        );
+        continue;
+      }
+      if (p.page_key === 'gold_cash') continue; // split pages present — drop legacy row
+      pages.push({
+        page_key: p.page_key,
+        // Products and Product Categories are separate pages (owner,
+        // 15 Dec 2026) — label the categories row by its page name.
+        display_name: p.page_key === 'products.categories' ? 'Product Categories'
+          : p.page_key === 'gold_cash.receive' ? 'Gold/Cash Receive'
+          : p.page_key === 'gold_cash.payment' ? 'Gold/Cash Payment'
+          : p.display_name,
+        module_key: m.module_key,
+      });
+    }
   }
   // Dashboard is in every package (owner, 15 Dec 2026): if the registry
   // response carries no dashboard page yet, the row still appears so it
@@ -88,10 +105,10 @@ export function grantedPages(modules: MatrixModule[]): MatrixPage[] {
 }
 
 // Pages whose Use/Manage are their own grant, not the shared module
-// one — Products and Product Categories are granted separately
-// (owner, 15 Dec 2026), so ticking Categories Use must not grant
-// Products Use or the other way round.
-const OWN_USE_MANAGE = new Set(['products.products', 'products.categories']);
+// one — Products/Product Categories (15 Dec 2026) and Gold/Cash
+// Receive/Payment (16 Dec 2026) are granted separately, so ticking
+// one direction's Use must not grant the other.
+const OWN_USE_MANAGE = new Set(['products.products', 'products.categories', 'gold_cash.receive', 'gold_cash.payment']);
 const keyOf = (page: MatrixPage, action: string) =>
   // Dashboard Use and View are the single dashboard.view grant.
   page.page_key === 'dashboard' ? 'dashboard.view'

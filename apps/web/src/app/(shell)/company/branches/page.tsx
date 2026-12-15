@@ -9,6 +9,8 @@ import {
   ActionButton, ActionStack, ConfirmAction, DetailsDialog,
   ListEmpty, ListLoading, StatusSwitch, ToneBadge,
 } from '@/components/record-actions';
+import { NumericInput } from '@/components/numeric-input';
+import { numericFieldErrors } from '@/lib/numeric';
 
 interface Branch {
   id: string;
@@ -120,6 +122,7 @@ export default function CompanyBranchesPage() {
   }, [loadRates]);
 
   async function saveRate(branchId: string) {
+    { const numErrs = numericFieldErrors(); if (numErrs.length) { setError(numErrs.join(' ')); return; } }
     const v = Number(rateInput);
     if (!rateInput.trim() || Number.isNaN(v) || v <= 0) { setError('Gold rate must be greater than 0.'); return; }
     setBusy(true); setError(''); setNotice('');
@@ -149,6 +152,8 @@ export default function CompanyBranchesPage() {
   useEffect(() => { load(); }, [load]);
 
   async function save(e: React.FormEvent) {
+    e.preventDefault();
+    { const numErrs = numericFieldErrors(); if (numErrs.length) { setError(numErrs.join(' ')); return; } }
     e.preventDefault();
     if (!editingId) return;
     if (!form.name.trim()) { setError('Branch name is required.'); return; }
@@ -313,7 +318,7 @@ export default function CompanyBranchesPage() {
                 <td>
                   {rateFormBranch === b.id ? (
                     <div style={{ minWidth: 'min(14rem, 70vw)', whiteSpace: 'normal' }}>
-                      <input autoFocus inputMode="decimal" aria-label={`New gold rate for ${b.name}, rupees per gram`} placeholder="Rs per gram" value={rateInput} onChange={(e) => setRateInput(e.target.value)} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%', marginBottom: '0.45rem' }} />
+                      <NumericInput kind="rate" label="New gold rate (Rs per gram)" autoFocus aria-label={`New gold rate for ${b.name}, rupees per gram`} placeholder="Rs per gram" value={rateInput} onChange={(e) => setRateInput(e.target.value)} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%', marginBottom: '0.45rem' }} />
                       <ActionStack>
                         <ActionButton action="confirm" disabled={busy} onClick={() => void saveRate(b.id)}>
                           

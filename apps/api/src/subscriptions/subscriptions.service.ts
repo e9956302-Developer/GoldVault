@@ -16,6 +16,7 @@ import {
   isKnownPageKey,
   pagesForModule,
 } from '../modules/page-registry';
+import { vAmount } from '../common/validate';
 
 export interface PlanInput {
   name: string;
@@ -112,9 +113,7 @@ export class SubscriptionsService {
     }
     if (!partial || dto.durationMonths !== undefined) this.assertDuration(dto.durationMonths);
     if (!partial || dto.price !== undefined) {
-      if (typeof dto.price !== 'number' || !Number.isFinite(dto.price) || dto.price < 0) {
-        throw new BadRequestException('price must be a non-negative number');
-      }
+      vAmount(dto.price, 'Price', { required: true });
     }
     if (dto.branchLimit !== undefined) this.assertPositiveInteger(dto.branchLimit, 'branchLimit');
     if (dto.employeeLimit !== undefined && dto.employeeLimit !== null) {

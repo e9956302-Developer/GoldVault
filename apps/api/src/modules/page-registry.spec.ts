@@ -39,6 +39,13 @@ describe('page registry', () => {
   it('derives module grants: at least one page granted grants the module', () => {
     expect(deriveModules(['hr_payroll.payroll'])).toEqual(['hr_payroll']);
     expect(deriveModules(['gold_cast', 'reports.registers'])).toEqual(['gold_cast', 'reports']);
+    // Gold/Cash split (owner, 16 Dec 2026): two pages, one module.
+    expect(MODULE_PAGES.gold_cash.map((p) => p.page_key))
+      .toEqual(['gold_cash.receive', 'gold_cash.payment']);
+    expect(deriveModules(['gold_cash.receive'])).toEqual(['gold_cash']);
+    expect(fullyIncludedModules(['gold_cash.receive'])).not.toContain('gold_cash');
+    expect(allPagesForModules(['gold_cash']))
+      .toEqual(['gold_cash.receive', 'gold_cash.payment']);
     expect(deriveModules([])).toEqual([]);
   });
 

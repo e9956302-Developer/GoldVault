@@ -15,6 +15,8 @@ import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
 import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
 import { useCompanyPages, sectionVisible } from '@/components/use-company-pages';
+import { NumericInput } from '@/components/numeric-input';
+import { numericFieldErrors } from '@/lib/numeric';
 
 // Ready-made Sales (spec section 9.2) + Return (section 5A) — SL / SLR,
 // over TAGGED stock items. Tagging an item brings it into branch stock
@@ -353,6 +355,8 @@ export default function SalesPage() {
   // ---------------- stock item tagging ----------------
   async function saveTag(e: React.FormEvent) {
     e.preventDefault();
+    { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return; } }
+    e.preventDefault();
     if (!tBranchId) { fail('Choose the branch for the new tag.'); return; }
     if (!tProductId) { fail('Choose the product for the new tag.'); return; }
     const gross = parseNum(tGross); const net = parseNum(tNet); const purity = parseNum(tPurity);
@@ -485,6 +489,7 @@ export default function SalesPage() {
   }
 
   function validateForm(): Record<string, unknown> | null {
+    { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return null; } }
     if (!editingId && !fBranchId) { fail('Choose the branch.'); return null; }
     if (!fDate) { fail('Choose the document date.'); return null; }
     if (fDate > today()) { fail('The document date cannot be in the future.'); return null; }
@@ -748,23 +753,23 @@ export default function SalesPage() {
             </div>
             <div className="gv-field">
               <label>Gross weight (g)</label>
-              <input inputMode="decimal" value={tGross} onChange={(e) => setTGross(e.target.value)} placeholder="0.000" />
+              <NumericInput kind="weight" label="Gross weight (g)" value={tGross} onChange={(e) => setTGross(e.target.value)} placeholder="0.000" />
             </div>
             <div className="gv-field">
               <label>Net weight (g)</label>
-              <input inputMode="decimal" value={tNet} onChange={(e) => setTNet(e.target.value)} placeholder="0.000" />
+              <NumericInput kind="weight" label="Net weight (g)" value={tNet} onChange={(e) => setTNet(e.target.value)} placeholder="0.000" />
             </div>
             <div className="gv-field">
               <label>Purity (of 96)</label>
-              <input inputMode="decimal" value={tPurity} onChange={(e) => setTPurity(e.target.value)} placeholder="e.g. 88 for 22k" />
+              <NumericInput kind="purity96" label="Purity (of 96)" value={tPurity} onChange={(e) => setTPurity(e.target.value)} placeholder="e.g. 88 for 22k" />
             </div>
             <div className="gv-field">
               <label>Labour (Rs)</label>
-              <input inputMode="decimal" value={tLabour} onChange={(e) => setTLabour(e.target.value)} placeholder="0.00" />
+              <NumericInput kind="amount" label="Labour (Rs)" value={tLabour} onChange={(e) => setTLabour(e.target.value)} placeholder="0.00" />
             </div>
             <div className="gv-field">
               <label>Stone charges (Rs)</label>
-              <input inputMode="decimal" value={tStones} onChange={(e) => setTStones(e.target.value)} placeholder="0.00" />
+              <NumericInput kind="amount" label="Stone charges (Rs)" value={tStones} onChange={(e) => setTStones(e.target.value)} placeholder="0.00" />
             </div>
           </div>
           <p className="gv-muted" style={{ fontSize: '0.85rem' }}>
@@ -982,11 +987,11 @@ export default function SalesPage() {
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field">
               <label>Received from the customer (Rs)</label>
-              <input ref={receivedRef} data-hotkey="received" inputMode="decimal" value={fReceivedAmount} onChange={(e) => setFReceivedAmount(e.target.value)} onKeyDown={enterTo(rateRef)} placeholder="0.00" />
+              <NumericInput kind="amount" label="Received from the customer (Rs)" ref={receivedRef} data-hotkey="received" value={fReceivedAmount} onChange={(e) => setFReceivedAmount(e.target.value)} onKeyDown={enterTo(rateRef)} placeholder="0.00" />
             </div>
             <div className="gv-field">
               <label>Gold rate (Rs per gram)</label>
-              <input ref={(el) => { rateRef.current = el; }} inputMode="decimal" value={fGoldRate} onChange={(e) => setFGoldRate(e.target.value)} onKeyDown={enterTo(narrationRef)} placeholder="0.00" />
+              <NumericInput kind="rate" label="Gold rate (Rs per gram)" ref={(el) => { rateRef.current = el; }} value={fGoldRate} onChange={(e) => setFGoldRate(e.target.value)} onKeyDown={enterTo(narrationRef)} placeholder="0.00" />
             </div>
             <div className="gv-field">
               <label>Narration</label>
@@ -1027,7 +1032,7 @@ export default function SalesPage() {
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(13rem, 100%), 1fr))', gap: '0 1rem', marginTop: '0.5rem' }}>
                   <div className="gv-field">
                     <label>Discount (Rs)</label>
-                    <input ref={i === 0 ? (el) => { discountRef.current = el; } : undefined} data-hotkey="discount" inputMode="decimal" value={l.discount} onChange={(e) => setLine(i, { discount: e.target.value })} placeholder="0.00" style={inputStyle} />
+                    <NumericInput kind="amount" label="Discount (Rs)" ref={i === 0 ? (el) => { discountRef.current = el; } : undefined} data-hotkey="discount" value={l.discount} onChange={(e) => setLine(i, { discount: e.target.value })} placeholder="0.00" style={inputStyle} />
                   </div>
                 </div>
                 <span className="gv-muted" style={{ fontSize: '0.9rem' }}>

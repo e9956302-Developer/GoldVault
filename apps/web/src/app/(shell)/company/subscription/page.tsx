@@ -8,6 +8,8 @@ import { SummaryStrip } from '@/components/summary-strip';
 import {
   ActionButton, ActionStack, DetailsDialog, ListEmpty, ListLoading,
 } from '@/components/record-actions';
+import { NumericInput } from '@/components/numeric-input';
+import { numericFieldErrors } from '@/lib/numeric';
 
 interface BranchSub {
   id: string | null;
@@ -273,6 +275,7 @@ export default function CompanySubscriptionPage() {
   }
 
   async function submitPayment(inv: CompanyInvoice) {
+    { const numErrs = numericFieldErrors(); if (numErrs.length) { setError(numErrs.join(' ')); return; } }
     const amount = Number(payAmount);
     if (!Number.isFinite(amount) || amount <= 0) {
       setError('Payment amount must be greater than zero.');
@@ -522,7 +525,7 @@ export default function CompanySubscriptionPage() {
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(14rem, 100%), 1fr))', gap: '0 1rem' }}>
                     <div className="gv-field">
                       <label>Amount (Rs)</label>
-                      <input type="number" min="0.01" step="0.01" value={payAmount} onChange={(e) => setPayAmount(e.target.value)} />
+                      <NumericInput kind="amount" label="Amount (Rs)" min="0.01" value={payAmount} onChange={(e) => setPayAmount(e.target.value)} />
                     </div>
                     <div className="gv-field">
                       <label>Method</label>

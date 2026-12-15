@@ -1848,3 +1848,8 @@ html[data-gv-theme="midnight"] .gv-profile-item-icon {
 .gv-visit-bar-spacer { flex: 1; }
 .gv-visit-bar-link { color: var(--gv-accent); white-space: nowrap; }
 .gv-visit-add-entry { display: flex; gap: 0.5rem; flex-wrap: wrap; margin: 0.6rem 0; }
+
+/* Numeric field checks (owner, 16 Dec 2026) */
+.gv-num-invalid { border-color: var(--gv-danger, #c0392b) !important; outline-color: var(--gv-danger, #c0392b); }
+.gv-num-error { display: block; margin-top: 0.25rem; font-size: 0.8rem; line-height: 1.3; color: var(--gv-danger, #c0392b); }
+td .gv-num-error { white-space: normal; }

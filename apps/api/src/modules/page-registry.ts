@@ -35,7 +35,13 @@ export const MODULE_PAGES: Record<string, ModulePage[]> = {
   gold_cast_jewellery: [{ page_key: 'gold_cast_jewellery', display_name: 'Gold Cast Jewellery' }],
   jewellery_order: [{ page_key: 'jewellery_order', display_name: 'Jewellery Order' }],
   jewellery_receive: [{ page_key: 'jewellery_receive', display_name: 'Jewellery Receive' }],
-  gold_cash: [{ page_key: 'gold_cash', display_name: 'Gold/Cash Receive & Payment' }],
+  // Gold/Cash Receive and Payment are separate pages/grants (owner,
+  // 16 Dec 2026): one module, two pages — a plan granting the module
+  // grants both pages; role/individual rights tick each direction.
+  gold_cash: [
+    { page_key: 'gold_cash.receive', display_name: 'Gold/Cash Receive' },
+    { page_key: 'gold_cash.payment', display_name: 'Gold/Cash Payment' },
+  ],
   // Customer Visits (owner, 16 Dec 2026): grouping layer over the
   // transaction families, in EVERY plan/package like Dashboard —
   // package availability unchanged; visits.* rights decide use.

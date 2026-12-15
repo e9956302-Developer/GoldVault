@@ -30,7 +30,8 @@ export const FAVOURITE_PAGES: FavouritePage[] = [
   { href: '/products/categories', label: 'Product Categories', page_key: 'products.categories' },
   { href: '/counters', label: 'Counters', page_key: null },
   { href: '/openings', label: 'Openings', page_key: null },
-  { href: '/gold-cash', label: 'Gold / Cash', page_key: 'gold_cash' },
+  { href: '/gold-cash/receive', label: 'Gold/Cash Receive', page_key: 'gold_cash.receive' },
+  { href: '/gold-cash/payment', label: 'Gold/Cash Payment', page_key: 'gold_cash.payment' },
   { href: '/visits', label: 'Customer Visits', page_key: 'visits' },
   { href: '/gold-cast', label: 'Gold Cast', page_key: 'gold_cast' },
   { href: '/gold-cast-jewellery', label: 'Gold Cast Jewellery', page_key: 'gold_cast_jewellery' },
@@ -84,6 +85,9 @@ const BY_PAGE_KEY = new Map(
 export function favouritePage(input: string | null | undefined): FavouritePage | null {
   if (!input) return null;
   const key = String(input).trim();
+  // Legacy combined Gold/Cash pin (pre-split) resolves to Receive so an
+  // existing favourite never disappears; new pins are per direction.
+  if (key === '/gold-cash' || key === 'gold_cash') return BY_HREF.get('/gold-cash/receive') ?? null;
   return BY_HREF.get(key) ?? BY_PAGE_KEY.get(key) ?? null;
 }
 
@@ -102,7 +106,8 @@ const MANAGEMENT_HREFS = new Set([
 
 const RIGHT_FAMILIES: Record<string, string[]> = {
   '/parties': ['parties'], '/counters': ['counters'], '/openings': ['openings'],
-  '/gold-cash': ['gold_cash'], '/visits': ['visits'], '/gold-cast': ['gold_cast'],
+  '/gold-cash/receive': ['gold_cash.receive'], '/gold-cash/payment': ['gold_cash.payment'],
+  '/visits': ['visits'], '/gold-cast': ['gold_cast'],
   '/gold-cast-jewellery': ['gold_cast_jewellery'],
   '/jewellery-order': ['jewellery_order'], '/jewellery-receive': ['jewellery_receive'],
   '/old-gold-purchase': ['old_gold_purchase'], '/sales': ['ready_made_sales'],
@@ -116,7 +121,8 @@ const RIGHT_FAMILIES: Record<string, string[]> = {
 
 const MODULES: Record<string, string[]> = {
   '/parties': ['party_accounts'], '/products': ['products'],
-  '/products/categories': ['products'], '/gold-cash': ['gold_cash'], '/visits': ['visits'],
+  '/products/categories': ['products'], '/gold-cash/receive': ['gold_cash'],
+  '/gold-cash/payment': ['gold_cash'], '/visits': ['visits'],
   '/gold-cast': ['gold_cast'], '/gold-cast-jewellery': ['gold_cast_jewellery'],
   '/jewellery-order': ['jewellery_order'], '/jewellery-receive': ['jewellery_receive'],
   '/old-gold-purchase': ['old_gold_purchase'], '/sales': ['ready_made_sales'],
@@ -136,7 +142,8 @@ const MODULES: Record<string, string[]> = {
  * and Product Categories are separate grants; every other page needs a
  * right in its family inside the package module cut.
  */
-export function canOpenFavourite(user: AuthedUser, href: string): boolean {
+export function canOpenFavourite(user: AuthedUser, rawHref: string): boolean {
+  const href = favouritePage(rawHref)?.href ?? rawHref;
   const rights = user.rights ?? [];
   const hasFam = (...fams: string[]) =>
     rights.includes('*') || rights.some((k) => fams.some((f) => k === f || k.startsWith(`${f}.`)));

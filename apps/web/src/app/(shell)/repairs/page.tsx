@@ -13,6 +13,8 @@ import {
   ActionButton, ActionStack, ConfirmAction, DeletedBadge, DetailsDialog,
   ListEmpty, ListLoading, ShowDeletedToggle, ToneBadge,
 } from '@/components/record-actions';
+import { NumericInput } from '@/components/numeric-input';
+import { numericFieldErrors } from '@/lib/numeric';
 
 // Repair Jobs (spec section 9.7) + Return (section 5A) — RP / RPR.
 // A customer's own item taken in for repair. There is NO draft state: the
@@ -202,6 +204,7 @@ export default function RepairsPage() {
   }
 
   function validateIntake(): Record<string, unknown> | null {
+    { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return null; } }
     if (!fBranchId) { fail('Choose the branch.'); return null; }
     if (!fPartyId) { fail('Choose the customer — a repair job is always booked against a customer record.'); return null; }
     if (!fDate) { fail('Choose the intake date.'); return null; }
@@ -279,7 +282,9 @@ export default function RepairsPage() {
     setReturnFor(null);
   }
 
-  function validateDeliver(): { final: number; paid: number | null; weight: number } | null {
+  function validateDeliver(): {
+    final: number; paid: number | null; weight: number } | null {
+    { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return null; } }
     const final = parseNum(dFinalCharges); const paid = parseNum(dPaidAmount); const weight = parseNum(dDeliveryWeight);
     if (final === null || Number.isNaN(final)) { fail('Enter the final charges.'); return null; }
     if (paid !== null && Number.isNaN(paid)) { fail('The amount paid must be a number.'); return null; }
@@ -327,6 +332,7 @@ export default function RepairsPage() {
   }
 
   function validateReturn(): boolean {
+    { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return false; } }
     if (!returnDate) { fail('Choose the return date.'); return false; }
     if (returnDate > today()) { fail('The return date cannot be in the future.'); return false; }
     return true;
@@ -479,11 +485,11 @@ export default function RepairsPage() {
             </div>
             <div className="gv-field">
               <label>Weight at intake (g)</label>
-              <input inputMode="decimal" value={fGrossWeight} onChange={(e) => setFGrossWeight(e.target.value)} placeholder="0.000" />
+              <NumericInput kind="weight" label="Weight at intake (g)" value={fGrossWeight} onChange={(e) => setFGrossWeight(e.target.value)} placeholder="0.000" />
             </div>
             <div className="gv-field">
               <label>Estimated charges (Rs)</label>
-              <input inputMode="decimal" value={fEstCharges} onChange={(e) => setFEstCharges(e.target.value)} placeholder="0.00" />
+              <NumericInput kind="amount" label="Estimated charges (Rs)" value={fEstCharges} onChange={(e) => setFEstCharges(e.target.value)} placeholder="0.00" />
             </div>
             <div className="gv-field">
               <label>Promised date (optional)</label>
@@ -709,11 +715,11 @@ export default function RepairsPage() {
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem', marginTop: '0.5rem' }}>
             <div className="gv-field">
               <label>Final charges (Rs)</label>
-              <input inputMode="decimal" value={dFinalCharges} onChange={(e) => setDFinalCharges(e.target.value)} />
+              <NumericInput kind="amount" label="Final charges (Rs)" value={dFinalCharges} onChange={(e) => setDFinalCharges(e.target.value)} />
             </div>
             <div className="gv-field">
               <label>Paid now (Rs)</label>
-              <input data-hotkey="received" inputMode="decimal" value={dPaidAmount} onChange={(e) => setDPaidAmount(e.target.value)} placeholder="0.00" />
+              <NumericInput kind="amount" label="Paid now (Rs)" data-hotkey="received" value={dPaidAmount} onChange={(e) => setDPaidAmount(e.target.value)} placeholder="0.00" />
               {(parseNum(dFinalCharges) ?? 0) > 0 && (
                 <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
                   Balance to the customer&apos;s account: Rs {fmtRs(Math.max(0, (parseNum(dFinalCharges) ?? 0) - (parseNum(dPaidAmount) ?? 0)))}.
@@ -722,7 +728,7 @@ export default function RepairsPage() {
             </div>
             <div className="gv-field">
               <label>Weight at delivery (g)</label>
-              <input inputMode="decimal" value={dDeliveryWeight} onChange={(e) => setDDeliveryWeight(e.target.value)} />
+              <NumericInput kind="weight" label="Weight at delivery (g)" value={dDeliveryWeight} onChange={(e) => setDDeliveryWeight(e.target.value)} />
               {(parseNum(dDeliveryWeight) ?? 0) !== Number(deliverFor.gross_weight_intake) && dDeliveryWeight.trim() !== '' && (
                 <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
                   Difference against intake: {fmtGold((parseNum(dDeliveryWeight) ?? 0) - Number(deliverFor.gross_weight_intake))} g — it is recorded on the job.

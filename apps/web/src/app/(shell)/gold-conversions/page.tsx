@@ -13,6 +13,8 @@ import { PrintButton } from '@/components/print-button';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
 import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
+import { NumericInput } from '@/components/numeric-input';
+import { numericFieldErrors } from '@/lib/numeric';
 
 // Gold Conversion (CV / CVR) — spec section 5, decision 21's standalone
 // utility. A conversion reclassifies a party's OWN balances at a rate: gold
@@ -239,6 +241,7 @@ export default function GoldConversionsPage() {
   }
 
   function validateForm(): Record<string, unknown> | null {
+    { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return null; } }
     if (!editingId && !fBranchId) { fail('Choose the branch.'); return null; }
     if (!fPartyId) { fail('Choose the party.'); return null; }
     if (!fDate) { fail('Choose the document date.'); return null; }
@@ -486,12 +489,12 @@ export default function GoldConversionsPage() {
             </div>
             <div className="gv-field">
               <label>{fDirection === 'G' ? 'Gold to convert (g)' : 'Amount to convert (Rs)'}</label>
-              <input ref={givenRef} inputMode="decimal" value={fGiven} onChange={(e) => setFGiven(e.target.value)} placeholder={fDirection === 'G' ? '0.000' : '0.00'}
+              <NumericInput kind={fDirection === 'G' ? 'weight' : 'amount'} label="Given" ref={givenRef} value={fGiven} onChange={(e) => setFGiven(e.target.value)} placeholder={fDirection === 'G' ? '0.000' : '0.00'}
                 onKeyDown={enterTo(rateRef)} />
             </div>
             <div className="gv-field">
               <label>Gold rate (Rs per gram)</label>
-              <input ref={rateRef} inputMode="decimal" value={fRate} onChange={(e) => setFRate(e.target.value)} placeholder="0.00"
+              <NumericInput kind="rate" label="Gold rate (Rs per gram)" ref={rateRef} value={fRate} onChange={(e) => setFRate(e.target.value)} placeholder="0.00"
                 onKeyDown={enterTo(narrationRef)} />
               {preview && (
                 <span className="gv-muted" style={{ fontSize: '0.85rem' }}>

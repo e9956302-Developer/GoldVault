@@ -4,6 +4,7 @@ import { AuditService } from '../audit/audit.service';
 import { AuthedUser } from '../auth/auth.types';
 import { hasRight, requireRight } from '../auth/rights';
 import { NotificationsService, NotificationRow } from '../notifications/notifications.service';
+import { vRate } from '../common/validate';
 
 /**
  * Branch gold rate register (REQ-136, spec decision 27): append-only,
@@ -92,10 +93,7 @@ export class GoldRatesService {
   async setRate(user: AuthedUser, dto: { branchId?: string; rate: string; source?: string }) {
     requireRight(user, 'gold_rate.set');
     const branch = this.targetBranch(user, dto.branchId);
-    const rate = Number(dto.rate);
-    if (!dto.rate || Number.isNaN(rate) || rate <= 0) {
-      throw new BadRequestException('Gold rate must be greater than 0');
-    }
+    const rate = Number(vRate(dto.rate, 'Gold rate'));
     const source = dto.source === 'form' ? 'form' : 'manual';
     let noteRows: NotificationRow[] = [];
     const result = await this.db.withTenant(user.companyId, async (client) => {

@@ -9,6 +9,8 @@ import {
   InlineDeleteConfirm, ListEmpty, ListLoading, ToneBadge,
 } from '@/components/record-actions';
 import { SummaryStrip } from '@/components/summary-strip';
+import { NumericInput } from '@/components/numeric-input';
+import { numericFieldErrors } from '@/lib/numeric';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 
@@ -338,6 +340,8 @@ export default function AdminPaymentsPage() {
 
   async function recordPayment(e: React.FormEvent) {
     e.preventDefault();
+    { const numErrs = numericFieldErrors(); if (numErrs.length) { setError(numErrs.join(' ')); return; } }
+    e.preventDefault();
     setError('');
     setNotice('');
     const amount = Number(recAmount);
@@ -623,7 +627,7 @@ export default function AdminPaymentsPage() {
             </div>
             <div className="gv-field">
               <label>Amount (Rs)</label>
-              <input required type="number" min="0.01" step="0.01" value={recAmount} onChange={(e) => setRecAmount(e.target.value)} />
+              <NumericInput kind="amount" label="Amount (Rs)" required min="0.01" value={recAmount} onChange={(e) => setRecAmount(e.target.value)} />
             </div>
             <div className="gv-field">
               <label>Method</label>

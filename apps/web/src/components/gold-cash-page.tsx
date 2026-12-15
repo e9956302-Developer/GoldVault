@@ -1,0 +1,881 @@
+'use client';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { api } from '@/lib/api';
+import { adoptVisitFromQuery } from '@/components/visit-bar';
+import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import { usePageShortcuts } from '@/components/use-page-shortcuts';
+import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
+import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
+import {
+  ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsDialog,
+  InlineDeleteConfirm, ListEmpty, ListLoading,
+  ShowDeletedToggle, ToneBadge,
+} from '@/components/record-actions';
+import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
+import { SummaryStrip } from '@/components/summary-strip';
+import { PrintButton } from '@/components/print-button';
+import { NumericInput } from '@/components/numeric-input';
+import { numericFieldErrors } from '@/lib/numeric';
+
+// Gold/Cash Receive and Gold/Cash Payment are separate pages (owner,
+// 16 Dec 2026) sharing this direction-fixed component: the page fixes
+// the kind, there is no direction toggle, lists filter by that kind,
+// and action rights are gold_cash.receive.* / gold_cash.payment.*.
+// (spec sections 4/5A; conversion decision 21).
+// Documents are header-only: two gold/cash legs plus an optional conversion
+// (the ONLY place gold<->cash conversion exists). Balance convention:
+// positive = the party owes the shop. A RECEIVE reduces what the party owes;
+// a PAYMENT increases it. Posted documents are never edited — correction is
+// the paired Return (GRR/GPR), which posts the exact inverse of the original's
+// recorded deltas. The balance preview below mirrors the server formula
+// (posting/gold-cash.formula.ts), including its sign-flip quirk, and is
+// labelled a preview — the server's posted deltas are what count.
+
+interface Branch { id: string; name: string; code: string; is_opened: boolean }
+interface PartyOpt { id: string; name: string; mobile: string | null; gold_balance: string; amount_balance: string }
+interface CounterRow { id: string; branch_id: string; name: string; open_session_id: string | null; opened_at: string | null }
+
+interface DocRow {
+  id: string;
+  kind: 'receive' | 'payment';
+  party_id: string;
+  party_name: string;
+  company_doc_no: string | null;
+  branch_serial_no: string | null;
+  doc_date: string;
+  status: string;
+  gold_1: string; amount_1: string; gold_2: string; amount_2: string;
+  conv_type: number;
+  gold_convert: string; amount_convert: string;
+  is_return: boolean;
+  original_document_id: string | null;
+  deleted_at?: string | null;
+  delete_reason?: string | null;
+}
+interface DocDetail extends DocRow {
+  branch_id: string;
+  counter_session_id: string | null;
+  narration: string | null;
+  posted_gold_delta: string | null;
+  posted_amount_delta: string | null;
+}
+
+const selectStyle: React.CSSProperties = { padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%', background: 'var(--gv-surface)' };
+
+function fmtDate(s: string | null | undefined): string {
+  if (!s) return '—';
+  const d = new Date(`${String(s).slice(0, 10)}T00:00:00`);
+  return Number.isNaN(d.getTime()) ? String(s).slice(0, 10) : d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+function fmtGold(v: string | number): string {
+  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+}
+function fmtRs(v: string | number): string {
+  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+function today(): string {
+  return new Date().toLocaleDateString('en-CA');
+}
+function parseNum(v: string): number | null {
+  const t = v.trim();
+  if (t === '') return null;
+  return Number(t);
+}
+
+/** Mirror of the server posting formula — preview only. */
+function previewDeltas(
+  kind: 'receive' | 'payment',
+  gold1: number, amount1: number, gold2: number, amount2: number,
+  convType: number, goldConvert: number, amountConvert: number,
+  oldGold: number, oldAmount: number,
+): { dGold: number; dAmount: number } {
+  const legGold = gold1 + gold2;
+  const legAmount = amount1 + amount2;
+  const s = (v: number) => (kind === 'receive' ? -v : v);
+  if (convType === 2) {
+    let gc = goldConvert; let ac = amountConvert;
+    if (oldGold < 0) { gc = -gc; ac = -ac; }
+    return { dGold: s(legGold) - gc, dAmount: s(legAmount) + ac };
+  }
+  if (convType === 3) {
+    let gc = goldConvert; let ac = amountConvert;
+    if (oldAmount < 0) { gc = -gc; ac = -ac; }
+    return { dGold: s(legGold) + gc, dAmount: s(legAmount) - ac };
+  }
+  return { dGold: s(legGold), dAmount: s(legAmount) };
+}
+
+const KIND_LABEL = { receive: 'Receive (GR)', payment: 'Payment (GP)' } as const;
+
+export type GoldCashKind = 'receive' | 'payment';
+
+/** Direction grant: own gold_cash.<kind>.* right, or a legacy
+ *  gold_cash.* right from before the split (existing holders keep
+ *  both until seeded/revoked). A use/view revoke hides the page.
+ *  Owner '*' is management-only — never an operations grant. */
+export function hasGoldCashDirection(
+  rights: string[] | null | undefined,
+  revokedRights: string[] | null | undefined,
+  kind: GoldCashKind,
+): boolean {
+  if (!rights || rights.includes('*')) return false;
+  const revoked = revokedRights ?? [];
+  if (revoked.includes(`gold_cash.${kind}.use`) || revoked.includes(`gold_cash.${kind}.view`)) return false;
+  if (rights.some((k) => k.startsWith(`gold_cash.${kind}.`))) return true;
+  return rights.some((k) => k.startsWith('gold_cash.')
+    && !k.startsWith('gold_cash.receive.') && !k.startsWith('gold_cash.payment.'));
+}
+
+export function GoldCashPage({ kind }: { kind: GoldCashKind }) {
+  const isReceive = kind === 'receive';
+  const pageKey = `gold_cash.${kind}`;
+  const kindName = isReceive ? 'Receive' : 'Payment';
+  const kindPlural = isReceive ? 'Receives' : 'Payments';
+  const [branches, setBranches] = useState<Branch[]>([]);
+  const [parties, setParties] = useState<PartyOpt[]>([]);
+  const [counters, setCounters] = useState<CounterRow[]>([]);
+  const [docs, setDocs] = useState<DocRow[] | null>(null);
+  const [deletedDocs, setDeletedDocs] = useState<DocRow[] | null>(null);
+  const [statusFilter, setStatusFilter] = useState('');
+  const [showDeleted, setShowDeleted] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const [tab, setTab] = useState<RecordTabKey>('create');
+
+  // form state (preserved across tab switches)
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [fBranchId, setFBranchId] = useState('');
+  const fKind = kind; // direction fixed by the page — no toggle
+  const [fPartyId, setFPartyId] = useState('');
+  // Visit Add Entry deep link: prefill party + adopt active visit.
+  useEffect(() => { const pid = adoptVisitFromQuery(); if (pid) { setFPartyId(pid); } }, []);
+  const [fDate, setFDate] = useState(today());
+  const [fGold1, setFGold1] = useState('');
+  const [fAmount1, setFAmount1] = useState('');
+  const [fGold2, setFGold2] = useState('');
+  const [fAmount2, setFAmount2] = useState('');
+  const [fConvType, setFConvType] = useState(1);
+  const [fGoldConvert, setFGoldConvert] = useState('');
+  const [fAmountConvert, setFAmountConvert] = useState('');
+  const [fSessionId, setFSessionId] = useState('');
+  const [fNarration, setFNarration] = useState('');
+
+  // view / confirm state
+  const [view, setView] = useState<DocDetail | null>(null);
+  const [detailsId, setDetailsId] = useState<string | null>(null);
+  const [postConfirm, setPostConfirm] = useState<DocRow | null>(null);
+  const [restoring, setRestoring] = useState<DocRow | null>(null);
+  const [returnFor, setReturnFor] = useState<DocDetail | null>(null);
+  const [returnDate, setReturnDate] = useState(today());
+  const [returnSessionId, setReturnSessionId] = useState('');
+  const [returnNarration, setReturnNarration] = useState('');
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deleteReason, setDeleteReason] = useState('');
+
+  const fail = useCallback((msg: string) => { setNotice(''); setError(msg); }, []);
+  const notify = useCallback((msg: string) => { setError(''); setNotice(msg); }, []);
+
+  const loadDocs = useCallback(async () => {
+    try {
+      const params = new URLSearchParams({ kind });
+      if (statusFilter) params.set('status', statusFilter);
+      const qs = params.toString();
+      setDocs(await api<DocRow[]>(`/gold-cash${qs ? `?${qs}` : ''}`));
+    } catch (err: any) { fail(err.message); }
+  }, [kind, statusFilter, fail]);
+
+  const loadDeleted = useCallback(async () => {
+    try {
+      const params = new URLSearchParams({ deleted: '1', kind });
+      setDeletedDocs(await api<DocRow[]>(`/gold-cash?${params.toString()}`));
+    } catch (err: any) { fail(err.message); }
+  }, [kind, fail]);
+
+  useEffect(() => { loadDocs(); }, [loadDocs]);
+  useEffect(() => { if (showDeleted) loadDeleted(); }, [showDeleted, loadDeleted]);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const profile = await api<{ branches: Branch[] }>('/company/profile');
+        setBranches(profile.branches);
+        if (profile.branches[0]) setFBranchId((cur) => cur || profile.branches[0].id);
+      } catch (err: any) { fail(err.message); }
+      try { setParties(await api<PartyOpt[]>('/parties?limit=200')); } catch (err: any) { fail(err.message); }
+      try { setCounters(await api<CounterRow[]>('/counters')); } catch (err: any) { fail(err.message); }
+    })();
+  }, [fail]);
+
+  const reload = useCallback(async () => {
+    await loadDocs();
+    if (showDeleted) await loadDeleted();
+    try { setParties(await api<PartyOpt[]>('/parties?limit=200')); } catch { /* keep stale picker on a refresh hiccup */ }
+    try { setCounters(await api<CounterRow[]>('/counters')); } catch { /* same */ }
+  }, [loadDocs, loadDeleted, showDeleted]);
+
+  const partyById = useMemo(() => new Map(parties.map((p) => [p.id, p])), [parties]);
+  const shownDocs = showDeleted ? deletedDocs : docs;
+  const docsPager = useRecordPager(shownDocs ?? []);
+  const selectedParty = fPartyId ? partyById.get(fPartyId) : undefined;
+
+  const openSessionsFor = useCallback((branchId: string) =>
+    counters.filter((c) => c.branch_id === branchId && c.open_session_id), [counters]);
+
+  // For edit, the branch comes from the document being edited; keep it in state:
+  const [editBranchId, setEditBranchId] = useState('');
+  const effectiveBranchId = editingId ? editBranchId : fBranchId;
+  const effectiveSessions = openSessionsFor(effectiveBranchId);
+
+  const preview = useMemo(() => {
+    if (!selectedParty) return null;
+    const g1 = parseNum(fGold1); const a1 = parseNum(fAmount1);
+    const g2 = parseNum(fGold2); const a2 = parseNum(fAmount2);
+    const gc = parseNum(fGoldConvert); const ac = parseNum(fAmountConvert);
+    if ([g1, a1, g2, a2, gc, ac].some((v) => v !== null && Number.isNaN(v))) return null;
+    const oldGold = Number(selectedParty.gold_balance);
+    const oldAmount = Number(selectedParty.amount_balance);
+    const d = previewDeltas(fKind, g1 ?? 0, a1 ?? 0, g2 ?? 0, a2 ?? 0, fConvType, gc ?? 0, ac ?? 0, oldGold, oldAmount);
+    return { oldGold, oldAmount, ...d, newGold: oldGold + d.dGold, newAmount: oldAmount + d.dAmount };
+  }, [selectedParty, fKind, fGold1, fAmount1, fGold2, fAmount2, fConvType, fGoldConvert, fAmountConvert]);
+
+  function resetForm() {
+    setEditingId(null); setEditBranchId('');
+    setFPartyId(''); setFDate(today());
+    setFGold1(''); setFAmount1(''); setFGold2(''); setFAmount2('');
+    setFConvType(1); setFGoldConvert(''); setFAmountConvert('');
+    setFSessionId(''); setFNarration('');
+  }
+
+  async function openEdit(doc: DocRow) {
+    setDetailsId(null);
+    fail(''); setNotice('');
+    try {
+      const d = await api<DocDetail>(`/gold-cash/${doc.id}`);
+      setEditingId(d.id); setEditBranchId(d.branch_id);
+      setFPartyId(d.party_id); setFDate(String(d.doc_date).slice(0, 10));
+      setFGold1(String(d.gold_1)); setFAmount1(String(d.amount_1));
+      setFGold2(String(d.gold_2)); setFAmount2(String(d.amount_2));
+      setFConvType(d.conv_type);
+      setFGoldConvert(String(d.gold_convert)); setFAmountConvert(String(d.amount_convert));
+      setFSessionId(d.counter_session_id ?? ''); setFNarration(d.narration ?? '');
+      setTab('create'); setView(null); setPostConfirm(null); setReturnFor(null);
+    } catch (err: any) { fail(err.message); }
+  }
+
+  async function toggleDetails(doc: DocRow) {
+    setDetailsId(doc.id);
+    if (showDeleted) return;
+    fail('');
+    try {
+      setView(await api<DocDetail>(`/gold-cash/${doc.id}`));
+      setPostConfirm(null); setReturnFor(null);
+    } catch (err: any) { fail(err.message); }
+  }
+
+  async function openReturn(doc: DocRow) {
+    fail(''); setNotice('');
+    try {
+      const d = await api<DocDetail>(`/gold-cash/${doc.id}`);
+      setReturnFor(d);
+      setReturnDate(today());
+      setReturnSessionId('');
+      setReturnNarration('');
+      setDetailsId(null); setPostConfirm(null);
+    } catch (err: any) { fail(err.message); }
+  }
+
+  function validateForm(): Record<string, unknown> | null {
+    { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return null; } }
+    if (!editingId && !fBranchId) { fail('Choose the branch.'); return null; }
+    if (!fPartyId) { fail('Choose the party.'); return null; }
+    if (!fDate) { fail('Choose the document date.'); return null; }
+    if (fDate > today()) { fail('The document date cannot be in the future.'); return null; }
+    const nums: Record<string, number | null> = {
+      gold1: parseNum(fGold1), amount1: parseNum(fAmount1), gold2: parseNum(fGold2), amount2: parseNum(fAmount2),
+      goldConvert: parseNum(fGoldConvert), amountConvert: parseNum(fAmountConvert),
+    };
+    for (const [k, v] of Object.entries(nums)) {
+      if (v !== null && Number.isNaN(v)) { fail(`The ${k} value is not a number.`); return null; }
+    }
+    for (const [label, v] of [['Gold — leg 1', nums.gold1], ['Cash — leg 1', nums.amount1], ['Gold — leg 2', nums.gold2], ['Cash — leg 2', nums.amount2]] as const) {
+      if (v !== null && v < 0) { fail(`The ${label} value cannot be negative.`); return null; }
+    }
+    const legGold = (nums.gold1 ?? 0) + (nums.gold2 ?? 0);
+    const legAmount = (nums.amount1 ?? 0) + (nums.amount2 ?? 0);
+    if (legGold === 0 && legAmount === 0 && fConvType === 1) {
+      fail('Enter at least one gold or cash leg — an empty document settles nothing.');
+      return null;
+    }
+    if (fConvType !== 1 && ((nums.goldConvert ?? 0) <= 0 || (nums.amountConvert ?? 0) <= 0)) {
+      fail('A conversion needs both the gold converted and the amount converted — together they set the rate.');
+      return null;
+    }
+    const body: Record<string, unknown> = {
+      partyId: fPartyId,
+      docDate: fDate,
+      gold1: String(nums.gold1 ?? 0), amount1: String(nums.amount1 ?? 0),
+      gold2: String(nums.gold2 ?? 0), amount2: String(nums.amount2 ?? 0),
+      convType: fConvType,
+      goldConvert: fConvType === 1 ? '0' : String(nums.goldConvert ?? 0),
+      amountConvert: fConvType === 1 ? '0' : String(nums.amountConvert ?? 0),
+      counterSessionId: fSessionId || undefined,
+      narration: fNarration.trim() || undefined,
+    };
+    if (!editingId) { body.branchId = fBranchId; body.kind = fKind; }
+    return body;
+  }
+
+  async function saveDraft(e: React.FormEvent) {
+    e.preventDefault();
+    const body = validateForm();
+    if (!body) return;
+    setBusy(true); fail(''); setNotice('');
+    try {
+      if (editingId) {
+        await api(`/gold-cash/${editingId}`, { method: 'PATCH', body: JSON.stringify(body) });
+        notify('Draft updated.');
+      } else {
+        await api('/gold-cash', { method: 'POST', body: JSON.stringify(body) });
+        notify('Draft created. It has no document number yet — numbers are assigned when it is posted.');
+      }
+      resetForm(); setTab('existing');
+      await reload();
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+
+  async function doPost() {
+    if (!postConfirm) return;
+    setBusy(true); fail(''); setNotice('');
+    try {
+      const r = await api<any>(`/gold-cash/${postConfirm.id}/post`, { method: 'POST', body: '{}' });
+      const companyNo = r.companyDocNo ?? r.company_doc_no ?? '';
+      const serialNo = r.branchSerialNo ?? r.branch_serial_no ?? '';
+      setPostConfirm(null);
+      setDetailsId(null);
+      notify(`Posted — Company document no. ${companyNo} · Branch serial ${serialNo}.`);
+      await reload();
+    } catch (err: any) { fail(err.message); setPostConfirm(null); await reload(); }
+    finally { setBusy(false); }
+  }
+
+  async function doReturn() {
+    if (!returnFor) return;
+    if (!returnDate) { fail('Choose the return date.'); return; }
+    setBusy(true); fail(''); setNotice('');
+    try {
+      const r = await api<any>(`/gold-cash/${returnFor.id}/return`, {
+        method: 'POST',
+        body: JSON.stringify({
+          docDate: returnDate,
+          counterSessionId: returnSessionId || undefined,
+          narration: returnNarration.trim() || undefined,
+        }),
+      });
+      const companyNo = r.companyDocNo ?? r.company_doc_no ?? '';
+      const serialNo = r.branchSerialNo ?? r.branch_serial_no ?? '';
+      setReturnFor(null);
+      setDetailsId(null);
+      notify(`Return posted — Company document no. ${companyNo} · Branch serial ${serialNo}. The original document is fully reversed.`);
+      await reload();
+    } catch (err: any) { fail(err.message); }
+    finally { setBusy(false); }
+  }
+
+  async function doDelete(id: string) {
+    if (deleteReason.trim().length < 1) { fail('A delete reason is required.'); return; }
+    setBusy(true); fail('');
+    try {
+      await api(`/gold-cash/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: deleteReason.trim() }) });
+      setDeletingId(null); setDeleteReason('');
+      setDetailsId(null);
+      notify('Draft deleted (it can be restored from the deleted view).');
+      if (editingId === id) resetForm();
+      await reload();
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+
+  async function restore(id: string) {
+    setRestoring(null);
+    setBusy(true); fail(''); setNotice('');
+    try {
+      await api(`/gold-cash/${id}/restore`, { method: 'POST', body: '{}' });
+      setDetailsId(null);
+      notify('Document restored.');
+      await reload();
+    } catch (err: any) { fail(err.message); } finally { setBusy(false); }
+  }
+
+  const legGoldTotal = (d: DocRow) => Number(d.gold_1) + Number(d.gold_2);
+  const legAmountTotal = (d: DocRow) => Number(d.amount_1) + Number(d.amount_2);
+
+  // The record's action set (Details excluded), rendered identically
+  // in the table row and in the Details pop-up footer.
+  function docActions(d: DocRow) {
+    return (
+      <>
+        {!showDeleted && <PrintButton docType="gold_cash" id={d.id} pageKey={pageKey} />}
+        {!showDeleted && d.status === 'draft' && !d.is_return && (
+          <>
+            <ActionButton action="edit" pageKey={pageKey} onClick={() => openEdit(d)}>
+              Edit
+            </ActionButton>
+            <ActionButton action="post" pageKey={pageKey} disabled={busy} onClick={() => { setPostConfirm(d); setReturnFor(null); }}>
+              Post
+            </ActionButton>
+            <ActionButton action="delete" pageKey={pageKey} onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
+              Delete
+            </ActionButton>
+          </>
+        )}
+        {!showDeleted && d.status === 'posted' && !d.is_return && (
+          <ActionButton action="return" pageKey={pageKey} onClick={() => void openReturn(d)}>
+            Return
+          </ActionButton>
+        )}
+        {showDeleted && (
+          <ActionButton action="restore" pageKey={pageKey} disabled={busy} onClick={() => setRestoring(d)}>
+            Restore
+          </ActionButton>
+        )}
+      </>
+    );
+  }
+
+  const detailsDoc = detailsId ? (shownDocs ?? []).find((d) => d.id === detailsId) ?? null : null;
+
+  const returnSessions = returnFor ? openSessionsFor(returnFor.branch_id) : [];
+
+  // ---------- keyboard scheme (REQ-139, shared hook + strip) ----------
+  const formRef = useRef<HTMLFormElement>(null);
+  const branchRef = useRef<HTMLSelectElement>(null);
+  const partyRef = useRef<HTMLSelectElement>(null);
+  const dateRef = useRef<HTMLInputElement>(null);
+  const sessionRef = useRef<HTMLSelectElement>(null);
+  const gold1Ref = useRef<HTMLInputElement>(null);
+  const amount1Ref = useRef<HTMLInputElement>(null);
+  const gold2Ref = useRef<HTMLInputElement>(null);
+  const amount2Ref = useRef<HTMLInputElement>(null);
+  const convRef = useRef<HTMLSelectElement>(null);
+  const goldConvertRef = useRef<HTMLInputElement>(null);
+  const amountConvertRef = useRef<HTMLInputElement>(null);
+  const narrationRef = useRef<HTMLInputElement>(null);
+
+  function enterTo(next: React.RefObject<HTMLElement | null>) {
+    return (e: React.KeyboardEvent) => {
+      if (e.key === 'Enter') { e.preventDefault(); next.current?.focus(); }
+    };
+  }
+
+  usePageShortcuts({
+    onSave: tab === 'create' ? () => formRef.current?.requestSubmit() : undefined,
+    saveEnabled: !busy,
+    onF8: tab === 'create' ? () => { (editingId ? partyRef : branchRef).current?.focus(); } : undefined,
+  });
+
+  function changeTab(next: RecordTabKey) {
+    setTab(next);
+    if (next === 'create') setTimeout(() => (editingId ? partyRef : branchRef).current?.focus(), 60);
+  }
+  // Existing-tab keys (owner scheme): F2 New, F8 Search, Esc Clear search.
+  // Inactive while the inline Return panel is open; modal pop-ups stand aside in the helper.
+  useExistingShortcuts({
+    active: tab === 'existing' && !returnFor,
+    onNew: () => changeTab('create'),
+  });
+
+  const existingCount = showDeleted ? deletedDocs?.length : docs?.length;
+
+  return (
+    <div>
+      {error && <p className="gv-error">{error}</p>}
+      {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
+
+      <RecordTabs
+        createLabel={`Create New Gold/Cash ${kindName}`}
+        existingLabel={`Existing Gold/Cash ${kindPlural}${existingCount !== undefined ? ` (${existingCount})` : ''}`}
+        active={tab}
+        onChange={changeTab}
+      />
+      {tab === 'existing' && <EmployeeGuide mode="existing" />}
+
+      {/* ================= CREATE TAB ================= */}
+      <div style={{ display: tab === 'create' ? undefined : 'none' }}>
+      {/* ---------- create / edit panel ---------- */}
+        <form ref={formRef} onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
+          <h3 style={{ marginTop: 0 }}>{editingId ? `Edit draft — ${KIND_LABEL[fKind]}` : `New Gold/Cash ${kindName}`}</h3>
+          <ShortcutStrip keys={entryStripKeys({ saveLabel: 'Save', f8Label: 'First field', enterLabel: 'Next field', escLabel: null })} />
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
+            {!editingId && (
+              <>
+                <div className="gv-field">
+                  <label>Branch</label>
+                  <select ref={branchRef} value={fBranchId} onChange={(e) => { setFBranchId(e.target.value); setFSessionId(''); }} style={selectStyle}
+                    onKeyDown={enterTo(partyRef)}>
+                    <option value="">Select branch…</option>
+                    {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
+                  </select>
+                </div>
+              </>
+            )}
+            {editingId && (
+              <div className="gv-field">
+                <label>Branch</label>
+                <p style={{ margin: '0.35rem 0' }}>{KIND_LABEL[fKind]} — branch cannot change on a draft.</p>
+              </div>
+            )}
+            <div className="gv-field">
+              <label>Party</label>
+              <select ref={partyRef} value={fPartyId} onChange={(e) => setFPartyId(e.target.value)} style={selectStyle}
+                onKeyDown={enterTo(dateRef)}>
+                <option value="">Select party…</option>
+                {parties.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}{p.mobile ? ` — ${p.mobile}` : ''} (owes {fmtGold(p.gold_balance)} g · Rs {fmtRs(p.amount_balance)})
+                  </option>
+                ))}
+              </select>
+              {selectedParty && (
+                <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
+                  Current balance — Gold: {fmtGold(selectedParty.gold_balance)} g · Cash: Rs {fmtRs(selectedParty.amount_balance)}
+                </span>
+              )}
+            </div>
+            <div className="gv-field">
+              <label>Date</label>
+              <input ref={dateRef} type="date" required value={fDate} onChange={(e) => setFDate(e.target.value)}
+                onKeyDown={enterTo(effectiveSessions.length > 0 ? sessionRef : gold1Ref)} />
+            </div>
+            <div className="gv-field">
+              <label>Counter session (physical settlement)</label>
+              {effectiveSessions.length > 0 ? (
+                <select ref={sessionRef} value={fSessionId} onChange={(e) => setFSessionId(e.target.value)} style={selectStyle}
+                  onKeyDown={enterTo(gold1Ref)}>
+                  <option value="">No counter movement</option>
+                  {effectiveSessions.map((c) => (
+                    <option key={c.open_session_id!} value={c.open_session_id!}>{c.name} — open since {c.opened_at ? fmtDate(c.opened_at) : ''}</option>
+                  ))}
+                </select>
+              ) : (
+                <>
+                  <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
+                  <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
+                    No counter session is open for this branch.
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
+            <div className="gv-field">
+              <label>Gold — leg 1 (g)</label>
+              <NumericInput kind="gold" label="Gold — leg 1 (g)" ref={gold1Ref} value={fGold1} onChange={(e) => setFGold1(e.target.value)} placeholder="0.000"
+                onKeyDown={enterTo(amount1Ref)} />
+            </div>
+            <div className="gv-field">
+              <label>Cash — leg 1 (Rs)</label>
+              <NumericInput kind="amount" label="Cash — leg 1 (Rs)" ref={amount1Ref} data-hotkey="received" value={fAmount1} onChange={(e) => setFAmount1(e.target.value)} placeholder="0.00"
+                onKeyDown={enterTo(gold2Ref)} />
+            </div>
+            <div className="gv-field">
+              <label>Gold — leg 2 (g)</label>
+              <NumericInput kind="gold" label="Gold — leg 2 (g)" ref={gold2Ref} value={fGold2} onChange={(e) => setFGold2(e.target.value)} placeholder="0.000"
+                onKeyDown={enterTo(amount2Ref)} />
+            </div>
+            <div className="gv-field">
+              <label>Cash — leg 2 (Rs)</label>
+              <NumericInput kind="amount" label="Cash — leg 2 (Rs)" ref={amount2Ref} value={fAmount2} onChange={(e) => setFAmount2(e.target.value)} placeholder="0.00"
+                onKeyDown={enterTo(convRef)} />
+            </div>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
+            <div className="gv-field">
+              <label>Conversion</label>
+              <select ref={convRef} value={fConvType} onChange={(e) => setFConvType(Number(e.target.value))} style={selectStyle}
+                onKeyDown={enterTo(fConvType !== 1 ? goldConvertRef : narrationRef)}>
+                <option value={1}>None</option>
+                <option value={2}>Gold → Amount (convert part of the gold balance into cash)</option>
+                <option value={3}>Amount → Gold (convert part of the cash balance into gold)</option>
+              </select>
+            </div>
+            {fConvType !== 1 && (
+              <>
+                <div className="gv-field">
+                  <label>Gold converted (g)</label>
+                  <NumericInput kind="gold" label="Gold converted (g)" ref={goldConvertRef} value={fGoldConvert} onChange={(e) => setFGoldConvert(e.target.value)} placeholder="0.000"
+                    onKeyDown={enterTo(amountConvertRef)} />
+                </div>
+                <div className="gv-field">
+                  <label>Amount converted (Rs)</label>
+                  <NumericInput kind="amount" label="Amount converted (Rs)" ref={amountConvertRef} value={fAmountConvert} onChange={(e) => setFAmountConvert(e.target.value)} placeholder="0.00"
+                    onKeyDown={enterTo(narrationRef)} />
+                  {(parseNum(fGoldConvert) ?? 0) > 0 && (parseNum(fAmountConvert) ?? 0) > 0 && (
+                    <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
+                      Implied rate: Rs {fmtRs((parseNum(fAmountConvert) ?? 0) / (parseNum(fGoldConvert) ?? 1))} per gram.
+                    </span>
+                  )}
+                </div>
+              </>
+            )}
+            <div className="gv-field">
+              <label>Narration</label>
+              <input ref={narrationRef} value={fNarration} onChange={(e) => setFNarration(e.target.value)} placeholder="Optional note on this document" />
+            </div>
+          </div>
+
+          {preview && selectedParty && (
+            <p style={{ borderLeft: '0.25rem solid var(--gv-accent)', padding: '0.5rem 0.75rem', background: 'var(--gv-bg)' }}>
+              <strong>Preview — effect on {selectedParty.name}&apos;s balance if posted:</strong>{' '}
+              Gold {fmtGold(preview.oldGold)} g → {fmtGold(preview.newGold)} g ({preview.dGold >= 0 ? '+' : ''}{fmtGold(preview.dGold)} g) ·{' '}
+              Cash Rs {fmtRs(preview.oldAmount)} → Rs {fmtRs(preview.newAmount)} ({preview.dAmount >= 0 ? '+' : ''}Rs {fmtRs(preview.dAmount)}).
+            </p>
+          )}
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.5rem' }}>
+            <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
+              {busy ? 'Saving…' : editingId ? 'Save changes' : 'Create draft'}
+            </button>
+            <button type="button" className="gv-btn-secondary" onClick={() => { resetForm(); setTab('existing'); }}>Cancel</button>
+          </div>
+        </form>
+      </div>
+
+      {/* ================= EXISTING TAB ================= */}
+      <div style={{ display: tab === 'existing' ? undefined : 'none' }}>
+        {(() => {
+          const rows = docs ?? [];
+          const t = new Date().toLocaleDateString('en-CA'); const m = t.slice(0, 7);
+          const live = rows.filter((r) => r.status !== 'draft');
+          const isToday = (r: any) => String(r.doc_date).slice(0, 10) === t;
+          const sum = (list: any[], f: (r: any) => number) => list.reduce((a, r) => a + (Number(f(r)) || 0), 0);
+          const todayRows = live.filter(isToday);
+          return <SummaryStrip loading={docs === null} items={[
+            { label: `${kindPlural} today`, value: todayRows.length, tone: isReceive ? 'receive' : 'pay' },
+            { label: isReceive ? 'Gold received today' : 'Gold paid today', value: `${fmtGold(sum(todayRows, (r) => Number(r.gold_1) + Number(r.gold_2)))} g`, tone: isReceive ? 'receive' : 'pay' },
+            { label: isReceive ? 'Cash received today' : 'Cash paid today', value: `Rs ${fmtRs(sum(todayRows, (r) => Number(r.amount_1) + Number(r.amount_2)))}`, tone: isReceive ? 'receive' : 'pay' },
+            { label: 'Drafts pending', value: rows.filter((r) => r.status === 'draft').length, tone: 'edit', onClick: () => setStatusFilter('draft') },
+            { label: 'This month', value: live.filter((r) => String(r.doc_date).slice(0, 7) === m).length },
+            ...(showDeleted && deletedDocs?.length ? [{ label: 'Deleted', value: deletedDocs.length, tone: 'delete' as const }] : []),
+          ]} />;
+        })()}
+        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
+          <h3 style={{ margin: 0 }}>{showDeleted ? `Deleted Gold/Cash ${kindPlural}` : `Existing Gold/Cash ${kindPlural}`}</h3>
+          <span style={{ flex: 1 }} />
+          {!showDeleted && (
+            <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }} aria-label="Status filter">
+              <option value="">All statuses</option>
+              <option value="draft">Draft</option>
+              <option value="posted">Posted</option>
+            </select>
+          )}
+          <ShowDeletedToggle
+            showDeleted={showDeleted}
+            noun="documents"
+            onToggle={() => { setShowDeleted((value) => !value); setDetailsId(null); setDeletingId(null); setPostConfirm(null); setReturnFor(null); }}
+          />
+        </div>
+
+        {shownDocs === null && <ListLoading />}
+        {shownDocs !== null && shownDocs.length === 0 && (
+          <ListEmpty>{showDeleted ? `No deleted Gold/Cash ${kindPlural}.` : `No Gold/Cash ${kindPlural} match this filter yet.`}</ListEmpty>
+        )}
+        {shownDocs !== null && shownDocs.length > 0 && (
+          <>
+            <RecordPagerBar pager={docsPager} noun="documents" />
+            <div className="gv-table-wrap">
+              <table className="gv-table" style={{ width: '100%' }}>
+                <thead>
+                  <tr><th>Document</th><th>Party</th><th>Status</th><th className="gv-num">Gold (g)</th><th className="gv-num">Cash (Rs)</th><th>Action</th></tr>
+                </thead>
+                <tbody>
+                  {docsPager.pageRows.map((d) => (
+                    <Fragment key={d.id}>
+                      <tr>
+                        <td>
+                          <strong>{d.company_doc_no ?? 'Draft'}</strong>
+                          <br />
+                          <span className="gv-muted">{[d.branch_serial_no, fmtDate(d.doc_date), d.kind === 'receive' ? 'Receive' : 'Payment'].filter(Boolean).join(' · ')}</span>
+                          {d.is_return && <><br /><span className="gv-muted">Return ({d.kind === 'receive' ? 'GRR' : 'GPR'})</span></>}
+                          {d.conv_type === 2 && <><br /><span className="gv-muted">Gold → Amount · {fmtGold(d.gold_convert)} g / Rs {fmtRs(d.amount_convert)}</span></>}
+                          {d.conv_type === 3 && <><br /><span className="gv-muted">Amount → Gold · {fmtGold(d.gold_convert)} g / Rs {fmtRs(d.amount_convert)}</span></>}
+                        </td>
+                        <td><strong>{d.party_name}</strong></td>
+                        <td>
+                          {showDeleted
+                            ? <DeletedBadge />
+                            : d.is_return
+                              ? <ToneBadge tone="muted">Return</ToneBadge>
+                              : d.status === 'posted'
+                                ? <ToneBadge tone="ok">Posted</ToneBadge>
+                                : <ToneBadge tone="muted">Draft</ToneBadge>}
+                        </td>
+                        <td className="gv-num">{fmtGold(legGoldTotal(d))}</td>
+                        <td className="gv-num">{fmtRs(legAmountTotal(d))}</td>
+                        <td>
+                          {deletingId === d.id ? (
+                            <InlineDeleteConfirm
+                              impact={`Delete this draft — gold ${fmtGold(legGoldTotal(d))} g, cash Rs ${fmtRs(legAmountTotal(d))}. Nothing has posted, so no balances change.`}
+                              reason={deleteReason}
+                              onReasonChange={setDeleteReason}
+                              onConfirm={() => void doDelete(d.id)}
+                              onCancel={() => setDeletingId(null)}
+                              busy={busy}
+                              reasonLabel="Delete reason"
+                            />
+                          ) : (
+                            <ActionStack>
+                              <ActionButton action="details" onClick={() => void toggleDetails(d)}>
+                                Details
+                              </ActionButton>
+                              {docActions(d)}
+                            </ActionStack>
+                          )}
+                        </td>
+                      </tr>
+                    </Fragment>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+
+      {detailsDoc && (
+        <DetailsDialog
+          title={detailsDoc.company_doc_no ?? 'Draft'}
+          badge={showDeleted
+            ? <DeletedBadge />
+            : detailsDoc.is_return
+              ? <ToneBadge tone="muted">Return</ToneBadge>
+              : detailsDoc.status === 'posted'
+                ? <ToneBadge tone="ok">Posted</ToneBadge>
+                : <ToneBadge tone="muted">Draft</ToneBadge>}
+          onClose={() => setDetailsId(null)}
+          actions={docActions(detailsDoc)}
+        >
+                          {showDeleted ? (
+                            <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+                              <span><span className="gv-muted">Party: </span>{detailsDoc.party_name}</span>
+                              <span><span className="gv-muted">Kind: </span>{detailsDoc.kind === 'receive' ? 'Receive' : 'Payment'}</span>
+                              <span><span className="gv-muted">Date: </span>{fmtDate(detailsDoc.doc_date)}</span>
+                              {detailsDoc.delete_reason && <span><span className="gv-muted">Delete reason: </span>{detailsDoc.delete_reason}</span>}
+                            </div>
+                          ) : view && view.id === detailsDoc.id ? (
+                            <>
+<p className="gv-muted" style={{ margin: '0.35rem 0' }}>
+            Party: <strong style={{ color: 'var(--gv-ink)' }}>{view.party_name}</strong> ·{' '}
+            {view.status === 'posted'
+              ? <>Company document no. {view.company_doc_no ?? '—'} · Branch serial {view.branch_serial_no ?? '—'}</>
+              : 'Draft — numbers are assigned on posting.'}
+            {view.is_return && <> · Return of the original document</>}
+          </p>
+          <div className="gv-table-wrap">
+            <table className="gv-table">
+              <thead><tr><th>Leg</th><th className="gv-num">Gold (g)</th><th className="gv-num">Cash (Rs)</th></tr></thead>
+              <tbody>
+                <tr><td>Leg 1</td><td className="gv-num">{fmtGold(view.gold_1)}</td><td className="gv-num">{fmtRs(view.amount_1)}</td></tr>
+                <tr><td>Leg 2</td><td className="gv-num">{fmtGold(view.gold_2)}</td><td className="gv-num">{fmtRs(view.amount_2)}</td></tr>
+              </tbody>
+              <tfoot>
+                <tr><td><strong>Total legs</strong></td><td className="gv-num"><strong>{fmtGold(legGoldTotal(view))}</strong></td><td className="gv-num"><strong>{fmtRs(legAmountTotal(view))}</strong></td></tr>
+              </tfoot>
+            </table>
+          </div>
+          {view.conv_type !== 1 && (
+            <p style={{ margin: '0.5rem 0 0' }}>
+              Conversion: <strong>{view.conv_type === 2 ? 'Gold → Amount' : 'Amount → Gold'}</strong> — {fmtGold(view.gold_convert)} g converted for Rs {fmtRs(view.amount_convert)}.
+            </p>
+          )}
+          {view.status === 'posted' && view.posted_gold_delta !== null && (
+            <p style={{ margin: '0.5rem 0 0' }}>
+              Posted effect on the party&apos;s balance — Gold: {fmtGold(view.posted_gold_delta)} g · Cash: Rs {fmtRs(view.posted_amount_delta ?? '0')}.
+            </p>
+          )}
+          {view.narration && <p style={{ margin: '0.5rem 0 0' }}>Narration: {view.narration}</p>}
+                            </>
+                          ) : (
+                            <p className="gv-muted" style={{ margin: 0 }}>Loading…</p>
+                          )}
+        </DetailsDialog>
+      )}
+
+      {/* ---------- post confirmation ---------- */}
+      {postConfirm && (
+        <ConfirmDialog title={`Post this ${postConfirm.kind === 'receive' ? 'Receive' : 'Payment'} document?`} onCancel={() => setPostConfirm(null)}>
+          <p style={{ margin: '0.25rem 0' }}>
+            Party: <strong>{postConfirm.party_name}</strong> · Date: <strong>{fmtDate(postConfirm.doc_date)}</strong> ·{' '}
+            Gold: <strong>{fmtGold(legGoldTotal(postConfirm))} g</strong> · Cash: <strong>Rs {fmtRs(legAmountTotal(postConfirm))}</strong>
+            {postConfirm.conv_type !== 1 && <> · Conversion: <strong>{postConfirm.conv_type === 2 ? 'Gold → Amount' : 'Amount → Gold'} — {fmtGold(postConfirm.gold_convert)} g / Rs {fmtRs(postConfirm.amount_convert)}</strong></>}
+          </p>
+          <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
+            Posting cannot be undone — a mistake is corrected with the paired Return.
+          </p>
+          <div className="gv-dialog-actions" style={{ marginTop: '0.9rem' }}>
+            <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
+            <button className="gv-btn-secondary" disabled={busy} onClick={() => setPostConfirm(null)}>Cancel</button>
+          </div>
+        </ConfirmDialog>
+      )}
+      {/* ---------- restore confirmation (pop-up, rule 14) ---------- */}
+      {restoring && (
+        <ConfirmAction
+          title="Restore this document?"
+          impact={`Restore the deleted ${restoring.kind === 'receive' ? 'Receive' : 'Payment'} draft for ${restoring.party_name} dated ${fmtDate(restoring.doc_date)} — gold ${fmtGold(legGoldTotal(restoring))} g, cash Rs ${fmtRs(legAmountTotal(restoring))}. It returns to the Existing list as a draft; no balances change.`}
+          confirmLabel="Restore"
+          busyLabel="Restoring…"
+          busy={busy}
+          onConfirm={() => void restore(restoring.id)}
+          onCancel={() => setRestoring(null)}
+        />
+      )}
+
+      {/* ---------- return panel ---------- */}
+      {returnFor && (
+        <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
+          <h4 style={{ marginTop: 0 }}>Create the Return for {returnFor.company_doc_no ?? 'this document'}?</h4>
+          <p style={{ margin: '0.25rem 0' }}>
+            The Return ({returnFor.kind === 'receive' ? 'GRR' : 'GPR'}) <strong>fully reverses</strong> this {returnFor.kind === 'receive' ? 'Receive' : 'Payment'} — recorded effect
+            {returnFor.posted_gold_delta !== null && <> (gold {fmtGold(returnFor.posted_gold_delta)} g · cash Rs {fmtRs(returnFor.posted_amount_delta ?? '0')})</>}.
+            The original stays posted.
+          </p>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem', marginTop: '0.5rem' }}>
+            <div className="gv-field">
+              <label>Return date</label>
+              <input type="date" value={returnDate} onChange={(e) => setReturnDate(e.target.value)} />
+            </div>
+            <div className="gv-field">
+              <label>Counter session (reverses the physical settlement)</label>
+              {returnSessions.length > 0 ? (
+                <select value={returnSessionId} onChange={(e) => setReturnSessionId(e.target.value)} style={selectStyle}>
+                  <option value="">No counter movement</option>
+                  {returnSessions.map((c) => (
+                    <option key={c.open_session_id!} value={c.open_session_id!}>{c.name} — open since {c.opened_at ? fmtDate(c.opened_at) : ''}</option>
+                  ))}
+                </select>
+              ) : (
+                <>
+                  <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
+                  <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
+                    No counter session is open for this branch.
+                  </span>
+                </>
+              )}
+            </div>
+            <div className="gv-field">
+              <label>Narration</label>
+              <input value={returnNarration} onChange={(e) => setReturnNarration(e.target.value)} placeholder={`Blank = "Return of ${returnFor.company_doc_no ?? ''}"`} />
+            </div>
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
+            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doReturn}>{busy ? 'Posting return…' : 'Confirm — post the Return'}</button>
+            <button className="gv-btn-secondary" disabled={busy} onClick={() => setReturnFor(null)}>Cancel</button>
+          </div>
+        </div>
+      )}
+      </div>
+    </div>
+  );
+}

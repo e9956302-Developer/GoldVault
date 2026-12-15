@@ -14,6 +14,8 @@ import {
   InlineDeleteConfirm, ListEmpty, ListLoading,
   ShowDeletedToggle, ToneBadge,
 } from '@/components/record-actions';
+import { NumericInput } from '@/components/numeric-input';
+import { numericFieldErrors } from '@/lib/numeric';
 
 // Old Gold Purchase (spec section 9.1) + Return (section 5A) — OP / OPR.
 // Compact fast-entry design (REQ-137): two tabs (Create New / Existing,
@@ -460,6 +462,7 @@ export default function OldGoldPurchasePage() {
   }
 
   function validateForSave(focus = true): Record<string, unknown> | null {
+    { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return null; } }
     const bad = (msg: string, el?: HTMLElement | null) => {
       fail(msg);
       if (focus && el) el.focus();
@@ -808,7 +811,7 @@ export default function OldGoldPurchasePage() {
               </div>
               <div className="gv-field">
                 <label>Gold rate (Rs per gram)</label>
-                <input ref={rateRef} inputMode="decimal" value={fGoldRate}
+                <NumericInput kind="rate" label="Gold rate (Rs per gram)" ref={rateRef} value={fGoldRate}
                   onChange={(e) => { setFGoldRate(e.target.value); setRatePristine(false); }}
                   onKeyDown={enterTo(descRef)} placeholder="0.00" />
                 {!currentRate && !rateEntry ? (
@@ -891,7 +894,7 @@ export default function OldGoldPurchasePage() {
               </div>
               <div className="gv-field gv-gc-f-narrow">
                 <label>Gross weight (g)</label>
-                <input ref={grossRef} data-hotkey="search" inputMode="decimal" value={entry.grossWeight}
+                <NumericInput kind="weight" label="Gross weight (g)" ref={grossRef} data-hotkey="search" value={entry.grossWeight}
                   onChange={(e) => setEntry((cur) => ({ ...cur, grossWeight: e.target.value }))}
                   onKeyDown={enterTo(dedModeRef)} placeholder="0.000" />
               </div>
@@ -910,13 +913,13 @@ export default function OldGoldPurchasePage() {
               </div>
               <div className="gv-field gv-gc-f-narrow">
                 <label>{entry.deductionMode === 'percent' ? 'Deduction (%)' : 'Deduction (g)'}</label>
-                <input ref={dedValRef} inputMode="decimal" value={entry.deductionValue}
+                <NumericInput kind={entry.deductionMode === 'percent' ? 'percent' : 'weight'} label="Deduction" ref={dedValRef} value={entry.deductionValue}
                   onChange={(e) => setEntry((cur) => ({ ...cur, deductionValue: e.target.value }))}
                   onKeyDown={enterTo(purityRef)} placeholder="0" />
               </div>
               <div className="gv-field gv-gc-f-narrow">
                 <label>Purity (of 96)</label>
-                <input ref={purityRef} inputMode="decimal" value={entry.purity}
+                <NumericInput kind="purity96" label="Purity (of 96)" ref={purityRef} value={entry.purity}
                   onChange={(e) => setEntry((cur) => ({ ...cur, purity: e.target.value }))}
                   onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addToCart(); } }}
                   placeholder="e.g. 88 for 22k" />
@@ -1027,7 +1030,7 @@ export default function OldGoldPurchasePage() {
               </div>
               <div className="gv-field">
                 <label>Paid to the seller now (Rs)</label>
-                <input ref={paidRef} data-hotkey="received" inputMode="decimal" value={fPaidAmount} onChange={(e) => setFPaidAmount(e.target.value)}
+                <NumericInput kind="amount" label="Paid to the seller now (Rs)" ref={paidRef} data-hotkey="received" value={fPaidAmount} onChange={(e) => setFPaidAmount(e.target.value)}
                   onKeyDown={enterTo(narrationRef)} placeholder="0.00" />
               </div>
               <div className="gv-field">

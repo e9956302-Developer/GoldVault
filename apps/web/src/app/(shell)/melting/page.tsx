@@ -13,6 +13,8 @@ import {
   InlineDeleteConfirm, ListEmpty, ListLoading,
   ShowDeletedToggle, ToneBadge,
 } from '@/components/record-actions';
+import { NumericInput } from '@/components/numeric-input';
+import { numericFieldErrors } from '@/lib/numeric';
 
 // Melting & Refining (spec section 9.6) + Return (section 5A) — ML / MLR.
 // The workshop pattern applied to a refiner party: issuing a job takes the
@@ -277,6 +279,7 @@ export default function MeltingPage() {
   }
 
   function validateForm(): Record<string, unknown> | null {
+    { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return null; } }
     if (!editingId && !fBranchId) { fail('Choose the branch.'); return null; }
     if (!fPartyId) { fail('Choose the refiner.'); return null; }
     if (!fDate) { fail('Choose the issue date.'); return null; }
@@ -637,9 +640,9 @@ export default function MeltingPage() {
                         {products.map((p) => <option key={p.id} value={p.id}>{p.name}{p.sku ? ` (${p.sku})` : ''}</option>)}
                       </select>
                     </td>
-                    <td><input ref={rowRef(i, 'qty')} inputMode="decimal" value={l.qty} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, qty: e.target.value } : x))} onKeyDown={enterToRow(i, 'gross')} style={inputStyle} placeholder="0.00" /></td>
-                    <td><input ref={rowRef(i, 'gross')} inputMode="decimal" value={l.grossWeight} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, grossWeight: e.target.value } : x))} onKeyDown={enterToRow(i, 'purity')} style={inputStyle} placeholder="0.000" /></td>
-                    <td><input ref={rowRef(i, 'purity')} inputMode="decimal" value={l.purity} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, purity: e.target.value } : x))} onKeyDown={(e) => { if (e.key !== 'Enter') return; e.preventDefault(); if (i < lines.length - 1) focusRow(i + 1, 'product'); else addLineAndFocus(); }} style={inputStyle} placeholder="e.g. 88" /></td>
+                    <td><NumericInput kind="qty" label="Quantity" ref={rowRef(i, 'qty')} value={l.qty} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, qty: e.target.value } : x))} onKeyDown={enterToRow(i, 'gross')} style={inputStyle} placeholder="0.00" /></td>
+                    <td><NumericInput kind="weight" label="Gross weight (g)" ref={rowRef(i, 'gross')} value={l.grossWeight} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, grossWeight: e.target.value } : x))} onKeyDown={enterToRow(i, 'purity')} style={inputStyle} placeholder="0.000" /></td>
+                    <td><NumericInput kind="purity96" label="Purity (of 96)" ref={rowRef(i, 'purity')} value={l.purity} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, purity: e.target.value } : x))} onKeyDown={(e) => { if (e.key !== 'Enter') return; e.preventDefault(); if (i < lines.length - 1) focusRow(i + 1, 'product'); else addLineAndFocus(); }} style={inputStyle} placeholder="e.g. 88" /></td>
                     <td className="gv-num">{linePreviews[i] === null ? '—' : fmtGold4(linePreviews[i]!)}</td>
                     <td>
                       <button type="button" className="gv-btn-secondary" disabled={lines.length === 1} onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}>Remove</button>
@@ -909,16 +912,16 @@ export default function MeltingPage() {
                 </div>
                 <div className="gv-field">
                   <label>Pure weight received (g)</label>
-                  <input inputMode="decimal" value={rPureWeight} onChange={(e) => setRPureWeight(e.target.value)} placeholder="0.0000" />
+                  <NumericInput kind="weight" label="Pure weight received (g)" value={rPureWeight} onChange={(e) => setRPureWeight(e.target.value)} placeholder="0.0000" />
                   <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Enter the pure weight as weighed — no purity conversion.</span>
                 </div>
                 <div className="gv-field">
                   <label>Charges taken in gold (g)</label>
-                  <input inputMode="decimal" value={rChargesGold} onChange={(e) => setRChargesGold(e.target.value)} placeholder="0.0000" />
+                  <NumericInput kind="gold" label="Charges taken in gold (g)" value={rChargesGold} onChange={(e) => setRChargesGold(e.target.value)} placeholder="0.0000" />
                 </div>
                 <div className="gv-field">
                   <label>Charges in cash (Rs)</label>
-                  <input inputMode="decimal" value={rChargesCash} onChange={(e) => setRChargesCash(e.target.value)} placeholder="0.00" />
+                  <NumericInput kind="amount" label="Charges in cash (Rs)" value={rChargesCash} onChange={(e) => setRChargesCash(e.target.value)} placeholder="0.00" />
                 </div>
                 <div className="gv-field">
                   <label>Narration</label>
@@ -971,7 +974,7 @@ export default function MeltingPage() {
                       {closeDecision === 'charge_cash' && (
                         <div className="gv-field" style={{ maxWidth: '20rem' }}>
                           <label>Gold rate (Rs per gram)</label>
-                          <input inputMode="decimal" value={closeGoldRate} onChange={(e) => setCloseGoldRate(e.target.value)} placeholder="0.00" />
+                          <NumericInput kind="rate" label="Gold rate (Rs per gram)" value={closeGoldRate} onChange={(e) => setCloseGoldRate(e.target.value)} placeholder="0.00" />
                           {(parseNum(closeGoldRate) ?? 0) > 0 && (
                             <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
                               Cash charge: Rs {fmtRs(viewLoss * (parseNum(closeGoldRate) ?? 0))} ({fmtGold4(view.current_loss)} g × rate).

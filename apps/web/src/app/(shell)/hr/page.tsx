@@ -13,6 +13,8 @@ import {
   InlineDeleteConfirm, ListEmpty, ListLoading,
   ShowDeletedToggle, ToneBadge,
 } from '@/components/record-actions';
+import { NumericInput } from '@/components/numeric-input';
+import { numericFieldErrors } from '@/lib/numeric';
 
 // HR & Payroll (spec sections 6.1-6.5). Employee accounts themselves are
 // managed under Company Admin -> Staff; this screen is the money side:
@@ -395,6 +397,8 @@ export default function HrPage() {
 
   async function saveSalary(e?: React.FormEvent, confirmPaidMonth = false) {
     e?.preventDefault();
+    { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return; } }
+    e?.preventDefault();
     if (!salEmployeeId) { fail('Choose the employee.'); return; }
     const amt = parseNum(salAmount);
     if (amt === null || Number.isNaN(amt)) { fail('Enter the monthly salary (Rs).'); return; }
@@ -492,6 +496,7 @@ export default function HrPage() {
   // Server preview first (old -> new, skipped, paid-month conflicts from
   // the API), then the confirm pop-up shows those exact figures.
   async function doBulkPreview() {
+    { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return; } }
     const val = parseNum(bulkValue);
     if (bulkRows.length === 0) { fail('Select at least one employee with a salary set.'); return; }
     if (val === null || Number.isNaN(val) || val === 0) { fail('Enter the increment value.'); return; }
@@ -504,6 +509,7 @@ export default function HrPage() {
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
   }
   async function doBulkIncrement(confirmPaidMonth = false) {
+    { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return; } }
     setBusy(true); fail(''); setNotice('');
     try {
       const r = await api<any>('/hr/salary/bulk-increment', { method: 'POST', body: bulkPayload(false, confirmPaidMonth) });
@@ -688,6 +694,8 @@ export default function HrPage() {
   }
   async function saveAdvance(e?: React.FormEvent) {
     e?.preventDefault();
+    { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return; } }
+    e?.preventDefault();
     if (!advEditingId && !advBranchId) { fail('Choose the branch.'); return; }
     if (!advEmpId) { fail('Choose the employee.'); return; }
     const amt = parseNum(advAmount);
@@ -788,6 +796,8 @@ export default function HrPage() {
     setBonusTab('create');
   }
   async function saveBonus(e?: React.FormEvent) {
+    e?.preventDefault();
+    { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return; } }
     e?.preventDefault();
     if (!bonusEditingId && !bonusBranchId) { fail('Choose the branch.'); return; }
     if (!bonusEditingId && !bonusEmpId) { fail('Choose the employee.'); return; }
@@ -921,6 +931,7 @@ export default function HrPage() {
   }, [payDetail, lineNetPreview]);
 
   async function saveLines() {
+    { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return; } }
     if (!payDetail) return;
     for (const l of payDetail.lines) {
       const edit = lineEdits[l.id];
@@ -1350,7 +1361,7 @@ export default function HrPage() {
                 </div>
                 <div className="gv-field">
                   <label>{bulkMode === 'percent' ? 'Increase (%)' : 'Increase (Rs)'}</label>
-                  <input inputMode="decimal" value={bulkValue} onChange={(e) => setBulkValue(e.target.value)} placeholder="0" aria-label="Bulk increment value" />
+                  <NumericInput kind={bulkMode === 'percent' ? 'percent' : 'amount'} label="Increase" maxValue={bulkMode === 'percent' ? 1000 : undefined} value={bulkValue} onChange={(e) => setBulkValue(e.target.value)} placeholder="0" aria-label="Bulk increment value" />
                 </div>
                 <div className="gv-field">
                   <label>Effective from</label>
@@ -1551,15 +1562,15 @@ export default function HrPage() {
                 </div>
                 <div className="gv-field">
                   <label>Increase by (Rs)</label>
-                  <input inputMode="decimal" value={salIncRs} onChange={(e) => salIncRsChanged(e.target.value)} placeholder="0.00" disabled={salCurrentAmt === null} aria-label="Increase by rupees" />
+                  <NumericInput kind="amount" label="Increase by (Rs)" value={salIncRs} onChange={(e) => salIncRsChanged(e.target.value)} placeholder="0.00" disabled={salCurrentAmt === null} aria-label="Increase by rupees" />
                 </div>
                 <div className="gv-field">
                   <label>Increase by (%)</label>
-                  <input inputMode="decimal" value={salIncPct} onChange={(e) => salIncPctChanged(e.target.value)} placeholder="0" disabled={salCurrentAmt === null} aria-label="Increase by percent" />
+                  <NumericInput kind="percent" label="Increase by (%)" maxValue={1000} value={salIncPct} onChange={(e) => salIncPctChanged(e.target.value)} placeholder="0" disabled={salCurrentAmt === null} aria-label="Increase by percent" />
                 </div>
                 <div className="gv-field">
                   <label>New monthly salary (Rs)</label>
-                  <input ref={salAmountRef} inputMode="decimal" value={salAmount} onChange={(e) => salAmountChanged(e.target.value)} placeholder="0.00" />
+                  <NumericInput kind="amount" label="New monthly salary (Rs)" ref={salAmountRef} value={salAmount} onChange={(e) => salAmountChanged(e.target.value)} placeholder="0.00" />
                 </div>
                 <div className="gv-field">
                   <label>Effective from</label>
@@ -1862,7 +1873,7 @@ export default function HrPage() {
             </div>
             <div className="gv-field">
               <label>Amount (Rs)</label>
-              <input inputMode="decimal" value={advAmount} onChange={(e) => setAdvAmount(e.target.value)} placeholder="0.00" />
+              <NumericInput kind="amount" label="Amount (Rs)" value={advAmount} onChange={(e) => setAdvAmount(e.target.value)} placeholder="0.00" />
             </div>
             <div className="gv-field">
               <label>Paid from counter session</label>
@@ -2047,7 +2058,7 @@ export default function HrPage() {
             </div>
             <div className="gv-field">
               <label>Amount (Rs)</label>
-              <input inputMode="decimal" value={bonusAmount} onChange={(e) => setBonusAmount(e.target.value)} placeholder="0.00" />
+              <NumericInput kind="amount" label="Amount (Rs)" value={bonusAmount} onChange={(e) => setBonusAmount(e.target.value)} placeholder="0.00" />
             </div>
             <div className="gv-field">
               <label>Pay mode</label>
@@ -2312,7 +2323,7 @@ export default function HrPage() {
                       <td className="gv-num">{fmtRs(l.advance_outstanding_before)}</td>
                       <td>
                         {isDraft ? (
-                          <input inputMode="decimal" value={edit.adv} style={{ ...inputStyle, minWidth: '7rem' }}
+                          <NumericInput kind="amount" label="Advance deduction (Rs)" value={edit.adv} style={{ ...inputStyle, minWidth: '7rem' }}
                             onChange={(e) => setLineEdits((s) => ({ ...s, [l.id]: { ...edit, adv: e.target.value } }))} />
                         ) : fmtRs(l.advance_deduction)}
                       </td>
@@ -2323,7 +2334,7 @@ export default function HrPage() {
                               <div key={di} style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', marginBottom: '0.35rem' }}>
                                 <input value={d.note} placeholder="Note" style={inputStyle}
                                   onChange={(e) => setLineEdits((s) => ({ ...s, [l.id]: { ...edit, others: edit.others.map((x, j) => j === di ? { ...x, note: e.target.value } : x) } }))} />
-                                <input inputMode="decimal" value={d.amount} placeholder="Rs" style={{ ...inputStyle, maxWidth: '7rem' }}
+                                <NumericInput kind="amount" label="Deduction (Rs)" value={d.amount} placeholder="Rs" style={{ ...inputStyle, maxWidth: '7rem' }}
                                   onChange={(e) => setLineEdits((s) => ({ ...s, [l.id]: { ...edit, others: edit.others.map((x, j) => j === di ? { ...x, amount: e.target.value } : x) } }))} />
                                 <button type="button" className="gv-btn-secondary" onClick={() => setLineEdits((s) => ({ ...s, [l.id]: { ...edit, others: edit.others.filter((_, j) => j !== di) } }))}>Remove</button>
                               </div>
