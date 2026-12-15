@@ -149,6 +149,9 @@ export function useRecordPageShortcuts(opts: RecordPageShortcuts) {
 
       if (e.key === 'Escape') {
         if (dialog) return; // shared dialog shell closes it first
+        // Header menus (profile / notifications) own Escape while
+        // focus is inside them — never swallow it for page clear.
+        if ((e.target as HTMLElement)?.closest?.('.gv-profile-wrap, .gv-notif-wrap')) return;
         const search = searchInput();
         if (search && search.value) {
           e.preventDefault();

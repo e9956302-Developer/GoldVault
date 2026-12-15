@@ -5,6 +5,7 @@ import { api, getToken, setToken } from '@/lib/api';
 import { applyGvTheme } from '@/lib/theme';
 import NotificationBell from '@/components/notification-bell';
 import { CompanyLogoMark } from '@/components/company-logo';
+import { ProfileMenu, SidebarIdentity, type ProfileAction, type ShellIdentity } from '@/components/profile-menu';
 import { ShortcutKeysHost } from '@/components/shortcut-keys';
 
 // Separate report pages under Insights (owner, 15 Dec 2026): one page
@@ -110,13 +111,25 @@ interface Profile {
     graceEndsOn: string; trialEndsOn: string | null; daysRemaining: number; branchesAffected: number;
   } | null;
 }
-interface Me { employeeId: string; roles: string[]; totpPending: boolean; rights?: string[]; modules?: string[] }
+interface Me {
+  employeeId: string; roles: string[]; totpPending: boolean; rights?: string[]; modules?: string[];
+  // Identity for the menu-bottom block + profile menu (owner,
+  // 15 Dec 2026). Name variants tolerated until the API contract
+  // settles; designation falls back to the role list.
+  name?: string | null; fullName?: string | null; displayName?: string | null;
+  email?: string | null; phone?: string | null;
+  designation?: string | null; totpEnrolled?: boolean;
+}
 
 export default function ShellLayout({ children }: { children: ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
   const [profile, setProfile] = useState<Profile | null>(null);
   const [me, setMe] = useState<Me | null>(null);
+  // Profile edits update the identity everywhere at once (menu bottom,
+  // header button, dropdown head) without a reload.
+  const [identityPatch, setIdentityPatch] = useState<Partial<ShellIdentity>>({});
+  const [profileAction, setProfileAction] = useState<ProfileAction | null>(null);
   // Page-grant state for the report links/guard. Fetched shell-locally
   // AFTER sign-in (effect below): the shared useCompanyPages cache must
   // not be primed by a signed-out landing visit.
@@ -558,6 +571,13 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
     ? `${profile.company.name}${profile.company.code ? ` [${profile.company.code}]` : ''}`
     : '';
   const branchLine = !isAdmin && homeBranch ? homeBranch.name : '';
+  const identity: ShellIdentity = {
+    name: identityPatch.name ?? me.name ?? me.fullName ?? me.displayName ?? me.roles[0] ?? 'My Account',
+    designation: identityPatch.designation ?? me.designation ?? me.roles.join(' · '),
+    email: identityPatch.email ?? me.email ?? null,
+    phone: identityPatch.phone !== undefined ? identityPatch.phone : (me.phone ?? null),
+    totpEnrolled: me.totpEnrolled,
+  };
   return (
     <div>
       <header className="gv-header">
@@ -588,8 +608,18 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
         <h1 className="gv-page-name" title={pageName}>{pageName}</h1>
         <span className="spacer" />
         <NotificationBell />
-        <span className="gv-muted gv-header-roles">{me.roles.join(', ')}</span>
-        <button className="gv-btn-secondary" onClick={signOut}>Sign out</button>
+        {/* Top-right profile menu (owner, 15 Dec 2026): Name, Edit
+            Profile, Reset Password, Reset Authentication, Logout —
+            where the bare Sign out button was. */}
+        <ProfileMenu
+          identity={identity}
+          companyLine={companyLine}
+          branchLine={branchLine}
+          onIdentityChange={(next) => setIdentityPatch((prev) => ({ ...prev, ...next }))}
+          onSignOut={signOut}
+          requestedAction={profileAction}
+          onRequestedHandled={() => setProfileAction(null)}
+        />
       </header>
       <div className="gv-shell">
         {drawerOpen && (
@@ -696,6 +726,14 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
           })}
           </div>
           <div className="gv-sidebar-foot">
+            {/* Name + designation at the bottom of the side menu
+                (owner, 15 Dec 2026), pinned below the scrolling nav. */}
+            <SidebarIdentity
+              identity={identity}
+              collapsed={collapsed}
+              onOpen={() => { setDrawerOpen(false); setProfileAction('edit'); }}
+              onHover={(label, top) => setRailTip(label && top !== undefined ? { label, top } : null)}
+            />
             <button
               type="button"
               className="gv-nav-collapse"

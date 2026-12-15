@@ -1,5 +1,5 @@
 'use client';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { ActionButton, ConfirmAction } from './record-actions';
 
@@ -18,14 +18,19 @@ function slug(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'account';
 }
 
-export function RecoveryCodes({ onDone, skipLabel }: {
+export function RecoveryCodes({ onDone, skipLabel, initialCodes }: {
   /** Continue action (e.g. finish enrollment). Rendered once codes show. */
   onDone?: () => void;
   /** Label for the skip/continue-without-generating action. */
   skipLabel?: string;
+  /** Codes already issued by the server (authenticator reset confirm
+   *  returns them): shown at once with Copy/Download, and the
+   *  generate endpoint is NOT called — generating would replace
+   *  these very codes. */
+  initialCodes?: string[];
 }) {
-  const [codes, setCodes] = useState<string[] | null>(null);
-  const [generatedAt, setGeneratedAt] = useState<Date | null>(null);
+  const [codes, setCodes] = useState<string[] | null>(initialCodes ?? null);
+  const [generatedAt, setGeneratedAt] = useState<Date | null>(initialCodes ? new Date() : null);
   const [company, setCompany] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -33,6 +38,15 @@ export function RecoveryCodes({ onDone, skipLabel }: {
   const [saved, setSaved] = useState(false); // copied or downloaded
   const [confirmLeave, setConfirmLeave] = useState(false);
   const listRef = useRef<HTMLUListElement | null>(null);
+
+  // Server-issued codes: fetch the company heading for Copy/Download.
+  useEffect(() => {
+    if (!initialCodes) return;
+    api<{ company?: { name?: string } | null }>('/company/profile')
+      .then((p) => setCompany(p.company?.name ?? ''))
+      .catch(() => undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   async function generate() {
     setBusy(true);

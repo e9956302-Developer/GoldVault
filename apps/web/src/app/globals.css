@@ -1513,3 +1513,181 @@ html[data-gv-theme="midnight"] .gv-summary-value {
    clean-forms rule, this line only. Wraps within page width. */
 .gv-guide-line { font-size: 0.8rem; color: var(--gv-muted); margin: 0 0 0.75rem; line-height: 1.9; overflow-wrap: anywhere; }
 .gv-guide-line kbd { font-family: var(--gv-font-mono); background: var(--gv-surface-2); border: 1px solid var(--gv-line); border-radius: var(--gv-radius); padding: 0.05rem 0.35rem; font-size: 0.78rem; color: var(--gv-ink); white-space: nowrap; }
+
+/* ——— User identity + profile menu (owner, 15 Dec 2026): name and
+   designation pinned at the bottom of the side menu; elegant profile
+   dropdown at the top right where Logout was. Theme tokens only, so
+   all five themes carry it; relative sizing; Rule 12 containment. ——— */
+.gv-avatar {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 50%; font-weight: 700; letter-spacing: 0.02em;
+  color: var(--gv-accent-ink);
+  background: linear-gradient(145deg, var(--gv-accent) 0%, var(--gv-accent-strong) 100%);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gv-accent-strong) 55%, transparent),
+    0 1px 3px rgba(31, 36, 48, 0.18);
+  user-select: none;
+}
+.gv-avatar-sm { width: 2rem; height: 2rem; font-size: 0.78rem; }
+.gv-avatar-md { width: 2.35rem; height: 2.35rem; font-size: 0.85rem; }
+.gv-avatar-lg { width: 2.9rem; height: 2.9rem; font-size: 1.02rem; }
+.gv-nav-identity {
+  display: flex; align-items: center; gap: 0.6rem; width: 100%;
+  padding: 0.5rem 0.55rem; margin-bottom: 0.35rem;
+  background: none; border: 1px solid transparent; border-radius: calc(var(--gv-radius) * 1.6);
+  cursor: pointer; text-align: left; color: var(--gv-ink); min-width: 0;
+  transition: background 150ms ease, border-color 150ms ease;
+}
+.gv-nav-identity:hover { background: var(--gv-accent-soft); border-color: var(--gv-line); }
+.gv-nav-identity:focus-visible { outline: 2px solid var(--gv-accent); outline-offset: 1px; }
+.gv-nav-identity-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
+.gv-nav-identity-name {
+  font-weight: 650; font-size: 0.95rem;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.gv-nav-identity-role {
+  font-size: 0.72rem; font-weight: 600; letter-spacing: 0.07em; text-transform: uppercase;
+  color: var(--gv-muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.gv-sidebar.is-rail .gv-nav-identity { justify-content: center; padding-inline: 0; }
+.gv-sidebar.is-rail .gv-nav-identity-text { display: none; }
+.gv-profile-wrap { position: relative; flex: none; display: inline-flex; align-items: center; }
+.gv-profile-btn {
+  display: inline-flex; align-items: center; gap: 0.55rem;
+  padding: 0.32rem 0.7rem 0.32rem 0.35rem; max-width: 16rem;
+  background: var(--gv-surface); border: 1px solid var(--gv-line);
+  border-radius: 999rem; cursor: pointer; color: var(--gv-ink);
+  font: inherit; font-weight: 600; font-size: 0.94rem;
+  transition: background 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
+}
+.gv-profile-btn:hover { background: var(--gv-surface-2); border-color: var(--gv-accent); }
+.gv-profile-btn[aria-expanded="true"] {
+  background: var(--gv-accent-soft); border-color: var(--gv-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--gv-accent) 18%, transparent);
+}
+.gv-profile-btn:focus-visible { outline: 2px solid var(--gv-accent); outline-offset: 2px; }
+.gv-profile-btn-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.gv-profile-chevron {
+  flex: none; width: 0.45rem; height: 0.45rem;
+  border-right: 2px solid var(--gv-muted); border-bottom: 2px solid var(--gv-muted);
+  transform: rotate(45deg) translateY(-1px); transition: transform 180ms ease;
+}
+.gv-profile-chevron.open { transform: rotate(225deg) translateY(-1px); }
+.gv-profile-notice {
+  position: absolute; right: 0; top: calc(100% + 0.55rem); z-index: 65;
+  display: inline-flex; align-items: center; gap: 0.5rem;
+  max-width: min(22rem, calc(100vw - 2rem)); white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis;
+  background: var(--gv-surface); color: var(--gv-ok);
+  border: 1px solid var(--gv-ok); border-radius: 999rem;
+  padding: 0.35rem 0.45rem 0.35rem 0.85rem; font-size: 0.9rem; font-weight: 600;
+  box-shadow: 0 0.75rem 1.75rem rgba(31, 36, 48, 0.16);
+}
+.gv-profile-notice button {
+  flex: none; width: 1.4rem; height: 1.4rem; padding: 0; line-height: 1;
+  background: none; border: 0; border-radius: 50%; cursor: pointer;
+  color: var(--gv-muted); font-size: 1rem;
+}
+.gv-profile-notice button:hover { background: var(--gv-surface-2); color: var(--gv-ink); }
+.gv-profile-menu {
+  position: absolute; right: 0; top: calc(100% + 0.55rem); z-index: 70;
+  width: 19rem; max-width: min(19rem, calc(100vw - 2rem));
+  background: var(--gv-surface); color: var(--gv-ink);
+  border: 1px solid var(--gv-line); border-radius: calc(var(--gv-radius) * 2.4);
+  box-shadow: 0 1.25rem 2.75rem rgba(31, 36, 48, 0.22);
+  overflow: hidden;
+  animation: gv-profile-in 160ms ease;
+}
+@keyframes gv-profile-in {
+  from { opacity: 0; transform: translateY(-0.3rem); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.gv-profile-head {
+  display: flex; align-items: center; gap: 0.75rem;
+  padding: 0.95rem 1rem;
+  background: linear-gradient(135deg, var(--gv-accent-soft) 0%, var(--gv-surface) 78%);
+  border-bottom: 1px solid var(--gv-line);
+}
+.gv-profile-head-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
+.gv-profile-head-name {
+  font-weight: 700; font-size: 1.02rem;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.gv-profile-head-role {
+  font-size: 0.72rem; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase;
+  color: var(--gv-accent-strong);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.gv-profile-head-company {
+  font-size: 0.85rem; color: var(--gv-muted); margin-top: 0.1rem;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.gv-profile-items { padding: 0.45rem; display: flex; flex-direction: column; }
+.gv-profile-item {
+  display: flex; align-items: center; gap: 0.65rem; width: 100%;
+  padding: 0.55rem 0.65rem; background: none; border: 0;
+  border-radius: calc(var(--gv-radius) * 1.5); cursor: pointer;
+  font: inherit; font-size: 0.95rem; font-weight: 550; text-align: left;
+  color: var(--gv-ink); white-space: nowrap;
+  transition: background 130ms ease;
+}
+.gv-profile-item:hover, .gv-profile-item:focus-visible {
+  background: color-mix(in srgb, var(--gv-action, var(--gv-accent)) 10%, var(--gv-surface));
+  outline: none;
+}
+.gv-profile-item:focus-visible { box-shadow: inset 0 0 0 2px var(--gv-action, var(--gv-accent)); }
+.gv-profile-item-icon {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 1.9rem; height: 1.9rem; border-radius: 50%;
+  color: color-mix(in srgb, var(--gv-action, var(--gv-accent)) 82%, black);
+  background: color-mix(in srgb, var(--gv-action, var(--gv-accent)) 13%, var(--gv-surface));
+}
+html[data-gv-theme="midnight"] .gv-profile-item-icon {
+  color: color-mix(in srgb, var(--gv-action, var(--gv-accent)) 45%, white);
+  background: color-mix(in srgb, var(--gv-action, var(--gv-accent)) 22%, var(--gv-surface));
+}
+.gv-profile-item-icon svg { width: 1rem; height: 1rem; }
+.gv-profile-sep { height: 1px; background: var(--gv-line); margin: 0.4rem 0.65rem; }
+.gv-profile-item-logout { color: var(--gv-danger); }
+.gv-profile-dialog-head {
+  display: flex; align-items: center; gap: 0.75rem; margin-bottom: 1rem;
+}
+.gv-profile-readonly {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.3rem 1rem;
+  margin: 0.9rem 0 0; padding: 0.75rem 0.9rem;
+  background: var(--gv-surface-2); border: 1px solid var(--gv-line);
+  border-radius: calc(var(--gv-radius) * 1.6); font-size: 0.92rem;
+}
+.gv-profile-readonly dt { color: var(--gv-muted); font-weight: 600; }
+.gv-profile-readonly dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.gv-profile-primary { width: auto; }
+@media (max-width: 64rem) {
+  /* Drawer: identity block stays at the drawer bottom (full form,
+     rail choice overridden); only the collapse toggle hides. */
+  .gv-sidebar-foot { display: block; }
+  .gv-sidebar-foot .gv-nav-collapse { display: none; }
+  .gv-sidebar.is-rail .gv-nav-identity { justify-content: flex-start; padding-inline: 0.55rem; }
+  .gv-sidebar.is-rail .gv-nav-identity-text { display: flex; }
+}
+@media (max-width: 48rem) {
+  /* Top right on mobile: avatar-only profile button, dropdown fits. */
+  .gv-profile-btn-name, .gv-profile-chevron { display: none; }
+  .gv-profile-btn { padding: 0.25rem; }
+}
+@media (max-width: 48rem) {
+  /* Keep bell + profile avatar on the header's first row: page name
+     truncates, brand icon steps down a size. */
+  .gv-header { gap: 0.45rem; }
+  .gv-page-name { flex: 0 1 auto; }
+  .gv-header-brand-icon { width: 2rem; height: 2rem; }
+  .gv-profile-menu, .gv-profile-notice {
+    position: fixed; right: 0.75rem; top: 4.1rem;
+  }
+}
+@media (max-width: 48rem) {
+  .gv-header-sep { display: none; }
+  .gv-page-name { font-size: 0.98rem; }
+  .gv-header-brand-name { font-size: 0.98rem; }
+  .gv-menu-btn, .gv-notif-bell { width: 2.2rem; height: 2.2rem; }
+  .gv-profile-btn .gv-avatar-sm { width: 1.9rem; height: 1.9rem; }
+}

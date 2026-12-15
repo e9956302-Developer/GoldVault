@@ -5,6 +5,7 @@ import { createHash, randomBytes } from 'crypto';
 import { authenticator } from 'otplib';
 import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
+import { AuthedUser } from './auth.types';
 
 export interface LoginContext {
   ip: string | null;
@@ -24,6 +25,22 @@ interface EmployeeRow {
 }
 
 const TOTP_GATE_ROLES = ['SaaS Admin', 'Owner', 'Manager'];
+
+export interface ProfileContext {
+  ip?: string | null;
+  userAgent?: string | null;
+}
+
+interface CredentialRow {
+  id: string;
+  company_id: string;
+  branch_id: string | null;
+  login_email: string | null;
+  password_hash: string | null;
+  totp_secret: string | null;
+  failed_login_count: number;
+  locked_until: string | null;
+}
 
 @Injectable()
 export class AuthService {
@@ -233,6 +250,324 @@ export class AuthService {
     });
   }
 
+  // ---------- own identity / profile (owner plan 15 Dec 2026) ----------
+
+  /** Display identity for the menu-bottom block + top-right profile menu:
+   *  name, designation (HR designation, else role names), company/branch.
+   *  Roles come from the guard-filtered AuthedUser, never re-derived here. */
+  async myProfile(user: AuthedUser) {
+    const rows = await this.db.platformQuery<any>(
+      `SELECT e.id, e.full_name, e.login_email, e.phone, e.designation,
+              (e.totp_secret IS NOT NULL) AS totp_enrolled,
+              c.id AS company_id, c.name AS company_name, c.code AS company_code,
+              b.id AS branch_id, b.name AS branch_name, b.code AS branch_code
+         FROM employees e
+         JOIN companies c ON c.id = e.company_id
+         LEFT JOIN branches b ON b.id = e.branch_id AND b.company_id = e.company_id
+        WHERE e.id = $1 AND e.company_id = $2 AND e.deleted_at IS NULL`,
+      [user.employeeId, user.companyId],
+    );
+    const r = rows[0];
+    if (!r) throw new UnauthorizedException('Employee not found');
+    const designation = (r.designation && String(r.designation).trim())
+      || (user.roles.length ? user.roles.join(', ') : null);
+    return {
+      id: r.id,
+      employeeId: r.id,
+      name: r.full_name,
+      fullName: r.full_name,
+      email: r.login_email ?? null,
+      phone: r.phone ?? null,
+      designation,
+      roles: user.roles,
+      companyId: r.company_id,
+      company: { id: r.company_id, name: r.company_name, code: r.company_code ?? null },
+      branchId: r.branch_id ?? null,
+      branch: r.branch_id
+        ? { id: r.branch_id, name: r.branch_name, code: r.branch_code ?? null }
+        : null,
+      totpEnrolled: r.totp_enrolled === true,
+    };
+  }
+
+  /** /auth/me: guard identity (rights/modules/pages) + display profile. */
+  async me(user: AuthedUser) {
+    return { ...user, ...(await this.myProfile(user)) };
+  }
+
+  private auditCtx(user: AuthedUser, ctx: ProfileContext = {}) {
+    return {
+      companyId: user.companyId, branchId: user.branchId,
+      employeeId: user.employeeId, sessionId: user.sessionId,
+      deviceId: user.deviceId, ipAddress: ctx.ip ?? null,
+    };
+  }
+
+  /** Edit own profile: name + phone only. Email, designation, role and
+   *  branch are read-only here (admin/HR-owned), whatever the client sends. */
+  async updateProfile(
+    user: AuthedUser,
+    dto: { name?: string; fullName?: string; phone?: string | null },
+    ctx: ProfileContext = {},
+  ) {
+    const rawName = dto.fullName ?? dto.name;
+    const name = rawName === undefined ? undefined : String(rawName).trim();
+    if (name !== undefined && (name.length < 2 || name.length > 120)) {
+      throw new BadRequestException('Name must be between 2 and 120 characters');
+    }
+    const phone = dto.phone === undefined
+      ? undefined
+      : (dto.phone === null || String(dto.phone).trim() === '' ? null : String(dto.phone).trim());
+    if (phone !== undefined && phone !== null && (phone.length > 30 || !/^[+0-9][0-9\s\-()]*$/.test(phone))) {
+      throw new BadRequestException('Phone number is not valid');
+    }
+    if (name === undefined && phone === undefined) {
+      throw new BadRequestException('Nothing to update');
+    }
+    await this.db.withTenant(user.companyId, async (client) => {
+      const cur = await client.query(
+        'SELECT full_name, phone FROM employees WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL FOR UPDATE',
+        [user.employeeId, user.companyId],
+      );
+      if (!cur.rows[0]) throw new UnauthorizedException('Employee not found');
+      const after = {
+        full_name: name ?? cur.rows[0].full_name,
+        phone: phone === undefined ? cur.rows[0].phone : phone,
+      };
+      await client.query(
+        'UPDATE employees SET full_name = $1, phone = $2 WHERE id = $3 AND company_id = $4',
+        [after.full_name, after.phone, user.employeeId, user.companyId],
+      );
+      await this.audit.logDiff(client,
+        { ...this.auditCtx(user, ctx), entityTable: 'employees', entityId: user.employeeId },
+        cur.rows[0], after, ['full_name', 'phone']);
+    });
+    return this.myProfile(user);
+  }
+
+  /** Credential row + lockout gate shared by change-password and
+   *  authenticator reset. A wrong current password/TOTP here counts
+   *  toward the same 10-failures/30-minute lockout as sign-in. */
+  private async credentialRow(user: AuthedUser): Promise<CredentialRow> {
+    const rows = await this.db.platformQuery<CredentialRow>(
+      `SELECT id, company_id, branch_id, login_email, password_hash, totp_secret,
+              failed_login_count, locked_until
+         FROM employees
+        WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL AND is_active`,
+      [user.employeeId, user.companyId],
+    );
+    const row = rows[0];
+    if (!row) throw new UnauthorizedException('Employee not found');
+    if (row.locked_until && new Date(row.locked_until).getTime() > Date.now()) {
+      const mins = Math.max(1, Math.ceil((new Date(row.locked_until).getTime() - Date.now()) / 60000));
+      throw new UnauthorizedException(
+        `This account is temporarily locked after repeated failed attempts. Try again in about ${mins} minute${mins === 1 ? '' : 's'}, or contact your company admin.`,
+      );
+    }
+    return row;
+  }
+
+  private async recordCredentialFailure(row: CredentialRow, reason: string, ctx: ProfileContext) {
+    const failures = (row.failed_login_count ?? 0) + 1;
+    if (failures >= 10) {
+      await this.db.platformQuery(
+        `UPDATE employees SET failed_login_count = 0, locked_until = now() + interval '30 minutes' WHERE id = $1`,
+        [row.id],
+      );
+    } else {
+      await this.db.platformQuery(
+        'UPDATE employees SET failed_login_count = $2 WHERE id = $1', [row.id, failures],
+      );
+    }
+    await this.logAttempt(
+      { id: row.id, company_id: row.company_id }, row.login_email ?? '', {
+        ip: ctx.ip ?? null, userAgent: ctx.userAgent ?? null, deviceToken: null,
+      }, false, reason,
+    );
+  }
+
+  private async verifyCurrentPassword(
+    user: AuthedUser, currentPassword: string, ctx: ProfileContext,
+  ): Promise<CredentialRow> {
+    const row = await this.credentialRow(user);
+    if (!row.password_hash || !(await bcrypt.compare(currentPassword ?? '', row.password_hash))) {
+      await this.recordCredentialFailure(row, 'bad_current_password', ctx);
+      throw new UnauthorizedException('Current password is incorrect');
+    }
+    return row;
+  }
+
+  /** Change own password: current verified, other sessions revoked
+   *  (current session stays signed in), fact audit-logged. */
+  async changePassword(
+    user: AuthedUser,
+    dto: { currentPassword: string; newPassword: string; confirmPassword?: string },
+    ctx: ProfileContext = {},
+  ) {
+    const newPassword = dto.newPassword ?? '';
+    if (newPassword.length < 8) {
+      throw new BadRequestException('New password must be at least 8 characters');
+    }
+    if (dto.confirmPassword !== undefined && dto.confirmPassword !== newPassword) {
+      throw new BadRequestException('New password and confirmation do not match');
+    }
+    const row = await this.verifyCurrentPassword(user, dto.currentPassword, ctx);
+    if (await bcrypt.compare(newPassword, row.password_hash!)) {
+      throw new BadRequestException('New password must be different from the current password');
+    }
+    const passwordHash = await bcrypt.hash(newPassword, 12);
+    let revokedSessions = 0;
+    await this.db.withTenant(user.companyId, async (client) => {
+      await client.query(
+        `UPDATE employees
+            SET password_hash = $1, failed_login_count = 0, locked_until = NULL
+          WHERE id = $2 AND company_id = $3`,
+        [passwordHash, user.employeeId, user.companyId],
+      );
+      const revoked = await client.query(
+        'UPDATE sessions SET revoked_at = now() WHERE employee_id = $1 AND id <> $2 AND revoked_at IS NULL',
+        [user.employeeId, user.sessionId],
+      );
+      revokedSessions = revoked.rowCount ?? 0;
+      await this.audit.log(client, {
+        ...this.auditCtx(user, ctx), entityTable: 'employees', entityId: user.employeeId,
+        action: 'change_password',
+        newValue: `password changed by account holder; ${revokedSessions} other session(s) revoked`,
+      });
+    });
+    return { ok: true, revokedSessions };
+  }
+
+  /** Reset authenticator, step 1: verify current password and (when
+   *  enrolled) a current authenticator or recovery code, then hold a NEW
+   *  secret pending for 10 minutes. The old secret/recovery codes are
+   *  untouched until confirm. A recovery code used here is consumed. */
+  async totpResetStart(
+    user: AuthedUser,
+    dto: { currentPassword: string; totpCode?: string },
+    ctx: ProfileContext = {},
+  ) {
+    const row = await this.verifyCurrentPassword(user, dto.currentPassword, ctx);
+    if (row.totp_secret) {
+      const code = (dto.totpCode ?? '').trim();
+      if (!code) throw new BadRequestException('Enter the code from your current authenticator');
+      const ok = authenticator.verify({ token: code, secret: row.totp_secret })
+        || (await this.verifyRecoveryCode(row.id, code));
+      if (!ok) {
+        await this.recordCredentialFailure(row, 'bad_totp_reset', ctx);
+        throw new UnauthorizedException('Invalid authenticator code');
+      }
+    }
+    const secret = authenticator.generateSecret();
+    const expiresAt = new Date(Date.now() + 10 * 60000);
+    await this.db.platformQuery(
+      `UPDATE employees
+          SET pending_totp_secret = $1, pending_totp_expires_at = $2,
+              pending_totp_attempts = 0, failed_login_count = 0, locked_until = NULL
+        WHERE id = $3 AND company_id = $4`,
+      [secret, expiresAt.toISOString(), user.employeeId, user.companyId],
+    );
+    const otpauthUrl = authenticator.keyuri(row.login_email ?? user.employeeId, 'GoldVault', secret);
+    return {
+      secret, otpauthUrl, expiresAt: expiresAt.toISOString(),
+      totpEnrolled: !!row.totp_secret,
+    };
+  }
+
+  /** Reset authenticator, step 2: a valid code from the NEW authenticator
+   *  swaps the secret and issues 10 fresh recovery codes (shown once);
+   *  old secret and old recovery codes stop working at this moment.
+   *  Max 5 wrong codes, then the pending secret is discarded. */
+  async totpResetConfirm(
+    user: AuthedUser,
+    dto: { secret?: string; code: string },
+    ctx: ProfileContext = {},
+  ) {
+    const rows = await this.db.platformQuery<{
+      pending_totp_secret: string | null; pending_totp_expires_at: string | null;
+      pending_totp_attempts: number; totp_secret: string | null;
+    }>(
+      `SELECT pending_totp_secret, pending_totp_expires_at, pending_totp_attempts, totp_secret
+         FROM employees WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL`,
+      [user.employeeId, user.companyId],
+    );
+    const row = rows[0];
+    const pending = row?.pending_totp_secret ?? null;
+    if (!pending || !row.pending_totp_expires_at
+      || new Date(row.pending_totp_expires_at).getTime() < Date.now()) {
+      if (pending) await this.clearPendingTotp(user);
+      throw new BadRequestException('Authenticator setup has expired — start again');
+    }
+    if (dto.secret && dto.secret !== pending) {
+      throw new BadRequestException('Authenticator setup does not match — start again');
+    }
+    if (!authenticator.verify({ token: (dto.code ?? '').trim(), secret: pending })) {
+      const attempts = (row.pending_totp_attempts ?? 0) + 1;
+      if (attempts >= 5) {
+        await this.clearPendingTotp(user);
+        throw new BadRequestException('Too many incorrect codes — start the authenticator setup again');
+      }
+      await this.db.platformQuery(
+        'UPDATE employees SET pending_totp_attempts = $1 WHERE id = $2 AND company_id = $3',
+        [attempts, user.employeeId, user.companyId],
+      );
+      throw new BadRequestException('Invalid TOTP code — authenticator not changed');
+    }
+    const codes: string[] = [];
+    const codeHashes: string[] = [];
+    for (let i = 0; i < 10; i++) {
+      const raw = randomBytes(4).toString('hex').toUpperCase();
+      codes.push(`${raw.slice(0, 4)}-${raw.slice(4)}`);
+      codeHashes.push(await bcrypt.hash(raw, 10));
+    }
+    const wasEnrolled = !!row.totp_secret;
+    await this.db.withTenant(user.companyId, async (client) => {
+      await client.query(
+        `UPDATE employees
+            SET totp_secret = pending_totp_secret, pending_totp_secret = NULL,
+                pending_totp_expires_at = NULL, pending_totp_attempts = 0
+          WHERE id = $1 AND company_id = $2 AND pending_totp_secret = $3`,
+        [user.employeeId, user.companyId, pending],
+      );
+      await client.query(
+        'DELETE FROM totp_recovery_codes WHERE employee_id = $1 AND used_at IS NULL',
+        [user.employeeId],
+      );
+      for (const hash of codeHashes) {
+        await client.query(
+          'INSERT INTO totp_recovery_codes (employee_id, code_hash) VALUES ($1, $2)',
+          [user.employeeId, hash],
+        );
+      }
+      await this.audit.log(client, {
+        ...this.auditCtx(user, ctx), entityTable: 'employees', entityId: user.employeeId,
+        action: wasEnrolled ? 'totp_reset' : 'totp_enrolled',
+        newValue: wasEnrolled
+          ? 'authenticator reset by account holder; recovery codes regenerated'
+          : 'authenticator set up by account holder; recovery codes generated',
+      });
+    });
+    return {
+      ok: true, codes, recoveryCodes: codes,
+      note: 'Store these somewhere safe. Each code signs you in once if you lose your authenticator. They are shown only now.',
+    };
+  }
+
+  private async clearPendingTotp(user: { employeeId: string; companyId: string }) {
+    await this.db.platformQuery(
+      `UPDATE employees
+          SET pending_totp_secret = NULL, pending_totp_expires_at = NULL, pending_totp_attempts = 0
+        WHERE id = $1 AND company_id = $2`,
+      [user.employeeId, user.companyId],
+    );
+  }
+
+  /** Cancel a pending authenticator reset: old authenticator untouched. */
+  async totpResetCancel(user: AuthedUser) {
+    await this.clearPendingTotp(user);
+    return { ok: true };
+  }
+
   /** The signed-in user's own live sessions (sessions screen). */
   async mySessions(user: { employeeId: string; sessionId: string }) {
     const rows = await this.db.platformQuery(
@@ -318,13 +653,28 @@ export class AuthService {
     return false;
   }
 
-  async logout(user: { sessionId: string; companyId: string; employeeId: string }) {
-    await this.db.platformQuery('UPDATE sessions SET revoked_at = now() WHERE id = $1', [user.sessionId]);
+  async logout(user: AuthedUser, ctx: ProfileContext = {}) {
+    await this.db.withTenant(user.companyId, async (client) => {
+      await client.query('UPDATE sessions SET revoked_at = now() WHERE id = $1', [user.sessionId]);
+      await this.audit.log(client, {
+        ...this.auditCtx(user, ctx), entityTable: 'employees', entityId: user.employeeId,
+        action: 'logout',
+      });
+    });
     return { ok: true };
   }
 
-  /** Begin TOTP enrollment: generates a secret (stored only after confirm). */
+  /** Begin TOTP enrollment: generates a secret (stored only after confirm).
+   *  First enrollment only — an enrolled account must use the reset flow
+   *  (current password + current code), never a bare session. */
   async totpEnroll(user: { employeeId: string; companyId: string }) {
+    const existing = await this.db.platformQuery<{ totp_secret: string | null }>(
+      'SELECT totp_secret FROM employees WHERE id = $1 AND company_id = $2',
+      [user.employeeId, user.companyId],
+    );
+    if (existing[0]?.totp_secret) {
+      throw new BadRequestException('Authenticator is already set up — use Reset Authentication to change it');
+    }
     const emp = await this.findEmployeeById(user.employeeId, user.companyId);
     const secret = authenticator.generateSecret();
     const otpauthUrl = authenticator.keyuri(emp.login_email ?? user.employeeId, 'GoldVault', secret);
@@ -337,6 +687,16 @@ export class AuthService {
   }
 
   async totpConfirm(user: { employeeId: string; companyId: string }, secret: string, code: string) {
+    // First enrollment only (see totpEnroll): confirming over an existing
+    // secret would let a bare session replace the authenticator without
+    // the reset flow's password + current-code verification.
+    const existing = await this.db.platformQuery<{ totp_secret: string | null }>(
+      'SELECT totp_secret FROM employees WHERE id = $1 AND company_id = $2',
+      [user.employeeId, user.companyId],
+    );
+    if (existing[0]?.totp_secret) {
+      throw new BadRequestException('Authenticator is already set up — use Reset Authentication to change it');
+    }
     if (!authenticator.verify({ token: code, secret })) {
       throw new BadRequestException('Invalid TOTP code — enrollment not saved');
     }

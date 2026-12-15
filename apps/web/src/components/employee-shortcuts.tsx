@@ -77,6 +77,7 @@ export function useExistingShortcuts(opts: { active: boolean; onNew?: () => void
           e.stopPropagation();
         }
       } else if (e.key === 'Escape') {
+        if ((e.target as HTMLElement)?.closest?.('.gv-profile-wrap, .gv-notif-wrap')) return;
         if (clearSearchField()) {
           e.preventDefault();
           e.stopPropagation();
