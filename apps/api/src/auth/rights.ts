@@ -165,7 +165,12 @@ export function hasRight(user: AuthedUser, right: string): boolean {
   if (right === '*') return user.rights.includes('*');
   if ((user.revokedRights ?? []).includes(right)) return false;
   if (isOperationRight(right) && isManagementOnlyAccount(user)) return false;
-  const [prefix, suffix] = right.split('.');
+  // Page key = everything before the last dot, so nested pages
+  // (products.categories.add, hr_payroll.salary_setup.add) resolve
+  // against their own page, not the module prefix.
+  const dot = right.lastIndexOf('.');
+  const prefix = dot < 0 ? right : right.slice(0, dot);
+  const suffix = dot < 0 ? '' : right.slice(dot + 1);
   // Manage implies Use (D3): x.manage also grants x.create/.view/.use.
   const manageImplies = ['create', 'view', 'use'].includes(suffix)
     && user.rights.includes(`${prefix}.manage`)
@@ -182,8 +187,14 @@ export function hasRight(user: AuthedUser, right: string): boolean {
         && user.rights.includes(`${prefix}.create`)
         && !(user.revokedRights ?? []).includes(`${prefix}.create`))
   );
+  // Any right on the SAME page implies view; a nested page's right
+  // (products.categories.add) does not imply the parent page's view
+  // (products.view) and vice versa — separate pages, separate grants
+  // (owner, 15 Dec 2026).
   const viewImplies = suffix === 'view'
-    && user.rights.some((k) => k.startsWith(`${prefix}.`) && !(user.revokedRights ?? []).includes(k));
+    && user.rights.some((k) => k.startsWith(`${prefix}.`)
+      && !k.slice(prefix.length + 1).includes('.')
+      && !(user.revokedRights ?? []).includes(k));
   const granted = user.rights.includes(right) || manageImplies || legacyImplies || viewImplies
     || (user.rights.includes('*') && (isManagementRight(right) || user.isPlatform));
   if (!granted) return false;
@@ -323,7 +334,10 @@ const ROUTE_RIGHT_PREFIX: Record<string, string> = {
   'gold-conversions': 'gold_conversion', 'stock-conversions': 'stock_conversion',
   transfers: 'inter_branch_transfer', 'counter-transfers': 'counter_transfer',
   melting: 'melting_refining', repairs: 'repair_jobs', workshop: 'workshop',
-  parties: 'parties', products: 'products', 'product-categories': 'products',
+  parties: 'parties', products: 'products',
+  // Categories are a separate page (owner, 15 Dec 2026): writes need
+  // products.categories.<action>, not products rights.
+  'product-categories': 'products.categories',
   counters: 'counters', openings: 'openings', sharing: 'sharing',
   crm: 'crm', // attachments gated in service (attachments.upload)
 };
@@ -358,6 +372,11 @@ export function assertActionAccess(user: AuthedUser, method: string, rawPath: st
   // Owner viewing parties/products (D3) and reports stay allowed;
   // panel gate already refused Owner operations.
   if (isManagementOnlyAccount(user)) return;
+  // Category picker: reading the category list for the product form /
+  // filter needs only products access — it does not grant category
+  // management (writes above stay products.categories.<action>).
+  // The deleted-categories view is management, service-enforced.
+  if (right === 'products.categories.view' && hasRight(user, 'products.view')) return;
   if (!hasRight(user, right)) {
     throw new ForbiddenException(`Missing right: ${right}`);
   }

@@ -21,6 +21,10 @@ class DeleteDto {
 }
 class CategoryDto {
   @IsString() @MinLength(1) name: string;
+  @IsOptional() @IsString() code?: string | null;
+}
+class SeedStandardDto {
+  @IsOptional() @IsUUID() branchId?: string | null;
 }
 
 @Controller('products')
@@ -78,15 +82,15 @@ export class ProductCategoriesController {
   }
   @Post()
   create(@CurrentUser() user: AuthedUser, @Body() dto: CategoryDto) {
-    return this.products.createCategory(user, dto.name);
+    return this.products.createCategory(user, dto.name, dto.code);
   }
   @Post('seed-standard')
-  seedStandard(@CurrentUser() user: AuthedUser) {
-    return this.products.seedStandardCategories(user);
+  seedStandard(@CurrentUser() user: AuthedUser, @Body() dto: SeedStandardDto) {
+    return this.products.seedStandardCategories(user, dto?.branchId);
   }
   @Patch(':id')
   rename(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: CategoryDto) {
-    return this.products.renameCategory(user, id, dto.name);
+    return this.products.renameCategory(user, id, dto.name, dto.code);
   }
   @Delete(':id')
   softDelete(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: DeleteDto) {

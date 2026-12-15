@@ -29,6 +29,7 @@ const NAV_ICON_PATHS: Record<string, ReactNode> = {
   '/company': <><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M3 9h18" /><path d="M9 21V9" /></>,
   '/parties': <><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20c.8-3.2 3.4-5 6.5-5s5.7 1.8 6.5 5" /><path d="M16 5.2a3.5 3.5 0 0 1 0 5.9" /><path d="M17.8 15.3c2 .7 3.3 2.3 3.7 4.7" /></>,
   '/products': <><path d="M12.6 2.6 21.4 11.4a2 2 0 0 1 0 2.8l-7.2 7.2a2 2 0 0 1-2.8 0L2.6 12.6A2 2 0 0 1 2 11.2V4a2 2 0 0 1 2-2h7.2a2 2 0 0 1 1.4.6Z" /><circle cx="7.5" cy="7.5" r="1" fill="currentColor" /></>,
+  '/products/categories': <><path d="M4 6h16M4 12h16M4 18h10" /><circle cx="19" cy="18" r="2.2" /></>,
   '/counters': <><rect x="2.5" y="6" width="19" height="12" rx="2" /><circle cx="12" cy="12" r="2.6" /><path d="M6 12h.01M18 12h.01" /></>,
   '/openings': <><path d="M12 3v18" /><path d="M5 21h14" /><path d="M12 6 5 6l-2.2 5a3.4 3.4 0 0 0 6.4 0L7 6" /><path d="M12 6l7 0 2.2 5a3.4 3.4 0 0 1-6.4 0L17 6" /></>,
   '/gold-cash': <><path d="M4 7h13l-3.5-3.5" /><path d="M20 17H7l3.5 3.5" /></>,
@@ -302,6 +303,7 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
       links: [
         ['/parties', 'Parties'],
         ['/products', 'Products'],
+        ['/products/categories', 'Product Categories'],
         ['/counters', 'Counters'],
         ['/openings', 'Openings'],
       ],
@@ -433,8 +435,19 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
     const reportPage = REPORT_PAGES.find((p) => p.href === href);
     if (reportPage) return reportPageVisible(reportPage);
     if (href === '/reports') return REPORT_PAGES.some(reportPageVisible);
+    // Products / Product Categories are separate pages with separate
+    // grants (owner, 15 Dec 2026): Categories needs its own
+    // products.categories.* right; Products needs a products right
+    // that is not a categories right (legacy products.use/manage/
+    // create still open Products). Module cut below applies to both.
+    if (href === '/products/categories') {
+      if (!(myRights ?? []).some((k) => k.startsWith('products.categories.'))) return false;
+    } else if (href === '/products') {
+      const prodRights = (myRights ?? []).filter((k) => k.startsWith('products.') && !k.startsWith('products.categories.'));
+      if (prodRights.length === 0) return false;
+    }
     const fam: Record<string, string[]> = {
-      '/parties': ['parties'], '/products': ['products'], '/counters': ['counters'], '/openings': ['openings'],
+      '/parties': ['parties'], '/counters': ['counters'], '/openings': ['openings'],
       '/gold-cash': ['gold_cash'], '/gold-cast': ['gold_cast'], '/gold-cast-jewellery': ['gold_cast_jewellery'],
       '/jewellery-order': ['jewellery_order'], '/jewellery-receive': ['jewellery_receive'],
       '/old-gold-purchase': ['old_gold_purchase'], '/sales': ['ready_made_sales'], '/expenses': ['expenses'],
@@ -454,7 +467,7 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
     const mods = me?.modules ?? [];
     if (myRights !== null && mods.length > 0) {
       const modMap: Record<string, string[]> = {
-        '/parties': ['party_accounts'], '/products': ['products'],
+        '/parties': ['party_accounts'], '/products': ['products'], '/products/categories': ['products'],
         '/gold-cash': ['gold_cash'], '/gold-cast': ['gold_cast'], '/gold-cast-jewellery': ['gold_cast_jewellery'],
         '/jewellery-order': ['jewellery_order'], '/jewellery-receive': ['jewellery_receive'],
         '/old-gold-purchase': ['old_gold_purchase'], '/sales': ['ready_made_sales'], '/expenses': ['expenses'],

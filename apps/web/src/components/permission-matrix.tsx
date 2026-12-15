@@ -68,7 +68,13 @@ export function grantedPages(modules: MatrixModule[]): MatrixPage[] {
   for (const m of modules) {
     if (!m.granted_to_company) continue;
     const list = m.pages?.length ? m.pages.filter((p) => p.granted_to_company) : [{ page_key: m.module_key, display_name: m.display_name, granted_to_company: true }];
-    for (const p of list) pages.push({ page_key: p.page_key, display_name: p.display_name, module_key: m.module_key });
+    for (const p of list) pages.push({
+      page_key: p.page_key,
+      // Products and Product Categories are separate pages (owner,
+      // 15 Dec 2026) — label the categories row by its page name.
+      display_name: p.page_key === 'products.categories' ? 'Product Categories' : p.display_name,
+      module_key: m.module_key,
+    });
   }
   // Dashboard is in every package (owner, 15 Dec 2026): if the registry
   // response carries no dashboard page yet, the row still appears so it
@@ -81,10 +87,16 @@ export function grantedPages(modules: MatrixModule[]): MatrixPage[] {
   return pages;
 }
 
+// Pages whose Use/Manage are their own grant, not the shared module
+// one — Products and Product Categories are granted separately
+// (owner, 15 Dec 2026), so ticking Categories Use must not grant
+// Products Use or the other way round.
+const OWN_USE_MANAGE = new Set(['products.products', 'products.categories']);
 const keyOf = (page: MatrixPage, action: string) =>
   // Dashboard Use and View are the single dashboard.view grant.
   page.page_key === 'dashboard' ? 'dashboard.view'
-    : action === 'use' || action === 'manage' ? `${page.module_key}.${action}` : `${page.page_key}.${action}`;
+    : (action === 'use' || action === 'manage') && !OWN_USE_MANAGE.has(page.page_key)
+      ? `${page.module_key}.${action}` : `${page.page_key}.${action}`;
 
 export interface ServerPermissionStatus {
   right_key: string;
@@ -135,11 +147,11 @@ export function PermissionMatrix(props: Props) {
     const key = keyOf(page, action);
     let next = props.rights.includes(key) ? props.rights.filter((x) => x !== key) : [...props.rights, key];
     if (!props.rights.includes(key) && action !== 'use' && page.page_key !== 'dashboard') {
-      const useKey = `${page.module_key}.use`;
+      const useKey = keyOf(page, 'use');
       if (!next.includes(useKey)) next = [...next, useKey];
     }
     if (props.rights.includes(key) && action === 'use') {
-      next = next.filter((x) => x !== `${page.module_key}.manage`);
+      next = next.filter((x) => x !== keyOf(page, 'manage'));
     }
     props.onChange(next);
   };

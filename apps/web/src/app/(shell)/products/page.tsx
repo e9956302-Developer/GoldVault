@@ -3,7 +3,7 @@ import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { AttachmentsSection } from '@/components/attachments';
 import { focusField, formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
-import { EmployeeGuide, useEnterNextField, useExistingShortcuts } from '@/components/employee-shortcuts';
+import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { useCompanyPages, sectionVisible } from '@/components/use-company-pages';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
@@ -38,10 +38,12 @@ const EMPTY = { name: '', sku: '', waste: '', impurity: '', div_factor: '', mul_
 const NUMS = ['waste', 'impurity', 'div_factor', 'mul_factor', 'per_gram_lab', 'labour_jeweller'] as const;
 const selectStyle: React.CSSProperties = { padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%' };
 
-// Products — the product master with managed categories and the calculation
-// factors the transaction engines use (wastage per 10 g, purity factor, GCJ
-// div/mul factors, per-gram labour). Stock is shown read-only; it moves only
-// through documents.
+// Products — the product master and the calculation factors the
+// transaction engines use (wastage per 10 g, purity factor, GCJ div/mul
+// factors, per-gram labour). Stock is shown read-only; it moves only
+// through documents. Categories are managed on their own page
+// (/products/categories, owner 15 Dec 2026); here they are only the
+// filter / picker list.
 export default function ProductsPage() {
   const pages = useCompanyPages();
   const [rows, setRows] = useState<Product[] | null>(null);
@@ -62,20 +64,10 @@ export default function ProductsPage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteReason, setDeleteReason] = useState('');
-  const [newCat, setNewCat] = useState('');
-  const [renamingCat, setRenamingCat] = useState<string | null>(null);
-  const [renameText, setRenameText] = useState('');
-  const [deletingCat, setDeletingCat] = useState<string | null>(null);
   const [restoring, setRestoring] = useState<Product | null>(null);
-  const [restoringCat, setRestoringCat] = useState<Category | null>(null);
-  const [catReason, setCatReason] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
-  const [catTab, setCatTab] = useState<RecordTabKey>('existing');
-  const [showDeletedCats, setShowDeletedCats] = useState(false);
-  const [deletedCats, setDeletedCats] = useState<Category[] | null>(null);
-  const [catDetailsId, setCatDetailsId] = useState<string | null>(null);
   const [prodDetailsId, setProdDetailsId] = useState<string | null>(null);
   const [prodTab, setProdTab] = useState<RecordTabKey>('existing');
   const nameRef = useRef<HTMLInputElement | null>(null);
@@ -106,21 +98,12 @@ export default function ProductsPage() {
 
   useEffect(() => { load(catFilter, showDeleted); }, [load, catFilter, showDeleted]);
   useEffect(() => { loadCategories(); }, [loadCategories]);
-  useEffect(() => {
-    if (!showDeletedCats) return;
-    (async () => {
-      try { setDeletedCats(await api<Category[]>('/product-categories?deleted=1')); }
-      catch (err: any) { setError(err.message); }
-    })();
-  }, [showDeletedCats]);
 
   const pager = useRecordPager(rows ?? [], (p) => [
     p.name, p.sku ?? '', p.category_name ?? '',
     p.waste ?? '', p.impurity ?? '', p.per_gram_lab ?? '',
     p.stock_qty, p.stock_weight, p.is_scrap ? 'scrap' : '',
   ].join(' '));
-  const shownCats = showDeletedCats ? deletedCats : categories;
-  const catPager = useRecordPager(shownCats ?? [], (c) => `${c.name} ${c.product_count} ${c.delete_reason ?? ''}`);
 
   async function restore(id: string) {
     setBusy(true); setError(''); setNotice('');
@@ -216,67 +199,12 @@ export default function ProductsPage() {
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
-  async function addCategory(name: string) {
-    const trimmed = name.trim();
-    if (!trimmed) return;
-    setBusy(true); setError(''); setNotice('');
-    try {
-      const created = await api<Category>('/product-categories', { method: 'POST', body: JSON.stringify({ name: trimmed }) });
-      setNewCat(''); setNotice(`Category "${trimmed}" added.`);
-      await loadCategories();
-      return created;
-    } catch (err: any) { setError(err.message); } finally { setBusy(false); }
-  }
-
-  async function seedStandard() {
-    setBusy(true); setError(''); setNotice('');
-    try {
-      const r = await api<{ added: number }>('/product-categories/seed-standard', { method: 'POST', body: '{}' });
-      setNotice(r.added > 0 ? `${r.added} standard categories added.` : 'The standard categories are already there.');
-      loadCategories();
-    } catch (err: any) { setError(err.message); } finally { setBusy(false); }
-  }
-
-  async function renameCategory(id: string) {
-    setBusy(true); setError('');
-    try {
-      await api(`/product-categories/${id}`, { method: 'PATCH', body: JSON.stringify({ name: renameText }) });
-      setRenamingCat(null); setNotice('Category renamed.');
-      loadCategories(); load(catFilter, showDeleted);
-    } catch (err: any) { setError(err.message); } finally { setBusy(false); }
-  }
-
-  async function deleteCategory(id: string) {
-    if (catReason.trim().length < 3) { setError('A delete reason of at least 3 characters is required.'); return; }
-    setBusy(true); setError('');
-    try {
-      await api(`/product-categories/${id}`, { method: 'DELETE', body: JSON.stringify({ reason: catReason.trim() }) });
-      setDeletingCat(null); setCatReason(''); setCatDetailsId(null); setNotice('Category deleted; its products are now uncategorised.');
-      if (catFilter === id) setCatFilter('');
-      loadCategories(); load(catFilter === id ? '' : catFilter, showDeleted);
-    } catch (err: any) { setError(err.message); } finally { setBusy(false); }
-  }
-
-  async function restoreCategory(id: string) {
-    setBusy(true); setError(''); setNotice('');
-    try {
-      await api(`/product-categories/${id}/restore`, { method: 'POST', body: '{}' });
-      setCatDetailsId(null);
-      setNotice('Category restored. Products uncategorised at deletion stay uncategorised.');
-      setDeletedCats((rows) => (rows ?? []).filter((c) => c.id !== id));
-      loadCategories();
-    } catch (err: any) { setError(err.message); } finally { setBusy(false); }
-  }
-
   function cancelEdit() { setEditingId(null); setForm({ ...EMPTY }); setProdTab('existing'); }
 
-  // REQ-139 shortcuts: F2 saves the product form, but only while its
-  // Create/Edit tab is showing and no inline prompt (product delete,
-  // category rename/delete) is open; those keep their own buttons. F8
-  // goes to Search, or to the form's first field while editing on the
-  // form tab; Esc cancels the open inline prompt / the edit, else
-  // clears search + category filter.
-  const inlinePromptOpen = Boolean(deletingId || deletingCat || renamingCat);
+  // Shortcut keys (owner scheme): F2 on Existing -> Create tab + first
+  // field; F2 on the form saves; F8 Search (or first field while
+  // editing); Esc cancels delete/edit, else clears search + filter.
+  const inlinePromptOpen = Boolean(deletingId);
   usePageShortcuts({
     onSave: inlinePromptOpen || prodTab !== 'create' ? undefined : () => { void save({ preventDefault: () => {} } as React.FormEvent); },
     saveEnabled: !busy,
@@ -286,74 +214,23 @@ export default function ProductsPage() {
       const el = els[els.length - 1];
       el?.focus(); el?.select();
     },
-    onEsc: renamingCat
-      ? () => setRenamingCat(null)
-      : deletingCat
-        ? () => { setDeletingCat(null); setCatReason(''); }
-        : deletingId
-          ? () => { setDeletingId(null); setDeleteReason(''); }
-          : editingId
-            ? cancelEdit
-            : () => { pager.setQuery(''); setCatFilter(''); },
+    onEsc: deletingId
+      ? () => { setDeletingId(null); setDeleteReason(''); }
+      : editingId
+        ? cancelEdit
+        : () => { pager.setQuery(''); setCatFilter(''); },
   });
-
-  // Existing-tab keys (owner scheme): F2 New / F8 Search / Esc Clear
-  // search. Categories and Products stack on this page, so F2-new is
-  // single-target: it fires only while BOTH lists show Existing (either
-  // Create form open keeps F2/F8 with that form) — opening both forms at
-  // once would leave the category entry stranded above a second armed
-  // form. The target defaults to Product, the page's primary entity,
-  // and follows whichever Existing tab was last clicked. Gated off while
-  // an inline prompt / details / restore confirm is open. Product focus
-  // is re-aimed at the name field after the helper's first-field focus,
-  // which would otherwise land on the category list's pager.
-  const [newTarget, setNewTarget] = useState<'prod' | 'cat'>('prod');
   useExistingShortcuts({
-    active: prodTab === 'existing' && catTab === 'existing'
-      && (newTarget === 'cat'
-        ? sectionVisible(pages, 'products.categories')
-        : sectionVisible(pages, 'products.products'))
-      && !inlinePromptOpen && !catDetailsId && !prodDetailsId && !restoring && !restoringCat,
-    onNew: () => {
-      if (newTarget === 'cat') setCatTab('create');
-      else { setProdTab('create'); setTimeout(() => focusField(nameRef), 80); }
-    },
+    active: prodTab === 'existing' && sectionVisible(pages, 'products.products')
+      && !inlinePromptOpen && !prodDetailsId && !restoring,
+    onNew: () => { setProdTab('create'); setTimeout(() => focusField(nameRef), 80); },
   });
-  // The category Create form is a bare input row with no Enter chain of
-  // its own (the product form has formEnterChain), so Enter = next field
-  // is wired only while that row shows and the product form does not.
-  useEnterNextField(catTab === 'create' && prodTab !== 'create' && !inlinePromptOpen);
 
   const num = (v: string | null, dp = 2) => (v === null || v === undefined ? '—' : Number(v).toFixed(dp));
 
   // Each record's action set (Details excluded), rendered identically
   // in the table row and in the Details pop-up footer. Rename opens the
   // inline name field in the row, so it closes the pop-up first.
-  function catActions(c: Category) {
-    return (
-      <>
-        {!showDeletedCats && (
-          <>
-            <ActionButton action="rename" onClick={() => { setCatDetailsId(null); setRenamingCat(c.id); setRenameText(c.name); }}>
-              
-              Rename
-            </ActionButton>
-            <ActionButton action="delete" pageKey="products.products" onClick={() => { setDeletingCat(c.id); setCatReason(''); }}>
-              
-              Delete
-            </ActionButton>
-          </>
-        )}
-        {showDeletedCats && (
-          <ActionButton action="restore" disabled={busy} onClick={() => setRestoringCat(c)}>
-            
-            Restore
-          </ActionButton>
-        )}
-      </>
-    );
-  }
-
   function prodActions(p: Product) {
     return (
       <>
@@ -379,7 +256,6 @@ export default function ProductsPage() {
     );
   }
 
-  const detailsCat = catDetailsId ? (shownCats ?? []).find((c) => c.id === catDetailsId) ?? null : null;
   const detailsProd = prodDetailsId ? (rows ?? []).find((p) => p.id === prodDetailsId) ?? null : null;
 
   // Summary strips (Existing tabs): whole live record set as loaded
@@ -390,32 +266,6 @@ export default function ProductsPage() {
   const stockNum = (v: string) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
   const stockQty = (summaryRows ?? []).reduce((s, p) => s + stockNum(p.stock_qty), 0);
   const stockWeight = (summaryRows ?? []).reduce((s, p) => s + stockNum(p.stock_weight), 0);
-  const catSummaryItems = [
-    {
-      label: 'Categories',
-      value: categories.length,
-      onClick: () => { setShowDeletedCats(false); catPager.setQuery(''); },
-      active: !showDeletedCats && catPager.query === '',
-    },
-    {
-      label: 'Categorised products',
-      value: categories.reduce((s, c) => s + c.product_count, 0),
-      tone: 'dispatch',
-    },
-    {
-      label: 'With products',
-      value: categories.filter((c) => c.product_count > 0).length,
-      tone: 'approve',
-    },
-    {
-      label: 'Empty',
-      value: categories.filter((c) => c.product_count === 0).length,
-      tone: 'dismiss',
-    },
-    ...(showDeletedCats && deletedCats && deletedCats.length > 0
-      ? [{ label: 'Deleted', value: deletedCats.length, tone: 'delete' }]
-      : []),
-  ];
   const prodSummaryItems = [
     {
       label: 'Products',
@@ -447,111 +297,12 @@ export default function ProductsPage() {
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
-      {sectionVisible(pages, 'products.categories') && (<>
-      <h3 style={{ marginTop: 0 }}>Categories</h3>
-      <RecordTabs
-        createLabel="Create New Category"
-        existingLabel={`Existing Categories (${categories.length})`}
-        active={catTab}
-        onChange={(next) => { setCatTab(next); if (next === 'existing') setNewTarget('cat'); }}
-      />
-      <EmployeeGuide mode={catTab === 'create' ? 'create' : 'existing'} />
-      {catTab === 'create' && (
-      <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
-        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-          <input placeholder="New category name" value={newCat} onChange={(e) => setNewCat(e.target.value)} style={{ padding: '0.5rem 0.6rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />
-          <button className="gv-btn-secondary" disabled={busy} onClick={() => addCategory(newCat)}>Add category</button>
-          <button className="gv-btn-secondary" disabled={busy} onClick={seedStandard}>Add standard categories</button>
-        </div>
-      </div>
-      )}
-      {catTab === 'existing' && (<>
-        <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.75rem', flexWrap: 'wrap' }}>
-          <h4 style={{ margin: '0.25rem 0' }}>{showDeletedCats ? 'Deleted categories' : 'Existing categories'}</h4>
-          <span style={{ flex: 1 }} />
-          <ShowDeletedToggle
-            showDeleted={showDeletedCats}
-            noun="categories"
-            onToggle={() => {
-              setShowDeletedCats((value) => !value);
-              setDeletingCat(null);
-              setCatReason('');
-              setRenamingCat(null);
-              setCatDetailsId(null);
-            }}
-          />
-        </div>
-        {!categoriesFailed && (
-          <SummaryStrip items={catSummaryItems} loading={!categoriesLoaded} />
-        )}
-        {shownCats === null && <ListLoading />}
-        {shownCats !== null && shownCats.length === 0 && <ListEmpty>{showDeletedCats ? 'No deleted categories.' : 'No categories yet.'}</ListEmpty>}
-        {shownCats !== null && shownCats.length > 0 && (
-          <>
-          <RecordPagerBar pager={catPager} noun="categories" />
-          <div className="gv-table-wrap">
-          <table className="gv-table" style={{ width: '100%' }}>
-            <thead><tr><th>Category</th><th className="gv-num">Products</th><th>Action</th></tr></thead>
-            <tbody>
-              {catPager.pageRows.map((c) => (
-                <Fragment key={c.id}>
-                <tr>
-                  <td>
-                    {renamingCat === c.id
-                      ? <input autoFocus aria-label={`New name for ${c.name}`} value={renameText} onChange={(e) => setRenameText(e.target.value)} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />
-                      : <strong>{c.name}</strong>}
-                    {showDeletedCats && <div><DeletedBadge /></div>}
-                  </td>
-                  <td className="gv-num">{c.product_count}</td>
-                  <td style={{ whiteSpace: 'nowrap' }}>
-                    {deletingCat === c.id ? (
-                      <InlineDeleteConfirm
-                        impact={`Deleting ${c.name} makes its ${c.product_count} product(s) uncategorised. The products themselves are untouched; restoring the category does not re-link them.`}
-                        reason={catReason}
-                        onReasonChange={setCatReason}
-                        onConfirm={() => void deleteCategory(c.id)}
-                        onCancel={() => { setDeletingCat(null); setCatReason(''); }}
-                        busy={busy}
-                        reasonLabel={`Reason for deleting ${c.name}`}
-                      />
-                    ) : renamingCat === c.id ? (
-                      <ActionStack>
-                        <ActionButton action="confirm" disabled={busy} onClick={() => void renameCategory(c.id)}>
-                          
-                          {busy ? 'Saving…' : 'Save name'}
-                        </ActionButton>
-                        <ActionButton action="cancel" onClick={() => setRenamingCat(null)}>
-                          
-                          Cancel
-                        </ActionButton>
-                      </ActionStack>
-                    ) : (
-                      <>
-                        <ActionButton action="details" onClick={() => setCatDetailsId(c.id)}>
-                          
-                          Details
-                        </ActionButton>
-                        {catActions(c)}
-                      </>
-                    )}
-                  </td>
-                </tr>
-                </Fragment>
-              ))}
-            </tbody>
-          </table>
-          </div>
-          </>
-        )}
-      </>)}
-      </>)}
       {sectionVisible(pages, 'products.products') && (<>
-      {sectionVisible(pages, 'products.categories') && <h3 style={{ marginTop: '1.25rem' }}>Products</h3>}
       <RecordTabs
         createLabel={editingId ? 'Edit Product' : 'Create New Product'}
         existingLabel={`Existing Products${rows ? ` (${rows.length})` : ''}`}
         active={prodTab}
-        onChange={(next) => { setProdTab(next); if (next === 'existing') setNewTarget('prod'); }}
+        onChange={setProdTab}
       />
       <EmployeeGuide mode={prodTab === 'create' ? 'create' : 'existing'} />
       {prodTab === 'create' && (
@@ -668,20 +419,6 @@ export default function ProductsPage() {
       </>)}
       </>)}
 
-      {detailsCat && (
-        <DetailsDialog
-          title={detailsCat.name}
-          badge={showDeletedCats ? <DeletedBadge /> : undefined}
-          onClose={() => setCatDetailsId(null)}
-          actions={catActions(detailsCat)}
-        >
-          <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
-            <span><span className="gv-muted">Category: </span>{detailsCat.name}</span>
-            <span><span className="gv-muted">Products: </span>{detailsCat.product_count}</span>
-            {showDeletedCats && detailsCat.delete_reason && <span><span className="gv-muted">Delete reason: </span>{detailsCat.delete_reason}</span>}
-          </div>
-        </DetailsDialog>
-      )}
       {detailsProd && (
         <DetailsDialog
           title={`${detailsProd.name}${detailsProd.is_scrap ? ' (scrap)' : ''}`}
@@ -705,17 +442,6 @@ export default function ProductsPage() {
         </DetailsDialog>
       )}
 
-      {restoringCat && (
-        <ConfirmAction
-          title="Restore this category?"
-          impact={`${restoringCat.name} returns to the category list. Products uncategorised at deletion stay uncategorised.`}
-          confirmLabel="Restore"
-          busyLabel="Restoring…"
-          busy={busy}
-          onConfirm={() => { const id = restoringCat.id; setRestoringCat(null); void restoreCategory(id); }}
-          onCancel={() => setRestoringCat(null)}
-        />
-      )}
       {restoring && (
         <ConfirmAction
           title="Restore this product?"

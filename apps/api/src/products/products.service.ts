@@ -1,8 +1,8 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthedUser } from '../auth/auth.types';
-import { requireRight } from '../auth/rights';
+import { hasRight, isManagementOnlyAccount, requireRight } from '../auth/rights';
 import { vNonNeg, vPositive, vText } from '../common/validate';
 
 const EDITABLE = ['name', 'sku', 'waste', 'impurity', 'div_factor', 'mul_factor', 'per_gram_lab', 'labour_jeweller', 'is_scrap'];
@@ -208,9 +208,19 @@ export class ProductsService {
   // ---------- categories ----------
 
   async listCategories(user: AuthedUser, deleted = false) {
+    // Separate Categories page (owner, 15 Dec 2026): the live list is
+    // the product-form picker, readable with products access alone;
+    // the deleted view is category management and needs the
+    // categories grant. Owner viewing stands (management-only).
+    if (!isManagementOnlyAccount(user)) {
+      const allowed = deleted
+        ? hasRight(user, 'products.categories.view')
+        : hasRight(user, 'products.categories.view') || hasRight(user, 'products.view');
+      if (!allowed) throw new ForbiddenException('Missing right: products.categories.view');
+    }
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
-        `SELECT c.id, c.name, c.deleted_at, c.delete_reason, COUNT(p.id)::int AS product_count
+        `SELECT c.id, c.name, c.code, c.deleted_at, c.delete_reason, COUNT(p.id)::int AS product_count
            FROM product_categories c
            LEFT JOIN products p ON p.category_id = c.id AND p.company_id = c.company_id AND p.deleted_at IS NULL
           WHERE c.company_id = $2
@@ -224,7 +234,7 @@ export class ProductsService {
   }
 
   async restoreCategory(user: AuthedUser, id: string) {
-    requireRight(user, 'products.manage');
+    requireRight(user, 'products.categories.restore');
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         'UPDATE product_categories SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND company_id = $2 AND deleted_at IS NOT NULL RETURNING id',
@@ -236,73 +246,172 @@ export class ProductsService {
     });
   }
 
-  async createCategory(user: AuthedUser, name: string) {
-    requireRight(user, 'products.manage');
+  async createCategory(user: AuthedUser, name: string, code?: string | null) {
+    requireRight(user, 'products.categories.add');
     return this.db.withTenant(user.companyId, async (client) => {
       const trimmed = vText(name, 'Category name', { required: true, max: 80 });
-      const dup = await client.query('SELECT id FROM product_categories WHERE company_id = $1 AND name = $2 AND deleted_at IS NULL', [user.companyId, trimmed]);
+      const cleanCode = code?.trim() ? vText(code.trim().toUpperCase(), 'Category code', { max: 20 }) : null;
+      const dup = await client.query(
+        `SELECT id FROM product_categories WHERE company_id = $1 AND deleted_at IS NULL
+          AND (lower(name) = lower($2) OR ($3::text IS NOT NULL AND lower(code) = lower($3)))`,
+        [user.companyId, trimmed, cleanCode],
+      );
       if (dup.rows[0]) throw new ConflictException(`Category "${trimmed}" already exists`);
       const res = await client.query(
-        'INSERT INTO product_categories (company_id, name) VALUES ($1,$2) RETURNING id',
-        [user.companyId, trimmed],
+        'INSERT INTO product_categories (company_id, name, code) VALUES ($1,$2,$3) RETURNING id',
+        [user.companyId, trimmed, cleanCode],
       );
       await this.audit.log(client, { ...this.ctx(user, 'product_categories'), entityId: res.rows[0].id, action: 'create', newValue: trimmed });
-      return { id: res.rows[0].id, name: trimmed };
+      return { id: res.rows[0].id, name: trimmed, code: cleanCode };
     });
   }
 
-  async renameCategory(user: AuthedUser, id: string, name: string) {
-    requireRight(user, 'products.manage');
+  async renameCategory(user: AuthedUser, id: string, name: string, code?: string | null) {
+    requireRight(user, 'products.categories.edit');
     return this.db.withTenant(user.companyId, async (client) => {
       const trimmed = vText(name, 'Category name', { required: true, max: 80 });
       const before = await client.query('SELECT * FROM product_categories WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [id, user.companyId]);
       if (!before.rows[0]) throw new NotFoundException('Category not found');
-      const dup = await client.query('SELECT id FROM product_categories WHERE company_id = $1 AND name = $2 AND deleted_at IS NULL AND id <> $3', [user.companyId, trimmed, id]);
+      const cleanCode = code === undefined ? undefined
+        : code?.trim() ? vText(code.trim().toUpperCase(), 'Category code', { max: 20 }) : null;
+      const dup = await client.query(
+        `SELECT id FROM product_categories WHERE company_id = $1 AND deleted_at IS NULL AND id <> $3
+          AND (lower(name) = lower($2) OR ($4::text IS NOT NULL AND lower(code) = lower($4)))`,
+        [user.companyId, trimmed, id, cleanCode ?? null],
+      );
       if (dup.rows[0]) throw new ConflictException(`Category "${trimmed}" already exists`);
-      await client.query('UPDATE product_categories SET name = $2 WHERE id = $1 AND company_id = $3', [id, trimmed, user.companyId]);
+      await client.query(
+        'UPDATE product_categories SET name = $2, code = CASE WHEN $4::boolean THEN $5 ELSE code END WHERE id = $1 AND company_id = $3',
+        [id, trimmed, user.companyId, cleanCode !== undefined, cleanCode ?? null],
+      );
       // Keep the display text the sharing library reads in sync. Scoped to
       // this company so a foreign category id can never bulk-rewrite
       // another tenant's products.
       await client.query('UPDATE products SET category = $2 WHERE category_id = $1 AND company_id = $3', [id, trimmed, user.companyId]);
       const after = await client.query('SELECT * FROM product_categories WHERE id = $1 AND company_id = $2', [id, user.companyId]);
-      await this.audit.logDiff(client, { ...this.ctx(user, 'product_categories'), entityId: id }, before.rows[0], after.rows[0], ['name']);
+      await this.audit.logDiff(client, { ...this.ctx(user, 'product_categories'), entityId: id }, before.rows[0], after.rows[0], ['name', 'code']);
       return { ok: true };
     });
   }
 
   async deleteCategory(user: AuthedUser, id: string, reason: string) {
-    requireRight(user, 'products.manage');
+    requireRight(user, 'products.categories.delete');
     return this.db.withTenant(user.companyId, async (client) => {
+      const existing = await client.query(
+        'SELECT name FROM product_categories WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL',
+        [id, user.companyId],
+      );
+      if (!existing.rows[0]) throw new NotFoundException('Category not found');
+      // Delete guard (owner plan, 15 Dec 2026): a category with live
+      // products cannot be deleted until those products are moved.
+      const inUse = await client.query(
+        'SELECT COUNT(*)::int AS n FROM products WHERE category_id = $1 AND company_id = $2 AND deleted_at IS NULL',
+        [id, user.companyId],
+      );
+      const count = Number(inUse.rows[0]?.n ?? 0);
+      if (count > 0) {
+        throw new ConflictException(
+          `Category "${existing.rows[0].name}" has ${count} product(s). Move them to another category before deleting it.`,
+        );
+      }
       const res = await client.query(
         'UPDATE product_categories SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1 AND company_id = $4 AND deleted_at IS NULL RETURNING id',
         [id, user.employeeId, reason, user.companyId],
       );
       if (!res.rows[0]) throw new NotFoundException('Category not found');
-      // Products in a deleted category become uncategorised (predictable, and
-      // the products themselves are untouched).
-      await client.query('UPDATE products SET category_id = NULL, category = NULL WHERE category_id = $1 AND company_id = $2', [id, user.companyId]);
       await this.audit.log(client, { ...this.ctx(user, 'product_categories'), entityId: id, action: 'delete', reason });
       return { ok: true };
     });
   }
 
-  /** Idempotently add the standard jewellery category set for this company. */
-  async seedStandardCategories(user: AuthedUser) {
-    requireRight(user, 'products.manage');
+  /**
+   * Add Standard Categories — idempotent per branch (owner amendment,
+   * 15 Dec 2026 plan §4). Categories are a company-wide master, so
+   * "per branch" is enforced as: the branch context is validated
+   * (branch in company, employee assigned unless company admin), an
+   * advisory lock serialises concurrent/double clicks for that
+   * company+branch, existing live names/codes are skipped, a
+   * soft-deleted standard category is restored (never duplicated),
+   * and only missing ones are created. Result reports created vs
+   * restored vs already-existed counts with names. A different
+   * branch clicking later gets the same guarantee — the set exists,
+   * nothing duplicates.
+   */
+  async seedStandardCategories(user: AuthedUser, branchId?: string | null) {
+    requireRight(user, 'products.categories.add');
+    const branch = branchId || user.branchId || null;
     return this.db.withTenant(user.companyId, async (client) => {
-      let added = 0;
-      for (const name of STANDARD_CATEGORIES) {
-        const res = await client.query(
-          `INSERT INTO product_categories (company_id, name) VALUES ($1,$2)
-           ON CONFLICT (company_id, name) WHERE deleted_at IS NULL DO NOTHING RETURNING id`,
-          [user.companyId, name],
+      if (branch) {
+        const found = await client.query(
+          'SELECT id FROM branches WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL',
+          [branch, user.companyId],
         );
-        if (res.rows[0]) {
-          added++;
-          await this.audit.log(client, { ...this.ctx(user, 'product_categories'), entityId: res.rows[0].id, action: 'create', newValue: name });
+        if (!found.rows[0]) throw new NotFoundException('Branch not found');
+        if (!hasRight(user, 'company_admin.manage')) {
+          const assigned = await client.query(
+            `SELECT 1 FROM employee_branches WHERE employee_id = $1 AND branch_id = $2
+             UNION SELECT 1 FROM employees WHERE id = $1 AND branch_id = $2`,
+            [user.employeeId, branch],
+          );
+          if (!assigned.rows[0]) throw new ForbiddenException('Branch is not assigned to your account');
         }
       }
-      return { ok: true, added };
+      // Serialise double-clicks / concurrent adds for this branch.
+      await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
+        `standard-categories:${user.companyId}:${branch ?? 'company'}`,
+      ]);
+      const createdNames: string[] = [];
+      const restoredNames: string[] = [];
+      const existingNames: string[] = [];
+      for (const name of STANDARD_CATEGORIES) {
+        const code = name.toUpperCase().replace(/[^A-Z0-9]+/g, '');
+        const live = await client.query(
+          `SELECT id FROM product_categories WHERE company_id = $1 AND deleted_at IS NULL
+            AND (lower(name) = lower($2) OR lower(code) = lower($3)) LIMIT 1`,
+          [user.companyId, name, code],
+        );
+        if (live.rows[0]) { existingNames.push(name); continue; }
+        const deleted = await client.query(
+          `SELECT id FROM product_categories WHERE company_id = $1 AND deleted_at IS NOT NULL
+            AND (lower(name) = lower($2) OR lower(code) = lower($3))
+            ORDER BY deleted_at DESC LIMIT 1`,
+          [user.companyId, name, code],
+        );
+        if (deleted.rows[0]) {
+          await client.query(
+            `UPDATE product_categories
+                SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL,
+                    code = COALESCE(NULLIF(code, ''), $3)
+              WHERE id = $1 AND company_id = $2`,
+            [deleted.rows[0].id, user.companyId, code],
+          );
+          restoredNames.push(name);
+          await this.audit.log(client, { ...this.ctx(user, 'product_categories'), entityId: deleted.rows[0].id, action: 'restore', newValue: name });
+          continue;
+        }
+        const res = await client.query(
+          `INSERT INTO product_categories (company_id, name, code) VALUES ($1,$2,$3)
+           ON CONFLICT (company_id, name) WHERE deleted_at IS NULL DO NOTHING RETURNING id`,
+          [user.companyId, name, code],
+        );
+        if (res.rows[0]) {
+          createdNames.push(name);
+          await this.audit.log(client, { ...this.ctx(user, 'product_categories'), entityId: res.rows[0].id, action: 'create', newValue: name });
+        } else {
+          existingNames.push(name); // lost a race — already there, no duplicate
+        }
+      }
+      return {
+        ok: true,
+        branchId: branch,
+        total: STANDARD_CATEGORIES.length,
+        created: createdNames.length,
+        restored: restoredNames.length,
+        alreadyExisted: existingNames.length,
+        // Back-compat for the current web notice.
+        added: createdNames.length + restoredNames.length,
+        createdNames, restoredNames, existingNames,
+      };
     });
   }
 }
