@@ -13,6 +13,7 @@ import {
 } from '@/components/landing-mode';
 import { NumericInput } from '@/components/numeric-input';
 import { numericFieldErrors } from '@/lib/numeric';
+import { VaultWheel } from '@/components/vault-wheel';
 
 // Scroll parallax (9 Dec 2026): landing page only, applied to the hero
 // visual, the #screens panels and the hero rates card. Disabled — zero
@@ -236,7 +237,7 @@ function TrialForm() {
       {error && <p role="alert" style={{ color: 'var(--gv-danger, #b3261e)', margin: 0 }}>{error}</p>}
       <div>
         <button type="submit" className="gv-btn" style={{ width: 'auto' }} disabled={busy}>
-          {busy ? 'Sending…' : 'Request my free trial'}
+          {busy ? <><VaultWheel size="sm" /> Sending…</> : 'Request my free trial'}
         </button>
       </div>
     </form>

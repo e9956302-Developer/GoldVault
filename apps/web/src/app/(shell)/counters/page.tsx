@@ -14,6 +14,7 @@ import {
 import { NumericInput } from '@/components/numeric-input';
 import { SearchSelect } from '@/components/search-select';
 import { numericFieldErrors } from '@/lib/numeric';
+import { VaultWheel } from '@/components/vault-wheel';
 
 interface Counter {
   id: string;
@@ -278,7 +279,7 @@ export default function CountersPage() {
       onClick: () => { switchDeleted(false); pager.setQuery('Open'); },
       active: !showDeleted && pager.query === 'Open',
     },
-    { label: 'Cash in hand (Rs)', value: cashInHand.toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), tone: 'pay' },
+    { label: 'Cash in hand (Rs)', value: cashInHand.toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 0 }), tone: 'pay' },
     { label: 'Gold in hand (g)', value: goldInHand.toLocaleString('en-PK', { minimumFractionDigits: 3, maximumFractionDigits: 3 }), tone: 'updateRate' },
     ...(showDeleted && deletedCount > 0
       ? [{ label: 'Deleted', value: deletedCount, tone: 'delete', onClick: () => switchDeleted(false), active: true }]
@@ -458,7 +459,7 @@ export default function CountersPage() {
                   ) : <ToneBadge tone="muted">Closed</ToneBadge>}
                 </td>
                 <td className="gv-num">{c.gold_in_hand !== null && c.gold_in_hand !== undefined ? Number(c.gold_in_hand).toFixed(3) : '—'}</td>
-                <td className="gv-num">{c.cash_in_hand !== null && c.cash_in_hand !== undefined ? Number(c.cash_in_hand).toLocaleString('en-PK', { minimumFractionDigits: 2 }) : '—'}</td>
+                <td className="gv-num">{c.cash_in_hand !== null && c.cash_in_hand !== undefined ? Number(c.cash_in_hand).toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 0 }) : '—'}</td>
                 <td style={{ whiteSpace: 'nowrap' }}>
                   {deletingId === c.id ? (
                     <InlineDeleteConfirm
@@ -474,7 +475,7 @@ export default function CountersPage() {
                     <ActionStack>
                       <ActionButton action="confirm" disabled={busy} onClick={() => void rename(c)}>
                         
-                        {busy ? 'Saving…' : 'Save name'}
+                        {busy ? <><VaultWheel size="sm" /> Saving…</> : 'Save name'}
                       </ActionButton>
                       <ActionButton action="cancel" onClick={() => setRenamingId(null)}>
                         
@@ -488,7 +489,7 @@ export default function CountersPage() {
                       <ActionStack>
                         <ActionButton action="openSession" disabled={busy} onClick={() => void open(c)}>
                           
-                          {busy ? 'Opening…' : 'Open session'}
+                          {busy ? <><VaultWheel size="sm" /> Opening…</> : 'Open session'}
                         </ActionButton>
                         <ActionButton action="cancel" onClick={() => setPanelId(null)}>
                           
@@ -511,14 +512,14 @@ export default function CountersPage() {
                           if (ca < 0) { setError('Counted cash cannot be negative.'); return; }
                           setPendingConfirm({
                             title: 'Close this counter session?',
-                            impact: `${c.name} (${branchName(c.branch_id)}) — counted ${g.toFixed(3)} g gold and Rs ${ca.toLocaleString('en-PK', { minimumFractionDigits: 2 })} cash${cf.note.trim() ? `, difference note: ${cf.note.trim()}` : ''}. In hand on record: ${c.gold_in_hand !== null && c.gold_in_hand !== undefined ? Number(c.gold_in_hand).toFixed(3) : '—'} g / Rs ${c.cash_in_hand !== null && c.cash_in_hand !== undefined ? Number(c.cash_in_hand).toLocaleString('en-PK', { minimumFractionDigits: 2 }) : '—'}. The closed session then sits pending verification.`,
+                            impact: `${c.name} (${branchName(c.branch_id)}) — counted ${g.toFixed(3)} g gold and Rs ${ca.toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 0 })} cash${cf.note.trim() ? `, difference note: ${cf.note.trim()}` : ''}. In hand on record: ${c.gold_in_hand !== null && c.gold_in_hand !== undefined ? Number(c.gold_in_hand).toFixed(3) : '—'} g / Rs ${c.cash_in_hand !== null && c.cash_in_hand !== undefined ? Number(c.cash_in_hand).toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 0 }) : '—'}. The closed session then sits pending verification.`,
                             confirmLabel: 'Close session',
                             busyLabel: 'Closing…',
                             run: () => void close(c),
                           });
                         }}>
                           
-                          {busy ? 'Closing…' : 'Close session'}
+                          {busy ? <><VaultWheel size="sm" /> Closing…</> : 'Close session'}
                         </ActionButton>
                         <ActionButton action="cancel" onClick={() => setPanelId(null)}>
                           
@@ -583,19 +584,19 @@ export default function CountersPage() {
                       <ActionStack>
                         <ActionButton action="verify" disabled={busy} onClick={() => setPendingConfirm({
                           title: 'Verify this counter session?',
-                          impact: `${s.counter_name} (${branchName(s.branch_id)}) — opened ${new Date(s.opened_at).toLocaleString()}${s.opened_by_name ? ` by ${s.opened_by_name}` : ''}, counted ${Number(s.counted_gold).toFixed(3)} g gold and Rs ${Number(s.counted_cash).toLocaleString('en-PK', { minimumFractionDigits: 2 })} cash${s.difference_note ? `, difference note: ${s.difference_note}` : ''}${vf.note.trim() ? `. Verify note: ${vf.note.trim()}` : ''}.`,
+                          impact: `${s.counter_name} (${branchName(s.branch_id)}) — opened ${new Date(s.opened_at).toLocaleString()}${s.opened_by_name ? ` by ${s.opened_by_name}` : ''}, counted ${Number(s.counted_gold).toFixed(3)} g gold and Rs ${Number(s.counted_cash).toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 0 })} cash${s.difference_note ? `, difference note: ${s.difference_note}` : ''}${vf.note.trim() ? `. Verify note: ${vf.note.trim()}` : ''}.`,
                           confirmLabel: 'Verify',
                           busyLabel: 'Working…',
                           run: () => void verify(s),
                         })}>
                           
-                          {busy ? 'Working…' : 'Verify'}
+                          {busy ? <><VaultWheel size="sm" /> Working…</> : 'Verify'}
                         </ActionButton>
                         <ActionButton action="reject" disabled={busy} onClick={() => {
                           if (vf.reason.trim().length < 3) { setError('A reject reason of at least 3 characters is required.'); return; }
                           setPendingConfirm({
                             title: 'Reject this verification?',
-                            impact: `${s.counter_name} (${branchName(s.branch_id)}) — counted ${Number(s.counted_gold).toFixed(3)} g gold and Rs ${Number(s.counted_cash).toLocaleString('en-PK', { minimumFractionDigits: 2 })} cash. Rejecting re-opens the session. Reason: ${vf.reason.trim()}`,
+                            impact: `${s.counter_name} (${branchName(s.branch_id)}) — counted ${Number(s.counted_gold).toFixed(3)} g gold and Rs ${Number(s.counted_cash).toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 0 })} cash. Rejecting re-opens the session. Reason: ${vf.reason.trim()}`,
                             confirmLabel: 'Reject — re-open session',
                             busyLabel: 'Working…',
                             run: () => void rejectVerification(s),
@@ -650,7 +651,7 @@ export default function CountersPage() {
             {detailsCounter.open_session_id && (
               <>
                 <span><span className="gv-muted">Opening: </span>{Number(detailsCounter.opening_gold).toFixed(3)} g / Rs {Number(detailsCounter.opening_cash).toLocaleString('en-PK')}</span>
-                <span><span className="gv-muted">In hand: </span>{detailsCounter.gold_in_hand !== null && detailsCounter.gold_in_hand !== undefined ? Number(detailsCounter.gold_in_hand).toFixed(3) : '—'} g / Rs {detailsCounter.cash_in_hand !== null && detailsCounter.cash_in_hand !== undefined ? Number(detailsCounter.cash_in_hand).toLocaleString('en-PK', { minimumFractionDigits: 2 }) : '—'}</span>
+                <span><span className="gv-muted">In hand: </span>{detailsCounter.gold_in_hand !== null && detailsCounter.gold_in_hand !== undefined ? Number(detailsCounter.gold_in_hand).toFixed(3) : '—'} g / Rs {detailsCounter.cash_in_hand !== null && detailsCounter.cash_in_hand !== undefined ? Number(detailsCounter.cash_in_hand).toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 0 }) : '—'}</span>
               </>
             )}
             {!showDeleted && !detailsCounter.open_session_id && !detailsCounter.i_may_open && <span className="gv-muted">You are not assigned to this counter.</span>}

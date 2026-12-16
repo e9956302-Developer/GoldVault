@@ -10,6 +10,7 @@ import {
 } from '@/components/record-actions';
 import { CompanyPicker, type CompanyOption } from '@/components/company-picker';
 import { SummaryStrip } from '@/components/summary-strip';
+import { VaultWheel } from '@/components/vault-wheel';
 
 // SaaS Admin portal — Owner Accounts (owner plan, 11 Dec 2026): the
 // single home for company Owner (Company Admin) account work — add an
@@ -411,7 +412,7 @@ export default function AdminOwnerAccountsPage() {
               </div>
             </div>
             <button className="gv-btn" type="submit" disabled={busy || !createCompanyId || createEmailTaken} style={{ width: 'auto', marginTop: '0.85rem' }}>
-              {busy ? 'Creating…' : 'Create Owner account'}
+              {busy ? <><VaultWheel size="sm" /> Creating…</> : 'Create Owner account'}
             </button>
           </form>
         </div>
@@ -439,7 +440,7 @@ export default function AdminOwnerAccountsPage() {
             </div>
             <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.85rem' }}>
               <button className="gv-btn" type="submit" disabled={busy || editEmailTaken} style={{ width: 'auto' }}>
-                {busy ? 'Saving…' : 'Save Owner account'}
+                {busy ? <><VaultWheel size="sm" /> Saving…</> : 'Save Owner account'}
               </button>
               <button type="button" className="gv-btn-secondary" onClick={() => { setEditing(null); setTab('existing'); }}>Cancel</button>
             </div>
@@ -625,7 +626,7 @@ export default function AdminOwnerAccountsPage() {
           <div className="gv-dialog-actions">
             <ActionButton action="cancel" onClick={() => setAction(null)}>Cancel</ActionButton>
             <ActionButton action="suspend" disabled={busy} onClick={() => void doAction()}>
-              {busy ? 'Suspending…' : 'Suspend account'}
+              {busy ? <><VaultWheel size="sm" /> Suspending…</> : 'Suspend account'}
             </ActionButton>
           </div>
         </ConfirmDialog>

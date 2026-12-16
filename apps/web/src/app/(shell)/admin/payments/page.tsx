@@ -12,6 +12,7 @@ import { SummaryStrip } from '@/components/summary-strip';
 import { NumericInput } from '@/components/numeric-input';
 import { SearchSelect } from '@/components/search-select';
 import { numericFieldErrors } from '@/lib/numeric';
+import { VaultWheel } from '@/components/vault-wheel';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 
@@ -94,7 +95,7 @@ const controlStyle: React.CSSProperties = {
 
 function fmtMoney(v: string | number) {
   const n = Number(v);
-  return Number.isFinite(n) ? `Rs ${n.toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : String(v);
+  return Number.isFinite(n) ? `Rs ${n.toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}` : String(v);
 }
 function fmtDate(v: string | null | undefined) {
   if (!v) return '—';
@@ -448,7 +449,7 @@ export default function AdminPaymentsPage() {
       {p.has_evidence && (
         <div style={{ marginTop: '0.6rem' }}>
           <button type="button" className="gv-btn-secondary" onClick={() => viewEvidence(p)} disabled={evidenceLoadingId === p.id}>
-            {evidenceLoadingId === p.id ? 'Loading…' : evidence?.paymentId === p.id ? 'Hide evidence' : 'View evidence'}
+            {evidenceLoadingId === p.id ? <><VaultWheel size="sm" /> Loading…</> : evidence?.paymentId === p.id ? 'Hide evidence' : 'View evidence'}
           </button>
         </div>
       )}
@@ -641,7 +642,7 @@ export default function AdminPaymentsPage() {
             </div>
             <div className="gv-field">
               <label>Amount (Rs)</label>
-              <NumericInput kind="amount" label="Amount (Rs)" required min="0.01" value={recAmount} onChange={(e) => setRecAmount(e.target.value)} />
+              <NumericInput kind="amount" label="Amount (Rs)" required min="1" value={recAmount} onChange={(e) => setRecAmount(e.target.value)} />
             </div>
             <div className="gv-field">
               <label>Method</label>
@@ -661,7 +662,7 @@ export default function AdminPaymentsPage() {
             </div>
           </div>
           <button className="gv-btn" type="submit" disabled={recording || !recInvoiceId || recCompanyInvalid || recInvoiceInvalid} style={{ width: 'auto' }}>
-            {recording ? 'Recording…' : 'Record verified payment'}
+            {recording ? <><VaultWheel size="sm" /> Recording…</> : 'Record verified payment'}
           </button>
         </form>
       </div>

@@ -15,6 +15,7 @@ import { SummaryStrip } from '@/components/summary-strip';
 import { NumericInput } from '@/components/numeric-input';
 import { SearchSelect } from '@/components/search-select';
 import { numericFieldErrors } from '@/lib/numeric';
+import { VaultWheel } from '@/components/vault-wheel';
 
 // SaaS Admin portal — Branches (owner plan, 11 Dec 2026): the single
 // home for adding/editing/deleting/suspending a branch against a
@@ -75,7 +76,7 @@ function fmtDate(v: string | null | undefined): string {
 
 function fmtMoney(v: string | number | null | undefined): string {
   const n = Number(v ?? 0);
-  return `Rs ${n.toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  return `Rs ${n.toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
 }
 
 function statusTone(status: string): 'ok' | 'muted' | 'danger' {
@@ -489,7 +490,7 @@ export default function AdminBranchesPage() {
               </p>
             )}
             <button className="gv-btn" type="submit" disabled={busy || !createCompanyId || createCode.codeTaken || createPlanInvalid} style={{ width: 'auto', marginTop: '0.85rem' }}>
-              {busy ? 'Creating…' : 'Create branch'}
+              {busy ? <><VaultWheel size="sm" /> Creating…</> : 'Create branch'}
             </button>
           </form>
         </div>
@@ -524,7 +525,7 @@ export default function AdminBranchesPage() {
             </div>
             <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.85rem' }}>
               <button className="gv-btn" type="submit" disabled={busy || editCodeTaken} style={{ width: 'auto' }}>
-                {busy ? 'Saving…' : 'Save branch'}
+                {busy ? <><VaultWheel size="sm" /> Saving…</> : 'Save branch'}
               </button>
               <button type="button" className="gv-btn-secondary" onClick={() => { setEditing(null); setTab('existing'); }}>Cancel</button>
             </div>
@@ -801,7 +802,7 @@ export default function AdminBranchesPage() {
                 || (action.kind === 'extend' && (!Number.isInteger(Number(extendMonths)) || Number(extendMonths) < 1 || Number(extendMonths) > 24))}
               onClick={() => void doAction()}
             >
-              {busy ? 'Working…'
+              {busy ? <><VaultWheel size="sm" /> Working…</>
                 : action.kind === 'assignAll' ? 'Assign to all branches'
                 : action.kind === 'assign' ? (action.branch?.subscription ? 'Change plan' : 'Assign plan')
                 : action.kind === 'renew' ? 'Renew'

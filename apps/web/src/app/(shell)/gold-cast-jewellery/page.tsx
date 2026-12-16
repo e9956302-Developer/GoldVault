@@ -18,6 +18,7 @@ import { NumericInput } from '@/components/numeric-input';
 import { SearchSelect } from '@/components/search-select';
 import { numericFieldErrors } from '@/lib/numeric';
 import { usePartyBalance } from '@/components/use-party-balance';
+import { VaultWheel, WaitState } from '@/components/vault-wheel';
 
 // Gold Cast Jewellery (spec section 4) + Return (section 5A) — GCJ / GCJR.
 // Compact fast-entry rebuild (four-pages batch, 4 Dec 2026): two tabs
@@ -170,7 +171,7 @@ function fmtNet(v: string | number): string {
   return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 function fmtRs(v: string | number): string {
-  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
 }
 function fmtSetAt(iso: string): string {
   const d = new Date(iso);
@@ -856,7 +857,7 @@ export default function GoldCastJewelleryPage() {
                 <label>Gold rate (Rs per gram)</label>
                 <NumericInput kind="rate" label="Gold rate (Rs per gram)" ref={rateRef} value={fGoldRate}
                   onChange={(e) => { setFGoldRate(e.target.value); setRatePristine(false); }}
-                  onKeyDown={enterTo(productRef)} placeholder="0.00" />
+                  onKeyDown={enterTo(productRef)} placeholder="0" />
                 {!currentRate && !rateEntry ? (
                   <div className="gv-gc-since">No gold rate set for your branch yet.</div>
                 ) : rateEntry ? (
@@ -1039,12 +1040,12 @@ export default function GoldCastJewelleryPage() {
               <div className="gv-field">
                 <label>Labour received (Rs)</label>
                 <NumericInput kind="amount" label="Labour received (Rs)" ref={labourRecvRef} value={fReceiveLabour} onChange={(e) => setFReceiveLabour(e.target.value)}
-                  onKeyDown={enterTo(amountRecvRef)} placeholder="0.00" />
+                  onKeyDown={enterTo(amountRecvRef)} placeholder="0" />
               </div>
               <div className="gv-field">
                 <label>Amount received (Rs)</label>
                 <NumericInput kind="amount" label="Amount received (Rs)" ref={amountRecvRef} value={fReceiveAmount} onChange={(e) => setFReceiveAmount(e.target.value)}
-                  onKeyDown={enterTo(descRef)} placeholder="0.00" />
+                  onKeyDown={enterTo(descRef)} placeholder="0" />
               </div>
               <div className="gv-field">
                 <label>Narration</label>
@@ -1076,7 +1077,7 @@ export default function GoldCastJewelleryPage() {
 
             <div className="gv-gc-savebox">
               <button ref={saveRef} type="button" className="gv-btn" disabled={busy} onClick={() => void saveTransaction()}>
-                {busy ? 'Saving…' : 'Save Transaction'}
+                {busy ? <><VaultWheel size="sm" /> Saving…</> : 'Save Transaction'}
               </button>
               <button type="button" disabled={busy} onClick={() => void saveDraft()}
                 style={{ display: 'block', margin: '0.6rem auto 0', background: 'none', border: 0, color: 'var(--gv-accent-strong)', font: 'inherit', fontWeight: 600, cursor: 'pointer', textDecoration: 'underline' }}>
@@ -1265,7 +1266,7 @@ export default function GoldCastJewelleryPage() {
             {view.narration && <p style={{ margin: '0.5rem 0 0' }}>Narration: {view.narration}</p>}
                             </>
                           ) : (
-                            <p className="gv-muted" style={{ margin: 0 }}>Loading…</p>
+                            <WaitState size="md" />
                           )}
           </DetailsDialog>
         )}
@@ -1284,7 +1285,7 @@ export default function GoldCastJewelleryPage() {
               Posting cannot be undone — a mistake is corrected with the paired Return (GCJR).
             </p>
             <div className="gv-dialog-actions" style={{ marginTop: '0.9rem' }}>
-              <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
+              <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? <><VaultWheel size="sm" /> Posting…</> : 'Confirm post'}</button>
               <button className="gv-btn-secondary" disabled={busy} onClick={() => setPostConfirm(null)}>Cancel</button>
             </div>
           </ConfirmDialog>
@@ -1345,7 +1346,7 @@ export default function GoldCastJewelleryPage() {
               </div>
             </div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
-              <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doReturn}>{busy ? 'Posting return…' : 'Confirm — post the Return'}</button>
+              <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doReturn}>{busy ? <><VaultWheel size="sm" /> Posting return…</> : 'Confirm — post the Return'}</button>
               <button className="gv-btn-secondary" disabled={busy} onClick={() => setReturnFor(null)}>Cancel</button>
             </div>
           </div>

@@ -1,6 +1,7 @@
 'use client';
 import { createContext, useContext, useEffect, useId, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { api } from '@/lib/api';
+import { VaultWheel } from './vault-wheel';
 
 // Live international gold & silver rates for the public landing page.
 // Prices come from the public /market endpoints (USD per troy ounce) and are
@@ -639,7 +640,7 @@ export function MarketRatesDetails() {
                       </>
                     ) : (
                       <p style={{ ...mutedSmall, margin: '1rem 0 0' }} role="status">
-                        {historyFailed ? 'Chart data is temporarily unavailable.' : 'Collecting data…'}
+                        {historyFailed ? 'Chart data is temporarily unavailable.' : <><VaultWheel size="sm" /> Collecting data…</>}
                       </p>
                     )}
                   </div>

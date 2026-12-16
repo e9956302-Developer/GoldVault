@@ -3,6 +3,7 @@ import { ShortcutGuide } from '../page-shortcuts';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { SearchSelect } from '@/components/search-select';
+import { WaitState } from '@/components/vault-wheel';
 
 // Company Audit Log (three-part structure Part 2; REQ-140): the company's
 // deletion/editing logs — every create/edit/delete/restore recorded by the
@@ -183,7 +184,7 @@ export default function AuditLogPage() {
         </label>
       </div>
 
-      {busy && <p className="gv-muted">Loading…</p>}
+      {busy && <WaitState size="md" />}
       {rows && rows.length === 0 && <p className="gv-muted">No log entries match these filters.</p>}
       {rows && rows.length > 0 && (
         <>

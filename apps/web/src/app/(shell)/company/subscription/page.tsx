@@ -10,6 +10,7 @@ import {
 } from '@/components/record-actions';
 import { NumericInput } from '@/components/numeric-input';
 import { numericFieldErrors } from '@/lib/numeric';
+import { VaultWheel } from '@/components/vault-wheel';
 
 interface BranchSub {
   id: string | null;
@@ -192,7 +193,7 @@ function PaymentEvidence({ paymentId }: { paymentId: string }) {
             style={{ fontSize: '0.85rem' }}
           />
           <button type="button" className="gv-btn-secondary" disabled={busy || !file} onClick={doUpload}>
-            {busy ? 'Uploading…' : 'Upload'}
+            {busy ? <><VaultWheel size="sm" /> Uploading…</> : 'Upload'}
           </button>
           <button type="button" className="gv-btn-secondary" onClick={() => setOpen(false)}>Cancel</button>
         </>
@@ -559,7 +560,7 @@ export default function CompanySubscriptionPage() {
                       onClick={() => submitPayment(inv)}
                       disabled={submitting || !(Number(payAmount) > 0)}
                     >
-                      {submitting ? 'Submitting…' : 'Submit payment'}
+                      {submitting ? <><VaultWheel size="sm" /> Submitting…</> : 'Submit payment'}
                     </button>
                     <button type="button" className="gv-btn-secondary" onClick={() => setPayingId(null)}>Cancel</button>
                   </div>

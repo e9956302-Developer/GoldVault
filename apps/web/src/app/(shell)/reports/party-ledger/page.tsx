@@ -9,6 +9,7 @@ import {
   fmtDate, fmtGold, fmtRs, fmtPair, today, monthStart,
   useReportMessages, ReportMessages, useReportGrant, ReportGate, useReportShortcuts,
 } from '../shared';
+import { VaultWheel } from '@/components/vault-wheel';
 
 // Party Ledger report page (split from /reports, 15 Dec 2026).
 // Deep link from the Parties page: /reports/party-ledger?party=<id>
@@ -98,7 +99,7 @@ export default function PartyLedgerPage() {
           </div>
           <div>
             <button type="button" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={() => { if (partyInvalid) { fail(new Error('Select a party from the list.')); return; } void load(partyId, from, to); }}>
-              {busy ? 'Loading…' : 'Show ledger'}
+              {busy ? <><VaultWheel size="sm" /> Loading…</> : 'Show ledger'}
             </button>
           </div>
         </div>

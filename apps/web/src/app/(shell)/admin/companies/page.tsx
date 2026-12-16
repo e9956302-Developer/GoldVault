@@ -14,6 +14,7 @@ import { SummaryStrip } from '@/components/summary-strip';
 import { NumericInput } from '@/components/numeric-input';
 import { SearchSelect } from '@/components/search-select';
 import { numericFieldErrors } from '@/lib/numeric';
+import { VaultWheel } from '@/components/vault-wheel';
 
 interface Company {
   id: string;
@@ -99,7 +100,7 @@ function fmtDate(v: string | null | undefined): string {
 
 function fmtMoney(v: string | number | null | undefined): string {
   const n = Number(v ?? 0);
-  return `Rs ${n.toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  return `Rs ${n.toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
 }
 
 // SaaS Admin portal — Companies (spec section 16). The platform admin creates
@@ -611,7 +612,7 @@ export default function AdminCompaniesPage() {
             </div>
           </div>
           <button className="gv-btn" type="submit" disabled={creating} style={{ width: 'auto' }}>
-            {creating ? 'Creating…' : 'Create company'}
+            {creating ? <><VaultWheel size="sm" /> Creating…</> : 'Create company'}
           </button>
         </form>
       </div>
@@ -644,7 +645,7 @@ export default function AdminCompaniesPage() {
           </div>
           <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
             <button className="gv-btn" type="submit" disabled={manageBusy} style={{ width: 'auto' }}>
-              {manageBusy ? 'Saving…' : 'Save company details'}
+              {manageBusy ? <><VaultWheel size="sm" /> Saving…</> : 'Save company details'}
             </button>
             <button type="button" className="gv-btn-secondary" onClick={cancelEdit}>Cancel edit</button>
           </div>
@@ -1041,7 +1042,7 @@ export default function AdminCompaniesPage() {
                                   disabled={manageBusy || !Number.isInteger(Number(extendDays)) || Number(extendDays) < 1 || Number(extendDays) > 366}
                                   onClick={() => void doExtend()}
                                 >
-                                  {manageBusy ? 'Extending…' : 'Extend subscription'}
+                                  {manageBusy ? <><VaultWheel size="sm" /> Extending…</> : 'Extend subscription'}
                                 </ActionButton>
                               </div>
                             </ConfirmDialog>

@@ -12,6 +12,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { api, apiRaw } from '@/lib/api';
+import { WaitState } from '@/components/vault-wheel';
 
 export interface NotificationItem {
   id: string;
@@ -279,7 +280,7 @@ export default function NotificationBell() {
             </button>
           </div>
           <div className="gv-notif-list">
-            {loading && items.length === 0 && <p className="gv-muted gv-notif-empty">Loading…</p>}
+            {loading && items.length === 0 && <WaitState size="md" />}
             {error && <p className="gv-error gv-notif-empty">{error}</p>}
             {!loading && !error && sorted.length === 0 && <p className="gv-muted gv-notif-empty">No notifications yet.</p>}
             {grouped && today.length > 0 && <p className="gv-notif-group">Today</p>}

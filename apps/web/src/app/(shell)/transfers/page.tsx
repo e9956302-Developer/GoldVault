@@ -16,6 +16,7 @@ import {
 import { NumericInput } from '@/components/numeric-input';
 import { SearchSelect } from '@/components/search-select';
 import { numericFieldErrors } from '@/lib/numeric';
+import { VaultWheel, WaitState } from '@/components/vault-wheel';
 
 // Transfers (spec sections 9.3 + 9.5). Two entities on one page, each
 // with its own Create New / Existing tab pair (owner rule, 10 Dec 2026),
@@ -117,10 +118,10 @@ function fmtGold(v: string | number): string {
   return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
 }
 function fmtQty(v: string | number): string {
-  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
 }
 function fmtRs(v: string | number): string {
-  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
 }
 function today(): string {
   return new Date().toLocaleDateString('en-CA');
@@ -801,7 +802,7 @@ export default function TransfersPage() {
                         />
                       </div>
                     </td>
-                    <td><NumericInput kind="qty" label="Quantity" ref={rowRef(i, 'qty')} value={l.qty} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, qty: e.target.value } : x))} onKeyDown={enterToRow(i, 'weight')} style={inputStyle} placeholder="0.00" /></td>
+                    <td><NumericInput kind="qty" label="Quantity" ref={rowRef(i, 'qty')} value={l.qty} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, qty: e.target.value } : x))} onKeyDown={enterToRow(i, 'weight')} style={inputStyle} placeholder="0.000" /></td>
                     <td><NumericInput kind="weight" label="Weight (g)" ref={rowRef(i, 'weight')} value={l.weight} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, weight: e.target.value } : x))} onKeyDown={(e) => { if (e.key !== 'Enter') return; e.preventDefault(); if (i < lines.length - 1) focusRow(i + 1, 'product'); else addLineAndFocus(); }} style={inputStyle} placeholder="0.000" /></td>
                     <td>
                       <button type="button" className="gv-btn-secondary" disabled={lines.length === 1} onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}>Remove</button>
@@ -822,7 +823,7 @@ export default function TransfersPage() {
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.5rem' }}>
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
-              {busy ? 'Saving…' : editingId ? 'Save changes' : 'Create draft'}
+              {busy ? <><VaultWheel size="sm" /> Saving…</> : editingId ? 'Save changes' : 'Create draft'}
             </button>
             <button type="button" className="gv-btn-secondary" onClick={() => { resetForm(); setTrTab('existing'); }}>Cancel</button>
           </div>
@@ -981,7 +982,7 @@ export default function TransfersPage() {
           {view.narration && <p style={{ margin: '0.5rem 0 0' }}>Narration: {view.narration}</p>}
                           </>
                         ) : (
-                          <p className="gv-muted" style={{ margin: 0 }}>Loading…</p>
+                          <WaitState size="md" />
                         )}
         </DetailsDialog>
       )}
@@ -998,7 +999,7 @@ export default function TransfersPage() {
           </p>
           <div className="gv-dialog-actions" style={{ marginTop: '0.75rem' }}>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setDispatchConfirm(null)}>Cancel</button>
-            <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doDispatch}>{busy ? 'Dispatching…' : 'Confirm dispatch'}</button>
+            <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doDispatch}>{busy ? <><VaultWheel size="sm" /> Dispatching…</> : 'Confirm dispatch'}</button>
           </div>
         </ConfirmDialog>
       )}
@@ -1062,7 +1063,7 @@ export default function TransfersPage() {
             </p>
           )}
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
-            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doReceive}>{busy ? 'Receiving…' : 'Confirm receipt'}</button>
+            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doReceive}>{busy ? <><VaultWheel size="sm" /> Receiving…</> : 'Confirm receipt'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setReceiveFor(null)}>Cancel</button>
           </div>
         </div>
@@ -1091,7 +1092,7 @@ export default function TransfersPage() {
             </div>
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
-            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doReturn}>{busy ? 'Posting return…' : 'Confirm — post the Return'}</button>
+            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doReturn}>{busy ? <><VaultWheel size="sm" /> Posting return…</> : 'Confirm — post the Return'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setReturnFor(null)}>Cancel</button>
           </div>
         </div>
@@ -1186,7 +1187,7 @@ export default function TransfersPage() {
             </div>
             <div className="gv-field">
               <label>Cash (Rs)</label>
-              <NumericInput kind="amount" label="Cash (Rs)" ref={(el) => { ctCashRef.current = el; }} value={ctCash} onChange={(e) => setCtCash(e.target.value)} onKeyDown={enterTo(ctNarrationRef)} placeholder="0.00" />
+              <NumericInput kind="amount" label="Cash (Rs)" ref={(el) => { ctCashRef.current = el; }} value={ctCash} onChange={(e) => setCtCash(e.target.value)} onKeyDown={enterTo(ctNarrationRef)} placeholder="0" />
             </div>
             <div className="gv-field">
               <label>Narration</label>
@@ -1195,7 +1196,7 @@ export default function TransfersPage() {
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.5rem' }}>
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
-              {busy ? 'Saving…' : ctEditingId ? 'Save changes' : 'Create draft'}
+              {busy ? <><VaultWheel size="sm" /> Saving…</> : ctEditingId ? 'Save changes' : 'Create draft'}
             </button>
             <button type="button" className="gv-btn-secondary" onClick={() => { resetCtForm(); setCtTab('existing'); }}>Cancel</button>
           </div>
@@ -1329,7 +1330,7 @@ export default function TransfersPage() {
           {ctView.narration && <p style={{ margin: '0.5rem 0 0' }}>Narration: {ctView.narration}</p>}
                           </>
                         ) : (
-                          <p className="gv-muted" style={{ margin: 0 }}>Loading…</p>
+                          <WaitState size="md" />
                         )}
         </DetailsDialog>
       )}
@@ -1346,7 +1347,7 @@ export default function TransfersPage() {
           </p>
           <div className="gv-dialog-actions" style={{ marginTop: '0.75rem' }}>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setCtPostConfirm(null)}>Cancel</button>
-            <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doCtPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
+            <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doCtPost}>{busy ? <><VaultWheel size="sm" /> Posting…</> : 'Confirm post'}</button>
           </div>
         </ConfirmDialog>
       )}

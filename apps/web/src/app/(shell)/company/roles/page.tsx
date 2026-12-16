@@ -10,6 +10,7 @@ import {
   ActionButton, ActionStack, ConfirmAction, DeletedBadge, DetailsDialog,
   InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle, ToneBadge,
 } from '@/components/record-actions';
+import { VaultWheel } from '@/components/vault-wheel';
 
 interface Role { id: string; name: string; rights: string[]; employee_count: number; deleted_at?: string | null; delete_reason?: string | null }
 type ModuleRow = MatrixModule;
@@ -228,7 +229,7 @@ export default function CompanyRolesPage() {
             <button className="gv-btn-secondary" onClick={() => { const k = customRight.trim(); if (k) { if (!rights.includes(k)) setRights([...rights, k]); setCustomRight(''); } }}>Add right</button>
           </div>
           <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.5rem', flexWrap: 'wrap' }}>
-            <button className="gv-btn" disabled={busy} onClick={saveRights} style={{ width: 'auto' }}>{busy ? 'Saving…' : 'Save permissions'}</button>
+            <button className="gv-btn" disabled={busy} onClick={saveRights} style={{ width: 'auto' }}>{busy ? <><VaultWheel size="sm" /> Saving…</> : 'Save permissions'}</button>
             <button className="gv-btn-secondary" onClick={() => { setRightsRole(null); setTab('existing'); }}>Close</button>
           </div>
         </div>
@@ -302,7 +303,7 @@ export default function CompanyRolesPage() {
                         <ActionStack>
                           <ActionButton action="confirm" disabled={busy} onClick={() => void rename(r.id)}>
                             
-                            {busy ? 'Saving…' : 'Save name'}
+                            {busy ? <><VaultWheel size="sm" /> Saving…</> : 'Save name'}
                           </ActionButton>
                           <ActionButton action="cancel" onClick={() => setRenamingId(null)}>
                             

@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { VaultWheel } from './vault-wheel';
 
 export interface SearchSelectOption { id: string; label: string; searchText?: string }
 
@@ -11,7 +12,7 @@ export interface SearchSelectOption { id: string; label: string; searchText?: st
  * highlighted match and moves on. Unselected typed text is reported
  * via onInvalidChange so the form can block saving.
  */
-export function SearchSelect({ value, options, onChange, onInvalidChange, placeholder, ariaLabel, allowClear = true, disabled = false, emptyText = 'No match found' }: {
+export function SearchSelect({ value, options, onChange, onInvalidChange, placeholder, ariaLabel, allowClear = true, disabled = false, emptyText = 'No match found', loading = false }: {
   value: string;
   options: SearchSelectOption[];
   onChange: (id: string) => void;
@@ -21,6 +22,8 @@ export function SearchSelect({ value, options, onChange, onInvalidChange, placeh
   allowClear?: boolean;
   disabled?: boolean;
   emptyText?: string;
+  /** Options still loading: small vault wheel row in the list. */
+  loading?: boolean;
 }) {
   const selected = options.find((o) => o.id === value) ?? null;
   const [text, setText] = useState(selected?.label ?? '');
@@ -144,7 +147,12 @@ export function SearchSelect({ value, options, onChange, onInvalidChange, placeh
             boxShadow: '0 0.5rem 1.25rem rgba(0,0,0,0.16)',
           }}
         >
-          {matches.length === 0 && (
+          {loading && (
+            <div role="status" aria-busy="true" style={{ padding: '0.55rem 0.7rem', color: 'var(--gv-muted)', display: 'flex', alignItems: 'center' }}>
+              <VaultWheel size="sm" /> Loading…
+            </div>
+          )}
+          {!loading && matches.length === 0 && (
             <div style={{ padding: '0.55rem 0.7rem', color: 'var(--gv-muted)' }}>{emptyText}</div>
           )}
           {matches.map((o, i) => (

@@ -9,6 +9,7 @@ import {
   useBranches,
   useReportMessages, ReportMessages, useReportGrant, ReportGate, useReportShortcuts,
 } from '../shared';
+import { VaultWheel } from '@/components/vault-wheel';
 
 // Stock Report page (split from /reports, 15 Dec 2026). Summary
 // figures derive from the same /reports/stock response as the
@@ -80,7 +81,7 @@ export default function StockReportPage() {
           </div>
           <div>
             <button type="button" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={() => { if (branchInvalid) { fail(new Error('Select a branch from the list.')); return; } void load(branchId); }}>
-              {busy ? 'Loading…' : 'Show stock'}
+              {busy ? <><VaultWheel size="sm" /> Loading…</> : 'Show stock'}
             </button>
           </div>
         </div>

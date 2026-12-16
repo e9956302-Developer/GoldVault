@@ -2,6 +2,7 @@
 import { ShortcutGuide } from './page-shortcuts';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
+import { WaitState } from '@/components/vault-wheel';
 
 // Dashboard total-business boxes (owner, 15 Dec 2026; plans
 // goldvault-employee-dashboard-business-boxes-plan.md and
@@ -301,7 +302,7 @@ export default function CompanyDashboardPage() {
       {selectedIds.length === 0 && <p className="gv-muted">Select at least one branch.</p>}
       {summaryError && <p className="gv-error">{summaryError}</p>}
       {!s && !summaryError && selectedIds.length > 0 && !(period === 'custom' && (!from || !to)) && (
-        <p className="gv-muted">Loading…</p>
+        <WaitState size="md" />
       )}
 
       {s && (

@@ -12,6 +12,7 @@
 // tone means the theme accent. Loading shows a quiet placeholder in
 // place of every figure — never a wrong number.
 import { ACTION_REGISTRY, type ActionKey } from './record-actions';
+import { VaultWheel } from './vault-wheel';
 
 export interface SummaryItem {
   label: string;
@@ -48,7 +49,7 @@ export function SummaryStrip({ items, loading }: SummaryStripProps) {
           ? ({ '--gv-summary': color } as React.CSSProperties)
           : undefined;
         const figure = loading ? (
-          <span className="gv-summary-placeholder" aria-hidden="true" />
+          <VaultWheel size="sm" />
         ) : (
           <span className="gv-summary-value">
             {typeof item.value === 'number' ? item.value.toLocaleString('en-PK') : item.value}

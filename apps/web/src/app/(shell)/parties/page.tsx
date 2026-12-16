@@ -12,6 +12,7 @@ import {
 } from '@/components/record-actions';
 import { NumericInput } from '@/components/numeric-input';
 import { numericFieldErrors } from '@/lib/numeric';
+import { VaultWheel } from '@/components/vault-wheel';
 
 interface Party {
   id: string;
@@ -333,7 +334,7 @@ export default function PartiesPage() {
             </>
           )}
           <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-            <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? 'Saving…' : editingId ? 'Save changes' : 'Add party'}</button>
+            <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? <><VaultWheel size="sm" /> Saving…</> : editingId ? 'Save changes' : 'Add party'}</button>
             {editingId && <button type="button" className="gv-btn-secondary" onClick={cancelEdit}>Cancel edit</button>}
           </div>
         </form>

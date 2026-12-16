@@ -10,6 +10,7 @@ import {
   useBranches,
   useReportMessages, ReportMessages, useReportGrant, ReportGate, useReportShortcuts,
 } from '../shared';
+import { VaultWheel } from '@/components/vault-wheel';
 
 // Registers report page (split from /reports, 15 Dec 2026). Same six
 // registers, same endpoints and filters. Summary totals are summed
@@ -180,7 +181,7 @@ export default function RegistersPage() {
           )}
           <div>
             <button type="button" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={() => { if (branchInvalid) { fail(new Error('Select a branch from the list.')); return; } void load(); }}>
-              {busy ? 'Loading…' : 'Show register'}
+              {busy ? <><VaultWheel size="sm" /> Loading…</> : 'Show register'}
             </button>
           </div>
         </div>

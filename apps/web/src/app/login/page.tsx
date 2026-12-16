@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { api, landingPathFor, login, setToken } from '@/lib/api';
 import { ModeToggle } from '@/components/mode-toggle';
+import { VaultWheel, WaitOverlay } from '@/components/vault-wheel';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -59,6 +60,7 @@ export default function LoginPage() {
 
   return (
     <div className="gv-auth-split">
+      {busy && <WaitOverlay label={needsTotp ? 'Verifying…' : 'Signing in…'} />}
       {/* Vault-room brand image (owner, 15 Dec 2026): decorative
           artwork beside the sign-in card; stacked hero on mobile. */}
       <div className="gv-auth-visual">
@@ -98,7 +100,7 @@ export default function LoginPage() {
             at all: a disabled first submit button blocks the form's implicit
             submission, which is what made Enter in the code box a no-op. */}
         {!needsTotp && (
-          <button className="gv-btn" type="submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
+          <button className="gv-btn" type="submit" disabled={busy}>{busy ? <><VaultWheel size="sm" /> Signing in…</> : 'Sign in'}</button>
         )}
         <p style={{ textAlign: 'center', margin: '0.75rem 0 0' }}>
           <a href="/forgot-password">Forgot password?</a>
@@ -146,7 +148,7 @@ export default function LoginPage() {
                 Lost your phone? Use a recovery code instead.
               </p>
               {error && <p className="gv-error">{error}</p>}
-              <button ref={verifyRef} className="gv-btn" type="submit" disabled={busy}>{busy ? 'Verifying…' : 'Verify & sign in'}</button>
+              <button ref={verifyRef} className="gv-btn" type="submit" disabled={busy}>{busy ? <><VaultWheel size="sm" /> Verifying…</> : 'Verify & sign in'}</button>
               <button
                 className="gv-btn-secondary"
                 type="button"

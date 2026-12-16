@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { api } from '@/lib/api';
 import { hasGoldCashDirection } from '@/components/gold-cash-page';
+import { WaitState } from '@/components/vault-wheel';
 
 // Old combined /gold-cash (owner, 16 Dec 2026): Receive and Payment are
 // separate pages now. This route only redirects — to Receive when that
@@ -32,5 +33,5 @@ export default function GoldCashRedirectPage() {
       </div>
     );
   }
-  return <p className="gv-muted">Loading…</p>;
+  return <WaitState size="md" />;
 }

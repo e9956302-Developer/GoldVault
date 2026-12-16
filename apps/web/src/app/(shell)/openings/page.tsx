@@ -13,6 +13,7 @@ import {
 import { NumericInput } from '@/components/numeric-input';
 import { SearchSelect } from '@/components/search-select';
 import { numericFieldErrors } from '@/lib/numeric';
+import { VaultWheel, WaitState } from '@/components/vault-wheel';
 
 // Openings (spec 9.11, Gate 0): load a branch's starting position — party
 // gold/cash balances (Opening Balance, OB) and product stock (Opening Stock,
@@ -95,7 +96,7 @@ function fmtGold(v: string | number): string {
   return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
 }
 function fmtRs(v: string | number): string {
-  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
 }
 function fmtQty(v: string | number): string {
   return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
@@ -240,7 +241,7 @@ export default function OpeningsPage() {
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
-      {!branches && <p className="gv-muted">Loading…</p>}
+      {!branches && <WaitState size="md" />}
       {branches && branches.length === 0 && <p className="gv-muted">No branches yet.</p>}
 
       {branch && shared && (
@@ -743,7 +744,7 @@ function BalanceSection(props: SectionShared & {
                             {isZero && <div className="gv-error" style={{ margin: '0.25rem 0 0' }}>Both values are zero — remove this line or confirm it below.</div>}
                           </td>
                           <td><NumericInput kind="signedGold" label="Opening gold (g)" value={l.gold} onChange={(e) => setLines((ls) => ls.map((x) => x.key === l.key ? { ...x, gold: e.target.value } : x))} style={{ ...cellInputStyle, textAlign: 'right' }} placeholder="0.000" /></td>
-                          <td><NumericInput kind="signedAmount" label="Opening amount (Rs)" value={l.amount} onChange={(e) => setLines((ls) => ls.map((x) => x.key === l.key ? { ...x, amount: e.target.value } : x))} style={{ ...cellInputStyle, textAlign: 'right' }} placeholder="0.00" /></td>
+                          <td><NumericInput kind="signedAmount" label="Opening amount (Rs)" value={l.amount} onChange={(e) => setLines((ls) => ls.map((x) => x.key === l.key ? { ...x, amount: e.target.value } : x))} style={{ ...cellInputStyle, textAlign: 'right' }} placeholder="0" /></td>
                           <td><button type="button" className="gv-btn-secondary" onClick={() => setLines((ls) => ls.length > 1 ? ls.filter((x) => x.key !== l.key) : ls)}>Remove</button></td>
                         </tr>
                       );
@@ -770,7 +771,7 @@ function BalanceSection(props: SectionShared & {
               </div>
               <div style={{ display: 'flex', gap: '0.5rem', marginTop: '1rem', flexWrap: 'wrap' }}>
                 <button className="gv-btn" type="submit" disabled={busy || complete.length === 0} style={{ width: 'auto' }}>
-                  {busy ? 'Saving…' : editingId ? 'Save changes' : 'Create draft'}
+                  {busy ? <><VaultWheel size="sm" /> Saving…</> : editingId ? 'Save changes' : 'Create draft'}
                 </button>
                 <button type="button" className="gv-btn-secondary" onClick={closePanel}>Cancel</button>
               </div>
@@ -849,7 +850,7 @@ function BalanceSection(props: SectionShared & {
                   {detailsDoc.delete_reason && <span><span className="gv-muted">Delete reason: </span>{detailsDoc.delete_reason}</span>}
                 </div>
               ) : !view || view.id !== detailsDoc.id ? (
-                <span className="gv-muted">Loading…</span>
+                <VaultWheel size="sm" />
               ) : (
                 <>
                   <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap', marginBottom: '0.5rem' }}>
@@ -890,7 +891,7 @@ function BalanceSection(props: SectionShared & {
                 <p className="gv-error">This draft has no lines — add lines before posting.</p>
               )}
               <div className="gv-dialog-actions" style={{ marginTop: '0.75rem' }}>
-                <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
+                <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? <><VaultWheel size="sm" /> Posting…</> : 'Confirm post'}</button>
                 <button className="gv-btn-secondary" disabled={busy} onClick={() => setConfirm(null)}>Cancel</button>
               </div>
             </ConfirmDialog>
@@ -1342,7 +1343,7 @@ function StockSection(props: SectionShared & {
               </div>
               <div style={{ display: 'flex', gap: '0.5rem', marginTop: '1rem', flexWrap: 'wrap' }}>
                 <button className="gv-btn" type="submit" disabled={busy || complete.length === 0} style={{ width: 'auto' }}>
-                  {busy ? 'Saving…' : editingId ? 'Save changes' : 'Create draft'}
+                  {busy ? <><VaultWheel size="sm" /> Saving…</> : editingId ? 'Save changes' : 'Create draft'}
                 </button>
                 <button type="button" className="gv-btn-secondary" onClick={closePanel}>Cancel</button>
               </div>
@@ -1421,7 +1422,7 @@ function StockSection(props: SectionShared & {
                   {detailsDoc.delete_reason && <span><span className="gv-muted">Delete reason: </span>{detailsDoc.delete_reason}</span>}
                 </div>
               ) : !view || view.id !== detailsDoc.id ? (
-                <span className="gv-muted">Loading…</span>
+                <VaultWheel size="sm" />
               ) : (
                 <>
                   <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap', marginBottom: '0.5rem' }}>
@@ -1462,7 +1463,7 @@ function StockSection(props: SectionShared & {
                 <p className="gv-error">This draft has no lines — add lines before posting.</p>
               )}
               <div className="gv-dialog-actions" style={{ marginTop: '0.75rem' }}>
-                <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
+                <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? <><VaultWheel size="sm" /> Posting…</> : 'Confirm post'}</button>
                 <button className="gv-btn-secondary" disabled={busy} onClick={() => setConfirm(null)}>Cancel</button>
               </div>
             </ConfirmDialog>

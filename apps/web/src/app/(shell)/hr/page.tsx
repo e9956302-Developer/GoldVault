@@ -16,6 +16,7 @@ import {
 import { NumericInput } from '@/components/numeric-input';
 import { SearchSelect } from '@/components/search-select';
 import { numericFieldErrors } from '@/lib/numeric';
+import { VaultWheel, WaitState } from '@/components/vault-wheel';
 
 // HR & Payroll (spec sections 6.1-6.5). Employee accounts themselves are
 // managed under Company Admin -> Staff; this screen is the money side:
@@ -106,10 +107,10 @@ function fmtDate(s: string | null | undefined): string {
 }
 function fmtRs(v: string | number | null | undefined): string {
   if (v === null || v === undefined) return '—';
-  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
 }
 function fmtNum(v: string | number): string {
-  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 3 });
 }
 function today(): string { return new Date().toLocaleDateString('en-CA'); }
 function thisMonth(): string { return today().slice(0, 7); }
@@ -117,7 +118,8 @@ function firstOfNextMonth(): string {
   const d = new Date();
   return new Date(d.getFullYear(), d.getMonth() + 1, 1).toLocaleDateString('en-CA');
 }
-function round2(n: number): number { return Math.round(n * 100) / 100; }
+function round2(n: number): number { return Math.round(n * 1000) / 1000; }
+function roundRs(n: number): number { return Math.round(n); }
 function monthLabel(m: string): string {
   const d = new Date(`${m.slice(0, 7)}-01T00:00:00`);
   return Number.isNaN(d.getTime()) ? m.slice(0, 7) : d.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
@@ -374,7 +376,7 @@ export default function HrPage() {
     setSalAmount(v);
     const amt = parseNum(v);
     if (salCurrentAmt && amt !== null && !Number.isNaN(amt)) {
-      setSalIncRs(String(round2(amt - salCurrentAmt)));
+      setSalIncRs(String(roundRs(amt - salCurrentAmt)));
       setSalIncPct(String(round2(((amt - salCurrentAmt) / salCurrentAmt) * 100)));
     } else { setSalIncRs(''); setSalIncPct(''); }
   }
@@ -382,7 +384,7 @@ export default function HrPage() {
     setSalIncRs(v);
     const inc = parseNum(v);
     if (salCurrentAmt && inc !== null && !Number.isNaN(inc)) {
-      setSalAmount(String(round2(salCurrentAmt + inc)));
+      setSalAmount(String(roundRs(salCurrentAmt + inc)));
       setSalIncPct(String(round2((inc / salCurrentAmt) * 100)));
     }
   }
@@ -390,9 +392,9 @@ export default function HrPage() {
     setSalIncPct(v);
     const pct = parseNum(v);
     if (salCurrentAmt && pct !== null && !Number.isNaN(pct)) {
-      const inc = round2((salCurrentAmt * pct) / 100);
+      const inc = roundRs((salCurrentAmt * pct) / 100);
       setSalIncRs(String(inc));
-      setSalAmount(String(round2(salCurrentAmt + inc)));
+      setSalAmount(String(roundRs(salCurrentAmt + inc)));
     }
   }
 
@@ -507,8 +509,8 @@ export default function HrPage() {
       .map((r) => {
         const oldSalary = r.currentSalary as number;
         const inc = val === null || Number.isNaN(val) ? 0
-          : bulkMode === 'percent' ? round2((oldSalary * val) / 100) : val;
-        return { ...r, oldSalary, inc, newSalary: round2(oldSalary + inc) };
+          : bulkMode === 'percent' ? roundRs((oldSalary * val) / 100) : val;
+        return { ...r, oldSalary, inc, newSalary: roundRs(oldSalary + inc) };
       });
   }, [salOverview, salSelected, bulkValue, bulkMode]);
 
@@ -555,9 +557,9 @@ export default function HrPage() {
     const head = 'Employee,Branch,Role,Current salary (Rs),Effective since,Last increment (Rs),Last increment (%)';
     const lines = salOverviewFiltered.map((r) => [
       r.fullName, r.branchName, r.roleName,
-      r.currentSalary === null ? '' : r.currentSalary.toFixed(2),
+      r.currentSalary === null ? '' : r.currentSalary.toFixed(0),
       r.effectiveFrom ? String(r.effectiveFrom).slice(0, 10) : '',
-      r.lastIncrementRs === null ? '' : r.lastIncrementRs.toFixed(2),
+      r.lastIncrementRs === null ? '' : r.lastIncrementRs.toFixed(0),
       r.lastIncrementPct === null ? '' : r.lastIncrementPct.toFixed(2),
     ].map((c) => `"${String(c).replace(/"/g, '""')}"`).join(','));
     const blob = new Blob([[head, ...lines].join('\n')], { type: 'text/csv' });
@@ -1610,7 +1612,7 @@ export default function HrPage() {
                 </div>
                 <div className="gv-field">
                   <label>Increase by (Rs)</label>
-                  <NumericInput kind="amount" label="Increase by (Rs)" value={salIncRs} onChange={(e) => salIncRsChanged(e.target.value)} placeholder="0.00" disabled={salCurrentAmt === null} aria-label="Increase by rupees" />
+                  <NumericInput kind="amount" label="Increase by (Rs)" value={salIncRs} onChange={(e) => salIncRsChanged(e.target.value)} placeholder="0" disabled={salCurrentAmt === null} aria-label="Increase by rupees" />
                 </div>
                 <div className="gv-field">
                   <label>Increase by (%)</label>
@@ -1618,7 +1620,7 @@ export default function HrPage() {
                 </div>
                 <div className="gv-field">
                   <label>New monthly salary (Rs)</label>
-                  <NumericInput kind="amount" label="New monthly salary (Rs)" ref={salAmountRef} value={salAmount} onChange={(e) => salAmountChanged(e.target.value)} placeholder="0.00" />
+                  <NumericInput kind="amount" label="New monthly salary (Rs)" ref={salAmountRef} value={salAmount} onChange={(e) => salAmountChanged(e.target.value)} placeholder="0" />
                 </div>
                 <div className="gv-field">
                   <label>Effective from</label>
@@ -1631,7 +1633,7 @@ export default function HrPage() {
               </div>
               <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
                 <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
-                  {busy ? 'Saving…' : salEditingId ? 'Save changes' : 'Save salary entry'}
+                  {busy ? <><VaultWheel size="sm" /> Saving…</> : salEditingId ? 'Save changes' : 'Save salary entry'}
                 </button>
                 {salEditingId && (
                   <button type="button" className="gv-btn-secondary" onClick={() => { resetSalForm(); setSalTab('existing'); }}>Cancel edit</button>
@@ -1733,7 +1735,7 @@ export default function HrPage() {
       {attTab === 'existing' && (
       <>
       <SummaryStrip items={attSummaryItems} loading={attSummary === null || (attIsThisMonth && attDaily === null)} />
-      {attSummary === null && <p className="gv-muted">Loading…</p>}
+      {attSummary === null && <WaitState size="md" />}
       {attSummary !== null && attSummary.length === 0 && <p className="gv-muted">No active employees in this branch yet.</p>}
       {attSummary !== null && attSummary.length > 0 && (
         <>
@@ -1842,7 +1844,7 @@ export default function HrPage() {
             <input value={attNote} onChange={(e) => setAttNote(e.target.value)} placeholder="Optional note" />
           </div>
         </div>
-        <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? 'Saving…' : 'Save entry'}</button>
+        <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? <><VaultWheel size="sm" /> Saving…</> : 'Save entry'}</button>
       </form>
 
       <div className="gv-card" style={{ padding: '1.25rem', marginTop: '1rem' }}>
@@ -1857,7 +1859,7 @@ export default function HrPage() {
           placeholder={'EMP001,2026-12-01,present,09:02,18:05,\nEMP002,2026-12-01,leave_unpaid,,,'} />
         {importResult && <p style={{ margin: '0.5rem 0 0' }}>{importResult}</p>}
         <div style={{ marginTop: '0.75rem' }}>
-          <button className="gv-btn" disabled={busy} onClick={doImport} style={{ width: 'auto' }}>{busy ? 'Importing…' : 'Import rows'}</button>
+          <button className="gv-btn" disabled={busy} onClick={doImport} style={{ width: 'auto' }}>{busy ? <><VaultWheel size="sm" /> Importing…</> : 'Import rows'}</button>
         </div>
       </div>
       </>
@@ -1947,7 +1949,7 @@ export default function HrPage() {
             </div>
             <div className="gv-field">
               <label>Amount (Rs)</label>
-              <NumericInput kind="amount" label="Amount (Rs)" value={advAmount} onChange={(e) => setAdvAmount(e.target.value)} placeholder="0.00" />
+              <NumericInput kind="amount" label="Amount (Rs)" value={advAmount} onChange={(e) => setAdvAmount(e.target.value)} placeholder="0" />
             </div>
             <div className="gv-field">
               <label>Paid from counter session</label>
@@ -1959,7 +1961,7 @@ export default function HrPage() {
             </div>
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.5rem' }}>
-            <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? 'Saving…' : advEditingId ? 'Save changes' : 'Create draft'}</button>
+            <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? <><VaultWheel size="sm" /> Saving…</> : advEditingId ? 'Save changes' : 'Create draft'}</button>
             <button type="button" className="gv-btn-secondary" onClick={() => { setAdvEditingId(null); setAdvEmpId(''); setAdvDate(today()); setAdvAmount(''); setAdvSessionId(''); setAdvReason(''); setAdvTab('existing'); }}>Cancel</button>
           </div>
         </form>
@@ -2061,7 +2063,7 @@ export default function HrPage() {
             A posted advance cannot be edited or returned — it is settled by payroll deductions.
           </p>
           <div className="gv-dialog-actions" style={{ marginTop: '0.75rem' }}>
-            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doAdvPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
+            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doAdvPost}>{busy ? <><VaultWheel size="sm" /> Posting…</> : 'Confirm post'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setAdvPostConfirm(null)}>Cancel</button>
           </div>
         </ConfirmDialog>
@@ -2144,7 +2146,7 @@ export default function HrPage() {
             </div>
             <div className="gv-field">
               <label>Amount (Rs)</label>
-              <NumericInput kind="amount" label="Amount (Rs)" value={bonusAmount} onChange={(e) => setBonusAmount(e.target.value)} placeholder="0.00" />
+              <NumericInput kind="amount" label="Amount (Rs)" value={bonusAmount} onChange={(e) => setBonusAmount(e.target.value)} placeholder="0" />
             </div>
             <div className="gv-field">
               <label>Pay mode</label>
@@ -2161,7 +2163,7 @@ export default function HrPage() {
             )}
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.5rem' }}>
-            <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? 'Saving…' : bonusEditingId ? 'Save changes' : 'Record bonus'}</button>
+            <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? <><VaultWheel size="sm" /> Saving…</> : bonusEditingId ? 'Save changes' : 'Record bonus'}</button>
             <button type="button" className="gv-btn-secondary" onClick={() => { setBonusEditingId(null); setBonusEmpId(''); setBonusDate(today()); setBonusOccasion(''); setBonusAmount(''); setBonusMode('with_salary'); setBonusSessionId(''); setBonusTab('existing'); }}>Cancel</button>
           </div>
         </form>
@@ -2282,7 +2284,7 @@ export default function HrPage() {
           <label>Month</label>
           <input type="month" value={payMonth} onChange={(e) => setPayMonth(e.target.value)} style={inputStyle} />
         </div>
-        <button className="gv-btn" disabled={busy} onClick={doPrepare} style={{ width: 'auto' }}>{busy ? 'Preparing…' : 'Prepare payroll'}</button>
+        <button className="gv-btn" disabled={busy} onClick={doPrepare} style={{ width: 'auto' }}>{busy ? <><VaultWheel size="sm" /> Preparing…</> : 'Prepare payroll'}</button>
       </div>
       )}
       {payTab === 'existing' && (
@@ -2475,7 +2477,7 @@ export default function HrPage() {
                 The advance deduction cannot exceed the outstanding column. Save the lines before finalising.
               </p>
               <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.5rem' }}>
-                <button className="gv-btn-secondary" disabled={busy} onClick={saveLines}>{busy ? 'Saving…' : 'Save lines'}</button>
+                <button className="gv-btn-secondary" disabled={busy} onClick={saveLines}>{busy ? <><VaultWheel size="sm" /> Saving…</> : 'Save lines'}</button>
               </div>
               <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
                 <h4 style={{ marginTop: 0 }}>Finalise this payroll?</h4>
@@ -2510,7 +2512,7 @@ export default function HrPage() {
                     if (!paySessionId) { fail('Choose the counter session the salaries are paid from.'); return; }
                     if (paySessionInvalid) { fail('Select a counter session from the list.'); return; }
                     setFinaliseConfirm(true);
-                  }}>{busy ? 'Finalising…' : 'Confirm finalise'}</button>
+                  }}>{busy ? <><VaultWheel size="sm" /> Finalising…</> : 'Confirm finalise'}</button>
                 </div>
               </div>
             </>
@@ -2578,7 +2580,7 @@ export default function HrPage() {
           </p>
           <div className="gv-dialog-actions" style={{ marginTop: '0.75rem' }}>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setFinaliseConfirm(false)}>Cancel</button>
-            <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={() => { setFinaliseConfirm(false); void doFinalise(); }}>{busy ? 'Finalising…' : 'Confirm finalise'}</button>
+            <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={() => { setFinaliseConfirm(false); void doFinalise(); }}>{busy ? <><VaultWheel size="sm" /> Finalising…</> : 'Confirm finalise'}</button>
           </div>
         </ConfirmDialog>
       )}

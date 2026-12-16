@@ -7,6 +7,7 @@ import {
   type BalanceRow, selectStyle, filterGrid, fmtGold, fmtRs, fmtPair,
   useReportMessages, ReportMessages, useReportGrant, ReportGate, useReportShortcuts,
 } from '../shared';
+import { VaultWheel, WaitState } from '@/components/vault-wheel';
 
 // Party Balances report page (split from /reports, 15 Dec 2026).
 // Positive balances mean the party owes the shop (receivable).
@@ -111,11 +112,11 @@ export default function PartyBalancesPage() {
           </div>
           <div>
             <button type="button" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={() => load(role)}>
-              {busy ? 'Loading…' : 'Show balances'}
+              {busy ? <><VaultWheel size="sm" /> Loading…</> : 'Show balances'}
             </button>
           </div>
         </div>
-        {!balances && <p className="gv-muted">Loading…</p>}
+        {!balances && <WaitState size="md" />}
         {balances && balances.length === 0 && <p className="gv-muted">No parties match this filter.</p>}
         {balances && balances.length > 0 && shown.length === 0 && <p className="gv-muted">No parties match this filter.</p>}
         {shown.length > 0 && (

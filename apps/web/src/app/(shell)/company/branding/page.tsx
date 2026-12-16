@@ -5,6 +5,7 @@ import { api, apiRaw } from '@/lib/api';
 import { GV_THEMES, applyGvTheme } from '@/lib/theme';
 import { CompanyLogoMark } from '@/components/company-logo';
 import { ConfirmAction } from '@/components/record-actions';
+import { VaultWheel, WaitState } from '@/components/vault-wheel';
 
 // Company Profile & Branding. Theme and company icon are the company's
 // own to change (owner, 15 Dec 2026): the icon shows on top of the side
@@ -141,7 +142,7 @@ export default function BrandingPage() {
     <div>
       <ShortcutGuide variant="view" />
       {error && <p className="gv-error">{error}</p>}
-      {!profile && !error && <p className="gv-muted">Loading…</p>}
+      {!profile && !error && <WaitState size="md" />}
 
       {c && (
         <>
@@ -177,7 +178,7 @@ export default function BrandingPage() {
                 disabled={!canManageLogo || logoBusy}
                 onClick={() => logoInputRef.current?.click()}
               >
-                {logoBusy ? 'Saving…' : hasLogo ? 'Change icon' : 'Add icon'}
+                {logoBusy ? <><VaultWheel size="sm" /> Saving…</> : hasLogo ? 'Change icon' : 'Add icon'}
               </button>
               {hasLogo && (
                 <button
@@ -221,7 +222,7 @@ export default function BrandingPage() {
                     <strong style={{ color: t.accent }}>{t.name}</strong>
                     {selected && <span className="gv-badge gv-badge-gold" style={{ marginLeft: '0.5rem' }}>Current</span>}
                     <span style={{ display: 'block', marginTop: '0.45rem', background: t.accent, color: '#fff', borderRadius: '0.25rem', padding: '0.28rem 0.5rem', fontSize: '0.82rem', textAlign: 'center' }}>
-                      {themeBusy === t.key ? 'Saving…' : 'Button preview'}
+                      {themeBusy === t.key ? <><VaultWheel size="sm" /> Saving…</> : 'Button preview'}
                     </span>
                   </button>
                 );

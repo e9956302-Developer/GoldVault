@@ -9,6 +9,7 @@ import { ProfileMenu, SidebarIdentity, type ProfileAction, type ShellIdentity } 
 import { ShortcutKeysHost } from '@/components/shortcut-keys';
 import { SaveConfirmHost } from '@/components/save-confirm';
 import { VisitBar } from '@/components/visit-bar';
+import { WaitState } from '@/components/vault-wheel';
 
 // Separate report pages under Insights (owner, 15 Dec 2026): one page
 // per former /reports section, menu order = section order (D3), each
@@ -133,7 +134,7 @@ interface Me {
 function HomeRedirect({ target }: { target: string }) {
   const router = useRouter();
   useEffect(() => { router.replace(target); }, [router, target]);
-  return <p className="gv-muted">Loading…</p>;
+  return <WaitState size="md" />;
 }
 
 export default function ShellLayout({ children }: { children: ReactNode }) {
@@ -325,7 +326,7 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
   }
 
   if (!profile || !me) {
-    return <div className="gv-center"><p className="gv-muted">Loading…</p></div>;
+    return <div className="gv-center"><WaitState size="lg" label="Loading…" /></div>;
   }
 
   const homeBranch = profile.branches[0];
@@ -937,7 +938,7 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
             {!routeDenied && ['/gold-cash/receive', '/gold-cash/payment', '/gold-cast', '/gold-cast-jewellery', '/jewellery-order', '/jewellery-receive', '/old-gold-purchase', '/sales'].includes(pathname) && <VisitBar />}
             {pathname === '/home' ? (
               !homeReady ? (
-                <p className="gv-muted">Loading…</p>
+                <WaitState size="md" />
               ) : firstVisibleHref ? (
                 <HomeRedirect target={firstVisibleHref} />
               ) : (
@@ -949,7 +950,7 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
                 </div>
               )
             ) : reportPending ? (
-              <p className="gv-muted">Loading…</p>
+              <WaitState size="md" />
             ) : routeDenied ? (
               <div className="gv-card" style={{ padding: '1rem' }}>
                 <h2 style={{ marginTop: 0 }}>Access not granted</h2>

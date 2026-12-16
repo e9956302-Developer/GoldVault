@@ -12,6 +12,7 @@ import {
   ListEmpty, ListLoading, ToneBadge,
 } from '@/components/record-actions';
 import { SearchSelect } from '@/components/search-select';
+import { VaultWheel, WaitState } from '@/components/vault-wheel';
 
 // Design Library — product picture sharing (spec 9.10). A design card is a
 // product plus its photos and design details (wastage, impurity, labour) —
@@ -267,7 +268,7 @@ export default function SharingPage() {
       </>
     ) : (
       <ActionButton action="importCatalogue" disabled={busyCardId === c.id} onClick={() => void importCard(c)}>
-        {busyCardId === c.id ? 'Importing…' : 'Import to my catalogue'}
+        {busyCardId === c.id ? <><VaultWheel size="sm" /> Importing…</> : 'Import to my catalogue'}
       </ActionButton>
     );
   }
@@ -352,7 +353,7 @@ export default function SharingPage() {
       {/* ---------- Settings ---------- */}
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
         <h3 style={{ marginTop: 0 }}>Sharing settings (this company)</h3>
-        {!settings && <p className="gv-muted">Loading…</p>}
+        {!settings && <WaitState size="md" />}
         {settings && (
           <form onSubmit={saveSettings}>
             {([
@@ -368,7 +369,7 @@ export default function SharingPage() {
               </div>
             ))}
             <button className="gv-btn" type="submit" disabled={setBusy} style={{ width: 'auto', marginTop: '0.5rem' }}>
-              {setBusy ? 'Saving…' : 'Save settings'}
+              {setBusy ? <><VaultWheel size="sm" /> Saving…</> : 'Save settings'}
             </button>
           </form>
         )}
@@ -418,7 +419,7 @@ export default function SharingPage() {
         </div>
         <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
           <button className="gv-btn" type="submit" disabled={flagBusy} style={{ width: 'auto' }}>
-            {flagBusy ? 'Working…' : 'Share design'}
+            {flagBusy ? <><VaultWheel size="sm" /> Working…</> : 'Share design'}
           </button>
           <button className="gv-btn-secondary" type="button" disabled={flagBusy} onClick={() => confirmApplyFlag(false)}>
             Stop sharing

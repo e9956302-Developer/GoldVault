@@ -9,6 +9,7 @@ import {
   useBranches,
   useReportMessages, ReportMessages, useReportGrant, ReportGate, useReportShortcuts,
 } from '../shared';
+import { VaultWheel } from '@/components/vault-wheel';
 
 // Daily Summary report page (split from /reports, 15 Dec 2026).
 // The API returns per-family NET gold/amount deltas, so Gold/Cash
@@ -84,7 +85,7 @@ export default function DailySummaryPage() {
           </div>
           <div>
             <button type="button" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={() => { if (branchInvalid) { fail(new Error('Select a branch from the list.')); return; } void load(branchId, date); }}>
-              {busy ? 'Loading…' : 'Show day'}
+              {busy ? <><VaultWheel size="sm" /> Loading…</> : 'Show day'}
             </button>
           </div>
         </div>

@@ -15,6 +15,7 @@ import {
 import { NumericInput } from '@/components/numeric-input';
 import { SearchSelect } from '@/components/search-select';
 import { numericFieldErrors } from '@/lib/numeric';
+import { VaultWheel } from '@/components/vault-wheel';
 
 // CRM — Reminders & Messages (spec 9.9). Everything is generated from data
 // the system already holds. Until the company connects its own WhatsApp/SMS
@@ -53,7 +54,7 @@ interface Branch { id: string; name: string; code: string }
 interface SentResult { body: string; waLink: string | null }
 
 function fmtRs(v: any): string {
-  return Number(v ?? 0).toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return Number(v ?? 0).toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
 }
 function fmtDate(d: string | null): string {
   if (!d) return '—';
@@ -458,7 +459,7 @@ export default function CrmPage() {
             <code>{'{{#if field}} … {{/if}}'}</code>
           </p>
           <button className="gv-btn" type="submit" disabled={tplBusy} style={{ width: 'auto' }}>
-            {tplBusy ? 'Saving…' : 'Save template'}
+            {tplBusy ? <><VaultWheel size="sm" /> Saving…</> : 'Save template'}
           </button>
           {tplEditing && (
             <button type="button" className="gv-btn-secondary" style={{ marginLeft: '0.5rem' }}
@@ -573,7 +574,7 @@ export default function CrmPage() {
                           run: () => void sendFollowup(f),
                         })}>
                           
-                          {fuBusyId === f.id ? 'Sending…' : 'Send reminder'}
+                          {fuBusyId === f.id ? <><VaultWheel size="sm" /> Sending…</> : 'Send reminder'}
                         </ActionButton>
                       </div>
                       {fuSent[f.id] && <SentBox result={fuSent[f.id]} />}
@@ -630,7 +631,7 @@ export default function CrmPage() {
                             run: () => void sendOccasion(o, rowKey),
                           })}>
                           
-                          {occBusyId === rowKey ? 'Sending…' : 'Send greeting'}
+                          {occBusyId === rowKey ? <><VaultWheel size="sm" /> Sending…</> : 'Send greeting'}
                         </ActionButton>
                       </div>
                       {occSent[rowKey] && <SentBox result={occSent[rowKey]} />}
@@ -683,7 +684,7 @@ export default function CrmPage() {
                         run: () => void sendReady(r),
                       })}>
                         
-                        {rpBusyId === r.id ? 'Sending…' : 'Send “ready” message'}
+                        {rpBusyId === r.id ? <><VaultWheel size="sm" /> Sending…</> : 'Send “ready” message'}
                       </ActionButton>
                     </div>
                     {rpSent[r.id] && <SentBox result={rpSent[r.id]} />}
@@ -719,7 +720,7 @@ export default function CrmPage() {
             <label>Date</label>
             <input type="date" value={sumDate} onChange={(e) => setSumDate(e.target.value)} />
           </div>
-          <button className="gv-btn-secondary" disabled={sumBusy || sumBranchInvalid} onClick={loadSummary}>{sumBusy ? 'Loading…' : 'Show summary'}</button>
+          <button className="gv-btn-secondary" disabled={sumBusy || sumBranchInvalid} onClick={loadSummary}>{sumBusy ? <><VaultWheel size="sm" /> Loading…</> : 'Show summary'}</button>
         </div>
         {summary && (
           <>
@@ -756,7 +757,7 @@ export default function CrmPage() {
                 busyLabel: 'Sending…',
                 run: () => void sendSummary(),
               })}>
-                {sumBusy ? 'Sending…' : 'Queue summary message'}
+                {sumBusy ? <><VaultWheel size="sm" /> Sending…</> : 'Queue summary message'}
               </button>
             </div>
             {sumSent && <SentBox result={sumSent} />}

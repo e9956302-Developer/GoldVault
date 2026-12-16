@@ -10,6 +10,7 @@ import {
   InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle,
   StatusSwitch, ToneBadge,
 } from '@/components/record-actions';
+import { VaultWheel } from '@/components/vault-wheel';
 
 // SaaS Admin accounts (three-part structure Part 1; REQ-140): the platform's
 // own admin accounts — create, reset password / authenticator, deactivate
@@ -295,7 +296,7 @@ export default function AdminAccountsPage() {
                               Cancel
                             </ActionButton>
                             <ActionButton action="resetPassword" disabled={busy || resetForm.newPassword.length < 8} onClick={() => void resetPassword(a.id)}>
-                              {busy ? 'Resetting…' : 'Confirm'}
+                              {busy ? <><VaultWheel size="sm" /> Resetting…</> : 'Confirm'}
                             </ActionButton>
                           </div>
                         </ConfirmDialog>

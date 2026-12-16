@@ -18,6 +18,7 @@ import { NumericInput } from '@/components/numeric-input';
 import { SearchSelect } from '@/components/search-select';
 import { numericFieldErrors } from '@/lib/numeric';
 import { usePartyBalance } from '@/components/use-party-balance';
+import { VaultWheel, WaitState } from '@/components/vault-wheel';
 
 // Gold/Cash Receive and Gold/Cash Payment are separate pages (owner,
 // 16 Dec 2026) sharing this direction-fixed component: the page fixes
@@ -108,7 +109,7 @@ function fmtGold(v: string | number): string {
   return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
 }
 function fmtRs(v: string | number): string {
-  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
 }
 function today(): string {
   return new Date().toLocaleDateString('en-CA');
@@ -629,7 +630,7 @@ export function GoldCashPage({ kind }: { kind: GoldCashKind }) {
             </div>
             <div className="gv-field">
               <label>Cash — leg 1 (Rs)</label>
-              <NumericInput kind="amount" label="Cash — leg 1 (Rs)" ref={amount1Ref} data-hotkey="received" value={fAmount1} onChange={(e) => setFAmount1(e.target.value)} placeholder="0.00"
+              <NumericInput kind="amount" label="Cash — leg 1 (Rs)" ref={amount1Ref} data-hotkey="received" value={fAmount1} onChange={(e) => setFAmount1(e.target.value)} placeholder="0"
                 onKeyDown={enterTo(gold2Ref)} />
             </div>
             <div className="gv-field">
@@ -639,7 +640,7 @@ export function GoldCashPage({ kind }: { kind: GoldCashKind }) {
             </div>
             <div className="gv-field">
               <label>Cash — leg 2 (Rs)</label>
-              <NumericInput kind="amount" label="Cash — leg 2 (Rs)" ref={amount2Ref} value={fAmount2} onChange={(e) => setFAmount2(e.target.value)} placeholder="0.00"
+              <NumericInput kind="amount" label="Cash — leg 2 (Rs)" ref={amount2Ref} value={fAmount2} onChange={(e) => setFAmount2(e.target.value)} placeholder="0"
                 onKeyDown={enterTo(convRef)} />
             </div>
           </div>
@@ -663,7 +664,7 @@ export function GoldCashPage({ kind }: { kind: GoldCashKind }) {
                 </div>
                 <div className="gv-field">
                   <label>Amount converted (Rs)</label>
-                  <NumericInput kind="amount" label="Amount converted (Rs)" ref={amountConvertRef} value={fAmountConvert} onChange={(e) => setFAmountConvert(e.target.value)} placeholder="0.00"
+                  <NumericInput kind="amount" label="Amount converted (Rs)" ref={amountConvertRef} value={fAmountConvert} onChange={(e) => setFAmountConvert(e.target.value)} placeholder="0"
                     onKeyDown={enterTo(narrationRef)} />
                   {(parseNum(fGoldConvert) ?? 0) > 0 && (parseNum(fAmountConvert) ?? 0) > 0 && (
                     <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
@@ -689,7 +690,7 @@ export function GoldCashPage({ kind }: { kind: GoldCashKind }) {
 
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.5rem' }}>
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
-              {busy ? 'Saving…' : editingId ? 'Save changes' : 'Create draft'}
+              {busy ? <><VaultWheel size="sm" /> Saving…</> : editingId ? 'Save changes' : 'Create draft'}
             </button>
             <button type="button" className="gv-btn-secondary" onClick={() => { resetForm(); setTab('existing'); }}>Cancel</button>
           </div>
@@ -850,7 +851,7 @@ export function GoldCashPage({ kind }: { kind: GoldCashKind }) {
           {view.narration && <p style={{ margin: '0.5rem 0 0' }}>Narration: {view.narration}</p>}
                             </>
                           ) : (
-                            <p className="gv-muted" style={{ margin: 0 }}>Loading…</p>
+                            <WaitState size="md" />
                           )}
         </DetailsDialog>
       )}
@@ -867,7 +868,7 @@ export function GoldCashPage({ kind }: { kind: GoldCashKind }) {
             Posting cannot be undone — a mistake is corrected with the paired Return.
           </p>
           <div className="gv-dialog-actions" style={{ marginTop: '0.9rem' }}>
-            <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
+            <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? <><VaultWheel size="sm" /> Posting…</> : 'Confirm post'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setPostConfirm(null)}>Cancel</button>
           </div>
         </ConfirmDialog>
@@ -928,7 +929,7 @@ export function GoldCashPage({ kind }: { kind: GoldCashKind }) {
             </div>
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
-            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doReturn}>{busy ? 'Posting return…' : 'Confirm — post the Return'}</button>
+            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doReturn}>{busy ? <><VaultWheel size="sm" /> Posting return…</> : 'Confirm — post the Return'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setReturnFor(null)}>Cancel</button>
           </div>
         </div>

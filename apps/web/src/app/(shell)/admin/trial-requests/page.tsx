@@ -9,6 +9,7 @@ import {
   InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle, ToneBadge,
 } from '@/components/record-actions';
 import { SearchSelect } from '@/components/search-select';
+import { VaultWheel } from '@/components/vault-wheel';
 
 // Trial requests queue (REQ-128): landing-page requests worked by the SaaS
 // admin and converted into trial companies. Existing panel follows the
@@ -365,7 +366,7 @@ export default function TrialRequestsPage() {
           onClose={() => setExpansion(null)}
           actions={(
             <ActionButton action="convert" disabled={busy || planInvalid} onClick={() => void convert(expansionRow)}>
-              {busy ? 'Creating…' : 'Create trial company'}
+              {busy ? <><VaultWheel size="sm" /> Creating…</> : 'Create trial company'}
             </ActionButton>
           )}
         >

@@ -15,6 +15,7 @@ import {
 import { NumericInput } from '@/components/numeric-input';
 import { SearchSelect } from '@/components/search-select';
 import { numericFieldErrors } from '@/lib/numeric';
+import { VaultWheel } from '@/components/vault-wheel';
 
 interface Product {
   id: string;
@@ -338,7 +339,7 @@ export default function ProductsPage() {
             Scrap product (old-gold purchases land in this product’s stock — exactly one product should have this on)
           </label>
           <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-            <button className="gv-btn" type="submit" data-gv-save disabled={busy} style={{ width: 'auto' }}>{busy ? 'Saving…' : editingId ? 'Save changes' : 'Add product'}</button>
+            <button className="gv-btn" type="submit" data-gv-save disabled={busy} style={{ width: 'auto' }}>{busy ? <><VaultWheel size="sm" /> Saving…</> : editingId ? 'Save changes' : 'Add product'}</button>
             {editingId && <button type="button" className="gv-btn-secondary" onClick={cancelEdit}>Cancel edit</button>}
           </div>
         </form>

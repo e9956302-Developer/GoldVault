@@ -10,6 +10,7 @@ import {
   useBranches,
   useReportMessages, ReportMessages, useReportGrant, ReportGate, useReportShortcuts,
 } from '../shared';
+import { VaultWheel, WaitState } from '@/components/vault-wheel';
 
 // Print Templates page (split from /reports, 15 Dec 2026; D1 own
 // page under Insights). The Print Voucher tool that sat beside it on
@@ -229,7 +230,7 @@ export default function PrintTemplatesPage() {
           </div>
         </div>
 
-        {busy && <p className="gv-muted">Loading…</p>}
+        {busy && <WaitState size="md" />}
         {templates && templates.length === 0 && <p className="gv-muted">No templates for this filter.</p>}
         {templates && templates.length > 0 && (
           <>
@@ -378,7 +379,7 @@ export default function PrintTemplatesPage() {
             </p>
             <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
               <button type="button" className="gv-btn" style={{ width: 'auto' }} disabled={saving || formBranchInvalid || !form.name.trim() || !form.htmlBody.trim()} onClick={() => void saveTemplate()}>
-                {saving ? 'Saving…' : form.id ? 'Save changes' : 'Create template'}
+                {saving ? <><VaultWheel size="sm" /> Saving…</> : form.id ? 'Save changes' : 'Create template'}
               </button>
               <button type="button" className="gv-btn-secondary" onClick={() => setForm(null)}>Cancel</button>
             </div>
@@ -407,10 +408,10 @@ export default function PrintTemplatesPage() {
             </div>
             <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
               <button type="button" className="gv-btn" style={{ width: 'auto' }} disabled={!!vBusy} onClick={() => void openVoucher('html')}>
-                {vBusy === 'html' ? 'Opening…' : 'Open HTML'}
+                {vBusy === 'html' ? <><VaultWheel size="sm" /> Opening…</> : 'Open HTML'}
               </button>
               <button type="button" className="gv-btn-secondary" disabled={!!vBusy} onClick={() => void openVoucher('pdf')}>
-                {vBusy === 'pdf' ? 'Preparing…' : 'Download PDF'}
+                {vBusy === 'pdf' ? <><VaultWheel size="sm" /> Preparing…</> : 'Download PDF'}
               </button>
             </div>
           </div>

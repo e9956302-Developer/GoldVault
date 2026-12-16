@@ -19,6 +19,7 @@ import { NumericInput } from '@/components/numeric-input';
 import { SearchSelect } from '@/components/search-select';
 import { numericFieldErrors } from '@/lib/numeric';
 import { usePartyBalance } from '@/components/use-party-balance';
+import { VaultWheel, WaitState } from '@/components/vault-wheel';
 
 // Ready-made Sales (spec section 9.2) + Return (section 5A) — SL / SLR,
 // over TAGGED stock items. Tagging an item brings it into branch stock
@@ -153,10 +154,10 @@ function fmtGold(v: string | number): string {
   return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
 }
 function fmtGold4(v: string | number): string {
-  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 4, maximumFractionDigits: 4 });
+  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
 }
 function fmtRs(v: string | number): string {
-  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
 }
 function today(): string {
   return new Date().toLocaleDateString('en-CA');
@@ -821,18 +822,18 @@ export default function SalesPage() {
             </div>
             <div className="gv-field">
               <label>Labour (Rs)</label>
-              <NumericInput kind="amount" label="Labour (Rs)" value={tLabour} onChange={(e) => setTLabour(e.target.value)} placeholder="0.00" />
+              <NumericInput kind="amount" label="Labour (Rs)" value={tLabour} onChange={(e) => setTLabour(e.target.value)} placeholder="0" />
             </div>
             <div className="gv-field">
               <label>Stone charges (Rs)</label>
-              <NumericInput kind="amount" label="Stone charges (Rs)" value={tStones} onChange={(e) => setTStones(e.target.value)} placeholder="0.00" />
+              <NumericInput kind="amount" label="Stone charges (Rs)" value={tStones} onChange={(e) => setTStones(e.target.value)} placeholder="0" />
             </div>
           </div>
           <p className="gv-muted" style={{ fontSize: '0.85rem' }}>
             There is no draft for a tag — tagging adds the piece to stock immediately.
           </p>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.5rem' }}>
-            <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? 'Tagging…' : 'Tag item'}</button>
+            <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? <><VaultWheel size="sm" /> Tagging…</> : 'Tag item'}</button>
             <button type="button" className="gv-btn-secondary" onClick={() => setItemTab('existing')}>Cancel</button>
           </div>
         </form>
@@ -1058,11 +1059,11 @@ export default function SalesPage() {
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field">
               <label>Received from the customer (Rs)</label>
-              <NumericInput kind="amount" label="Received from the customer (Rs)" ref={receivedRef} data-hotkey="received" value={fReceivedAmount} onChange={(e) => setFReceivedAmount(e.target.value)} onKeyDown={enterTo(rateRef)} placeholder="0.00" />
+              <NumericInput kind="amount" label="Received from the customer (Rs)" ref={receivedRef} data-hotkey="received" value={fReceivedAmount} onChange={(e) => setFReceivedAmount(e.target.value)} onKeyDown={enterTo(rateRef)} placeholder="0" />
             </div>
             <div className="gv-field">
               <label>Gold rate (Rs per gram)</label>
-              <NumericInput kind="rate" label="Gold rate (Rs per gram)" ref={(el) => { rateRef.current = el; }} value={fGoldRate} onChange={(e) => setFGoldRate(e.target.value)} onKeyDown={enterTo(narrationRef)} placeholder="0.00" />
+              <NumericInput kind="rate" label="Gold rate (Rs per gram)" ref={(el) => { rateRef.current = el; }} value={fGoldRate} onChange={(e) => setFGoldRate(e.target.value)} onKeyDown={enterTo(narrationRef)} placeholder="0" />
             </div>
             <div className="gv-field">
               <label>Narration</label>
@@ -1085,7 +1086,7 @@ export default function SalesPage() {
               />
             </div>
             <button type="button" className="gv-btn-secondary" disabled={tagBusy} onClick={() => addTag()}>
-              {tagBusy ? 'Looking up…' : 'Add tag'}
+              {tagBusy ? <><VaultWheel size="sm" /> Looking up…</> : 'Add tag'}
             </button>
           </div>
           {lines.length === 0 && <p className="gv-muted">No tags added yet — a sale needs at least one in-stock tag from this branch.</p>}
@@ -1103,7 +1104,7 @@ export default function SalesPage() {
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(13rem, 100%), 1fr))', gap: '0 1rem', marginTop: '0.5rem' }}>
                   <div className="gv-field">
                     <label>Discount (Rs)</label>
-                    <NumericInput kind="amount" label="Discount (Rs)" ref={i === 0 ? (el) => { discountRef.current = el; } : undefined} data-hotkey="discount" value={l.discount} onChange={(e) => setLine(i, { discount: e.target.value })} placeholder="0.00" style={inputStyle} />
+                    <NumericInput kind="amount" label="Discount (Rs)" ref={i === 0 ? (el) => { discountRef.current = el; } : undefined} data-hotkey="discount" value={l.discount} onChange={(e) => setLine(i, { discount: e.target.value })} placeholder="0" style={inputStyle} />
                   </div>
                 </div>
                 <span className="gv-muted" style={{ fontSize: '0.9rem' }}>
@@ -1139,7 +1140,7 @@ export default function SalesPage() {
 
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.5rem' }}>
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
-              {busy ? 'Saving…' : editingId ? 'Save changes' : 'Create draft'}
+              {busy ? <><VaultWheel size="sm" /> Saving…</> : editingId ? 'Save changes' : 'Create draft'}
             </button>
             <button type="button" className="gv-btn-secondary" onClick={() => { setEditingId(null); setSaleTab('existing'); }}>Cancel</button>
           </div>
@@ -1329,7 +1330,7 @@ export default function SalesPage() {
           {view.narration && <p style={{ margin: '0.5rem 0 0' }}>Narration: {view.narration}</p>}
                           </>
                         ) : (
-                          <p className="gv-muted" style={{ margin: 0 }}>Loading…</p>
+                          <WaitState size="md" />
                         )}
                       
         </DetailsDialog>
@@ -1353,7 +1354,7 @@ export default function SalesPage() {
           </p>
           <div className="gv-dialog-actions">
             <ActionButton action="cancel" disabled={busy} onClick={closePostConfirm}>Cancel</ActionButton>
-            <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
+            <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? <><VaultWheel size="sm" /> Posting…</> : 'Confirm post'}</button>
           </div>
         </ConfirmDialog>
       )}
@@ -1402,7 +1403,7 @@ export default function SalesPage() {
             </div>
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
-            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={() => { if (!returnDate) { fail('Choose the return date.'); return; } setReturnConfirm(true); }}>{busy ? 'Posting return…' : 'Confirm — post the Return'}</button>
+            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={() => { if (!returnDate) { fail('Choose the return date.'); return; } setReturnConfirm(true); }}>{busy ? <><VaultWheel size="sm" /> Posting return…</> : 'Confirm — post the Return'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setReturnFor(null)}>Cancel</button>
           </div>
         </div>

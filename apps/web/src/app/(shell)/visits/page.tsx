@@ -23,6 +23,7 @@ import { useRecordTabShortcuts } from '@/components/shortcut-keys';
 import {
   type Visit, type VisitEntry, fmtGold, fmtRs, setActiveVisit, getActiveVisit,
 } from '@/components/visit-bar';
+import { VaultWheel } from '@/components/vault-wheel';
 
 interface PartyOpt { id: string; name: string; mobile: string | null }
 interface BranchOpt { id: string; name: string; code?: string | null }
@@ -335,7 +336,7 @@ export default function VisitsPage() {
             <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
               <button type="button" className="gv-btn" style={{ width: 'auto' }} disabled={busy}
                 onClick={() => void startVisit()}>
-                {busy ? 'Saving…' : editing ? 'Save Visit' : 'Start Visit'}
+                {busy ? <><VaultWheel size="sm" /> Saving…</> : editing ? 'Save Visit' : 'Start Visit'}
               </button>
               {editing && (
                 <button type="button" className="gv-btn-secondary"

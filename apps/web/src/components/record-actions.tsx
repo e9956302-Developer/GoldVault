@@ -11,6 +11,7 @@
 // grouped buttons in the action cell.
 import { useEffect, useRef, useState } from 'react';
 import { hasActionRight, useMyRights } from './permission-matrix';
+import { VaultWheel, WaitState } from '@/components/vault-wheel';
 
 // Distinct colour + icon per action (owner, 11 Dec 2026): every
 // distinct action in the application has its own registry entry —
@@ -510,7 +511,7 @@ export function InlineDeleteConfirm({ impact, reason, onReasonChange, onConfirm,
           Cancel
         </ActionButton>
         <ActionButton action={CONFIRM_LABEL_ACTIONS[confirmLabel] ?? 'confirm'} onClick={onConfirm} disabled={busy || reason.trim().length < 3}>
-          {busy ? busyLabel : confirmLabel}
+          {busy ? <><VaultWheel size="sm" /> {busyLabel}</> : confirmLabel}
         </ActionButton>
       </div>
     </ConfirmDialog>
@@ -539,7 +540,7 @@ export function ConfirmAction({ title, impact, confirmLabel = 'Confirm', busyLab
           Cancel
         </ActionButton>
         <ActionButton action={confirmAction ?? CONFIRM_LABEL_ACTIONS[confirmLabel] ?? 'confirm'} onClick={onConfirm} disabled={busy}>
-          {busy ? (busyLabel ?? 'Working…') : confirmLabel}
+          {busy ? <><VaultWheel size="sm" /> {busyLabel ?? 'Working…'}</> : confirmLabel}
         </ActionButton>
       </div>
     </ConfirmDialog>
@@ -559,7 +560,7 @@ export function ShowDeletedToggle({ showDeleted, onToggle, noun = 'records' }: {
 }
 
 export function ListLoading() {
-  return <p className="gv-muted">Loading…</p>;
+  return <WaitState size="md" />;
 }
 
 export function ListEmpty({ children }: { children: React.ReactNode }) {

@@ -3,6 +3,7 @@ import { ShortcutGuide } from './page-shortcuts';
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { api } from '@/lib/api';
+import { VaultWheel, WaitState } from '@/components/vault-wheel';
 
 // SaaS Admin dashboard (dense redesign, owner 9 Dec 2026): every figure
 // the page has always shown, grouped tightly — one "Platform at a
@@ -126,11 +127,11 @@ export default function AdminDashboardPage() {
           </span>
         )}
         <button type="button" className="gv-btn-secondary" onClick={() => void load()} disabled={refreshing}>
-          {refreshing ? 'Refreshing…' : 'Refresh'}
+          {refreshing ? <><VaultWheel size="sm" /> Refreshing…</> : 'Refresh'}
         </button>
       </div>
       {error && <p className="gv-error">{error}</p>}
-      {!data && !error && <p className="gv-muted">Loading…</p>}
+      {!data && !error && <WaitState size="md" />}
       {data && (
         <>
           <div className="gv-card" style={{ padding: '0.75rem', marginTop: '0.75rem' }}>

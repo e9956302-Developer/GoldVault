@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation';
 import QRCode from 'qrcode';
 import { api, getToken, setToken } from '@/lib/api';
 import { RecoveryCodes } from '@/components/recovery-codes';
+import { VaultWheel, WaitState } from '@/components/vault-wheel';
 
 // TOTP enrollment gate (spec section 16): SaaS admin and owner/manager roles
 // must enroll an authenticator before reaching any other screen. The API
@@ -81,7 +82,7 @@ export default function TotpPage() {
             <img src={qrDataUrl} alt="Scan this QR code with your authenticator app" width={240} height={240} style={{ maxWidth: '100%', height: 'auto' }} />
           </div>
         ) : (
-          <p className="gv-muted">Preparing your QR code…</p>
+          <WaitState size="md" label="Preparing your QR code…" />
         )}
         <div className="gv-field">
           <label>Can&apos;t scan? Enter this secret key manually in the app</label>
@@ -92,7 +93,7 @@ export default function TotpPage() {
           <input id="code" inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value)} required />
         </div>
         {error && <p className="gv-error">{error}</p>}
-        <button className="gv-btn" type="submit" disabled={busy || !secret}>{busy ? 'Confirming…' : 'Confirm enrollment'}</button>
+        <button className="gv-btn" type="submit" disabled={busy || !secret}>{busy ? <><VaultWheel size="sm" /> Confirming…</> : 'Confirm enrollment'}</button>
       </form>
       <div className="gv-card gv-auth-card" style={{ marginTop: '1rem' }}>
         <h2 style={{ marginTop: 0, fontSize: '1.1rem' }}>Recovery codes</h2>

@@ -17,6 +17,7 @@ import { useCompanyPages, sectionVisible } from '@/components/use-company-pages'
 import { NumericInput } from '@/components/numeric-input';
 import { SearchSelect } from '@/components/search-select';
 import { numericFieldErrors } from '@/lib/numeric';
+import { VaultWheel, WaitState } from '@/components/vault-wheel';
 
 // Jewellery Workshop (spec section 7) — job cards (WJ) and returns (WR).
 // A job card issues gold/products to a karigar — an employee, or an outside
@@ -150,11 +151,11 @@ function fmtGold(v: string | number | null | undefined): string {
   return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
 }
 function fmtQty(v: string | number): string {
-  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
 }
 function fmtRs(v: string | number | null | undefined): string {
   if (v === null || v === undefined) return '—';
-  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
 }
 function today(): string { return new Date().toLocaleDateString('en-CA'); }
 function parseNum(v: string): number | null {
@@ -345,7 +346,7 @@ export default function WorkshopPage() {
         </div>
         <div className="gv-field">
           <label>Gold rate (Rs/g) — for the cash charge</label>
-          <NumericInput kind="rate" label="Gold rate (Rs/g) — for the cash charge" value={s.goldRate} onChange={(e) => set({ ...s, goldRate: e.target.value })} placeholder="0.00" style={inputStyle} />
+          <NumericInput kind="rate" label="Gold rate (Rs/g) — for the cash charge" value={s.goldRate} onChange={(e) => set({ ...s, goldRate: e.target.value })} placeholder="0" style={inputStyle} />
           {(parseNum(s.chargeCashWeight) ?? 0) > 0 && (parseNum(s.goldRate) ?? 0) > 0 && (
             <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
               Cash charge = Rs {fmtRs((parseNum(s.chargeCashWeight) ?? 0) * (parseNum(s.goldRate) ?? 0))}.
@@ -820,7 +821,7 @@ export default function WorkshopPage() {
                       </div>
                     </td>
                     <td><NumericInput kind="purity96" label="Purity (of 96)" value={l.purity} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, purity: e.target.value } : x))} style={inputStyle} placeholder="96" /></td>
-                    <td><NumericInput kind="qty" label="Quantity" value={l.qty} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, qty: e.target.value } : x))} style={inputStyle} placeholder="0.00" /></td>
+                    <td><NumericInput kind="qty" label="Quantity" value={l.qty} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, qty: e.target.value } : x))} style={inputStyle} placeholder="0.000" /></td>
                     <td><NumericInput kind="weight" label="Weight (g)" value={l.weight} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, weight: e.target.value } : x))} style={inputStyle} placeholder="0.000" /></td>
                     <td>
                       <select value={l.source} onKeyDown={(e) => lineSourceEnter(e, i === lines.length - 1)} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, source: e.target.value } : x))} style={selectStyle}>
@@ -845,7 +846,7 @@ export default function WorkshopPage() {
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.5rem' }}>
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
-              {busy ? 'Saving…' : editingId ? 'Save changes' : 'Create draft'}
+              {busy ? <><VaultWheel size="sm" /> Saving…</> : editingId ? 'Save changes' : 'Create draft'}
             </button>
             <button type="button" className="gv-btn-secondary" onClick={() => { resetForm(); setTab('existing'); }}>Cancel</button>
           </div>
@@ -1057,7 +1058,7 @@ export default function WorkshopPage() {
           {view.narration && <p style={{ margin: '0.5rem 0 0' }}>Narration: {view.narration}</p>}
                             </>
                           ) : (
-                            <p className="gv-muted" style={{ margin: 0 }}>Loading…</p>
+                            <WaitState size="md" />
                           )}
                         
         </DetailsDialog>
@@ -1075,7 +1076,7 @@ export default function WorkshopPage() {
             Issuing cannot be undone — material comes back through Returns (WR) and any loss is settled by decision.
           </p>
           <div className="gv-dialog-actions" style={{ marginTop: '0.75rem' }}>
-            <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Issuing…' : 'Confirm issue'}</button>
+            <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? <><VaultWheel size="sm" /> Issuing…</> : 'Confirm issue'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setPostConfirm(null)}>Cancel</button>
           </div>
         </ConfirmDialog>
@@ -1138,7 +1139,7 @@ export default function WorkshopPage() {
                         <option value="extra">Extra material</option>
                       </select>
                     </td>
-                    <td><NumericInput kind="qty" label="Quantity" value={l.qty} onChange={(e) => setRetLines((ls) => ls.map((x, j) => j === i ? { ...x, qty: e.target.value } : x))} style={inputStyle} placeholder="0.00" /></td>
+                    <td><NumericInput kind="qty" label="Quantity" value={l.qty} onChange={(e) => setRetLines((ls) => ls.map((x, j) => j === i ? { ...x, qty: e.target.value } : x))} style={inputStyle} placeholder="0.000" /></td>
                     <td><NumericInput kind="weight" label="Weight (g)" value={l.weight} onChange={(e) => setRetLines((ls) => ls.map((x, j) => j === i ? { ...x, weight: e.target.value } : x))} style={inputStyle} placeholder="0.000" /></td>
                     <td><button type="button" className="gv-btn-secondary" disabled={retLines.length === 1} onClick={() => setRetLines((ls) => ls.filter((_, j) => j !== i))}>Remove</button></td>
                   </tr>
@@ -1177,7 +1178,7 @@ export default function WorkshopPage() {
             </div>
           )}
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
-            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={confirmReturn}>{busy ? 'Posting return…' : 'Confirm — post the Return'}</button>
+            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={confirmReturn}>{busy ? <><VaultWheel size="sm" /> Posting return…</> : 'Confirm — post the Return'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setReturnFor(null)}>Cancel</button>
           </div>
         </div>
@@ -1206,7 +1207,7 @@ export default function WorkshopPage() {
             </p>
           )}
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
-            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={confirmClose}>{busy ? 'Closing…' : 'Confirm close'}</button>
+            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={confirmClose}>{busy ? <><VaultWheel size="sm" /> Closing…</> : 'Confirm close'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setCloseFor(null)}>Cancel</button>
           </div>
         </div>
@@ -1241,7 +1242,7 @@ export default function WorkshopPage() {
       </>)}
       {sectionVisible(pages, 'workshop.karigar_balances') && (<>
       <h2 style={{ marginTop: '2rem' }}>Karigar Balances</h2>
-      {balances === null && <p className="gv-muted">Loading…</p>}
+      {balances === null && <WaitState size="md" />}
       {balances !== null && balances.length === 0 && <p className="gv-muted">No karigar balances yet.</p>}
       {balances !== null && balances.length > 0 && (
         <>
@@ -1269,7 +1270,7 @@ export default function WorkshopPage() {
       </>)}
       {sectionVisible(pages, 'workshop.charges') && (<>
       <h2 style={{ marginTop: '2rem' }}>Pending Workshop Charges</h2>
-      {charges === null && <p className="gv-muted">Loading…</p>}
+      {charges === null && <WaitState size="md" />}
       {charges !== null && charges.length === 0 && <p className="gv-muted">No pending charges.</p>}
       {charges !== null && charges.length > 0 && (
         <>
@@ -1299,7 +1300,7 @@ export default function WorkshopPage() {
       </>)}
       {sectionVisible(pages, 'workshop.loss_entries') && (<>
       <h2 style={{ marginTop: '2rem' }}>Workshop Loss Entries</h2>
-      {lossEntries === null && <p className="gv-muted">Loading…</p>}
+      {lossEntries === null && <WaitState size="md" />}
       {lossEntries !== null && lossEntries.length === 0 && <p className="gv-muted">No loss has been settled yet.</p>}
       {lossEntries !== null && lossEntries.length > 0 && (
         <>

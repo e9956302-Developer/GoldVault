@@ -16,6 +16,7 @@ import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-short
 import { NumericInput } from '@/components/numeric-input';
 import { SearchSelect } from '@/components/search-select';
 import { numericFieldErrors } from '@/lib/numeric';
+import { VaultWheel, WaitState } from '@/components/vault-wheel';
 
 // Stock Conversion (SC / SCR) — spec section 5, generalized by decision 24.
 // One document carries TWO line sets in a single branch: OUT lines (stock
@@ -649,7 +650,7 @@ export default function StockConversionsPage() {
 
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.5rem' }}>
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
-              {busy ? 'Saving…' : editingId ? 'Save changes' : 'Create draft'}
+              {busy ? <><VaultWheel size="sm" /> Saving…</> : editingId ? 'Save changes' : 'Create draft'}
             </button>
             <button type="button" className="gv-btn-secondary" onClick={() => (formHasEntries ? setCancelFormConfirm(true) : cancelForm())}>Cancel</button>
           </div>
@@ -793,7 +794,7 @@ export default function StockConversionsPage() {
           {view.narration && <p style={{ margin: '0.5rem 0 0' }}>Narration: {view.narration}</p>}
                             </>
                           ) : (
-                            <p className="gv-muted" style={{ margin: 0 }}>Loading…</p>
+                            <WaitState size="md" />
                           )}
           </DetailsDialog>
         )}
@@ -817,7 +818,7 @@ export default function StockConversionsPage() {
             </div>
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
-            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doReturn}>{busy ? 'Posting return…' : 'Confirm — post the Return'}</button>
+            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doReturn}>{busy ? <><VaultWheel size="sm" /> Posting return…</> : 'Confirm — post the Return'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setReturnFor(null)}>Cancel</button>
           </div>
         </div>
@@ -838,7 +839,7 @@ export default function StockConversionsPage() {
           <div className="gv-dialog-actions">
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setPostConfirm(null)}>Cancel</button>
             {/* data-hotkey="post" keeps the shell's F2 click working on the open pop-up. */}
-            <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
+            <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? <><VaultWheel size="sm" /> Posting…</> : 'Confirm post'}</button>
           </div>
         </ConfirmDialog>
       )}

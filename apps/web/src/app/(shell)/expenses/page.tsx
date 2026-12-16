@@ -16,6 +16,7 @@ import { PrintButton } from '@/components/print-button';
 import { NumericInput } from '@/components/numeric-input';
 import { SearchSelect } from '@/components/search-select';
 import { numericFieldErrors } from '@/lib/numeric';
+import { VaultWheel, WaitState } from '@/components/vault-wheel';
 
 // Expenses (EXP / EXPR) and Gold Expenses (GE / GER) — spec section 5.
 // Expenses are shop costs: posting moves cash (and/or gold) OUT of the
@@ -107,7 +108,7 @@ function fmtGold(v: string | number): string {
   return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
 }
 function fmtRs(v: string | number): string {
-  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
 }
 function today(): string {
   return new Date().toLocaleDateString('en-CA');
@@ -117,9 +118,9 @@ function parseNum(v: string): number | null {
   if (t === '') return null;
   return Number(t);
 }
-/** Round half-up to 2dp for the amount-equivalent preview (server rounds half-even on exact decimals). */
-function round2(v: number): number {
-  return Math.round((v + Number.EPSILON) * 100) / 100;
+/** Calculated money rounds to nearest rupee (owner rule). */
+function roundRs(v: number): number {
+  return Math.round(v + Number.EPSILON);
 }
 
 export default function ExpensesPage() {
@@ -255,7 +256,7 @@ export default function ExpensesPage() {
     if (kind !== 'gold') return null;
     const w = parseNum(fGoldWeight); const r = parseNum(fGoldRate);
     if (w === null || r === null || Number.isNaN(w) || Number.isNaN(r)) return null;
-    return round2(w * r);
+    return roundRs(w * r);
   }, [kind, fGoldWeight, fGoldRate]);
 
   function switchKind(k: Kind) {
@@ -703,7 +704,7 @@ export default function ExpensesPage() {
               <>
                 <div className="gv-field">
                   <label>Amount paid out (Rs)</label>
-                  <NumericInput kind="amount" label="Amount paid out (Rs)" ref={amountRef} data-hotkey="received" value={fAmount} onChange={(e) => setFAmount(e.target.value)} placeholder="0.00"
+                  <NumericInput kind="amount" label="Amount paid out (Rs)" ref={amountRef} data-hotkey="received" value={fAmount} onChange={(e) => setFAmount(e.target.value)} placeholder="0"
                     onKeyDown={enterTo(goldWeightRef)} />
                 </div>
                 <div className="gv-field">
@@ -722,7 +723,7 @@ export default function ExpensesPage() {
                 </div>
                 <div className="gv-field">
                   <label>Gold rate (Rs per gram)</label>
-                  <NumericInput kind="rate" label="Gold rate (Rs per gram)" ref={goldRateRef} value={fGoldRate} onChange={(e) => setFGoldRate(e.target.value)} placeholder="0.00"
+                  <NumericInput kind="rate" label="Gold rate (Rs per gram)" ref={goldRateRef} value={fGoldRate} onChange={(e) => setFGoldRate(e.target.value)} placeholder="0"
                     onKeyDown={enterTo(descRef)} />
                   {equivalentPreview !== null && (
                     <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
@@ -740,7 +741,7 @@ export default function ExpensesPage() {
 
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.5rem' }}>
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
-              {busy ? 'Saving…' : editingId ? 'Save changes' : 'Create draft'}
+              {busy ? <><VaultWheel size="sm" /> Saving…</> : editingId ? 'Save changes' : 'Create draft'}
             </button>
             <button type="button" className="gv-btn-secondary" onClick={() => { if (formDirty()) setDiscardConfirm(true); else { resetForm(); setTab('existing'); } }}>Cancel</button>
           </div>
@@ -971,7 +972,7 @@ export default function ExpensesPage() {
             <label>New type name</label>
             <input value={newTypeName} onChange={(e) => setNewTypeName(e.target.value)} placeholder="e.g. Rent" />
           </div>
-          <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? 'Adding…' : 'Add type'}</button>
+          <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? <><VaultWheel size="sm" /> Adding…</> : 'Add type'}</button>
         </form>
       </div>
       </div>
@@ -1030,7 +1031,7 @@ export default function ExpensesPage() {
               {view.description && <p style={{ margin: '0.5rem 0 0' }}>Description: {view.description}</p>}
             </>
           ) : (
-            <p className="gv-muted" style={{ margin: 0 }}>Loading…</p>
+            <WaitState size="md" />
           )}
         </DetailsDialog>
       )}
@@ -1061,7 +1062,7 @@ export default function ExpensesPage() {
           <div className="gv-dialog-actions" style={{ marginTop: '0.75rem' }}>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setPostConfirm(null)}>Cancel</button>
             {/* data-hotkey keeps the shell's F2 = click Confirm post behaviour */}
-            <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
+            <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? <><VaultWheel size="sm" /> Posting…</> : 'Confirm post'}</button>
           </div>
         </ConfirmDialog>
       )}

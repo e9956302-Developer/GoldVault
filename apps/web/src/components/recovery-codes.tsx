@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { ActionButton, ConfirmAction } from './record-actions';
+import { VaultWheel } from '@/components/vault-wheel';
 
 // Recovery codes (SB5 + owner 15 Dec 2026): generate 10 single-use
 // codes, shown exactly once, with Copy and Download file options so
@@ -149,7 +150,7 @@ export function RecoveryCodes({ onDone, skipLabel, initialCodes }: {
       {error && <p className="gv-error">{error}</p>}
       {!codes && (
         <button className="gv-btn-secondary" type="button" onClick={generate} disabled={busy}>
-          {busy ? 'Generating…' : 'Generate recovery codes'}
+          {busy ? <><VaultWheel size="sm" /> Generating…</> : 'Generate recovery codes'}
         </button>
       )}
       {codes && (

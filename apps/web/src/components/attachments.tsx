@@ -1,6 +1,7 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
 import { api, apiRaw } from '@/lib/api';
+import { VaultWheel, WaitState } from '@/components/vault-wheel';
 
 // Attachments (spec 9.8) — shared list / upload / delete wiring for the
 // generic attachments API. Files are streamed through the API with the
@@ -91,7 +92,7 @@ export function AttachmentThumb({ att }: { att: AttachmentRow }) {
   };
   if (!isImage) return <div style={centered} className="gv-muted">{att.file_name}</div>;
   if (failed) return <div style={centered} className="gv-muted">Photo unavailable</div>;
-  if (!url) return <div style={centered} className="gv-muted">Loading…</div>;
+  if (!url) return <WaitState size="md" />;
   // eslint-disable-next-line @next/next/no-img-element
   return <img src={url} alt={att.caption ?? att.file_name} style={box} />;
 }
@@ -166,7 +167,7 @@ export function AttachmentsSection({
     <div style={{ marginTop: '1rem' }}>
       <h5 style={{ margin: '0 0 0.5rem' }}>{heading}</h5>
       {error && <p className="gv-error">{error}</p>}
-      {rows === null && <p className="gv-muted">Loading…</p>}
+      {rows === null && <WaitState size="md" />}
       {rows !== null && rows.length === 0 && <p className="gv-muted">No files attached.</p>}
       {rows !== null && rows.length > 0 && (
         <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
@@ -214,7 +215,7 @@ export function AttachmentsSection({
           onChange={(e) => setFile(e.target.files?.[0] ?? null)}
         />
         <button type="button" className="gv-btn-secondary" disabled={busy || !file} onClick={doUpload}>
-          {busy ? 'Uploading…' : 'Upload photo'}
+          {busy ? <><VaultWheel size="sm" /> Uploading…</> : 'Upload photo'}
         </button>
       </div>
     </div>

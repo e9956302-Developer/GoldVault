@@ -17,6 +17,7 @@ import { NumericInput } from '@/components/numeric-input';
 import { SearchSelect } from '@/components/search-select';
 import { numericFieldErrors } from '@/lib/numeric';
 import { usePartyBalance } from '@/components/use-party-balance';
+import { VaultWheel, WaitState } from '@/components/vault-wheel';
 
 // Gold Conversion (CV / CVR) — spec section 5, decision 21's standalone
 // utility. A conversion reclassifies a party's OWN balances at a rate: gold
@@ -108,7 +109,7 @@ function fmtGold(v: string | number): string {
   return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
 }
 function fmtRs(v: string | number): string {
-  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
 }
 function today(): string {
   return new Date().toLocaleDateString('en-CA');
@@ -542,7 +543,7 @@ export default function GoldConversionsPage() {
             </div>
             <div className="gv-field">
               <label>Gold rate (Rs per gram)</label>
-              <NumericInput kind="rate" label="Gold rate (Rs per gram)" ref={rateRef} value={fRate} onChange={(e) => setFRate(e.target.value)} placeholder="0.00"
+              <NumericInput kind="rate" label="Gold rate (Rs per gram)" ref={rateRef} value={fRate} onChange={(e) => setFRate(e.target.value)} placeholder="0"
                 onKeyDown={enterTo(narrationRef)} />
               {preview && (
                 <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
@@ -568,7 +569,7 @@ export default function GoldConversionsPage() {
 
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.5rem' }}>
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
-              {busy ? 'Saving…' : editingId ? 'Save changes' : 'Create draft'}
+              {busy ? <><VaultWheel size="sm" /> Saving…</> : editingId ? 'Save changes' : 'Create draft'}
             </button>
             <button type="button" className="gv-btn-secondary" onClick={() => { const wasEditing = Boolean(editingId); resetForm(); if (wasEditing) setTab('existing'); }}>Cancel</button>
           </div>
@@ -725,7 +726,7 @@ export default function GoldConversionsPage() {
           {view.narration && <p style={{ margin: '0.5rem 0 0' }}>Narration: {view.narration}</p>}
                             </>
                           ) : (
-                            <p className="gv-muted" style={{ margin: 0 }}>Loading…</p>
+                            <WaitState size="md" />
                           )}
           </DetailsDialog>
         )}
@@ -743,7 +744,7 @@ export default function GoldConversionsPage() {
           </p>
           <div className="gv-dialog-actions">
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setPostConfirm(null)}>Cancel</button>
-            <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? 'Posting…' : 'Confirm post'}</button>
+            <button data-hotkey="post" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doPost}>{busy ? <><VaultWheel size="sm" /> Posting…</> : 'Confirm post'}</button>
           </div>
         </ConfirmDialog>
       )}
@@ -781,7 +782,7 @@ export default function GoldConversionsPage() {
             </div>
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
-            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={() => { if (!returnDate) { fail('Choose the return date.'); return; } setReturnConfirm(true); }}>{busy ? 'Posting return…' : 'Post the Return'}</button>
+            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={() => { if (!returnDate) { fail('Choose the return date.'); return; } setReturnConfirm(true); }}>{busy ? <><VaultWheel size="sm" /> Posting return…</> : 'Post the Return'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => { setReturnFor(null); setReturnConfirm(false); }}>Cancel</button>
           </div>
         </div>

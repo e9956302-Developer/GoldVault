@@ -16,6 +16,7 @@ import {
 import { NumericInput } from '@/components/numeric-input';
 import { SearchSelect } from '@/components/search-select';
 import { numericFieldErrors } from '@/lib/numeric';
+import { VaultWheel, WaitState } from '@/components/vault-wheel';
 
 // Repair Jobs (spec section 9.7) + Return (section 5A) — RP / RPR.
 // A customer's own item taken in for repair. There is NO draft state: the
@@ -116,7 +117,7 @@ function fmtGold(v: string | number): string {
   return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
 }
 function fmtRs(v: string | number): string {
-  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
 }
 function today(): string {
   return new Date().toLocaleDateString('en-CA');
@@ -537,7 +538,7 @@ export default function RepairsPage() {
             </div>
             <div className="gv-field">
               <label>Estimated charges (Rs)</label>
-              <NumericInput kind="amount" label="Estimated charges (Rs)" value={fEstCharges} onChange={(e) => setFEstCharges(e.target.value)} placeholder="0.00" />
+              <NumericInput kind="amount" label="Estimated charges (Rs)" value={fEstCharges} onChange={(e) => setFEstCharges(e.target.value)} placeholder="0" />
             </div>
             <div className="gv-field">
               <label>Promised date (optional)</label>
@@ -554,7 +555,7 @@ export default function RepairsPage() {
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.5rem' }}>
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
-              {busy ? 'Saving…' : 'Take in — allocate job number'}
+              {busy ? <><VaultWheel size="sm" /> Saving…</> : 'Take in — allocate job number'}
             </button>
             <button type="button" className="gv-btn-secondary" onClick={() => setTab('existing')}>Cancel</button>
           </div>
@@ -742,7 +743,7 @@ export default function RepairsPage() {
           )}
                           </>
                         ) : (
-                          <p className="gv-muted" style={{ margin: 0 }}>Loading…</p>
+                          <WaitState size="md" />
                         )}
         </DetailsDialog>
       )}
@@ -767,7 +768,7 @@ export default function RepairsPage() {
             </div>
             <div className="gv-field">
               <label>Paid now (Rs)</label>
-              <NumericInput kind="amount" label="Paid now (Rs)" data-hotkey="received" value={dPaidAmount} onChange={(e) => setDPaidAmount(e.target.value)} placeholder="0.00" />
+              <NumericInput kind="amount" label="Paid now (Rs)" data-hotkey="received" value={dPaidAmount} onChange={(e) => setDPaidAmount(e.target.value)} placeholder="0" />
               {(parseNum(dFinalCharges) ?? 0) > 0 && (
                 <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
                   Balance to the customer&apos;s account: Rs {fmtRs(Math.max(0, (parseNum(dFinalCharges) ?? 0) - (parseNum(dPaidAmount) ?? 0)))}.
@@ -808,7 +809,7 @@ export default function RepairsPage() {
             </div>
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
-            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={() => { if (validateDeliver()) { setError(''); setDeliverConfirm(true); } }}>{busy ? 'Delivering…' : 'Confirm delivery'}</button>
+            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={() => { if (validateDeliver()) { setError(''); setDeliverConfirm(true); } }}>{busy ? <><VaultWheel size="sm" /> Delivering…</> : 'Confirm delivery'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setDeliverFor(null)}>Cancel</button>
           </div>
         </div>
@@ -865,7 +866,7 @@ export default function RepairsPage() {
             </div>
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
-            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={() => { if (validateReturn()) { setError(''); setReturnConfirm(true); } }}>{busy ? 'Posting return…' : 'Confirm — cancel the job'}</button>
+            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={() => { if (validateReturn()) { setError(''); setReturnConfirm(true); } }}>{busy ? <><VaultWheel size="sm" /> Posting return…</> : 'Confirm — cancel the job'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setReturnFor(null)}>Cancel</button>
           </div>
         </div>

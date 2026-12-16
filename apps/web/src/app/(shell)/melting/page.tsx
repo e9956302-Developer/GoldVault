@@ -16,6 +16,7 @@ import {
 import { NumericInput } from '@/components/numeric-input';
 import { SearchSelect } from '@/components/search-select';
 import { numericFieldErrors } from '@/lib/numeric';
+import { VaultWheel, WaitState } from '@/components/vault-wheel';
 
 // Melting & Refining (spec section 9.6) + Return (section 5A) — ML / MLR.
 // The workshop pattern applied to a refiner party: issuing a job takes the
@@ -124,10 +125,10 @@ function fmtGold(v: string | number): string {
   return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
 }
 function fmtGold4(v: string | number): string {
-  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 4, maximumFractionDigits: 4 });
+  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
 }
 function fmtRs(v: string | number): string {
-  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
 }
 function today(): string {
   return new Date().toLocaleDateString('en-CA');
@@ -703,7 +704,7 @@ export default function MeltingPage() {
                         />
                       </div>
                     </td>
-                    <td><NumericInput kind="qty" label="Quantity" ref={rowRef(i, 'qty')} value={l.qty} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, qty: e.target.value } : x))} onKeyDown={enterToRow(i, 'gross')} style={inputStyle} placeholder="0.00" /></td>
+                    <td><NumericInput kind="qty" label="Quantity" ref={rowRef(i, 'qty')} value={l.qty} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, qty: e.target.value } : x))} onKeyDown={enterToRow(i, 'gross')} style={inputStyle} placeholder="0.000" /></td>
                     <td><NumericInput kind="weight" label="Gross weight (g)" ref={rowRef(i, 'gross')} value={l.grossWeight} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, grossWeight: e.target.value } : x))} onKeyDown={enterToRow(i, 'purity')} style={inputStyle} placeholder="0.000" /></td>
                     <td><NumericInput kind="purity96" label="Purity (of 96)" ref={rowRef(i, 'purity')} value={l.purity} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, purity: e.target.value } : x))} onKeyDown={(e) => { if (e.key !== 'Enter') return; e.preventDefault(); if (i < lines.length - 1) focusRow(i + 1, 'product'); else addLineAndFocus(); }} style={inputStyle} placeholder="e.g. 88" /></td>
                     <td className="gv-num">{linePreviews[i] === null ? '—' : fmtGold4(linePreviews[i]!)}</td>
@@ -728,7 +729,7 @@ export default function MeltingPage() {
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.5rem' }}>
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
-              {busy ? 'Saving…' : editingId ? 'Save changes' : 'Create draft'}
+              {busy ? <><VaultWheel size="sm" /> Saving…</> : editingId ? 'Save changes' : 'Create draft'}
             </button>
             <button type="button" className="gv-btn-secondary" onClick={() => { setPanelOpen(false); setEditingId(null); setTab('existing'); }}>Cancel</button>
           </div>
@@ -989,16 +990,16 @@ export default function MeltingPage() {
                 </div>
                 <div className="gv-field">
                   <label>Pure weight received (g)</label>
-                  <NumericInput kind="weight" label="Pure weight received (g)" value={rPureWeight} onChange={(e) => setRPureWeight(e.target.value)} placeholder="0.0000" />
+                  <NumericInput kind="weight" label="Pure weight received (g)" value={rPureWeight} onChange={(e) => setRPureWeight(e.target.value)} placeholder="0.000" />
                   <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Enter the pure weight as weighed — no purity conversion.</span>
                 </div>
                 <div className="gv-field">
                   <label>Charges taken in gold (g)</label>
-                  <NumericInput kind="gold" label="Charges taken in gold (g)" value={rChargesGold} onChange={(e) => setRChargesGold(e.target.value)} placeholder="0.0000" />
+                  <NumericInput kind="gold" label="Charges taken in gold (g)" value={rChargesGold} onChange={(e) => setRChargesGold(e.target.value)} placeholder="0.000" />
                 </div>
                 <div className="gv-field">
                   <label>Charges in cash (Rs)</label>
-                  <NumericInput kind="amount" label="Charges in cash (Rs)" value={rChargesCash} onChange={(e) => setRChargesCash(e.target.value)} placeholder="0.00" />
+                  <NumericInput kind="amount" label="Charges in cash (Rs)" value={rChargesCash} onChange={(e) => setRChargesCash(e.target.value)} placeholder="0" />
                 </div>
                 <div className="gv-field">
                   <label>Narration</label>
@@ -1006,7 +1007,7 @@ export default function MeltingPage() {
                 </div>
               </div>
               <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
-                {busy ? 'Posting receipt…' : 'Post receipt now'}
+                {busy ? <><VaultWheel size="sm" /> Posting receipt…</> : 'Post receipt now'}
               </button>
             </form>
           )}
@@ -1051,7 +1052,7 @@ export default function MeltingPage() {
                       {closeDecision === 'charge_cash' && (
                         <div className="gv-field" style={{ maxWidth: '20rem' }}>
                           <label>Gold rate (Rs per gram)</label>
-                          <NumericInput kind="rate" label="Gold rate (Rs per gram)" value={closeGoldRate} onChange={(e) => setCloseGoldRate(e.target.value)} placeholder="0.00" />
+                          <NumericInput kind="rate" label="Gold rate (Rs per gram)" value={closeGoldRate} onChange={(e) => setCloseGoldRate(e.target.value)} placeholder="0" />
                           {(parseNum(closeGoldRate) ?? 0) > 0 && (
                             <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
                               Cash charge: Rs {fmtRs(viewLoss * (parseNum(closeGoldRate) ?? 0))} ({fmtGold4(view.current_loss)} g × rate).
@@ -1069,7 +1070,7 @@ export default function MeltingPage() {
                     Closing ends the job: no further receipts can be recorded against it.
                   </p>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
-                    <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doClose}>{busy ? 'Closing…' : 'Confirm close'}</button>
+                    <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doClose}>{busy ? <><VaultWheel size="sm" /> Closing…</> : 'Confirm close'}</button>
                     <button className="gv-btn-secondary" disabled={busy} onClick={() => setCloseOpen(false)}>Cancel</button>
                   </div>
                 </>
@@ -1078,7 +1079,7 @@ export default function MeltingPage() {
           )}
                           </>
                         ) : (
-                          <p className="gv-muted" style={{ margin: 0 }}>Loading…</p>
+                          <WaitState size="md" />
                         )}
         </DetailsDialog>
       )}
@@ -1145,7 +1146,7 @@ export default function MeltingPage() {
             </div>
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
-            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doReturn}>{busy ? 'Posting return…' : 'Confirm — post the Return'}</button>
+            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doReturn}>{busy ? <><VaultWheel size="sm" /> Posting return…</> : 'Confirm — post the Return'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setReturnFor(null)}>Cancel</button>
           </div>
         </div>

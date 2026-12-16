@@ -9,6 +9,7 @@ import {
   fmtGold, fmtRs, fmtPair, today, monthStart,
   useReportMessages, ReportMessages,
 } from './shared';
+import { WaitState } from '@/components/vault-wheel';
 
 // Reports overview (owner, 15 Dec 2026 — plan
 // goldvault-report-pages-plan.md, D2): /reports is a dashboard of
@@ -76,7 +77,7 @@ export default function ReportsOverviewPage() {
     return () => { alive = false; };
   }, [pages, fail]);
 
-  if (!pages.ready) return <p className="gv-muted">Loading…</p>;
+  if (!pages.ready) return <WaitState size="md" />;
 
   const balances = h.balances ?? [];
   const receivable = balances.reduce(

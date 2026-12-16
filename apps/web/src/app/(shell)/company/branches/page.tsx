@@ -11,6 +11,7 @@ import {
 } from '@/components/record-actions';
 import { NumericInput } from '@/components/numeric-input';
 import { numericFieldErrors } from '@/lib/numeric';
+import { VaultWheel, WaitState } from '@/components/vault-wheel';
 
 interface Branch {
   id: string;
@@ -244,7 +245,7 @@ export default function CompanyBranchesPage() {
             <label>Branch code (used in document numbers)</label>
             <input required value={form.code} onChange={(e) => setForm((f) => ({ ...f, code: e.target.value }))} placeholder="e.g. 02" />
           </div>
-          <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? 'Saving…' : 'Save changes'}</button>
+          <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? <><VaultWheel size="sm" /> Saving…</> : 'Save changes'}</button>
           <button type="button" className="gv-btn-secondary" onClick={cancelEdit}>Cancel edit</button>
         </form>
       </div>
@@ -322,7 +323,7 @@ export default function CompanyBranchesPage() {
                       <ActionStack>
                         <ActionButton action="confirm" disabled={busy} onClick={() => void saveRate(b.id)}>
                           
-                          {busy ? 'Saving…' : 'Save rate'}
+                          {busy ? <><VaultWheel size="sm" /> Saving…</> : 'Save rate'}
                         </ActionButton>
                         <ActionButton action="cancel" onClick={() => setRateFormBranch(null)}>
                           
@@ -390,7 +391,7 @@ export default function CompanyBranchesPage() {
             <button className="gv-btn-secondary" onClick={() => void loadHistory(historyBranch, histFrom, histTo)}>Filter</button>
             {(histFrom || histTo) && <button className="gv-btn-secondary" onClick={() => { setHistFrom(''); setHistTo(''); void loadHistory(historyBranch); }}>Clear</button>}
           </div>
-          {!historyRows && <p className="gv-muted">Loading…</p>}
+          {!historyRows && <WaitState size="md" />}
           {historyRows && historyRows.length === 0 && <p className="gv-muted">No rates recorded for this branch.</p>}
           {historyRows && historyRows.length > 0 && (
             <>

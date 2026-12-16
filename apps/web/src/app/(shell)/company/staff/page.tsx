@@ -13,6 +13,7 @@ import {
   StatusSwitch, ToneBadge,
 } from '@/components/record-actions';
 import { SearchSelect } from '@/components/search-select';
+import { VaultWheel } from '@/components/vault-wheel';
 
 interface StaffBranch { id: string; name: string; is_primary?: boolean }
 interface StaffRole { id: string; name: string }
@@ -384,13 +385,13 @@ export default function CompanyStaffPage() {
               {branches.map((b) => <span key={b.id}>{checkRow(editBranches.includes(b.id), () => toggleIn(editBranches, b.id, setEditBranches), `${b.name} [${b.code}]`)}</span>)}
             </div>
             <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-              <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? 'Saving…' : 'Save changes'}</button>
+              <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? <><VaultWheel size="sm" /> Saving…</> : 'Save changes'}</button>
               <button type="button" className="gv-btn-secondary" onClick={() => guardUnsaved(() => { setEditing(null); setTab('existing'); })}>Cancel</button>
             </div>
           </form>
 
           <h4 id="gv-permissions" style={{ marginBottom: '0.4rem' }}>Permissions — {editing.full_name}</h4>
-          {permLoading && <p className="gv-muted" aria-busy="true">Loading permissions…</p>}
+          {permLoading && <p className="gv-muted" aria-busy="true"><VaultWheel size="sm" /> Loading permissions…</p>}
           {!permLoading && permError && (
             <p className="gv-error">{permError}{' '}
               <button type="button" className="gv-btn-secondary" style={{ width: 'auto' }} onClick={() => void loadPermissions(editing.id).catch(() => {})}>Retry</button>
@@ -428,7 +429,7 @@ export default function CompanyStaffPage() {
               <option value="revoke">Revoked</option>
             </select>
             <button className="gv-btn-secondary" onClick={() => { if (newOverride.right_key.trim()) { setOverride(newOverride.right_key.trim(), newOverride.effect as 'grant' | 'revoke'); setNewOverride({ right_key: '', effect: 'grant' }); } }}>Add</button>
-            <button className="gv-btn" disabled={busy} onClick={saveOverrides} style={{ width: 'auto' }}>{busy ? 'Saving…' : 'Save permissions'}</button>
+            <button className="gv-btn" disabled={busy} onClick={saveOverrides} style={{ width: 'auto' }}>{busy ? <><VaultWheel size="sm" /> Saving…</> : 'Save permissions'}</button>
           </div>
         </div>
       ) : (
@@ -460,7 +461,7 @@ export default function CompanyStaffPage() {
             <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
               {branches.map((b) => <span key={b.id}>{checkRow(createBranches.includes(b.id), () => toggleIn(createBranches, b.id, setCreateBranches), `${b.name} [${b.code}]`)}</span>)}
             </div>
-            <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? 'Creating…' : 'Add staff account'}</button>
+            <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? <><VaultWheel size="sm" /> Creating…</> : 'Add staff account'}</button>
           </form>
         </div>
       ))}
@@ -580,19 +581,19 @@ export default function CompanyStaffPage() {
                   <span><span className="gv-muted">Last sign-in: </span>{detailsStaff.last_login_at ? new Date(detailsStaff.last_login_at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : 'Never'}</span>
                   <span>
                     <span className="gv-muted">Permissions allowed: </span>
-                    {detailsPerm === null && !detailsPermError ? 'Loading…' : detailsPermError ? 'Could not load' : (detailsPerm?.counts?.allowed ?? detailsPerm?.effective_rights?.length ?? 0)}
+                    {detailsPerm === null && !detailsPermError ? <><VaultWheel size="sm" /> Loading…</> : detailsPermError ? 'Could not load' : (detailsPerm?.counts?.allowed ?? detailsPerm?.effective_rights?.length ?? 0)}
                   </span>
                   <span>
                     <span className="gv-muted">Granted individually: </span>
-                    {detailsPerm === null && !detailsPermError ? 'Loading…' : detailsPermError ? '—' : (detailsPerm?.counts?.granted_individually ?? (detailsOverrides ?? []).filter((o) => o.effect === 'grant').length)}
+                    {detailsPerm === null && !detailsPermError ? <><VaultWheel size="sm" /> Loading…</> : detailsPermError ? '—' : (detailsPerm?.counts?.granted_individually ?? (detailsOverrides ?? []).filter((o) => o.effect === 'grant').length)}
                   </span>
                   <span>
                     <span className="gv-muted">Revoked individually: </span>
-                    {detailsPerm === null && !detailsPermError ? 'Loading…' : detailsPermError ? '—' : (detailsPerm?.counts?.revoked_individually ?? detailsPerm?.revoked_rights?.length ?? 0)}
+                    {detailsPerm === null && !detailsPermError ? <><VaultWheel size="sm" /> Loading…</> : detailsPermError ? '—' : (detailsPerm?.counts?.revoked_individually ?? detailsPerm?.revoked_rights?.length ?? 0)}
                   </span>
                   <span>
                     <span className="gv-muted">Revoked permissions: </span>
-                    {detailsPerm === null && !detailsPermError ? 'Loading…' : detailsPermError ? '—' : (detailsPerm?.revoked_rights?.length ? detailsPerm.revoked_rights.join(', ') : 'None')}
+                    {detailsPerm === null && !detailsPermError ? <><VaultWheel size="sm" /> Loading…</> : detailsPermError ? '—' : (detailsPerm?.revoked_rights?.length ? detailsPerm.revoked_rights.join(', ') : 'None')}
                   </span>
                   {showDeleted && detailsStaff.delete_reason && <span><span className="gv-muted">Delete reason: </span>{detailsStaff.delete_reason}</span>}
                 </div>
@@ -661,7 +662,7 @@ export default function CompanyStaffPage() {
               </ActionButton>
               <ActionButton action="confirm" disabled={busy} onClick={() => void doReset(s.id)}>
                 
-                {busy ? 'Saving…' : 'Save password'}
+                {busy ? <><VaultWheel size="sm" /> Saving…</> : 'Save password'}
               </ActionButton>
             </div>
           </ConfirmDialog>

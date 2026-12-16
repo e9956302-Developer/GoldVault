@@ -9,6 +9,7 @@ import {
   useBranches,
   useReportMessages, ReportMessages, useReportGrant, ReportGate, useReportShortcuts,
 } from '../shared';
+import { VaultWheel } from '@/components/vault-wheel';
 
 // Cash in Hand report page (split from /reports, 15 Dec 2026).
 // Summary figures come from the same /reports/cash-in-hand response
@@ -78,7 +79,7 @@ export default function CashInHandPage() {
           </div>
           <div>
             <button type="button" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={() => { if (branchInvalid) { fail(new Error('Select a branch from the list.')); return; } void load(branchId); }}>
-              {busy ? 'Loading…' : 'Show cash in hand'}
+              {busy ? <><VaultWheel size="sm" /> Loading…</> : 'Show cash in hand'}
             </button>
           </div>
         </div>

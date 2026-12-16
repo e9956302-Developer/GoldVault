@@ -12,6 +12,7 @@ import {
 import { SummaryStrip } from '@/components/summary-strip';
 import { NumericInput } from '@/components/numeric-input';
 import { numericFieldErrors } from '@/lib/numeric';
+import { VaultWheel, WaitState } from '@/components/vault-wheel';
 
 // Page placement map (owner, 10 Dec 2026): the plan form and Details draw
 // one box per group, and every page is assigned to exactly one box in a
@@ -505,7 +506,7 @@ export default function AdminPlansPage() {
       <>
         <ActionButton action="edit" onClick={() => void openEdit(plan)} disabled={loadingPlanId === plan.id || busyPlanId === plan.id}>
       
-          {loadingPlanId === plan.id ? 'Loading…' : 'Edit'}
+          {loadingPlanId === plan.id ? <><VaultWheel size="sm" /> Loading…</> : 'Edit'}
         </ActionButton>
         <ActionButton
           action="delete"
@@ -679,7 +680,7 @@ export default function AdminPlansPage() {
           </div>
 
           <button className="gv-btn" type="submit" disabled={submitting} style={{ width: 'auto' }}>
-            {submitting ? 'Saving…' : editingId ? 'Save plan template' : 'Create plan'}
+            {submitting ? <><VaultWheel size="sm" /> Saving…</> : editingId ? 'Save plan template' : 'Create plan'}
           </button>
         </form>
       </div>
@@ -781,7 +782,7 @@ export default function AdminPlansPage() {
                           <>
                             <ActionButton action="details" onClick={() => void toggleDetails(plan)} disabled={detailsLoadingId === plan.id}>
                               
-                              {detailsLoadingId === plan.id ? 'Loading…' : 'Details'}
+                              {detailsLoadingId === plan.id ? <><VaultWheel size="sm" /> Loading…</> : 'Details'}
                             </ActionButton>
                             {planActions(plan)}
                             {statusConfirmId === plan.id && !plan.deleted_at && (
@@ -832,7 +833,7 @@ export default function AdminPlansPage() {
           onClose={() => { setDetailsId(null); setDetails(null); }}
           actions={planActions(detailsPlan)}
         >
-                    {detailsLoadingId === detailsPlan.id && <p className="gv-muted" style={{ margin: 0 }}>Loading…</p>}
+                    {detailsLoadingId === detailsPlan.id && <WaitState size="md" />}
                     {details && details.id === detailsPlan.id && (
                       <div>
                         <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap', marginBottom: '0.6rem' }}>

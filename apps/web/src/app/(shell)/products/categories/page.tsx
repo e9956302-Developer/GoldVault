@@ -11,6 +11,7 @@ import {
   ActionButton, ConfirmAction, DeletedBadge, DetailsDialog,
   InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle,
 } from '@/components/record-actions';
+import { VaultWheel } from '@/components/vault-wheel';
 
 interface Category {
   id: string;
@@ -348,7 +349,7 @@ export default function ProductCategoriesPage() {
             </div>
             <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
               <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
-                {busy ? 'Saving…' : editingId ? 'Save changes' : 'Add category'}
+                {busy ? <><VaultWheel size="sm" /> Saving…</> : editingId ? 'Save changes' : 'Add category'}
               </button>
               {!editingId && (
                 <button
@@ -358,7 +359,7 @@ export default function ProductCategoriesPage() {
                   onClick={seedStandard}
                 >
                   {seeding
-                    ? 'Adding standard categories…'
+                    ? <><VaultWheel size="sm" /> Adding standard categories…</>
                     : allStandardAdded
                       ? 'Standard categories already added'
                       : standardPresent.length > 0

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { useCompanyPages, sectionVisible } from '@/components/use-company-pages';
 import { useShortcutKeys, focusSearchField } from '@/components/shortcut-keys';
+import { WaitState } from '@/components/vault-wheel';
 
 // Shared pieces for the separate report pages (owner, 15 Dec 2026 —
 // plan goldvault-report-pages-plan.md). Split from the old combined
@@ -172,7 +173,7 @@ export function useReportGrant(pageKey: string): { ready: boolean; granted: bool
 }
 
 export function ReportGate({ ready, granted, children }: { ready: boolean; granted: boolean; children: React.ReactNode }) {
-  if (!ready) return <p className="gv-muted">Loading…</p>;
+  if (!ready) return <WaitState size="md" />;
   if (!granted) return <p className="gv-muted">Access not granted.</p>;
   return <>{children}</>;
 }

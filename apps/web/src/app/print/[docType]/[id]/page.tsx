@@ -20,6 +20,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'next/navigation';
 import { apiRaw } from '@/lib/api';
+import { WaitState } from '@/components/vault-wheel';
 
 const PAPER_MM: Record<string, { w: number; h: number | null; label: string }> = {
   A5: { w: 148, h: 210, label: 'A5' },
@@ -101,7 +102,7 @@ export default function PrintPreviewPage() {
       )}
 
       {!html && !error && (
-        <div style={{ maxWidth: `${paper.w}mm`, margin: '0 auto', color: 'var(--gv-muted, #666)' }}>Loading…</div>
+<WaitState size="lg" label="Preparing print…" />
       )}
 
       {html && (
