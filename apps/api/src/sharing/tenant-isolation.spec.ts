@@ -116,12 +116,14 @@ describe('sharing tenant isolation', () => {
         per_gram_lab: 3, category: 'Rings', source_company_name: 'Other Co',
       }];
       if (sql.includes('FROM attachments')) return [{ storage_key: 'k1', file_name: 'f.jpg', mime_type: 'image/jpeg', caption: null }];
+      if (sql.includes('FROM branches')) return [{ id: 'br-1' }];
+      if (sql.includes('INSERT INTO doc_counters')) return [{ last_no: 7 }];
       if (sql.startsWith('INSERT INTO products')) return [{ id: 'new-p' }];
       return undefined;
     });
     const storage = { copyToCompany: jest.fn(async () => ({ storageKey: 'k2', sizeBytes: 10 })) };
     const out = await service(db, storage).importCard(user, 'p-9');
-    expect(out).toEqual({ id: 'new-p', source: 'Other Co' });
+    expect(out).toEqual({ id: 'new-p', source: 'Other Co', sku: '7', sku_no: 7, home_branch_id: 'br-1' });
     const photos = db.calls.find((c) => c.sql.includes('FROM attachments WHERE'))!;
     expect(photos.sql).toContain('company_id = $2');
     expect(photos.params).toEqual(['p-9', 'co-2']); // source company, legitimately shared

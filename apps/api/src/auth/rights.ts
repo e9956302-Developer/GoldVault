@@ -422,6 +422,16 @@ export function assertActionAccess(user: AuthedUser, method: string, rawPath: st
   // filter needs only products access — it does not grant category
   // management (writes above stay products.categories.<action>).
   // The deleted-categories view is management, service-enforced.
+  // Suggested category code (2 letters + digit) is part of the
+  // create/edit form: categories view/add/edit holders only — the
+  // products.view picker exception below does not extend to it.
+  if (right === 'products.categories.view'
+    && rawPath.replace(/^\/api\//, '').replace(/^\//, '').split('?')[0] === 'product-categories/suggested-code') {
+    if (hasRight(user, 'products.categories.view')
+      || hasRight(user, 'products.categories.add')
+      || hasRight(user, 'products.categories.edit')) return;
+    throw new ForbiddenException('Missing right: products.categories.view');
+  }
   if (right === 'products.categories.view' && hasRight(user, 'products.view')) return;
   // Picker mode (owner plan 16 Dec 2026): dropdown fields only, usable
   // with any transaction right; full lists stay behind master View.

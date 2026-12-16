@@ -19,6 +19,10 @@ interface Product {
   id: string;
   name: string;
   sku: string | null;
+  sku_no?: number | string | null;
+  home_branch_id?: string | null;
+  home_branch_name?: string | null;
+  home_branch_code?: string | null;
   waste: string | null;
   impurity: string | null;
   div_factor: string | null;
@@ -37,6 +41,7 @@ interface ProductSummary { products: number; categories: number; stock_qty: stri
 interface Category { id: string; name: string; product_count: number; delete_reason?: string | null }
 
 const EMPTY = { name: '', sku: '', waste: '', impurity: '', div_factor: '', mul_factor: '', per_gram_lab: '', labour_jeweller: '', is_scrap: false, category_id: '' };
+const skuOf = (p: { sku?: string | null; sku_no?: number | string | null }) => p.sku ?? (p.sku_no != null ? String(p.sku_no) : null);
 const NUMS = ['waste', 'impurity', 'div_factor', 'mul_factor', 'per_gram_lab', 'labour_jeweller'] as const;
 const selectStyle: React.CSSProperties = { padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%' };
 
@@ -102,7 +107,7 @@ export default function ProductsPage() {
   useEffect(() => { loadCategories(); }, [loadCategories]);
 
   const pager = useRecordPager(rows ?? [], (p) => [
-    p.name, p.sku ?? '', p.category_name ?? '',
+    p.name, skuOf(p) ?? '', p.category_name ?? '',
     p.waste ?? '', p.impurity ?? '', p.per_gram_lab ?? '',
     p.stock_qty, p.stock_weight, p.is_scrap ? 'scrap' : '',
   ].join(' '));
@@ -126,7 +131,9 @@ export default function ProductsPage() {
   function set<K extends keyof typeof form>(k: K, v: any) { setForm((f) => ({ ...f, [k]: v })); }
 
   function payload() {
-    const out: Record<string, any> = { name: form.name, sku: form.sku || undefined, is_scrap: form.is_scrap, category_id: form.category_id === '' ? null : form.category_id };
+    // SKU is server-assigned (branch sequence 1,2,3...) and immutable:
+    // never sent from the form, on create or edit.
+    const out: Record<string, any> = { name: form.name, is_scrap: form.is_scrap, category_id: form.category_id === '' ? null : form.category_id };
     for (const k of NUMS) out[k] = form[k] === '' ? undefined : form[k];
     return out;
   }
@@ -142,14 +149,14 @@ export default function ProductsPage() {
       if (editingId) { await api(`/products/${editingId}`, { method: 'PATCH', body: JSON.stringify(payload()) }); setNotice('Product updated.'); }
       else {
         const created = await api<Partial<Product>>('/products', { method: 'POST', body: JSON.stringify(payload()) });
-        setNotice('Product created.');
+        setNotice(skuOf(created ?? {}) ? `Product created. SKU ${skuOf(created ?? {})}.` : 'Product created.');
         // While a category filter / the deleted list is on screen the
         // reload below will not refresh the retained whole-set list,
         // so add the new product (stock starts at zero) to it here.
         if (catFilter || showDeleted) {
           setSummaryRows((prev) => (prev ? [...prev, {
             id: created?.id ?? `new-${Date.now()}`,
-            name: form.name, sku: form.sku || null,
+            name: form.name, sku: skuOf(created ?? {}),
             waste: form.waste || null, impurity: form.impurity || null,
             div_factor: form.div_factor || null, mul_factor: form.mul_factor || null,
             per_gram_lab: form.per_gram_lab || null, labour_jeweller: form.labour_jeweller || null,
@@ -170,7 +177,7 @@ export default function ProductsPage() {
     setProdDetailsId(null);
     setEditingId(p.id);
     setForm({
-      name: p.name, sku: p.sku ?? '', waste: p.waste ?? '', impurity: p.impurity ?? '', div_factor: p.div_factor ?? '',
+      name: p.name, sku: skuOf(p) ?? '', waste: p.waste ?? '', impurity: p.impurity ?? '', div_factor: p.div_factor ?? '',
       mul_factor: p.mul_factor ?? '', per_gram_lab: p.per_gram_lab ?? '', labour_jeweller: p.labour_jeweller ?? '',
       is_scrap: p.is_scrap, category_id: p.category_id ?? '',
     });
@@ -299,7 +306,7 @@ export default function ProductsPage() {
         <form onSubmit={save} onKeyDown={formEnterChain} data-enter-chain>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(13rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field"><label>Name</label><input ref={nameRef} required value={form.name} onChange={(e) => set('name', e.target.value)} /></div>
-            <div className="gv-field"><label>SKU</label><input value={form.sku} onChange={(e) => set('sku', e.target.value)} /></div>
+            <div className="gv-field"><label>SKU</label><input disabled aria-readonly="true" value={editingId ? (form.sku || '—') : 'Auto'} /></div>
             <div className="gv-field">
               <label>Category</label>
               <select value={form.category_id} onChange={(e) => set('category_id', e.target.value)} style={selectStyle}>
@@ -366,7 +373,7 @@ export default function ProductsPage() {
               <tr>
                 <td>
                   <strong>{p.name}{p.is_scrap ? ' (scrap)' : ''}</strong>
-                  <div className="gv-muted">{[p.sku, p.category_name].filter(Boolean).join(' · ') || '—'}</div>
+                  <div className="gv-muted">{[skuOf(p) ? `SKU ${skuOf(p)}` : null, p.category_name].filter(Boolean).join(' · ') || '—'}</div>
                   {showDeleted && <div><DeletedBadge /></div>}
                 </td>
                 <td className="gv-num">{num(p.impurity, 4)}</td>
@@ -417,7 +424,7 @@ export default function ProductsPage() {
         >
           <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
             <span><span className="gv-muted">Product: </span>{detailsProd.name}{detailsProd.is_scrap ? ' (scrap)' : ''}</span>
-            <span><span className="gv-muted">SKU: </span>{detailsProd.sku ?? '—'}</span>
+            <span><span className="gv-muted">SKU: </span>{skuOf(detailsProd) ?? '—'}</span>
             <span><span className="gv-muted">Category: </span>{detailsProd.category_name ?? '—'}</span>
             <span><span className="gv-muted">Wastage /10g: </span>{num(detailsProd.waste, 4)}</span>
             <span><span className="gv-muted">Purity factor: </span>{num(detailsProd.impurity, 4)}</span>

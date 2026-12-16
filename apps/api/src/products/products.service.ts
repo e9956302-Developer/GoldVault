@@ -4,13 +4,22 @@ import { AuditService } from '../audit/audit.service';
 import { AuthedUser } from '../auth/auth.types';
 import { canUsePicker, hasRight, isManagementOnlyAccount, requireRight } from '../auth/rights';
 import { vAmount, vFactor, vText } from '../common/validate';
+import { allocateProductSku } from './product-sku';
+import {
+  STANDARD_CATEGORY_CODES, categoryFamilyLetters, isReplaceableStandardCode,
+  oldSuggestedCategoryCode, suggestCategoryCode,
+} from './category-code';
 
-const EDITABLE = ['name', 'sku', 'waste', 'impurity', 'div_factor', 'mul_factor', 'per_gram_lab', 'labour_jeweller', 'is_scrap'];
+export { STANDARD_CATEGORY_CODES };
 
-/** Standard starter categories for a jewellery business (seeded on demand). */
-export const STANDARD_CATEGORIES = [
-  'Ring', 'Necklace', 'Bangle', 'Bracelet', 'Earrings', 'Set', 'Chain', 'Pendant', 'Anklet', 'Nose Pin', 'Other',
-];
+// sku is system-assigned (auto 1, 2, 3 per home branch, migration
+// 0052) and immutable — never in EDITABLE, ignored if sent.
+const EDITABLE = ['name', 'waste', 'impurity', 'div_factor', 'mul_factor', 'per_gram_lab', 'labour_jeweller', 'is_scrap'];
+
+/** Standard starter categories for a jewellery business (seeded on
+ *  demand), each with its fixed 2-letters+digit code (owner,
+ *  16 Dec 2026; migration 0053 recodes existing blank/old codes). */
+export const STANDARD_CATEGORIES = STANDARD_CATEGORY_CODES.map((c) => c.name);
 
 /**
  * Product master (desktop tbl_Product) and its categories. The calculation
@@ -48,10 +57,10 @@ export class ProductsService {
       if (!canUsePicker(user, 'products.view')) throw new ForbiddenException('Missing right: products.view');
       return this.db.withTenant(user.companyId, async (client) => {
         const res = await client.query(
-          `SELECT p.id, p.name, p.sku, p.category_id, p.mul_factor, p.div_factor, p.per_gram_lab, p.labour_jeweller, p.waste, p.impurity
+          `SELECT p.id, p.name, p.sku, p.sku_no, p.home_branch_id, p.category_id, p.mul_factor, p.div_factor, p.per_gram_lab, p.labour_jeweller, p.waste, p.impurity
              FROM products p
             WHERE p.company_id=$5 AND p.deleted_at IS NULL
-              AND ($1='' OR p.name ILIKE '%'||$1||'%' OR p.sku ILIKE '%'||$1||'%')
+              AND ($1='' OR p.name ILIKE '%'||$1||'%' OR p.sku LIKE $1||'%')
               AND ($4='' OR p.category_id=$4::uuid)
             ORDER BY p.name LIMIT $2 OFFSET $3`,
           [search, limit, offset, categoryId, user.companyId]);
@@ -61,7 +70,7 @@ export class ProductsService {
     if (!user.isPlatform && !isManagementOnlyAccount(user) && !hasRight(user, 'products.view')) throw new ForbiddenException('Missing right: products.view');
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
-        `SELECT p.id, p.name, p.sku, p.waste, p.impurity, p.div_factor, p.mul_factor,
+        `SELECT p.id, p.name, p.sku, p.sku_no, p.home_branch_id, hb.name AS home_branch_name, hb.code AS home_branch_code, p.waste, p.impurity, p.div_factor, p.mul_factor,
                 p.per_gram_lab, p.labour_jeweller, p.is_scrap, p.category_id,
                 p.share_within, p.share_cross,
                 p.deleted_at, p.delete_reason,
@@ -69,12 +78,13 @@ export class ProductsService {
                 COALESCE(SUM(s.qty), 0) AS stock_qty, COALESCE(SUM(s.weight), 0) AS stock_weight
            FROM products p
            LEFT JOIN product_categories c ON c.id = p.category_id AND c.company_id = p.company_id
+           LEFT JOIN branches hb ON hb.id = p.home_branch_id AND hb.company_id = p.company_id
            LEFT JOIN branch_stock s ON s.product_id = p.id AND s.company_id = p.company_id
           WHERE p.company_id = $6
             AND (CASE WHEN $5 THEN p.deleted_at IS NOT NULL ELSE p.deleted_at IS NULL END)
-            AND ($1 = '' OR p.name ILIKE '%' || $1 || '%' OR p.sku ILIKE '%' || $1 || '%')
+            AND ($1 = '' OR p.name ILIKE '%' || $1 || '%' OR p.sku LIKE $1 || '%')
             AND ($4 = '' OR p.category_id = $4::uuid)
-          GROUP BY p.id, c.name
+          GROUP BY p.id, c.name, hb.name, hb.code
           ORDER BY p.name
           LIMIT $2 OFFSET $3`,
         [search, limit, offset, categoryId, deleted, user.companyId],
@@ -138,18 +148,21 @@ export class ProductsService {
     this.validateProduct(dto, false);
     return this.db.withTenant(user.companyId, async (client) => {
       const categoryName = await this.categoryName(client, user.companyId, dto.category_id);
+      // SKU is auto-created for the creator's branch (1, 2, 3...);
+      // any sku sent by the client is ignored.
+      const { homeBranchId, skuNo, sku } = await allocateProductSku(client, user.companyId, user.branchId);
       const res = await client.query(
-        `INSERT INTO products (company_id, name, sku, waste, impurity, div_factor, mul_factor, per_gram_lab, labour_jeweller, is_scrap, category_id, category)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
+        `INSERT INTO products (company_id, name, sku, sku_no, home_branch_id, waste, impurity, div_factor, mul_factor, per_gram_lab, labour_jeweller, is_scrap, category_id, category)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
         [
-          user.companyId, dto.name, dto.sku ?? null, dto.waste ?? null, dto.impurity ?? null,
+          user.companyId, dto.name, sku, skuNo, homeBranchId, dto.waste ?? null, dto.impurity ?? null,
           dto.div_factor ?? null, dto.mul_factor ?? null, dto.per_gram_lab ?? null,
           dto.labour_jeweller ?? null, !!dto.is_scrap, dto.category_id ?? null, categoryName,
         ],
       );
       const id: string = res.rows[0].id;
-      await this.audit.log(client, { ...this.ctx(user), entityId: id, action: 'create', newValue: dto.name });
-      return { id };
+      await this.audit.log(client, { ...this.ctx(user), entityId: id, action: 'create', newValue: `${dto.name} [SKU ${sku}]` });
+      return { id, sku, sku_no: skuNo, home_branch_id: homeBranchId };
     });
   }
 
@@ -261,11 +274,56 @@ export class ProductsService {
     });
   }
 
+  /**
+   * Suggested code for a new/renamed category (owner, 16 Dec 2026):
+   * 2 family letters + next free digit in the company (Bacha Ring ->
+   * RG2 when RG1 is taken). excludeId lets an edit keep its own code
+   * out of the taken set. Read-only; the create path re-derives under
+   * an advisory lock when no code is sent, so a stale suggestion can
+   * never duplicate.
+   */
+  async suggestedCategoryCode(user: AuthedUser, name: string, excludeId?: string | null) {
+    if (!isManagementOnlyAccount(user)
+      && !hasRight(user, 'products.categories.view')
+      && !hasRight(user, 'products.categories.add')
+      && !hasRight(user, 'products.categories.edit')) {
+      throw new ForbiddenException('Missing right: products.categories.view');
+    }
+    const trimmed = vText(name, 'Category name', { required: true, max: 80 });
+    return this.db.withTenant(user.companyId, async (client) => {
+      const taken = await client.query(
+        `SELECT code FROM product_categories
+          WHERE company_id = $1 AND deleted_at IS NULL AND code IS NOT NULL AND code <> ''
+            AND ($2::uuid IS NULL OR id <> $2::uuid)`,
+        [user.companyId, excludeId || null],
+      );
+      return {
+        name: trimmed,
+        family: categoryFamilyLetters(trimmed),
+        code: suggestCategoryCode(trimmed, taken.rows.map((r: any) => r.code)),
+      };
+    });
+  }
+
   async createCategory(user: AuthedUser, name: string, code?: string | null) {
     requireRight(user, 'products.categories.add');
     return this.db.withTenant(user.companyId, async (client) => {
       const trimmed = vText(name, 'Category name', { required: true, max: 80 });
-      const cleanCode = code?.trim() ? vText(code.trim().toUpperCase(), 'Category code', { max: 20 }) : null;
+      // Serialise code allocation for this company (auto-suggested
+      // digit + duplicate check must see a stable taken set).
+      await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [
+        `category-code:${user.companyId}`,
+      ]);
+      let cleanCode = code?.trim() ? vText(code.trim().toUpperCase(), 'Category code', { max: 20 }) : null;
+      if (!cleanCode) {
+        // No code sent: assign the suggested 2-letters+digit code.
+        const taken = await client.query(
+          `SELECT code FROM product_categories
+            WHERE company_id = $1 AND deleted_at IS NULL AND code IS NOT NULL AND code <> ''`,
+          [user.companyId],
+        );
+        cleanCode = suggestCategoryCode(trimmed, taken.rows.map((r: any) => r.code));
+      }
       const dup = await client.query(
         `SELECT id FROM product_categories WHERE company_id = $1 AND deleted_at IS NULL
           AND (lower(name) = lower($2) OR ($3::text IS NOT NULL AND lower(code) = lower($3)))`,
@@ -276,7 +334,7 @@ export class ProductsService {
         'INSERT INTO product_categories (company_id, name, code) VALUES ($1,$2,$3) RETURNING id',
         [user.companyId, trimmed, cleanCode],
       );
-      await this.audit.log(client, { ...this.ctx(user, 'product_categories'), entityId: res.rows[0].id, action: 'create', newValue: trimmed });
+      await this.audit.log(client, { ...this.ctx(user, 'product_categories'), entityId: res.rows[0].id, action: 'create', newValue: `${trimmed} [${cleanCode}]` });
       return { id: res.rows[0].id, name: trimmed, code: cleanCode };
     });
   }
@@ -378,14 +436,35 @@ export class ProductsService {
       const createdNames: string[] = [];
       const restoredNames: string[] = [];
       const existingNames: string[] = [];
-      for (const name of STANDARD_CATEGORIES) {
-        const code = name.toUpperCase().replace(/[^A-Z0-9]+/g, '');
+      for (const { name, code } of STANDARD_CATEGORY_CODES) {
         const live = await client.query(
-          `SELECT id FROM product_categories WHERE company_id = $1 AND deleted_at IS NULL
+          `SELECT id, name, code FROM product_categories WHERE company_id = $1 AND deleted_at IS NULL
             AND (lower(name) = lower($2) OR lower(code) = lower($3)) LIMIT 1`,
           [user.companyId, name, code],
         );
-        if (live.rows[0]) { existingNames.push(name); continue; }
+        if (live.rows[0]) {
+          // Existing standard category still carrying a blank/old
+          // auto code (e.g. RING) gets its fixed code when free —
+          // same preservation rule as migration 0053: a custom code
+          // is never overwritten, and a code held by another live
+          // category is never taken.
+          const row = live.rows[0];
+          if (String(row.name).toLowerCase() === name.toLowerCase()
+            && isReplaceableStandardCode(name, row.code)) {
+            const holder = await client.query(
+              `SELECT id FROM product_categories WHERE company_id = $1 AND deleted_at IS NULL
+                AND lower(code) = lower($2) AND id <> $3 LIMIT 1`,
+              [user.companyId, code, row.id],
+            );
+            if (!holder.rows[0]) {
+              await client.query(
+                'UPDATE product_categories SET code = $3 WHERE id = $1 AND company_id = $2',
+                [row.id, user.companyId, code],
+              );
+            }
+          }
+          existingNames.push(name); continue;
+        }
         const deleted = await client.query(
           `SELECT id FROM product_categories WHERE company_id = $1 AND deleted_at IS NOT NULL
             AND (lower(name) = lower($2) OR lower(code) = lower($3))
@@ -396,9 +475,11 @@ export class ProductsService {
           await client.query(
             `UPDATE product_categories
                 SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL,
-                    code = COALESCE(NULLIF(code, ''), $3)
+                    code = CASE WHEN code IS NULL OR btrim(code) = ''
+                                  OR upper(btrim(code)) = $4
+                                THEN $3 ELSE code END
               WHERE id = $1 AND company_id = $2`,
-            [deleted.rows[0].id, user.companyId, code],
+            [deleted.rows[0].id, user.companyId, code, oldSuggestedCategoryCode(name)],
           );
           restoredNames.push(name);
           await this.audit.log(client, { ...this.ctx(user, 'product_categories'), entityId: deleted.rows[0].id, action: 'restore', newValue: name });

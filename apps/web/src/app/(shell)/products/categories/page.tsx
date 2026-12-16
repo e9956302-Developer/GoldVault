@@ -7,7 +7,6 @@ import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { useCompanyPages, sectionVisible } from '@/components/use-company-pages';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { SummaryStrip } from '@/components/summary-strip';
-import { suggestCodeBase, useSuggestedCode } from '@/components/suggested-code';
 import {
   ActionButton, ConfirmAction, DeletedBadge, DetailsDialog,
   InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle,
@@ -29,6 +28,43 @@ interface Category {
 const STANDARD_CATEGORIES = [
   'Ring', 'Necklace', 'Bangle', 'Bracelet', 'Earrings', 'Set', 'Chain', 'Pendant', 'Anklet', 'Nose Pin', 'Other',
 ];
+
+// Category codes (owner, 16 Dec 2026): 2 letters + 1 digit. The
+// standard families keep fixed prefixes (Ring RG1, Necklace NK1, …)
+// and a variant takes the next free digit in its family (Bacha Ring
+// RG2, Ladies Ring RG3). A name outside the standard families takes
+// its first two letters (Payal PA1) or the initials of its first two
+// words (Silver Payal SP1), then the next free digit.
+const STANDARD_CATEGORY_CODES: Record<string, string> = {
+  RING: 'RG', NECKLACE: 'NK', BANGLE: 'BG', BRACELET: 'BR',
+  EARRING: 'ER', EARRINGS: 'ER', SET: 'ST', CHAIN: 'CH',
+  PENDANT: 'PD', ANKLET: 'AN', OTHER: 'OT',
+};
+
+function categoryCodePrefix(name: string): string {
+  const words = name.toUpperCase().split(/[^A-Z]+/).filter(Boolean);
+  if (words.length === 0) return '';
+  if (words.join(' ').includes('NOSE PIN')) return 'NP';
+  // Family word anywhere in the name wins, so variants stay with
+  // their family: "Bacha Ring" -> RG, "Bridal Set" -> ST.
+  for (const w of words) {
+    const family = STANDARD_CATEGORY_CODES[w] ?? STANDARD_CATEGORY_CODES[w.replace(/S$/, '')];
+    if (family) return family;
+  }
+  if (words.length === 1) return words[0].slice(0, 2).padEnd(2, 'X');
+  return (words[0][0] + words[1][0]);
+}
+
+/** Suggested 2-letters+digit code for a name, unique against taken. */
+function suggestCategoryCode(name: string, taken: Iterable<string>): string {
+  const prefix = categoryCodePrefix(name);
+  if (!prefix) return '';
+  const takenSet = new Set(Array.from(taken, (c) => c.trim().toUpperCase()));
+  for (let n = 1; ; n += 1) {
+    const candidate = `${prefix}${n}`;
+    if (!takenSet.has(candidate)) return candidate;
+  }
+}
 
 // Product Categories — separate page (owner, 15 Dec 2026): categories
 // are managed here only; the Products page keeps just the filter /
@@ -52,11 +88,56 @@ export default function ProductCategoriesPage() {
   const [seeding, setSeeding] = useState(false);
   const nameRef = useRef<HTMLInputElement | null>(null);
 
-  // Suggested code (owner rule): pre-filled from the name as typed,
-  // unique against the codes already in use, editable until touched.
-  const takenCodes = (rows ?? []).filter((c) => c.id !== editingId)
-    .map((c) => c.code ?? suggestCodeBase(c.name, 'word'));
-  const { code, setCode, resetCode, codeTaken } = useSuggestedCode(name, takenCodes, 'word');
+  // Suggested code (owner rule): 2 letters + digit, pre-filled from
+  // the name as typed against the existing categories, editable
+  // until the user edits the code field themselves.
+  const [code, setCodeState] = useState('');
+  const codeTouchedRef = useRef(false);
+  // Display code for a row without a stored code: the suggestion it
+  // would get today, assigned in list order so rows never collide.
+  // These count as taken, so a new suggestion never duplicates one.
+  const displayCodes = new Map<string, string>();
+  {
+    const used = new Set([...(rows ?? []), ...(deletedRows ?? [])]
+      .filter((c) => c.code).map((c) => (c.code as string).trim().toUpperCase()));
+    for (const c of [...(rows ?? []), ...(deletedRows ?? [])]) {
+      if (c.code) { displayCodes.set(c.id, c.code); continue; }
+      const suggested = suggestCategoryCode(c.name, used);
+      displayCodes.set(c.id, suggested);
+      if (suggested) used.add(suggested);
+    }
+  }
+  const displayCode = (c: Category) => displayCodes.get(c.id) ?? c.code ?? '';
+  const takenCodes = [...(rows ?? []), ...(deletedRows ?? [])]
+    .filter((c) => c.id !== editingId)
+    .map((c) => displayCode(c))
+    .filter(Boolean);
+  const takenKey = takenCodes.join('\u0000');
+  useEffect(() => {
+    if (codeTouchedRef.current) return;
+    setCodeState(suggestCategoryCode(name, takenKey ? takenKey.split('\u0000') : []));
+    // takenKey is the serialised taken list.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [name, takenKey]);
+  // Server suggestion is authoritative (it sees every category,
+  // including deleted); the local suggestion above is the instant
+  // fallback while typing / if the endpoint is unavailable.
+  useEffect(() => {
+    if (codeTouchedRef.current || !name.trim()) return;
+    const asked = name;
+    const t = setTimeout(async () => {
+      try {
+        const r = await api<any>(`/product-categories/suggested-code?name=${encodeURIComponent(asked.trim())}`);
+        const suggested = typeof r === 'string' ? r : (r?.code ?? r?.suggested_code ?? r?.suggestedCode);
+        if (suggested && !codeTouchedRef.current && nameRef.current?.value === asked) setCodeState(String(suggested).toUpperCase());
+      } catch { /* local fallback already shown */ }
+    }, 350);
+    return () => clearTimeout(t);
+  }, [name]);
+  const setCode = (value: string) => { codeTouchedRef.current = true; setCodeState(value); };
+  const resetCode = () => { codeTouchedRef.current = false; setCodeState(''); };
+  const codeTaken = code.trim() !== ''
+    && takenCodes.some((c) => c.trim().toUpperCase() === code.trim().toUpperCase());
 
   const load = useCallback(async () => {
     try {
@@ -75,7 +156,7 @@ export default function ProductCategoriesPage() {
 
   const shown = showDeleted ? deletedRows : rows;
   const pager = useRecordPager(shown ?? [], (c) =>
-    `${c.name} ${c.code ?? suggestCodeBase(c.name, 'word')} ${c.product_count} ${c.delete_reason ?? ''}`);
+    `${c.name} ${displayCode(c)} ${c.product_count} ${c.delete_reason ?? ''}`);
 
   function resetForm() {
     setName(''); setEditingId(null); resetCode();
@@ -93,8 +174,9 @@ export default function ProductCategoriesPage() {
         setNotice('Category updated.');
         resetForm(); setTab('existing');
       } else {
-        await api('/product-categories', { method: 'POST', body });
-        setNotice(`Category "${name.trim()}" added.`);
+        const created = await api<any>('/product-categories', { method: 'POST', body });
+        const assigned = created?.code ?? code.trim().toUpperCase();
+        setNotice(`Category "${name.trim()}" added${assigned ? ` (${assigned})` : ''}.`);
         resetForm();
       }
       load();
@@ -103,6 +185,7 @@ export default function ProductCategoriesPage() {
 
   const standardPresent = STANDARD_CATEGORIES.filter((n) =>
     (rows ?? []).some((c) => c.name.trim().toLowerCase() === n.toLowerCase()
+      || (c.code ?? '').trim().toUpperCase() === `${categoryCodePrefix(n)}1`
       || (c.code ?? '').trim().toUpperCase() === n.toUpperCase().replace(/[^A-Z0-9]+/g, '')));
   const standardMissing = STANDARD_CATEGORIES.length - standardPresent.length;
   const allStandardAdded = rows !== null && standardMissing === 0;
@@ -129,7 +212,7 @@ export default function ProductCategoriesPage() {
     setDetailsId(null);
     setEditingId(c.id);
     setName(c.name);
-    setCode(c.code ?? suggestCodeBase(c.name, 'word'));
+    setCode(displayCode(c));
     setTab('create');
     setTimeout(() => focusField(nameRef), 80);
   }
@@ -314,14 +397,16 @@ export default function ProductCategoriesPage() {
         {shown !== null && shown.length > 0 && (
           <>
             <RecordPagerBar pager={pager} noun="categories" />
-            <div className="gv-table-wrap">
+            {/* 4 columns only: action buttons in a single row when
+                they fit, 2-per-row when narrow (owner, 16 Dec 2026). */}
+            <div className="gv-table-wrap gv-actions-single-row">
               <table className="gv-table" style={{ width: '100%' }}>
                 <thead><tr><th>Code</th><th>Category</th><th className="gv-num">Products</th><th>Action</th></tr></thead>
                 <tbody>
                   {pager.pageRows.map((c) => (
                     <Fragment key={c.id}>
                       <tr>
-                        <td>{c.code ?? suggestCodeBase(c.name, 'word')}</td>
+                        <td>{displayCode(c)}</td>
                         <td>
                           <strong>{c.name}</strong>
                           {showDeleted && <div><DeletedBadge /></div>}
@@ -366,7 +451,7 @@ export default function ProductCategoriesPage() {
         >
           <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
             <span><span className="gv-muted">Category: </span>{details.name}</span>
-            <span><span className="gv-muted">Code: </span>{details.code ?? suggestCodeBase(details.name, 'word')}</span>
+            <span><span className="gv-muted">Code: </span>{displayCode(details)}</span>
             <span><span className="gv-muted">Products: </span>{details.product_count}</span>
             {showDeleted && details.delete_reason && (
               <span><span className="gv-muted">Delete reason: </span>{details.delete_reason}</span>

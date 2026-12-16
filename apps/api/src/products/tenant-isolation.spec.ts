@@ -92,10 +92,12 @@ describe('products tenant isolation', () => {
   it('category duplicate check is within the caller company only', async () => {
     const db = fakeDb((sql) => (sql.includes('INSERT INTO product_categories') ? [{ id: 'c1' }] : []));
     await service(db).createCategory(owner, 'Ring');
-    expect(db.calls[0].sql).toContain('WHERE company_id = $1');
-    expect(db.calls[0].sql).toContain('lower(name) = lower($2)');
-    expect(db.calls[0].params).toEqual(['co-1', 'Ring', null]);
-    expect(db.calls[1].params).toEqual(['co-1', 'Ring', null]);
+    const dup = db.calls.find((c) => c.sql.includes('lower(name) = lower($2)'))!;
+    expect(dup.sql).toContain('WHERE company_id = $1');
+    // No code sent: suggested RG1 is allocated, then checked/inserted.
+    expect(dup.params).toEqual(['co-1', 'Ring', 'RG1']);
+    const insert = db.calls.find((c) => c.sql.includes('INSERT INTO product_categories'))!;
+    expect(insert.params).toEqual(['co-1', 'Ring', 'RG1']);
   });
 
   it('category rename bulk-rewrites only caller-company products', async () => {

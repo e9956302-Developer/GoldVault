@@ -1300,6 +1300,31 @@ html[data-landing-mode="night"] .gv-lp-mode-icon-moon { display: flex; }
   grid-column: 1 / -1;
 }
 
+/* ——— Opt-in single-row action column (owner, 16 Dec 2026, Product
+   Categories): a table wrap carrying .gv-actions-single-row puts the
+   last cell's buttons in ONE row (natural label widths, never
+   clipped) instead of the 2-per-row grid — for few-column tables
+   where the row fits. The wrap is the size container: when it gets
+   narrow (small viewport / zoom / Windows scaling) the buttons fall
+   back to the standard 2-per-row grid, odd last spanning full width,
+   so the page itself never scrolls horizontally (Rule 12). ——— */
+.gv-table-wrap.gv-actions-single-row { container-type: inline-size; }
+.gv-table-wrap.gv-actions-single-row .gv-table tbody td:last-child:has(> button) {
+  display: flex; flex-wrap: nowrap; gap: 0.25rem; align-items: stretch;
+}
+.gv-table-wrap.gv-actions-single-row .gv-table tbody td:last-child > button {
+  flex: 0 0 auto;
+}
+@container (max-width: 40rem) {
+  .gv-table-wrap.gv-actions-single-row .gv-table tbody td:last-child:has(> button) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .gv-table-wrap.gv-actions-single-row .gv-table tbody td:last-child > button:last-of-type:nth-of-type(odd) {
+    grid-column: 1 / -1;
+  }
+}
+
 /* ——— Details expansion shell (build-standards Rule 12, owner 10 Dec
    2026): every page stays within the allowed page width in every
    state — no horizontal page scrolling; overflow only inside the

@@ -244,7 +244,7 @@ export default function CompanyDashboardPage() {
 
   return (
     <div>
-      <ShortcutGuide variant="view" onEscClear={() => { setPeriod('today'); setFrom(''); setTo(''); }} />
+      <ShortcutGuide variant="view" hideGuide onEscClear={() => { setPeriod('today'); setFrom(''); setTo(''); }} />
       {error && <p className="gv-error">{error}</p>}
 
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem 1.5rem', alignItems: 'flex-start', marginBottom: '1rem' }}>

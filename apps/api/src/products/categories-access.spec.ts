@@ -54,7 +54,8 @@ describe('product categories separate grant', () => {
   it('action ticks are separate: add without delete, revoke wins', async () => {
     const adder = user(['products.categories.add', 'products.categories.view']);
     const db = fakeDb((sql) => (sql.includes('INSERT INTO product_categories') ? [{ id: 'c1' }] : []));
-    await expect(svc(db).createCategory(adder, 'Ring')).resolves.toEqual({ id: 'c1', name: 'Ring', code: null });
+    // No code sent: server assigns the suggested 2-letters+digit code.
+    await expect(svc(db).createCategory(adder, 'Ring')).resolves.toEqual({ id: 'c1', name: 'Ring', code: 'RG1' });
     await expect(svc(fakeDb()).deleteCategory(adder, 'c1', 'reason')).rejects.toThrow(/products\.categories\.delete/);
     const revoked = user(['products.categories.manage'], { revokedRights: ['products.categories.delete'] });
     expect(hasRight(revoked, 'products.categories.delete')).toBe(false);
@@ -110,7 +111,7 @@ describe('add standard categories idempotent per branch', () => {
       if (flat.includes('pg_advisory_xact_lock')) return { rows: [{}], rowCount: 1 };
       const match = (r: any) => r.name.toLowerCase() === String(params[1]).toLowerCase()
         || (r.code && r.code.toLowerCase() === String(params[2]).toLowerCase());
-      if (flat.includes('deleted_at IS NULL') && flat.startsWith('SELECT id FROM product_categories')) {
+      if (flat.includes('deleted_at IS NULL') && flat.startsWith('SELECT id')) {
         const found = rows.filter((r) => !r.deleted && match(r));
         return { rows: found, rowCount: found.length };
       }
@@ -152,7 +153,7 @@ describe('add standard categories idempotent per branch', () => {
   it('skips existing by name or code, creates only missing, restores soft-deleted', async () => {
     const db = statefulDb([
       { name: 'Ring', code: 'RING' },
-      { name: 'Custom Chain', code: 'CHAIN' }, // code match skips Chain
+      { name: 'Custom Chain', code: 'CH1' }, // code match skips Chain
       { name: 'Bangle', code: 'BANGLE', deleted: true },
     ]);
     const res: any = await svc(db).seedStandardCategories(manager, 'b1');

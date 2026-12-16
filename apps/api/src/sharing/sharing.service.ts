@@ -5,6 +5,7 @@ import { StorageService } from '../attachments/storage.service';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
 import { planFlagEnabled } from '../subscriptions/plan-flags';
+import { allocateProductSku } from '../products/product-sku';
 
 /**
  * Product Picture Sharing (spec section 9.10). A design card is a product
@@ -135,10 +136,12 @@ export class SharingService {
     const copied: { storageKey: string; sizeBytes: number }[] = [];
     for (const ph of photos) copied.push(await this.storage.copyToCompany(ph.storage_key, user.companyId));
     return this.db.withTenant(user.companyId, async (client) => {
+      // Imported copy gets the next auto SKU in the importer's branch.
+      const { homeBranchId, skuNo, sku } = await allocateProductSku(client, user.companyId, user.branchId);
       const res = await client.query(
-        `INSERT INTO products (company_id, name, waste, impurity, per_gram_lab, category, source_company_name, imported_from_product_id, is_active)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,true) RETURNING id`,
-        [user.companyId, card.name, card.waste, card.impurity, card.per_gram_lab, card.category,
+        `INSERT INTO products (company_id, name, sku, sku_no, home_branch_id, waste, impurity, per_gram_lab, category, source_company_name, imported_from_product_id, is_active)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,true) RETURNING id`,
+        [user.companyId, card.name, sku, skuNo, homeBranchId, card.waste, card.impurity, card.per_gram_lab, card.category,
          card.source_company_name, productId]);
       const newId = res.rows[0].id;
       for (let i = 0; i < photos.length; i++) {
@@ -152,7 +155,7 @@ export class SharingService {
         ...this.auditCtx(user, 'products'), entityId: newId, action: 'import',
         newValue: `Design "${card.name}" imported from ${card.source_company_name}`,
       });
-      return { id: newId, source: card.source_company_name };
+      return { id: newId, source: card.source_company_name, sku, sku_no: skuNo, home_branch_id: homeBranchId };
     });
   }
 

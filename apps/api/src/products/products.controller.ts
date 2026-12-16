@@ -6,6 +6,8 @@ import { AuthedUser } from '../auth/auth.types';
 
 class ProductDto {
   @IsString() @MinLength(1) name: string;
+  // Accepted for back-compat only: SKU is auto-created server-side
+  // (1, 2, 3 per home branch) and immutable; sent values are ignored.
   @IsOptional() @IsString() sku?: string;
   @IsOptional() @IsNumberString() waste?: string;
   @IsOptional() @IsNumberString() impurity?: string;
@@ -76,6 +78,15 @@ export class ProductCategoriesController {
   @Get()
   list(@CurrentUser() user: AuthedUser, @Query('deleted') deleted?: string) {
     return this.products.listCategories(user, deleted === '1' || deleted === 'true');
+  }
+  // Suggested 2-letters+digit code for a typed name (Bacha Ring -> RG2).
+  @Get('suggested-code')
+  suggestedCode(
+    @CurrentUser() user: AuthedUser,
+    @Query('name') name = '',
+    @Query('excludeId') excludeId = '',
+  ) {
+    return this.products.suggestedCategoryCode(user, name, excludeId || null);
   }
   @Post(':id/restore')
   restore(@CurrentUser() user: AuthedUser, @Param('id') id: string) {
