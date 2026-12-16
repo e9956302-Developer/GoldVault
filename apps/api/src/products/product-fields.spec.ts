@@ -38,7 +38,7 @@ describe('product integer factors + div default 96', () => {
     const insert = db.calls.find((c) => c.sql.startsWith('INSERT INTO products'))!;
     expect(insert.sql).not.toContain('labour_jeweller');
     // company, name, sku, sku_no, branch, waste, impurity, div, mul, labour/g
-    expect(insert.params.slice(5, 10)).toEqual([null, '92', '96', '4', '250']);
+    expect(insert.params.slice(5, 10)).toEqual(['0', '92', '96', '4', '250']);
     expect(insert.params).not.toContain('999');
   });
 
@@ -54,6 +54,23 @@ describe('product integer factors + div default 96', () => {
     const update = editDb.calls.find((c) => c.sql.startsWith('UPDATE products SET'))!;
     expect(update.params).toContain('96');
     expect(update.sql).not.toContain('labour_jeweller');
+  });
+
+  it('blank waste/optional numerics save 0, div 96; .500 waste saves 0.500', async () => {
+    const db = createDb();
+    await svc(db).create(user, { name: 'Ring', waste: '', impurity: ' ', mul_factor: null, per_gram_lab: undefined, div_factor: '' });
+    let insert = db.calls.find((c) => c.sql.startsWith('INSERT INTO products'))!;
+    expect(insert.params.slice(5, 10)).toEqual(['0', '0', '96', '0', '0']);
+
+    const db2 = createDb();
+    await svc(db2).create(user, { name: 'Ring', waste: '.500' });
+    insert = db2.calls.find((c) => c.sql.startsWith('INSERT INTO products'))!;
+    expect(insert.params[5]).toBe('0.500');
+
+    const editDb = fakeDb((sql) => (sql.startsWith('SELECT * FROM products') ? [{ id: 'p1', waste: '1.250' }] : []));
+    await svc(editDb).update(user, 'p1', { waste: '' as any });
+    const update = editDb.calls.find((c) => c.sql.startsWith('UPDATE products SET'))!;
+    expect(update.params).toContain('0');
   });
 
   it('decimal impurity/div/multiplication/labour-per-gram refused by name', async () => {

@@ -16,6 +16,22 @@ describe('numeric field checks (owner, 16 Dec 2026)', () => {
     expect(vAmount('2,500', 'Price')).toBe('2500');
   });
 
+  it('leading-dot decimals accepted and normalised (.500 -> 0.500)', () => {
+    expect(normalizeNumeric('.500')).toBe('0.500');
+    expect(normalizeNumeric('-.500')).toBe('-0.500');
+    expect(normalizeNumeric('5.')).toBe('5');
+    expect(normalizeNumeric('.')).toBeNull();
+    expect(vFactor('.500', 'Waste')).toBe('0.500');
+    const body: any = { name: 'Ring', waste: '.500', impurity: '', div_factor: ' ', mul_factor: 0, per_gram_lab: null };
+    expect(validateNumericPayload(body, '/api/products')).toEqual([]);
+    expect(body.waste).toBe('0.500');
+    expect(body.mul_factor).toBe('0');
+    // Blank optional numerics dropped so DTO @IsOptional + service
+    // defaults (0 / div 96) apply instead of "must be a number".
+    expect('impurity' in body).toBe(false);
+    expect('div_factor' in body).toBe(false);
+  });
+
   it('weight: max 3 decimals, no negative, sane ceiling', () => {
     expect(vWeight('11.664', 'Weight')).toBe('11.664');
     expect(() => vWeight('11.6645', 'Weight')).toThrow('Weight can have at most 3 decimal places');

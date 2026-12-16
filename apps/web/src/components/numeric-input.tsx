@@ -92,7 +92,17 @@ export const NumericInput = forwardRef<HTMLInputElement, NumericInputProps>(func
         data-numeric-error={guardError ?? undefined}
         className={`${rest.className ?? ''}${showError ? ' gv-num-invalid' : ''}`.trim() || undefined}
         onChange={handleChange}
-        onBlur={(e) => { setTouched(true); onBlur?.(e); }}
+        onBlur={(e) => {
+          setTouched(true);
+          // Leading-dot decimals display normalised: .500 -> 0.500
+          // (owner bug, 16 Dec 2026); trailing dot dropped.
+          const v = e.target.value.trim();
+          const normalized = v.startsWith('-.') ? `-0${v.slice(1)}`
+            : v.startsWith('.') ? `0${v}`
+            : v.endsWith('.') && v.length > 1 ? v.slice(0, -1) : v;
+          if (normalized !== e.target.value) { e.target.value = normalized; onChange?.(e); }
+          onBlur?.(e);
+        }}
       />
       {showError && <span className="gv-num-error" role="alert">{error}</span>}
     </>

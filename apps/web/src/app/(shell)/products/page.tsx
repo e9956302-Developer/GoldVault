@@ -138,7 +138,13 @@ export default function ProductsPage() {
     // SKU is server-assigned (branch sequence 1,2,3...) and immutable:
     // never sent from the form, on create or edit.
     const out: Record<string, any> = { name: form.name, is_scrap: form.is_scrap, category_id: form.category_id === '' ? null : form.category_id };
-    for (const k of NUMS) out[k] = form[k] === '' ? undefined : form[k];
+    // Blank optional numerics save as 0 (div factor 96) — never send
+    // '' (server DTO refused it: "Waste must be a number").
+    for (const k of NUMS) {
+      const v = form[k].trim();
+      out[k] = v === '' ? (k === 'div_factor' ? '96' : '0')
+        : v.startsWith('.') ? `0${v}` : v.endsWith('.') ? v.slice(0, -1) : v;
+    }
     return out;
   }
 

@@ -142,13 +142,22 @@ export class ProductsService {
   private validateProduct(dto: Record<string, any>, partial: boolean) {
     delete dto.labour_jeweller;
     if (!partial || dto.name !== undefined) vText(dto.name, 'Name', { required: true, max: 80 });
-    if (dto.waste !== undefined && dto.waste !== null && dto.waste !== '') dto.waste = vFactor(dto.waste, 'Waste');
-    if (dto.impurity !== undefined && dto.impurity !== null && dto.impurity !== '') dto.impurity = vWholeFactor(dto.impurity, 'Impurity factor');
-    if (dto.mul_factor !== undefined && dto.mul_factor !== null && dto.mul_factor !== '') dto.mul_factor = vWholeFactor(dto.mul_factor, 'Multiplication factor');
-    if (!partial && (dto.div_factor === undefined || dto.div_factor === null || dto.div_factor === '')) dto.div_factor = '96';
-    if (partial && 'div_factor' in dto && (dto.div_factor === null || dto.div_factor === '')) dto.div_factor = '96';
-    if (dto.div_factor !== undefined && dto.div_factor !== null && dto.div_factor !== '') dto.div_factor = vWholeFactor(dto.div_factor, 'Div factor', { positive: true });
-    if (dto.per_gram_lab !== undefined && dto.per_gram_lab !== null && dto.per_gram_lab !== '') dto.per_gram_lab = vAmount(dto.per_gram_lab, 'Labour per gram');
+    // Blank optional numerics save as 0, div factor as 96 (owner bug
+    // fix, 16 Dec 2026: blank Waste refused "must be a number"). On
+    // create a missing field defaults; on edit only a field actually
+    // sent blank is cleared to its default.
+    const blank = (v: any) => v === undefined || v === null || (typeof v === 'string' && v.trim() === '');
+    const opt = (key: string, fallback: string) => {
+      if (!partial && blank(dto[key])) dto[key] = fallback;
+      else if (partial && key in dto && blank(dto[key])) dto[key] = fallback;
+    };
+    opt('waste', '0'); opt('impurity', '0'); opt('mul_factor', '0');
+    opt('per_gram_lab', '0'); opt('div_factor', '96');
+    if (!blank(dto.waste)) dto.waste = vFactor(dto.waste, 'Waste');
+    if (!blank(dto.impurity)) dto.impurity = vWholeFactor(dto.impurity, 'Impurity factor');
+    if (!blank(dto.mul_factor)) dto.mul_factor = vWholeFactor(dto.mul_factor, 'Multiplication factor');
+    if (!blank(dto.div_factor)) dto.div_factor = vWholeFactor(dto.div_factor, 'Div factor', { positive: true });
+    if (!blank(dto.per_gram_lab)) dto.per_gram_lab = vAmount(dto.per_gram_lab, 'Labour per gram');
   }
 
   async create(user: AuthedUser, dto: Record<string, any>) {
@@ -163,8 +172,8 @@ export class ProductsService {
         `INSERT INTO products (company_id, name, sku, sku_no, home_branch_id, waste, impurity, div_factor, mul_factor, per_gram_lab, is_scrap, category_id, category)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
         [
-          user.companyId, dto.name, sku, skuNo, homeBranchId, dto.waste || null, dto.impurity || null,
-          dto.div_factor ?? '96', dto.mul_factor || null, dto.per_gram_lab || null,
+          user.companyId, dto.name, sku, skuNo, homeBranchId, dto.waste ?? '0', dto.impurity ?? '0',
+          dto.div_factor ?? '96', dto.mul_factor ?? '0', dto.per_gram_lab ?? '0',
           !!dto.is_scrap, dto.category_id ?? null, categoryName,
         ],
       );

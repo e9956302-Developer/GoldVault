@@ -9,11 +9,13 @@ import { dIsNegative, dIsZero, dSub } from '../posting/dec';
  * zero. Every message names the field so the user can fix the exact input.
  * The full rule table lives in docs/phase6/VALIDATION_MATRIX.md.
  */
-const DECIMAL_RE = /^-?\d+(\.\d+)?$/;
-const GROUPED_RE = /^-?\d{1,3}(,\d{3})+(\.\d+)?$/;
+const DECIMAL_RE = /^-?(\d+(\.\d*)?|\.\d+)$/;
+const GROUPED_RE = /^-?\d{1,3}(,\d{3})+(\.\d*)?$/;
 
 /** Normalise a numeric input: comma grouping accepted ("1,234.50" ->
- *  "1234.50"); text, exponents, NaN/Infinity, booleans and objects refused.
+ *  "1234.50"), leading-dot decimals accepted (".500" -> "0.500",
+ *  owner bug 16 Dec 2026), trailing dot dropped ("5." -> "5"); text,
+ *  exponents, NaN/Infinity, booleans and objects refused.
  *  Returns null when the value is not a plain decimal at all. */
 export function normalizeNumeric(value: unknown): string | null {
   if (typeof value === 'number') {
@@ -22,10 +24,13 @@ export function normalizeNumeric(value: unknown): string | null {
     return DECIMAL_RE.test(s) ? s : null;
   }
   if (typeof value !== 'string') return null;
-  const s = value.trim();
-  if (DECIMAL_RE.test(s)) return s;
-  if (GROUPED_RE.test(s)) return s.replace(/,/g, '');
-  return null;
+  let s = value.trim();
+  if (GROUPED_RE.test(s)) s = s.replace(/,/g, '');
+  if (!DECIMAL_RE.test(s)) return null;
+  if (s.startsWith('-.')) s = `-0${s.slice(1)}`;
+  else if (s.startsWith('.')) s = `0${s}`;
+  if (s.endsWith('.')) s = s.slice(0, -1);
+  return s;
 }
 
 export interface VDecOpts {
@@ -276,18 +281,38 @@ export function validateNumericPayload(payload: unknown, urlPath = ''): string[]
       return;
     }
     if (!node || typeof node !== 'object') return;
-    for (const [key, value] of Object.entries(node as Record<string, unknown>)) {
+    for (let [key, value] of Object.entries(node as Record<string, unknown>)) {
       if (value !== null && typeof value === 'object') {
         walk(value, context);
         continue;
       }
-      if (value === undefined || value === null || value === '') continue;
+      if (value === undefined || value === null) continue;
+      // Leading-dot decimals normalise even on fields the guard does
+      // not classify (value/deductionValue), so DTO number-string
+      // checks never refuse ".500" anywhere.
+      if (typeof value === 'string' && /^-?\.\d+$/.test(value.trim())
+        && !/(^|_)(id|code|sku|phone|mobile|cnic|date|name|note|reason|status|type|mode|reference)$/i.test(key)) {
+        const t = value.trim();
+        (node as Record<string, unknown>)[key] = t.startsWith('-.') ? `-0${t.slice(1)}` : `0${t}`;
+        value = (node as Record<string, unknown>)[key];
+      }
       const cls = numericClassFor(key, urlPath);
       if (!cls) continue;
+      // Blank optional numeric (owner bug, 16 Dec 2026: product save
+      // "Waste must be a number"): a blank/whitespace string means
+      // "not provided" — drop the key so DTO @IsOptional skips it and
+      // the service default applies (product waste -> 0, div -> 96),
+      // instead of @IsNumberString refusing ''. Required fields then
+      // fail as required, by name. JS numbers are stringified for the
+      // same DTO checks.
+      if (typeof value === 'string' && value.trim() === '') {
+        delete (node as Record<string, unknown>)[key];
+        continue;
+      }
       const label = `${context}${numericFieldLabel(key)}`;
       try {
         const normalized = checkNumericClass(cls, value, label);
-        if (typeof value === 'string') (node as Record<string, unknown>)[key] = normalized;
+        (node as Record<string, unknown>)[key] = normalized;
       } catch (err) {
         errors.push(err instanceof Error ? err.message : `${label} must be a number`);
       }
