@@ -4,6 +4,7 @@ import { useRouter, usePathname } from 'next/navigation';
 import { api, getToken, setToken } from '@/lib/api';
 import { applyGvMode, applyGvTheme, storedGvMode } from '@/lib/theme';
 import NotificationBell from '@/components/notification-bell';
+import { ModeToggle } from '@/components/mode-toggle';
 import { CompanyLogoMark } from '@/components/company-logo';
 import { ProfileMenu, SidebarIdentity, type ProfileAction, type ShellIdentity } from '@/components/profile-menu';
 import { ShortcutKeysHost } from '@/components/shortcut-keys';
@@ -692,6 +693,9 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
         <span className="gv-header-sep" aria-hidden="true">·</span>
         <h1 className="gv-page-name" title={pageName}>{pageName}</h1>
         <span className="spacer" />
+        {/* Light/Dark toggle in the top bar, always visible
+            (owner, 16 Dec 2026) — moved out of the profile menu. */}
+        <ModeToggle saveToAccount />
         <NotificationBell />
         {/* Top-right profile menu (owner, 15 Dec 2026): Name, Edit
             Profile, Reset Password, Reset Authentication, Logout —

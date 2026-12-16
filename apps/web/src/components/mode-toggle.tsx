@@ -1,8 +1,9 @@
 'use client';
 // Light / Dark mode toggle (owner, 16 Dec 2026): Light = current
-// design, Dark = login-page vault navy + gold. Used in the profile
-// menu (saved per account via PATCH /auth/profile { uiMode }) and
-// on the login page (localStorage only until sign-in).
+// design, Dark = login-page vault navy + gold. Used in the shell
+// top bar, always visible (saved per account via
+// PATCH /auth/profile { uiMode }), and on the login page
+// (localStorage only until sign-in).
 import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { applyGvMode, currentGvMode, GV_MODE_EVENT, type GvMode } from '@/lib/theme';
@@ -44,11 +45,11 @@ export function ModeToggle({ saveToAccount = false }: { saveToAccount?: boolean 
 
   return (
     <span className="gv-mode-toggle" role="group" aria-label="Light or dark mode">
-      <button type="button" aria-pressed={mode === 'light'} onClick={() => choose('light')}>
-        {sun} Light
+      <button type="button" aria-pressed={mode === 'light'} aria-label="Light mode" title="Light mode" onClick={() => choose('light')}>
+        {sun} <span className="gv-mode-toggle-label">Light</span>
       </button>
-      <button type="button" aria-pressed={mode === 'dark'} onClick={() => choose('dark')}>
-        {moon} Dark
+      <button type="button" aria-pressed={mode === 'dark'} aria-label="Dark mode" title="Dark mode" onClick={() => choose('dark')}>
+        {moon} <span className="gv-mode-toggle-label">Dark</span>
       </button>
     </span>
   );
