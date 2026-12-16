@@ -2,6 +2,7 @@ import { ForbiddenException, Injectable } from '@nestjs/common';
 import { DbService } from '../db/db.service';
 import { AuthedUser } from '../auth/auth.types';
 import { hasRight, isOwner } from '../auth/rights';
+import { resolveAccountBranch } from '../auth/branch-resolution';
 import { BranchPosition, PartyPosition, computeBoxes, growth, resolvePeriod } from './business-summary';
 
 /** Dashboard is a separate grantable page (owner, 15 Dec 2026): the
@@ -29,8 +30,13 @@ export function assertDashboardAccess(user: AuthedUser): void {
 export class DashboardService {
   constructor(private readonly db: DbService) {}
 
-  async branch(user: AuthedUser, branchId: string) {
+  async branch(user: AuthedUser, requestedBranchId: string) {
     assertDashboardAccess(user);
+    // Single branch (owner, 16 Dec 2026): an employee dashboard shows
+    // their own branch figures only — naming another branch is
+    // refused 403. Owner / management keep naming any same-company
+    // branch (queries below stay company-scoped).
+    const branchId = resolveAccountBranch(user, requestedBranchId);
     return this.db.withTenant(user.companyId, async (client) => {
       const today = new Date().toISOString().slice(0, 10);
       const one = async (sql: string, params: any[]) => (await client.query(sql, params)).rows[0];

@@ -65,7 +65,8 @@ describe('employee branch assignment ownership', () => {
     });
     expect(res).toEqual({ id: 'emp-1' });
     const assign = db.calls.find((c) => c.sql.includes('INSERT INTO employee_branches'));
-    expect(assign?.params).toEqual(['emp-1', 'br-own', true]);
+    expect(assign?.params).toEqual(['emp-1', 'br-own']);
+    expect(assign?.sql).toContain('true');
   });
 
   it('createStaff with another company branch is rejected', async () => {
@@ -81,7 +82,11 @@ describe('employee branch assignment ownership', () => {
     const db = fakeDb();
     await expect(service(db).setStaffBranches(owner, 'emp-1', ['br-own']))
       .resolves.toMatchObject({ branchIds: ['br-own'], primaryBranchId: 'br-own' });
+    // Single branch (16 Dec 2026): naming two branches is refused
+    // outright, before ownership is even checked.
     await expect(service(db).setStaffBranches(owner, 'emp-1', ['br-own', 'br-other']))
+      .rejects.toThrow('single branch');
+    await expect(service(db).setStaffBranches(owner, 'emp-1', ['br-other']))
       .rejects.toThrow('One or more branches do not belong to this company');
   });
 });

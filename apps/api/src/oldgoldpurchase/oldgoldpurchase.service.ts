@@ -5,6 +5,7 @@ import { NumberingService } from '../numbering/numbering.service';
 import { PostingService } from '../posting/posting.service';
 import { computeOpLine, opDeltas, OpLineComputed } from '../posting/old-gold-purchase.formula';
 import { dNeg, GOLD_SCALE, MONEY_SCALE } from '../posting/dec';
+import { appendGoldRateAuditNote, resolveBranchGoldRate } from '../common/branch-gold-rate';
 import { AuthedUser } from '../auth/auth.types';
 import { resolveAccountBranch } from '../auth/branch-resolution';
 import { requireRight } from '../auth/rights';
@@ -126,13 +127,19 @@ export class OldGoldPurchaseService {
   async create(user: AuthedUser, dto: any) {
     requireRight(user, 'old_gold_purchase.create');
     // REQ-125 header rules: the rate prices every line, so it must be > 0.
+    // A provided rate is checked here; an omitted/blank one defaults to
+    // the branch gold rate inside the transaction (required-positive).
     vDocDate(dto.docDate, 'Date');
-    const goldRate = vDec(dto.goldRate, 'Gold rate', { required: true, min: '0', minExclusive: true });
+    if (dto.goldRate !== undefined && dto.goldRate !== null && String(dto.goldRate).trim() !== '') {
+      vPositive(dto.goldRate, 'Gold rate');
+    }
     const paidAmount = vNonNeg(dto.paidAmount, 'Paid amount');
     const branchId = resolveAccountBranch(user, dto.branchId);
     return this.db.withTenant(user.companyId, async (client) => {
       await this.assertBranchOwned(client, user.companyId, branchId);
       await this.assertCounterSessionOwned(client, user.companyId, dto.counterSessionId);
+      const rate = await resolveBranchGoldRate(client, { companyId: user.companyId, branchId, provided: dto.goldRate, requiredPositive: true });
+      const goldRate = rate.rate;
       const lines = this.computeLines(dto.lines, goldRate);
       const total = this.linesTotal(lines);
       // (exact total is recomputed by opDeltas at posting; this is for the CNIC threshold check)
@@ -154,7 +161,7 @@ export class OldGoldPurchaseService {
            l.netWeight, l.pureWeight, l.amount],
         );
       }
-      await this.audit.log(client, { ...this.ctx(user), branchId: branchId, entityId: docId, action: 'create' });
+      await this.audit.log(client, { ...this.ctx(user), branchId: branchId, entityId: docId, action: 'create', newValue: appendGoldRateAuditNote(undefined, rate) });
       return { id: docId, status: 'draft', totalAmount: total };
     });
   }
@@ -357,8 +364,13 @@ export class OldGoldPurchaseService {
       const doc = await this.loadDraft(client, user.companyId, id);
       await this.assertBranchOwned(client, user.companyId, doc.branch_id);
       await this.assertCounterSessionOwned(client, user.companyId, dto.counterSessionId);
-      const rate = dto.goldRate !== undefined && dto.goldRate !== null && dto.goldRate !== ''
-        ? vPositive(dto.goldRate, 'Gold rate') : doc.gold_rate;
+      // Edit: omitted/blank keeps the stored rate; a provided rate
+      // differing from the branch's current rate is an override.
+      if (dto.goldRate !== undefined && dto.goldRate !== null && String(dto.goldRate).trim() !== '') {
+        vPositive(dto.goldRate, 'Gold rate');
+      }
+      const rateRes = await resolveBranchGoldRate(client, { companyId: user.companyId, branchId: doc.branch_id, provided: dto.goldRate, fallback: doc.gold_rate, requiredPositive: true });
+      const rate = rateRes.rate;
       const lines = this.computeLines(dto.lines, rate);
       const total = this.linesTotal(lines);
       // Seller: re-resolve only when the edit supplies a party / walk-in;
@@ -393,7 +405,7 @@ export class OldGoldPurchaseService {
       }
       await this.audit.log(client, {
         ...this.ctx(user), branchId: doc.branch_id, entityId: id, action: 'update',
-        newValue: `draft edited: ${lines.length} lines, total ${total}`,
+        newValue: appendGoldRateAuditNote(`draft edited: ${lines.length} lines, total ${total}`, rateRes),
       });
       return { id, status: 'draft', totalAmount: total };
     });

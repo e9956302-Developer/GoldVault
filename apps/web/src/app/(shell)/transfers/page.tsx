@@ -1,7 +1,8 @@
 'use client';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
-import { preferredBranchId, type MeBranchInfo } from '@/lib/assigned-branch';
+import { NO_BRANCH_MESSAGE, preferredBranchId, type MeBranchInfo } from '@/lib/assigned-branch';
+import { BranchReadOnlyInput } from '@/components/branch-selector';
 import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
 import { ListExportButtons } from '@/components/list-export-buttons';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
@@ -333,8 +334,9 @@ export default function TransfersPage() {
 
   function validateForm(): Record<string, unknown> | null {
     { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return null; } }
-    if (pickerErrorKeys(['form:fromBranch', 'form:toBranch', ...lines.map((l) => `form:line-${l.key}`)])) { fail('A search field has typed text that is not selected from the list. Select it from the list, or clear it, before saving.'); return null; }
-    if (!fFromBranchId || !fToBranchId) { fail('Choose the source and destination branches.'); return null; }
+    if (pickerErrorKeys(['form:toBranch', ...lines.map((l) => `form:line-${l.key}`)])) { fail('A search field has typed text that is not selected from the list. Select it from the list, or clear it, before saving.'); return null; }
+    if (!fFromBranchId) { fail(NO_BRANCH_MESSAGE); return null; }
+    if (!fToBranchId) { fail('Choose the destination branch.'); return null; }
     if (fFromBranchId === fToBranchId) { fail('Source and destination branches must differ.'); return null; }
     if (!fDate) { fail('Choose the document date.'); return null; }
     if (fDate > today()) { fail('The document date cannot be in the future.'); return null; }
@@ -486,8 +488,8 @@ export default function TransfersPage() {
 
   function validateCtForm(): Record<string, unknown> | null {
     { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return null; } }
-    if (pickerErrorKeys(['ct:branch', ...(ctSessions.length > 0 ? ['ct:from', 'ct:to'] : [])])) { fail('A search field has typed text that is not selected from the list. Select it from the list, or clear it, before saving.'); return null; }
-    if (!ctBranchId) { fail('Choose the branch.'); return null; }
+    if (pickerErrorKeys([...(ctSessions.length > 0 ? ['ct:from', 'ct:to'] : [])])) { fail('A search field has typed text that is not selected from the list. Select it from the list, or clear it, before saving.'); return null; }
+    if (!ctBranchId) { fail(NO_BRANCH_MESSAGE); return null; }
     if (!ctFromSessionId || !ctToSessionId) { fail('Choose both counters — each needs an open session.'); return null; }
     if (ctFromSessionId === ctToSessionId) { fail('Source and destination counters must differ.'); return null; }
     if (!ctDate) { fail('Choose the document date.'); return null; }
@@ -754,26 +756,18 @@ export default function TransfersPage() {
             <div className="gv-field">
               <label>From branch</label>
               <div ref={(el) => { fromBranchRef.current = el?.querySelector('input') ?? null; }} onKeyDown={enterTo(toBranchRef)}>
-                <SearchSelect
-                  ariaLabel="Branch"
-                  placeholder="Select branch…"
-                  emptyText="No branch found"
-                  value={fFromBranchId}
-                  options={branches.map((b) => ({ id: b.id, label: b.code ? `${b.code} - ${b.name}` : b.name, searchText: `${b.code ?? ''} ${b.name}` }))}
-                  onChange={(id) => setFFromBranchId(id)}
-                  onInvalidChange={markPickerInvalid('form:fromBranch')}
-                />
+                <BranchReadOnlyInput branches={branches} value={fFromBranchId} ariaLabel="From branch" />
               </div>
             </div>
             <div className="gv-field">
               <label>To branch</label>
               <div ref={(el) => { toBranchRef.current = el?.querySelector('input') ?? null; }} onKeyDown={enterTo(trDateRef)}>
                 <SearchSelect
-                  ariaLabel="Branch"
-                  placeholder="Select branch…"
+                  ariaLabel="To branch"
+                  placeholder="Select destination branch…"
                   emptyText="No branch found"
                   value={fToBranchId}
-                  options={branches.map((b) => ({ id: b.id, label: b.code ? `${b.code} - ${b.name}` : b.name, searchText: `${b.code ?? ''} ${b.name}` }))}
+                  options={branches.filter((b) => b.id !== fFromBranchId).map((b) => ({ id: b.id, label: b.code ? `${b.code} - ${b.name}` : b.name, searchText: `${b.code ?? ''} ${b.name}` }))}
                   onChange={(id) => setFToBranchId(id)}
                   onInvalidChange={markPickerInvalid('form:toBranch')}
                 />
@@ -1155,15 +1149,7 @@ export default function TransfersPage() {
             <div className="gv-field">
               <label>Branch</label>
               <div ref={(el) => { ctBranchRef.current = el?.querySelector('input') ?? null; }} onKeyDown={enterTo(ctDateRef)}>
-                <SearchSelect
-                  ariaLabel="Branch"
-                  placeholder="Select branch…"
-                  emptyText="No branch found"
-                  value={ctBranchId}
-                  options={branches.map((b) => ({ id: b.id, label: b.code ? `${b.code} - ${b.name}` : b.name, searchText: `${b.code ?? ''} ${b.name}` }))}
-                  onChange={(id) => { setCtBranchId(id); setCtFromSessionId(''); setCtToSessionId(''); }}
-                  onInvalidChange={markPickerInvalid('ct:branch')}
-                />
+                <BranchReadOnlyInput branches={branches} value={ctBranchId} ariaLabel="Branch" />
               </div>
             </div>
             <div className="gv-field">

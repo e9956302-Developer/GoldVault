@@ -6,6 +6,7 @@ import { PostingService } from '../posting/posting.service';
 import { computeGoldCastLine, goldCastDeltas, GoldCastLineComputed } from '../posting/gold-cast.formula';
 import { dAdd, dDiv, dNeg, dRound, dSub, GOLD_SCALE, MONEY_SCALE } from '../posting/dec';
 import { vDocDate, vFactor, vNonNeg, vPositive, vWholeFactor } from '../common/validate';
+import { appendGoldRateAuditNote, resolveBranchGoldRate } from '../common/branch-gold-rate';
 import { AuthedUser } from '../auth/auth.types';
 import { resolveAccountBranch } from '../auth/branch-resolution';
 import { requireRight } from '../auth/rights';
@@ -90,7 +91,11 @@ export class GoldCastService {
     this.validateHeader(dto);
     const branchId = resolveAccountBranch(user, dto.branchId);
     return this.db.withTenant(user.companyId, async (client) => {
-      const convertedGold = this.resolveConvertedGold(dto);
+      // Branch gold rate (16 Dec 2026): omitted/blank defaults to the
+      // branch's latest rate; an entered rate differing from it is an
+      // audited override.
+      const rate = await resolveBranchGoldRate(client, { companyId: user.companyId, branchId, provided: dto.goldRate });
+      const convertedGold = this.resolveConvertedGold({ ...dto, goldRate: rate.rate });
       await this.assertOwned(client, user.companyId, 'branches', branchId, 'Branch');
       await this.assertOwned(client, user.companyId, 'parties', dto.partyId, 'Party');
       if (dto.counterSessionId) await this.assertOwned(client, user.companyId, 'counter_sessions', dto.counterSessionId, 'Counter session');
@@ -99,14 +104,14 @@ export class GoldCastService {
                                           counter_session_id, narration, created_by)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
         [
-          user.companyId, branchId, dto.partyId, dto.docDate, dto.goldRate ?? '0',
+          user.companyId, branchId, dto.partyId, dto.docDate, rate.rate,
           dto.receiveGold ?? '0', dto.receiveAmount ?? '0', convertedGold,
           dto.counterSessionId ?? null, dto.narration ?? null, user.employeeId,
         ],
       );
       const docId: string = doc.rows[0].id;
-      await this.insertLines(client, user.companyId, docId, dto.lines ?? [], dto.goldRate ?? '0');
-      await this.audit.log(client, { ...this.ctx(user), branchId, entityId: docId, action: 'create' });
+      await this.insertLines(client, user.companyId, docId, dto.lines ?? [], rate.rate);
+      await this.audit.log(client, { ...this.ctx(user), branchId, entityId: docId, action: 'create', newValue: appendGoldRateAuditNote(undefined, rate) });
       return { id: docId, status: 'draft' };
     });
   }
@@ -362,17 +367,21 @@ export class GoldCastService {
       // REQ-125 (draft edit): same header rules; the rate falls back to the
       // stored one when the edit omits it, so validate the effective value.
       vDocDate(dto.docDate);
-      vNonNeg(dto.goldRate ?? doc.gold_rate, 'Gold rate');
+      // Edit: an omitted/blank rate keeps the document's stored rate
+      // (fallback); a provided rate differing from the branch's current
+      // rate is an audited override.
+      const rate = await resolveBranchGoldRate(client, { companyId: user.companyId, branchId: doc.branch_id, provided: dto.goldRate, fallback: doc.gold_rate });
+      vNonNeg(rate.rate, 'Gold rate');
       vNonNeg(dto.receiveGold, 'Received gold');
       vNonNeg(dto.receiveAmount, 'Received amount');
-      const convertedGold = this.resolveConvertedGold({ ...dto, goldRate: dto.goldRate ?? doc.gold_rate });
+      const convertedGold = this.resolveConvertedGold({ ...dto, goldRate: rate.rate });
       await this.assertOwned(client, user.companyId, 'parties', dto.partyId, 'Party');
       if (dto.counterSessionId) await this.assertOwned(client, user.companyId, 'counter_sessions', dto.counterSessionId, 'Counter session');
       await client.query(
         `UPDATE gold_cast_documents SET party_id = $2, doc_date = $3, gold_rate = $4, receive_gold = $5, receive_amount = $6,
                 converted_gold = $7, counter_session_id = $8, narration = $9 WHERE id = $1 AND company_id = $10`,
         [
-          id, dto.partyId, dto.docDate, dto.goldRate ?? doc.gold_rate,
+          id, dto.partyId, dto.docDate, rate.rate,
           dto.receiveGold ?? '0', dto.receiveAmount ?? '0', convertedGold,
           dto.counterSessionId ?? null, dto.narration ?? null, user.companyId,
         ],
@@ -382,8 +391,8 @@ export class GoldCastService {
           AND EXISTS (SELECT 1 FROM gold_cast_documents d WHERE d.id = gold_cast_lines.document_id AND d.company_id = $2)`,
         [id, user.companyId],
       );
-      await this.insertLines(client, user.companyId, id, dto.lines ?? [], dto.goldRate ?? doc.gold_rate);
-      await this.audit.log(client, { ...this.ctx(user), branchId: doc.branch_id, entityId: id, action: 'update', newValue: `${(dto.lines ?? []).length} lines` });
+      await this.insertLines(client, user.companyId, id, dto.lines ?? [], rate.rate);
+      await this.audit.log(client, { ...this.ctx(user), branchId: doc.branch_id, entityId: id, action: 'update', newValue: appendGoldRateAuditNote(`${(dto.lines ?? []).length} lines`, rate) });
       return { id, status: 'draft' };
     });
   }

@@ -1,16 +1,20 @@
-// Assigned-branch resolution for transaction pages (16 Dec 2026).
+// Single-branch employee resolution (owner ruling, 16 Dec 2026).
 //
-// An account may be assigned to branches (Staff > branch assignment)
-// without a home branch — e.g. a Manager assigned to Main Branch whose
-// home_branch_id is null. Transaction pages must therefore resolve the
-// working branch from the ASSIGNED branches exposed on /auth/me
-// (assignedBranches: [{ id, name, code, isPrimary }]), not from the home
-// branch alone: gating on me.branchId locked such accounts out with
-// "Your account is not linked to a branch" even though a branch was
-// assigned. The API also resolves branchId from the assigned branches;
-// the web still sends the selected branchId explicitly (list query and
-// create/update/return bodies) so a multi-branch account works in the
-// branch it picked, and counter sessions follow the same selection.
+// Each employee belongs to ONE branch only. The Manager/Employee portal
+// has no branch selection anywhere: the working branch is fixed from
+// /auth/me (assignedBranches / home branch / resolved branchId) and is
+// shown as a plain label. Company Admin (Owner) and SaaS Admin keep
+// branch selection for management/reporting across branches.
+//
+// An account may be assigned to a branch (Staff > branch) without a home
+// branch — e.g. a Manager assigned to Main Branch whose home_branch_id
+// is null — so resolution reads the ASSIGNED branches exposed on
+// /auth/me (assignedBranches: [{ id, name, code, isPrimary }]), not the
+// home branch alone: gating on me.branchId locked such accounts out
+// with "Your account is not linked to a branch" even though a branch was
+// assigned. The API also resolves branchId from the employee's single
+// branch; the web still sends that fixed branchId explicitly (list
+// query and create/update/return bodies) and counter sessions follow it.
 
 export interface AssignedBranch {
   id: string;
@@ -27,21 +31,40 @@ export interface MeBranchInfo {
   /** Home branch object, when the payload carries one. */
   branch?: { id: string; name: string; code?: string | null } | null;
   assignedBranches?: AssignedBranch[] | null;
+  /** Role names, when the payload carries them (Owner = Company Admin). */
+  roles?: string[] | null;
+  /** Effective rights; '*' is the Owner management grant. */
+  rights?: string[] | null;
 }
 
 export const NO_BRANCH_MESSAGE =
   'No branch assigned — ask Company Admin to assign a branch in Staff';
 
+/**
+ * Company Admin / SaaS Admin accounts select branches for management
+ * and reporting. Everyone else is branch staff with one fixed branch.
+ * Owner is identified the same way the shell does (role 'Owner'); the
+ * '*' management grant is accepted too, matching the Visits page.
+ */
+export function isManagementAccount(me: MeBranchInfo | null | undefined): boolean {
+  if (!me) return false;
+  const roles = me.roles ?? [];
+  if (roles.includes('Owner') || roles.includes('SaaS Admin')) return true;
+  return (me.rights ?? []).includes('*');
+}
+
 /** Code–name label, the app-wide category/branch display form. */
-export function branchLabel(b: AssignedBranch): string {
+export function branchLabel(b: { name: string; code?: string | null }): string {
   return b.code ? `${b.code} - ${b.name}` : b.name;
 }
 
 /**
- * The branches this account may work in, in payload order:
+ * The branch(es) this account is assigned to, in payload order:
  * assignedBranches when present; else the home branch object; else a
  * bare entry for the resolved branchId. Empty only when the account
- * truly has no branch (the guidance-error case).
+ * truly has no branch (the guidance-error case). Under the
+ * single-branch ruling this holds exactly one branch for branch staff;
+ * a legacy multi-assignment still resolves deterministically below.
  */
 export function assignedBranchesOf(me: MeBranchInfo | null | undefined): AssignedBranch[] {
   if (!me) return [];
@@ -61,9 +84,10 @@ export function assignedBranchesOf(me: MeBranchInfo | null | undefined): Assigne
 }
 
 /**
- * Default working branch: the API-resolved branchId when it is one of
- * the assigned branches (that already encodes home-then-primary), else
- * the primary assigned branch, else the first assigned branch.
+ * The employee's single fixed branch: the API-resolved branchId when it
+ * is one of the assigned branches (that already encodes
+ * home-then-primary), else the primary assigned branch, else the first
+ * assigned branch. There is no user pick to honour any more.
  */
 export function defaultBranchIdOf(
   branches: AssignedBranch[],
@@ -74,10 +98,16 @@ export function defaultBranchIdOf(
   return (branches.find((b) => b.isPrimary) ?? branches[0]).id;
 }
 
+/** The employee's single fixed branch id from /auth/me ('' = none). */
+export function singleBranchIdOf(me: MeBranchInfo | null | undefined): string {
+  return defaultBranchIdOf(assignedBranchesOf(me), me);
+}
+
 /**
- * The selected branch: the user's pick while it is still an assigned
- * branch, otherwise the default. A cleared/stale pick therefore falls
- * back to the default instead of leaving the page branchless.
+ * Kept for callers that still pass a pick: the pick is honoured only
+ * while it is an assigned branch, otherwise the fixed default. New
+ * code uses defaultBranchIdOf / singleBranchIdOf — no page offers a
+ * branch pick to branch staff any more.
  */
 export function resolveSelectedBranchId(
   branches: AssignedBranch[],
@@ -89,12 +119,12 @@ export function resolveSelectedBranchId(
 }
 
 /**
- * Preferred default for pages that already list company branches from
- * /company/profile (gold-cash, sales, expenses, …): the resolved /
- * primary ASSIGNED branch when the account has assignments, else the
- * first profile branch (the previous behaviour, kept for accounts with
- * no assignments such as an owner). Fixes the default landing on an
- * unassigned first branch for a Manager assigned elsewhere.
+ * Fixed branch for pages that list company branches from
+ * /company/profile (gold-cash, sales, expenses, …): branch staff get
+ * their single assigned branch — never another company branch, and ''
+ * (the no-branch guidance case) when none is assigned. Management
+ * accounts keep the previous first-profile-branch default; their
+ * pickers stay available where the page is a management page.
  */
 export function preferredBranchId(
   me: MeBranchInfo | null | undefined,
@@ -102,5 +132,6 @@ export function preferredBranchId(
 ): string {
   const assigned = assignedBranchesOf(me);
   if (assigned.length > 0) return defaultBranchIdOf(assigned, me);
-  return profileBranches[0]?.id ?? '';
+  if (isManagementAccount(me)) return profileBranches[0]?.id ?? '';
+  return '';
 }

@@ -23,11 +23,17 @@ class CreateStaffDto {
   @IsEmail() loginEmail: string;
   @IsString() @MinLength(8) password: string;
   @IsOptional() @IsArray() @IsUUID('4', { each: true }) roleIds?: string[];
+  // Single branch (owner, 16 Dec 2026): branchId / branchIds /
+  // homeBranchId are spellings of the employee's one branch; the
+  // service refuses a payload naming two different branches.
+  @IsOptional() @IsUUID() branchId?: string;
   @IsOptional() @IsArray() @IsUUID('4', { each: true }) branchIds?: string[];
   @IsOptional() @IsUUID() homeBranchId?: string;
 }
 class UpdateStaffDto {
   @IsOptional() @IsString() @MinLength(1) name?: string;
+  @IsOptional() @IsUUID() branchId?: string;
+  @IsOptional() @IsArray() @IsUUID('4', { each: true }) branchIds?: string[];
   @IsOptional() @IsUUID() homeBranchId?: string;
   @IsOptional() @IsBoolean() isActive?: boolean;
 }

@@ -18,6 +18,8 @@ import { NumericInput } from '@/components/numeric-input';
 import { SearchSelect } from '@/components/search-select';
 import { numericFieldErrors } from '@/lib/numeric';
 import { VaultWheel, WaitState } from '@/components/vault-wheel';
+import { NO_BRANCH_MESSAGE, preferredBranchId, type MeBranchInfo } from '@/lib/assigned-branch';
+import { BranchReadOnlyInput } from '@/components/branch-selector';
 
 // HR & Payroll (spec sections 6.1-6.5). Employee accounts themselves are
 // managed under Company Admin -> Staff; this screen is the money side:
@@ -167,15 +169,11 @@ export default function HrPage() {
   const [busy, setBusy] = useState(false);
   const [salBranchInvalid, setSalBranchInvalid] = useState(false);
   const [salEmpInvalid, setSalEmpInvalid] = useState(false);
-  const [attBranchInvalid, setAttBranchInvalid] = useState(false);
   const [attEmpInvalid, setAttEmpInvalid] = useState(false);
-  const [advBranchInvalid, setAdvBranchInvalid] = useState(false);
   const [advEmpInvalid, setAdvEmpInvalid] = useState(false);
   const [advSessionInvalid, setAdvSessionInvalid] = useState(false);
-  const [bonusBranchInvalid, setBonusBranchInvalid] = useState(false);
   const [bonusEmpInvalid, setBonusEmpInvalid] = useState(false);
   const [bonusSessionInvalid, setBonusSessionInvalid] = useState(false);
-  const [payBranchInvalid, setPayBranchInvalid] = useState(false);
   const [paySessionInvalid, setPaySessionInvalid] = useState(false);
 
   // REQ-139: this page has several independent entry forms (one per
@@ -188,6 +186,8 @@ export default function HrPage() {
   const advBranchRef = useRef<HTMLDivElement>(null);
   const advEmpRef = useRef<HTMLDivElement>(null);
   const bonusBranchRef = useRef<HTMLDivElement>(null);
+  const bonusEmpRef = useRef<HTMLDivElement>(null);
+  const payMonthRef = useRef<HTMLInputElement>(null);
   const bonusDateRef = useRef<HTMLInputElement>(null);
   const salAmountRef = useRef<HTMLInputElement>(null);
   const payBranchRef = useRef<HTMLDivElement>(null);
@@ -199,18 +199,22 @@ export default function HrPage() {
   useEffect(() => {
     (async () => {
       let owner = false;
+      let me: (MeBranchInfo & { roles: string[] }) | null = null;
       try {
-        const me = await api<{ roles: string[] }>('/auth/me');
+        me = await api<MeBranchInfo & { roles: string[] }>('/auth/me');
         owner = me.roles.includes('Owner');
         setIsOwner(owner);
       } catch { setIsOwner(false); }
       try {
         const profile = await api<{ branches: Branch[] }>('/company/profile');
         setBranches(profile.branches);
-        const first = profile.branches[0]?.id ?? '';
-        if (first) {
-          setAttBranchId((c) => c || first); setAdvBranchId((c) => c || first);
-          setBonusBranchId((c) => c || first); setPayBranchId((c) => c || first);
+        // Single-branch employee: attendance/advances/bonuses/payroll
+        // run in the fixed branch; the Owner salary filter stays free.
+        const fixed = preferredBranchId(me, profile.branches);
+        if (fixed) {
+          if (!owner) setSalBranchFilter((c) => c || fixed);
+          setAttBranchId((c) => c || fixed); setAdvBranchId((c) => c || fixed);
+          setBonusBranchId((c) => c || fixed); setPayBranchId((c) => c || fixed);
         }
       } catch (err: any) { fail(err.message); }
       try { setStaff(await api<StaffOpt[]>('/company/staff')); } catch (err: any) { fail(err.message); }
@@ -590,8 +594,7 @@ export default function HrPage() {
 
   async function saveAttEntry(e?: React.FormEvent) {
     e?.preventDefault();
-    if (attBranchInvalid) { fail('Select a branch from the list.'); return; }
-    if (!attBranchId) { fail('Choose the branch.'); return; }
+    if (!attBranchId) { fail(NO_BRANCH_MESSAGE); return; }
     if (attEmpInvalid) { fail('Select an employee from the list.'); return; }
     if (!attEmpId) { fail('Choose the employee.'); return; }
     if (!attDate) { fail('Choose the date.'); return; }
@@ -615,8 +618,7 @@ export default function HrPage() {
   }
 
   async function doImport() {
-    if (attBranchInvalid) { fail('Select a branch from the list.'); return; }
-    if (!attBranchId) { fail('Choose the branch first.'); return; }
+    if (!attBranchId) { fail(NO_BRANCH_MESSAGE); return; }
     const rows: Record<string, string>[] = [];
     const lines = importText.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length > 0);
     for (let i = 0; i < lines.length; i++) {
@@ -642,8 +644,7 @@ export default function HrPage() {
   }
 
   async function setLock(locked: boolean) {
-    if (attBranchInvalid) { fail('Select a branch from the list.'); return; }
-    if (!attBranchId || !attMonth) { fail('Choose the branch and month.'); return; }
+    if (!attBranchId || !attMonth) { fail(attBranchId ? 'Choose the month.' : NO_BRANCH_MESSAGE); return; }
     setBusy(true); fail(''); setNotice('');
     try {
       await api('/hr/attendance/lock', { method: 'POST', body: JSON.stringify({ branchId: attBranchId, month: attMonth, locked }) });
@@ -704,8 +705,7 @@ export default function HrPage() {
     e?.preventDefault();
     { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return; } }
     e?.preventDefault();
-    if (!advEditingId && advBranchInvalid) { fail('Select a branch from the list.'); return; }
-    if (!advEditingId && !advBranchId) { fail('Choose the branch.'); return; }
+    if (!advEditingId && !advBranchId) { fail(NO_BRANCH_MESSAGE); return; }
     if (advEmpInvalid) { fail('Select an employee from the list.'); return; }
     if (!advEmpId) { fail('Choose the employee.'); return; }
     if (advSessionInvalid) { fail('Select a counter session from the list.'); return; }
@@ -810,8 +810,7 @@ export default function HrPage() {
     e?.preventDefault();
     { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return; } }
     e?.preventDefault();
-    if (!bonusEditingId && bonusBranchInvalid) { fail('Select a branch from the list.'); return; }
-    if (!bonusEditingId && !bonusBranchId) { fail('Choose the branch.'); return; }
+    if (!bonusEditingId && !bonusBranchId) { fail(NO_BRANCH_MESSAGE); return; }
     if (!bonusEditingId && bonusEmpInvalid) { fail('Select an employee from the list.'); return; }
     if (!bonusEditingId && !bonusEmpId) { fail('Choose the employee.'); return; }
     if (bonusMode === 'immediate' && bonusSessionInvalid) { fail('Select a counter session from the list.'); return; }
@@ -918,8 +917,7 @@ export default function HrPage() {
   }, [fail]);
 
   async function doPrepare() {
-    if (payBranchInvalid) { fail('Select a branch from the list.'); return; }
-    if (!payBranchId) { fail('Choose the branch.'); return; }
+    if (!payBranchId) { fail(NO_BRANCH_MESSAGE); return; }
     if (!payMonth) { fail('Choose the month.'); return; }
     setBusy(true); fail(''); setNotice('');
     try {
@@ -1054,11 +1052,7 @@ export default function HrPage() {
     : formRendered[activeForm] ? activeForm
     : formRendered.attendance ? 'attendance'
     : null;
-  const hrF8Label = boundForm === 'advance'
-    ? (advEditingId ? 'Employee' : 'Branch')
-    : boundForm === 'bonus'
-      ? (bonusEditingId ? 'Bonus date' : 'Branch')
-      : 'Employee';
+  const hrF8Label = boundForm === 'bonus' && bonusEditingId ? 'Bonus date' : 'Employee';
   const hrKeys: StripKey[] = [
     { kbd: 'Enter', label: 'Next field' },
     { kbd: 'F2', label: 'Save form' },
@@ -1074,8 +1068,8 @@ export default function HrPage() {
     saveEnabled: !busy,
     onF8: boundForm ? () => {
       if (boundForm === 'salary') focusPicker(salEmpRef);
-      else if (boundForm === 'advance') focusPicker(advBranchRef.current ? advBranchRef : advEmpRef);
-      else if (boundForm === 'bonus') { if (bonusBranchRef.current) focusPicker(bonusBranchRef); else bonusDateRef.current?.focus(); }
+      else if (boundForm === 'advance') focusPicker(advEmpRef);
+      else if (boundForm === 'bonus') { if (bonusEditingId) bonusDateRef.current?.focus(); else focusPicker(bonusEmpRef); }
       else focusPicker(attEmpRef);
     } : undefined,
   });
@@ -1144,21 +1138,21 @@ export default function HrPage() {
     hrExistingSections.push({
       key: 'advance', label: 'New salary advance',
       open: () => { setAdvTab('create'); setActiveForm('advance'); },
-      focus: () => focusPicker(advBranchRef.current ? advBranchRef : advEmpRef),
+      focus: () => focusPicker(advEmpRef),
     });
   }
   if (isOwner === false && sectionVisible(pages, 'hr_payroll.bonuses') && bonusTab === 'existing') {
     hrExistingSections.push({
       key: 'bonus', label: 'New bonus',
       open: () => { setBonusTab('create'); setActiveForm('bonus'); },
-      focus: () => { if (bonusBranchRef.current) focusPicker(bonusBranchRef); else bonusDateRef.current?.focus(); },
+      focus: () => focusPicker(bonusEmpRef),
     });
   }
   if (isOwner === false && sectionVisible(pages, 'hr_payroll.payroll') && payTab === 'existing') {
     hrExistingSections.push({
       key: 'payroll', label: 'New payroll',
       open: () => setPayTab('create'),
-      focus: () => focusPicker(payBranchRef),
+      focus: () => payMonthRef.current?.focus(),
     });
   }
   const hrNewTarget = hrExistingSections.find((s) => s.key === activeForm) ?? hrExistingSections[0] ?? null;
@@ -1343,7 +1337,8 @@ export default function HrPage() {
         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'end', flexWrap: 'wrap', marginBottom: '1rem' }}>
           <div className="gv-field" style={{ minWidth: 'min(14rem, 100%)', marginBottom: 0 }}>
             <label>Branch</label>
-            <SearchSelect
+            {isOwner ? (
+<SearchSelect
               ariaLabel="Filter by branch"
               placeholder="All branches"
               emptyText="No branch found"
@@ -1352,6 +1347,9 @@ export default function HrPage() {
               onChange={setSalBranchFilter}
               onInvalidChange={setSalBranchInvalid}
             />
+) : (
+<BranchReadOnlyInput branches={branches} value={salBranchFilter} ariaLabel="Filter by branch" />
+)}
           </div>
           <div className="gv-field" style={{ minWidth: 'min(12rem, 100%)', marginBottom: 0 }}>
             <label>Sort</label>
@@ -1727,15 +1725,7 @@ export default function HrPage() {
       <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'end', flexWrap: 'wrap', marginBottom: '1rem' }}>
         <div className="gv-field" style={{ minWidth: 'min(16rem, 100%)' }}>
           <label>Branch</label>
-          <SearchSelect
-            ariaLabel="Branch"
-            placeholder="Select branch…"
-            emptyText="No branch found"
-            value={attBranchId}
-            options={branches.map(branchOption)}
-            onChange={setAttBranchId}
-            onInvalidChange={setAttBranchInvalid}
-          />
+          <BranchReadOnlyInput branches={branches} value={attBranchId} ariaLabel="Branch" />
         </div>
         <div className="gv-field" style={{ minWidth: 'min(12rem, 100%)' }}>
           <label>Month</label>
@@ -1932,8 +1922,7 @@ export default function HrPage() {
         <div style={{ marginTop: '0.75rem' }}>
           <button className="gv-btn" disabled={busy} style={{ width: 'auto' }} onClick={() => {
             const rows = importText.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length > 0 && !l.toLowerCase().startsWith('employeecode'));
-            if (attBranchInvalid) { fail('Select a branch from the list.'); return; }
-            if (!attBranchId) { fail('Choose the branch first.'); return; }
+            if (!attBranchId) { fail(NO_BRANCH_MESSAGE); return; }
             if (rows.length === 0) { fail('Paste at least one attendance row first.'); return; }
             setPendingHrConfirm({ title: 'Import attendance rows?', impact: `${rows.length} row(s) for ${branchName(attBranchId)}.`, confirmLabel: 'Import rows', run: () => void doImport() });
           }}>{busy ? <><VaultWheel size="sm" /> Importing…</> : 'Import rows'}</button>
@@ -1998,15 +1987,7 @@ export default function HrPage() {
               <div className="gv-field">
                 <label>Branch</label>
                 <div ref={advBranchRef}>
-                  <SearchSelect
-                    ariaLabel="Branch"
-                    placeholder="Select branch…"
-                    emptyText="No branch found"
-                    value={advBranchId}
-                    options={branches.map(branchOption)}
-                    onChange={(id) => { setAdvBranchId(id); setAdvSessionId(''); setAdvSessionInvalid(false); }}
-                    onInvalidChange={setAdvBranchInvalid}
-                  />
+                  <BranchReadOnlyInput branches={branches} value={advBranchId} ariaLabel="Branch" />
                 </div>
               </div>
             )}
@@ -2210,19 +2191,12 @@ export default function HrPage() {
                 <div className="gv-field">
                   <label>Branch</label>
                   <div ref={bonusBranchRef}>
-                    <SearchSelect
-                      ariaLabel="Branch"
-                      placeholder="Select branch…"
-                      emptyText="No branch found"
-                      value={bonusBranchId}
-                      options={branches.map(branchOption)}
-                      onChange={(id) => { setBonusBranchId(id); setBonusSessionId(''); setBonusSessionInvalid(false); }}
-                      onInvalidChange={setBonusBranchInvalid}
-                    />
+                    <BranchReadOnlyInput branches={branches} value={bonusBranchId} ariaLabel="Branch" />
                   </div>
                 </div>
                 <div className="gv-field">
                   <label>Employee</label>
+                  <div ref={bonusEmpRef}>
                   <SearchSelect
                     ariaLabel="Employee"
                     placeholder="Select employee…"
@@ -2232,6 +2206,7 @@ export default function HrPage() {
                     onChange={setBonusEmpId}
                     onInvalidChange={setBonusEmpInvalid}
                   />
+                  </div>
                 </div>
               </>
             )}
@@ -2395,24 +2370,15 @@ export default function HrPage() {
         <div className="gv-field" style={{ minWidth: 'min(16rem, 100%)' }}>
           <label>Branch</label>
           <div ref={payBranchRef}>
-            <SearchSelect
-              ariaLabel="Branch"
-              placeholder="Select branch…"
-              emptyText="No branch found"
-              value={payBranchId}
-              options={branches.map(branchOption)}
-              onChange={setPayBranchId}
-              onInvalidChange={setPayBranchInvalid}
-            />
+            <BranchReadOnlyInput branches={branches} value={payBranchId} ariaLabel="Branch" />
           </div>
         </div>
         <div className="gv-field" style={{ minWidth: 'min(12rem, 100%)' }}>
           <label>Month</label>
-          <input type="month" value={payMonth} onChange={(e) => setPayMonth(e.target.value)} style={inputStyle} />
+          <input ref={payMonthRef} type="month" value={payMonth} onChange={(e) => setPayMonth(e.target.value)} style={inputStyle} />
         </div>
         <button className="gv-btn" disabled={busy} style={{ width: 'auto' }} onClick={() => {
-          if (payBranchInvalid) { fail('Select a branch from the list.'); return; }
-          if (!payBranchId) { fail('Choose the branch.'); return; }
+          if (!payBranchId) { fail(NO_BRANCH_MESSAGE); return; }
           if (!payMonth) { fail('Choose the month.'); return; }
           setPendingHrConfirm({ title: 'Prepare payroll?', impact: `${branchName(payBranchId)} — ${monthLabel(payMonth)}.`, confirmLabel: 'Prepare payroll', run: () => void doPrepare() });
         }}>{busy ? <><VaultWheel size="sm" /> Preparing…</> : 'Prepare payroll'}</button>

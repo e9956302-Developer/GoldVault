@@ -234,6 +234,11 @@ export class ModulesService {
         [companyId, 'Owner'],
       );
       await client.query('INSERT INTO employee_roles (employee_id, role_id) VALUES ($1,$2)', [emp.rows[0].id, role.rows[0].id]);
+      // Single branch (0067): the Owner's one assignment row matches
+      // the home branch set above.
+      await client.query(
+        'INSERT INTO employee_branches (employee_id, branch_id, is_primary) VALUES ($1,$2,true)',
+        [emp.rows[0].id, branchId]);
       await client.query('INSERT INTO role_rights (role_id, right_key) VALUES ($1, $2)', [role.rows[0].id, '*']);
       // Tier-1 role templates (adoption A2): copy the platform Manager /
       // Cashier / Technician defaults into the new company so it starts with

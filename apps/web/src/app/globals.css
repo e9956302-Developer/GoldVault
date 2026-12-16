@@ -887,6 +887,13 @@ html { scroll-behavior: smooth; }
   .gv-gc-entry-scroll { overflow-x: auto; }
   .gv-gc-entry2 { min-width: 34rem; }
 }
+/* Gold Cast compact party balance beside Party (owner 16 Dec 2026): two
+   bold lines, never below the dropdown. */
+.gv-gc-balcompact { flex: 0 1 auto; align-self: end; margin-bottom: 1rem; padding: 0.35rem 0.6rem; border: 1px solid var(--gv-accent); border-radius: var(--gv-radius); background: var(--gv-accent-soft); font-size: 0.85rem; line-height: 1.45; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.gv-gc-balcompact > div { display: flex; gap: 0.45rem; align-items: baseline; }
+.gv-gc-balcompact strong { font-weight: 700; }
+.gv-gc-balcompact span { font-family: var(--gv-font-mono); font-weight: 600; }
+@media (max-width: 36rem) { .gv-gc-balcompact { white-space: normal; } }
 .gv-gc-prevline { font-size: 0.9rem; margin-top: 0.3rem; font-variant-numeric: tabular-nums; }
 .gv-gc-since { font-size: 0.85rem; color: var(--gv-muted); margin-top: 0.3rem; display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
 .gv-gc-since.warn { color: var(--gv-warn); }

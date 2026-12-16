@@ -13,9 +13,10 @@ import {
   ToneBadge, useEscapeClose,
 } from '@/components/record-actions';
 import { NumericInput } from '@/components/numeric-input';
-import { SearchSelect } from '@/components/search-select';
 import { numericFieldErrors } from '@/lib/numeric';
 import { VaultWheel } from '@/components/vault-wheel';
+import { NO_BRANCH_MESSAGE, preferredBranchId, type MeBranchInfo } from '@/lib/assigned-branch';
+import { BranchReadOnlyInput } from '@/components/branch-selector';
 
 interface Counter {
   id: string;
@@ -68,7 +69,6 @@ export default function CountersPage() {
   const [branches, setBranches] = useState<{ id: string; name: string; code?: string | null }[]>([]);
   const [newName, setNewName] = useState('');
   const [newBranch, setNewBranch] = useState('');
-  const [branchInvalid, setBranchInvalid] = useState(false);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameText, setRenameText] = useState('');
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -106,7 +106,9 @@ export default function CountersPage() {
       setDeletedCount(deleted.length);
       setSessions(sessionRows);
       setBranches(profile.branches);
-      setNewBranch((b) => b || profile.branches[0]?.id || '');
+      // Single-branch employee: a new counter belongs to the fixed branch.
+      const me = await api<MeBranchInfo>('/auth/me').catch(() => null);
+      setNewBranch((b) => b || preferredBranchId(me, profile.branches));
     } catch (err: any) { setError(err.message); }
   }, []);
 
@@ -116,7 +118,7 @@ export default function CountersPage() {
     e.preventDefault();
     { const numErrs = numericFieldErrors(); if (numErrs.length) { setError(numErrs.join(' ')); return; } }
     e.preventDefault();
-    if (branchInvalid || !newBranch) { setError('Select a branch from the list.'); return; }
+    if (!newBranch) { setError(NO_BRANCH_MESSAGE); return; }
     if (newName.trim() === '') { setError('Enter the counter name.'); return; }
     setBusy(true); setError(''); setNotice('');
     try {
@@ -397,15 +399,7 @@ export default function CountersPage() {
         <form onSubmit={create} onKeyDown={formEnterChain} data-enter-chain style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'end' }}>
           <div className="gv-field" style={{ marginBottom: 0, flex: '1 1 16rem', maxWidth: '24rem' }}>
             <label>Branch</label>
-            <SearchSelect
-              ariaLabel="Branch"
-              placeholder="Select a branch"
-              emptyText="No branch found"
-              value={newBranch}
-              options={branches.map((b) => ({ id: b.id, label: b.code ? `${b.code} - ${b.name}` : b.name, searchText: `${b.code ?? ''} ${b.name}` }))}
-              onChange={setNewBranch}
-              onInvalidChange={setBranchInvalid}
-            />
+            <BranchReadOnlyInput branches={branches} value={newBranch} ariaLabel="Branch" />
           </div>
           <div className="gv-field" style={{ marginBottom: 0 }}>
             <label>Counter name</label>

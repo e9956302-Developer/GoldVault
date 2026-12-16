@@ -10,6 +10,8 @@ import {
   useReportMessages, ReportMessages, useReportGrant, ReportGate, useReportShortcuts,
 } from '../shared';
 import { ListExportButtons } from '@/components/list-export-buttons';
+import { BranchReadOnlyInput } from '@/components/branch-selector';
+import { NO_BRANCH_MESSAGE } from '../shared';
 import { VaultWheel } from '@/components/vault-wheel';
 
 // Daily Summary report page (split from /reports, 15 Dec 2026).
@@ -20,7 +22,7 @@ import { VaultWheel } from '@/components/vault-wheel';
 export default function DailySummaryPage() {
   const { ready, granted } = useReportGrant('reports.daily_summary');
   const { error, notice, fail } = useReportMessages();
-  const { branches, branchId, setBranchId } = useBranches(fail);
+  const { branches, branchId, setBranchId, isManagement, noBranch } = useBranches(fail);
   const [date, setDate] = useState(today());
   const [daily, setDaily] = useState<DailyResult | null>(null);
   const [busy, setBusy] = useState(false);
@@ -28,7 +30,7 @@ export default function DailySummaryPage() {
   const autoLoaded = useRef(false);
 
   const load = useCallback(async (id: string, d: string) => {
-    if (!id) { fail(new Error('Choose a branch first.')); return; }
+    if (!id) { fail(new Error(NO_BRANCH_MESSAGE)); return; }
     setBusy(true);
     try { setDaily(await api<DailyResult>(`/reports/daily?branchId=${id}&date=${d}`)); }
     catch (err: any) { fail(err); }
@@ -62,6 +64,7 @@ export default function DailySummaryPage() {
   return (
     <ReportGate ready={ready} granted={granted}>
       <ReportMessages error={error} notice={notice} />
+      {noBranch && <p className="gv-error">{NO_BRANCH_MESSAGE}</p>}
       <SummaryStrip
         loading={daily === null}
         items={[
@@ -76,7 +79,8 @@ export default function DailySummaryPage() {
         <div data-enter-chain style={{ ...filterGrid, marginBottom: '0.75rem' }}>
           <div className="gv-field">
             <label>Branch</label>
-            <SearchSelect
+            {isManagement ? (
+<SearchSelect
               ariaLabel="Branch"
               placeholder="Choose a branch…"
               emptyText="No branch found"
@@ -85,6 +89,9 @@ export default function DailySummaryPage() {
               onChange={setBranchId}
               onInvalidChange={setBranchInvalid}
             />
+) : (
+<BranchReadOnlyInput branches={branches} value={branchId} ariaLabel="Branch" />
+)}
           </div>
           <div className="gv-field">
             <label>Date</label>

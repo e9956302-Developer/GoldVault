@@ -8,6 +8,7 @@ import { dAdd, dIsZero, dNeg, GOLD_SCALE, MONEY_SCALE } from '../posting/dec';
 import { vDocDate, vNonNeg } from '../common/validate';
 import { AuthedUser } from '../auth/auth.types';
 import { hasRight, requireRight } from '../auth/rights';
+import { resolveAccountBranch } from '../auth/branch-resolution';
 import { assertCounterSessionLive, assertReferencesLive, ref } from '../posting/deleted-reference.guard';
 
 const PREFIX = { receive: 'GR', payment: 'GP' } as const;
@@ -83,6 +84,9 @@ export class GoldCashService {
     // .add is implied by legacy .create/.manage (hasRight derivation),
     // so action-ticked and legacy holders both pass — direction only.
     this.requireKind(user, dto.kind, 'add');
+    // Single branch (owner, 16 Dec 2026): branch staff act only in
+    // their one branch — a different client-sent branchId is refused.
+    dto.branchId = resolveAccountBranch(user, dto.branchId);
     this.validateWrite(dto);
     return this.db.withTenant(user.companyId, async (client) => {
       await assertReferencesLive(client, user.companyId, [ref('branch', dto.branchId), ref('party', dto.partyId)]);

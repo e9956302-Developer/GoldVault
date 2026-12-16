@@ -5,8 +5,10 @@ import { NumberingService } from '../numbering/numbering.service';
 import { PostingService } from '../posting/posting.service';
 import { issuePure, jobLoss, sumStrings } from '../posting/melting.formula';
 import { dNeg, GOLD_SCALE, MONEY_SCALE } from '../posting/dec';
+import { appendGoldRateAuditNote, BranchGoldRateResolution, resolveBranchGoldRate } from '../common/branch-gold-rate';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
+import { branchScopeForList, resolveAccountBranch } from '../auth/branch-resolution';
 import { assertCounterSessionLive, assertReferencesLive, lineReferences, ref, refs } from '../posting/deleted-reference.guard';
 import { vDec, vDocDate, vNonNeg, vPositive, vPurity96 } from '../common/validate';
 
@@ -119,9 +121,11 @@ export class MeltingService {
     vDocDate(dto.docDate, 'Date');
     return this.db.withTenant(user.companyId, async (client) => {
       const { computed, totalGross, totalPure } = this.computeIssueLines(dto.lines);
-      // Optional branch defaults to the caller's own branch; either way it
-      // (and the party / every product) must belong to the caller's company.
-      const branchId = dto.branchId ?? user.branchId;
+      // Single branch (owner, 16 Dec 2026): branch staff act on their
+      // one branch — a different client-sent branchId is refused 403;
+      // management accounts may name a same-company branch. Either way
+      // it (and the party / every product) must belong to the company.
+      const branchId = resolveAccountBranch(user, dto.branchId);
       await this.assertBranchOwned(client, user, branchId);
       await this.assertPartyOwned(client, user, dto.partyId);
       await this.assertProductsOwned(client, user, [dto.returnProductId, ...computed.map((l) => l.productId)]);
@@ -234,6 +238,7 @@ export class MeltingService {
       const totals = await this.receiptTotals(client, user, id);
       const loss = jobLoss(doc.total_issued_pure, totals.returned_pure, totals.charges_gold);
       let decision = dto.decision ?? 'waive';
+      let rateRes: BranchGoldRateResolution | null = null;
       if (Number(loss) <= 0) {
         decision = 'waive'; // nothing outstanding to decide
       } else {
@@ -243,10 +248,15 @@ export class MeltingService {
         if (decision === 'waive') {
           await this.posting.applyPartyDelta(client, user.companyId, doc.party_id, dNeg(loss, GOLD_SCALE), '0', { entityTable: 'melting_documents', entityId: id, documentNo: doc.company_doc_no, docDate: new Date().toISOString().slice(0, 10) });
         } else if (decision === 'charge_cash') {
-          if (!dto.goldRate) throw new BadRequestException('A gold rate is needed to charge the loss in cash');
-          // REQ-125: the rate prices the loss, so it must be > 0.
-          vDec(dto.goldRate, 'Gold rate', { required: true, min: '0', minExclusive: true });
-          const amount = (Number(loss) * Number(dto.goldRate)).toFixed(2);
+          // REQ-125: the rate prices the loss, so it must be > 0. A
+          // provided rate is checked here; an omitted/blank one defaults
+          // to the branch gold rate (required-positive), and a differing
+          // entered rate is an audited override.
+          if (dto.goldRate !== undefined && dto.goldRate !== null && String(dto.goldRate).trim() !== '') {
+            vDec(dto.goldRate, 'Gold rate', { required: true, min: '0', minExclusive: true });
+          }
+          rateRes = await resolveBranchGoldRate(client, { companyId: user.companyId, branchId: doc.branch_id, provided: dto.goldRate, requiredPositive: true });
+          const amount = (Number(loss) * Number(rateRes.rate)).toFixed(2);
           await this.posting.applyPartyDelta(client, user.companyId, doc.party_id, dNeg(loss, GOLD_SCALE), amount, { entityTable: 'melting_documents', entityId: id, documentNo: doc.company_doc_no, docDate: new Date().toISOString().slice(0, 10) });
         }
         // leave_owed: the balance keeps carrying the loss as gold owed.
@@ -254,10 +264,10 @@ export class MeltingService {
       await client.query(
         `UPDATE melting_documents SET status = 'closed', close_decision = $1, close_gold_rate = $2,
                 close_loss = $3, closed_by = $4, closed_at = now() WHERE id = $5 AND company_id = $6`,
-        [decision, dto.goldRate ?? null, loss, user.employeeId, id, user.companyId]);
+        [decision, rateRes ? rateRes.rate : dto.goldRate ?? null, loss, user.employeeId, id, user.companyId]);
       await this.audit.log(client, {
         ...this.ctx(user), branchId: doc.branch_id, entityId: id, action: 'post',
-        documentNo: doc.company_doc_no, newValue: `closed; loss ${loss} g; decision ${decision}`,
+        documentNo: doc.company_doc_no, newValue: appendGoldRateAuditNote(`closed; loss ${loss} g; decision ${decision}`, rateRes),
       });
       return { id, status: 'closed', loss, decision };
     });
@@ -317,6 +327,9 @@ export class MeltingService {
   }
 
   async list(user: AuthedUser, filter: { branchId?: string; status?: string; deleted?: boolean } = {}) {
+    // Branch staff see only their single branch; a different named
+    // branch is refused. Management keeps the filter as sent.
+    const branchId = branchScopeForList(user, filter.branchId);
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT d.*, p.name AS refiner_name,
@@ -327,7 +340,7 @@ export class MeltingService {
             AND ($3::boolean AND d.deleted_at IS NOT NULL OR NOT $3::boolean AND d.deleted_at IS NULL)
             AND ($1::uuid IS NULL OR d.branch_id = $1) AND ($2::text IS NULL OR d.status = $2)
           ORDER BY d.created_at DESC LIMIT 10000`,
-        [filter.branchId ?? null, filter.status ?? null, !!filter.deleted, user.companyId]);
+        [branchId, filter.status ?? null, !!filter.deleted, user.companyId]);
       return res.rows.map((r: any) => ({
         ...r,
         current_loss: r.status === 'closed' && r.close_loss !== null

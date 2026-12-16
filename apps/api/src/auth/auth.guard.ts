@@ -4,7 +4,7 @@ import { JwtService } from '@nestjs/jwt';
 import { DbService } from '../db/db.service';
 import { IS_PUBLIC_KEY } from './decorators';
 import { AssignedBranch, AuthedUser } from './auth.types';
-import { pickResolvedBranchId } from './branch-resolution';
+import { isBranchManagementAccount, pickResolvedBranchId } from './branch-resolution';
 import { snapshotModules, snapshotPages } from '../subscriptions/branch-plan-terms';
 import { assertActionAccess, assertPanelAccess, computeEffectiveRights } from './rights';
 
@@ -164,17 +164,24 @@ export class AuthGuard implements CanActivate {
     }
     const branchId = pickResolvedBranchId(homeBranchId, homeIsLive, assignedBranches);
 
-    // Per-branch packages (Batches 1+3): branch staff resolve modules /
-    // pages from their RESOLVED branch snapshot (home when valid, else
-    // the assigned branch they actually work in) — this drives /auth/me
-    // (menu + typed-URL route guard) and requireRight alike. Owner-role
-    // accounts keep the union of all branch packages (their home branch
-    // is just the first branch). Legacy snapshots without lists and
-    // grandfathered branches keep the company union exactly as before.
+    // Per-branch packages (Batches 1+3; single-branch ruling 16 Dec
+    // 2026): branch staff resolve modules / pages from their ONE
+    // branch's snapshot — this drives /auth/me (menu + typed-URL route
+    // guard) and requireRight alike, so package/subscription are keyed
+    // to the employee's single branch. Management accounts (Owner,
+    // company_admin.manage, SaaS Admin) keep the union of all branch
+    // packages: they manage/report across branches and may have no
+    // branch at all. Legacy snapshots without lists and grandfathered
+    // branches keep the company union exactly as before.
     let modules = moduleRows.map((r) => r.module_key);
     let pages = pageRows.map((r) => r.page_key);
     const roleNames = roleRows.map((r) => r.name);
-    if (branchId && !roleNames.includes('Owner')) {
+    const managementAccount = isBranchManagementAccount({
+      isPlatform: companyIsPlatform
+        && roleRows.some((r) => r.company_id === null && r.name === 'SaaS Admin'),
+      roles: roleNames, rights: effectiveRights, revokedRights, modules, pages,
+    } as AuthedUser);
+    if (branchId && !managementAccount) {
       const subRows = await this.db.platformQuery<{ snapshot: unknown }>(
         'SELECT snapshot FROM branch_subscriptions WHERE branch_id = $1 AND company_id = $2 AND deleted_at IS NULL',
         [branchId, companyId],

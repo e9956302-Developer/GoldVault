@@ -17,7 +17,7 @@ import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
 import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
 import { NumericInput } from '@/components/numeric-input';
 import { SearchSelect } from '@/components/search-select';
-import { BranchSelector, NoBranchGuidance, useAssignedBranch, NO_BRANCH_MESSAGE } from '@/components/branch-selector';
+import { BranchLabel, NoBranchGuidance, useAssignedBranch, NO_BRANCH_MESSAGE } from '@/components/branch-selector';
 import { numericFieldErrors } from '@/lib/numeric';
 import { usePartyBalance } from '@/components/use-party-balance';
 import { VaultWheel, WaitState } from '@/components/vault-wheel';
@@ -211,7 +211,7 @@ export default function GoldCastPage() {
   const [me, setMe] = useState<MeInfo | null>(null);
   // Working branch from the ASSIGNED branches (not the home branch
   // alone): drives counter sessions, list query and save bodies.
-  const { branches: assignedBranches, branchId, setBranchId, noBranch } = useAssignedBranch(me);
+  const { branches: assignedBranches, branchId, noBranch } = useAssignedBranch(me);
   const [parties, setParties] = useState<PartyOpt[]>([]);
   const [products, setProducts] = useState<ProductOpt[]>([]);
   const [counters, setCounters] = useState<CounterRow[]>([]);
@@ -399,15 +399,11 @@ export default function GoldCastPage() {
     if (!selectedParty || !partyBalance) return null;
     const curGold = Number(partyBalance.gold_balance);
     const curAmount = Number(partyBalance.amount_balance);
-    const updGold = roundHalfEven(curGold + totals.net - goldTotal, 3);
+    const entryNet = entryPreview ? entryPreview.net : 0;
+    const updGold = roundHalfEven(curGold + totals.net + entryNet - goldTotal, 3);
     return { curGold, curAmount, updGold, updAmount: curAmount };
-  }, [selectedParty, partyBalance, totals, goldTotal]);
+  }, [selectedParty, partyBalance, totals, goldTotal, entryPreview]);
 
-  function balanceTag(v: number): { text: string; color: string } {
-    if (v > 0) return { text: 'owes', color: 'var(--gv-danger)' };
-    if (v < 0) return { text: 'in credit', color: 'var(--gv-ok)' };
-    return { text: 'clear', color: 'var(--gv-ink)' };
-  }
   function balanceColor(v: number): string {
     if (v > 0) return 'var(--gv-danger)';
     if (v < 0) return 'var(--gv-ok)';
@@ -416,9 +412,11 @@ export default function GoldCastPage() {
 
   // ---------- branch gold rate register ----------
   const canSetRate = !!me && (me.rights.includes('*') || me.rights.includes('gold_rate.set'));
-  const resolveRateForDate = useCallback(async (dateStr: string, applyPrefill: boolean) => {
+  // Owner ruling: prefill is the LATEST branch rate, not date-effective;
+  // the date argument is kept for call-site shape and ignored.
+  const resolveRateForDate = useCallback(async (_dateStr: string, applyPrefill: boolean) => {
     try {
-      const entry = validRate(await api<RateEntry | null>(`/gold-rates/current?branchId=${encodeURIComponent(effectiveBranchId)}&date=${encodeURIComponent(dateStr)}`));
+      const entry = validRate(await api<RateEntry | null>(`/gold-rates/current?branchId=${encodeURIComponent(effectiveBranchId)}`));
       setRateEntry(entry);
       if (applyPrefill) setFGoldRate(entry ? String(entry.rate) : '');
     } catch { /* register read is best-effort; the field stays editable */ }
@@ -504,14 +502,14 @@ export default function GoldCastPage() {
     const purity = eff(entry.purityFactor, prod.impurity);
     if (purity === null || Number.isNaN(purity) || purity < 0) { fail('Purity factor must be a number 0 or greater.'); purityRef.current?.focus(); return false; }
     fail('');
-    setCart((cur) => [...cur, {
+    setCart((cur) => [{
       productId: entry.productId,
       castWeight: entry.castWeight.trim(),
       wastePerTen: entry.wastePerTen.trim(),
       purityFactor: entry.purityFactor.trim(),
-    }]);
+    }, ...cur]);
     setEntry({ ...EMPTY_ENTRY });
-    productRef.current?.focus();
+    requestAnimationFrame(() => { productRef.current?.focus(); productRef.current?.select(); });
     return true;
   }
 
@@ -519,7 +517,7 @@ export default function GoldCastPage() {
     const l = cart[i];
     setCart((cur) => cur.filter((_, idx) => idx !== i));
     setEntry({ productId: l.productId, castWeight: l.castWeight, wastePerTen: l.wastePerTen, purityFactor: l.purityFactor });
-    productRef.current?.focus();
+    requestAnimationFrame(() => { productRef.current?.focus(); productRef.current?.select(); });
   }
 
   function removeCartLine(i: number) {
@@ -817,8 +815,6 @@ export default function GoldCastPage() {
     if (next === 'create') setTimeout(() => partyRef.current?.focus(), 60);
   }
 
-  const updGoldTag = balanceView ? balanceTag(balanceView.updGold) : null;
-  const updAmtTag = balanceView ? balanceTag(balanceView.updAmount) : null;
   // Existing-tab keys (owner scheme): F2 New, F8 Search, Esc Clear search.
   // Inactive while the inline Return panel is open; modal pop-ups stand aside in the helper.
   useExistingShortcuts({
@@ -833,13 +829,7 @@ export default function GoldCastPage() {
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
       {noBranch && <NoBranchGuidance />}
       {!noBranch && (
-        <BranchSelector
-          branches={assignedBranches}
-          value={branchId}
-          disabled={!!editingId}
-          onChange={(id) => { setBranchId(id); setFSessionId(''); }}
-          onInvalidChange={markPickerInvalid('form:branch')}
-        />
+        <BranchLabel branches={assignedBranches} value={editingId ? (editBranchId || branchId) : branchId} />
       )}
 
       <RecordTabs
@@ -874,21 +864,21 @@ export default function GoldCastPage() {
                     onInvalidChange={markPickerInvalid('form:party')}
                   />
                 </div>
-                {selectedParty && partyBalance && (
-                  <div className="gv-gc-prevline">
-                    Previous — Gold: <span style={{ color: balanceColor(Number(partyBalance.gold_balance)), fontWeight: 600 }}>{fmtGold(partyBalance.gold_balance)} g</span>
-                    {' · '}Amount: <span style={{ color: balanceColor(Number(partyBalance.amount_balance)), fontWeight: 600 }}>Rs {fmtRs(partyBalance.amount_balance)}</span>
-                  </div>
-                )}
               </div>
+              {selectedParty && balanceView && (
+                <div className="gv-gc-balcompact" aria-live="polite">
+                  <div><strong>Previous Balance</strong><span style={{ color: balanceColor(balanceView.curGold) }}>{fmtGold(balanceView.curGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(balanceView.curAmount) }}>{fmtRs(balanceView.curAmount)} PKR</span></div>
+                  <div><strong>Expected Balance</strong><span style={{ color: balanceColor(balanceView.updGold) }}>{fmtGold(balanceView.updGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(balanceView.updAmount) }}>{fmtRs(balanceView.updAmount)} PKR</span></div>
+                </div>
+              )}
               <div className="gv-field">
-                <label>Order date</label>
+                <label>Date</label>
                 <input ref={dateRef} type="date" value={fDate} onChange={(e) => onDateChange(e.target.value)}
                   onKeyDown={enterTo(rateRef)} />
               </div>
               <div className="gv-field">
-                <label>Gold rate (Rs per gram)</label>
-                <NumericInput kind="rate" label="Gold rate (Rs per gram)" ref={rateRef} value={fGoldRate}
+                <label>Rate (Rs/g)</label>
+                <NumericInput kind="rate" label="Rate (Rs/g)" ref={rateRef} value={fGoldRate}
                   onChange={(e) => { setFGoldRate(e.target.value); setRatePristine(false); }}
                   onKeyDown={enterTo(productRef)} placeholder="0" />
                 {!currentRate && !rateEntry ? (
@@ -948,14 +938,14 @@ export default function GoldCastPage() {
                 </div>
               </div>
               <div className="gv-field gv-gc-f-narrow">
-                <label>Cast weight (g)</label>
-                <NumericInput kind="weight" label="Cast weight (g)" ref={castRef} value={entry.castWeight}
+                <label>Cast (g)</label>
+                <NumericInput kind="weight" label="Cast (g)" ref={castRef} value={entry.castWeight}
                   onChange={(e) => setEntry((cur) => ({ ...cur, castWeight: e.target.value }))}
                   onKeyDown={enterTo(wasteRef)} placeholder="0.000" />
               </div>
               <div className="gv-field gv-gc-f-narrow">
-                <label>Waste (per 10 g)</label>
-                <NumericInput kind="waste" label="Waste (per 10 g)" ref={wasteRef} value={entry.wastePerTen}
+                <label>Waste/10g</label>
+                <NumericInput kind="waste" label="Waste/10g" ref={wasteRef} value={entry.wastePerTen}
                   onChange={(e) => setEntry((cur) => ({ ...cur, wastePerTen: e.target.value }))}
                   onKeyDown={enterTo(purityRef)} placeholder="Product default" />
               </div>
@@ -967,12 +957,12 @@ export default function GoldCastPage() {
                   placeholder="Product default" />
               </div>
               <div className="gv-field gv-gc-f-narrow">
-                <label>Net weight (g)</label>
-                <div className="gv-gc-netfield" aria-label="Net weight">{entryPreview ? fmtGold4(entryPreview.net) : '—'}</div>
+                <label>Net (g)</label>
+                <div className="gv-gc-netfield" aria-label="Net (g)">{entryPreview ? fmtGold4(entryPreview.net) : '—'}</div>
               </div>
               <div className="gv-field" style={{ flex: '0 0 auto', minWidth: 'auto' }}>
                 <label>&nbsp;</label>
-                <button type="button" data-gv-no-save-confirm="" className="gv-btn-secondary" style={{ width: 'auto' }} onClick={() => addToCart()}>Add to cart</button>
+                <button type="button" data-gv-no-save-confirm="" className="gv-btn-secondary" style={{ width: 'auto' }} onClick={() => addToCart()}>Add</button>
               </div>
             </div>
             </div>
@@ -984,7 +974,7 @@ export default function GoldCastPage() {
               <div className="gv-table-wrap" style={{ marginTop: '0.75rem' }}>
                 <table className="gv-table">
                   <thead>
-                    <tr><th>Product</th><th className="gv-num">Cast weight (g)</th><th className="gv-num">Waste (per 10 g)</th><th className="gv-num">Impurity</th><th className="gv-num">Net weight (g)</th><th></th></tr>
+                    <tr><th>Product</th><th className="gv-num">Cast (g)</th><th className="gv-num">Waste/10g</th><th className="gv-num">Impurity</th><th className="gv-num">Net (g)</th><th></th></tr>
                   </thead>
                   <tbody>
                     {cart.map((l, i) => {
@@ -998,7 +988,7 @@ export default function GoldCastPage() {
                           <td className="gv-num">{l.purityFactor !== '' ? l.purityFactor : (prod?.impurity ?? '0')}</td>
                           <td className="gv-num">{p ? fmtGold4(p.net) : '—'}</td>
                           <td style={{ whiteSpace: 'nowrap' }}>
-                            <button type="button" className="gv-btn-secondary" onClick={() => editCartLine(i)}>Edit</button>{' '}
+                            <button type="button" data-gv-no-edit-focus="" className="gv-btn-secondary" onClick={() => editCartLine(i)}>Edit</button>{' '}
                             <button type="button" className="gv-btn-secondary" onClick={() => removeCartLine(i)}>Remove</button>
                           </td>
                         </tr>
@@ -1010,53 +1000,23 @@ export default function GoldCastPage() {
             )}
 
             <div className="gv-gc-totals">
-              <span>Total cast weight: {fmtGold(totals.cast)} g</span>
-              <span>Total net pure weight: {fmtGold4(totals.net)} g</span>
+              <span>Total Cast: {fmtGold(totals.cast)} g</span>
+              <span>Total Net: {fmtGold4(totals.net)} g</span>
             </div>
             </div>
           </div>
 
           {/* ---------- right panel ---------- */}
           <div className="gv-gc-right">
-            <div className="gv-gc-balances">
-              <h3>Party balance after this order</h3>
-              {!selectedParty || !balanceView ? (
-                <p className="gv-muted" style={{ margin: 0 }}>Select a party</p>
-              ) : (
-                <>
-                  <div className="gv-gc-bal-row">
-                    <span className="gv-gc-bal-label">Gold</span>
-                    <span>
-                      <span className="gv-gc-bal-cur">Previous {fmtGold(balanceView.curGold)} g</span>
-                      {' → '}
-                      <span className="gv-gc-bal-cur">After this order</span>{' '}
-                      <span className="gv-gc-bal-fig" style={{ color: updGoldTag!.color }}>{fmtGold(balanceView.updGold)} g</span>
-                      <span className="gv-gc-bal-tag" style={{ color: updGoldTag!.color }}>{updGoldTag!.text}</span>
-                    </span>
-                  </div>
-                  <div className="gv-gc-bal-row">
-                    <span className="gv-gc-bal-label">Amount</span>
-                    <span>
-                      <span className="gv-gc-bal-cur">Previous Rs {fmtRs(balanceView.curAmount)}</span>
-                      {' → '}
-                      <span className="gv-gc-bal-cur">After this order</span>{' '}
-                      <span className="gv-gc-bal-fig" style={{ color: updAmtTag!.color }}>Rs {fmtRs(balanceView.updAmount)}</span>
-                      <span className="gv-gc-bal-tag" style={{ color: updAmtTag!.color }}>{updAmtTag!.text}</span>
-                    </span>
-                  </div>
-                </>
-              )}
-            </div>
-
             <div className="gv-gc-settle">
               <div className="gv-field">
-                <label>Amount received (Rs)</label>
-                <NumericInput kind="amount" label="Amount received (Rs)" ref={amountRef} value={fAmount} onChange={(e) => setFAmount(e.target.value)}
+                <label>Amount (Rs)</label>
+                <NumericInput kind="amount" label="Amount (Rs)" ref={amountRef} value={fAmount} onChange={(e) => setFAmount(e.target.value)}
                   onKeyDown={enterTo(goldRef)} placeholder="0" />
               </div>
               <div className="gv-field">
-                <label>Gold received (g)</label>
-                <NumericInput kind="gold" label="Gold received (g)" ref={goldRef} value={goldText}
+                <label>Gold (g)</label>
+                <NumericInput kind="gold" label="Gold (g)" ref={goldRef} value={goldText}
                   onChange={(e) => onGoldChange(e.target.value)}
                   onFocus={() => setGoldEditing(true)}
                   onBlur={() => setGoldEditing(false)}
@@ -1070,16 +1030,16 @@ export default function GoldCastPage() {
                 ) : null}
               </div>
               <div className="gv-field">
-                <label>Description</label>
+                <label>Notes</label>
                 <input ref={descRef} value={fNarration} onChange={(e) => setFNarration(e.target.value)}
                   onKeyDown={enterTo(saveRef)} />
               </div>
               {effectiveSessions.length > 0 ? (
                 <div className="gv-field" style={{ marginBottom: 0 }}>
-                  <label>Counter session</label>
+                  <label>Counter</label>
                   <div onKeyDown={pickerEnterNext}>
                     <SearchSelect
-                      ariaLabel="Counter session"
+                      ariaLabel="Counter"
                       placeholder="No counter movement"
                       emptyText="No counter found"
                       value={fSessionId}
@@ -1099,16 +1059,16 @@ export default function GoldCastPage() {
 
             <div className="gv-gc-savebox">
               <button ref={saveRef} type="button" className="gv-btn" disabled={busy} onClick={() => void saveTransaction()}>
-                {busy ? <><VaultWheel size="sm" /> Saving…</> : 'Save Transaction'}
+                {busy ? <><VaultWheel size="sm" /> Saving…</> : 'Save'}
               </button>
               <button type="button" disabled={busy} onClick={() => void saveDraft()}
                 style={{ display: 'block', margin: '0.6rem auto 0', background: 'none', border: 0, color: 'var(--gv-accent-strong)', font: 'inherit', fontWeight: 600, cursor: 'pointer', textDecoration: 'underline' }}>
-                {editingId ? 'Save changes' : 'Save as draft'}
+                {editingId ? 'Save Draft' : 'Draft'}
               </button>
               {editingId && (
                 <button type="button" disabled={busy} onClick={cancelEdit}
                   style={{ display: 'block', margin: '0.35rem auto 0', background: 'none', border: 0, color: 'var(--gv-muted)', font: 'inherit', cursor: 'pointer' }}>
-                  Cancel edit
+                  Cancel
                 </button>
               )}
             </div>
@@ -1368,7 +1328,7 @@ export default function GoldCastPage() {
                 {returnSessions.length > 0 ? (
                   <div onKeyDown={pickerEnterNext}>
                     <SearchSelect
-                      ariaLabel="Counter session"
+                      ariaLabel="Counter"
                       placeholder="No counter movement"
                       emptyText="No counter found"
                       value={returnSessionId}

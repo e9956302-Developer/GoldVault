@@ -79,3 +79,46 @@ describe('gold-rates tenant isolation', () => {
     expect(insert.params[1]).toBe('br-1');
   });
 });
+
+describe('gold-rates current: own-branch operational prefill (16 Dec 2026)', () => {
+  // Branch staff with a transaction right but NO gold_rate.view.
+  const staff: any = {
+    employeeId: 'emp-1', companyId: 'co-1', branchId: 'br-1', homeBranchId: 'br-1',
+    assignedBranches: [{ id: 'br-1', code: '01', name: 'Main', isPrimary: true }],
+    sessionId: 's1', deviceId: null, isPlatform: false, roles: ['Cashier'],
+    rights: ['gold_cast.create'], modules: [], pages: [], totpPending: false,
+  };
+  const rateDb = () => fakeDb(() => [{ id: 'r1', rate: '8500' }]);
+
+  it('branch staff read their own branch current rate without gold_rate.view', async () => {
+    await expect(service(rateDb()).current(staff)).resolves.toMatchObject({ rate: '8500' });
+    await expect(service(rateDb()).current(staff, 'br-1')).resolves.toMatchObject({ rate: '8500' });
+  });
+
+  it('another branch still requires gold_rate.view, and is refused for branch staff even with it', async () => {
+    await expect(service(rateDb()).current(staff, 'br-2'))
+      .rejects.toThrow('Missing right: gold_rate.view');
+    const staffWithView = { ...staff, rights: ['gold_cast.create', 'gold_rate.view'] };
+    await expect(service(rateDb()).current(staffWithView, 'br-2'))
+      .rejects.toThrow('not your branch');
+  });
+
+  it('a point-in-time read and history still require gold_rate.view', async () => {
+    await expect(service(rateDb()).current(staff, undefined, '2026-12-01'))
+      .rejects.toThrow('Missing right: gold_rate.view');
+    await expect(service(rateDb()).current(staff, 'br-1', '2026-12-01'))
+      .rejects.toThrow('Missing right: gold_rate.view');
+    await expect(service(rateDb()).history(staff, {}))
+      .rejects.toThrow('Missing right: gold_rate.view');
+  });
+
+  it('management accounts keep requiring gold_rate.view (Owner * passes)', async () => {
+    const manager: any = {
+      ...staff, roles: ['Manager'], rights: ['company_admin.manage'],
+    };
+    await expect(service(rateDb()).current(manager)).rejects.toThrow('Missing right: gold_rate.view');
+    await expect(service(rateDb()).current(manager, 'br-2')).rejects.toThrow('Missing right: gold_rate.view');
+    // Owner naming another branch: '*' is a management right, passes.
+    await expect(service(rateDb()).current(owner, 'br-2')).resolves.toMatchObject({ rate: '8500' });
+  });
+});

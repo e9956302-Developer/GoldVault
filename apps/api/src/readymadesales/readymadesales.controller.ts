@@ -26,7 +26,7 @@ class CreateSaleDto {
   @IsOptional() @IsString() partyId?: string;
   @IsOptional() @IsString() customerName?: string;
   @IsDateString() docDate: string;
-  @IsNumberString() goldRate: string;
+  @IsOptional() @IsNumberString() goldRate?: string; // omitted/blank = branch gold rate
   @IsOptional() @IsNumberString() receivedAmount?: string;
   @IsOptional() @IsString() counterSessionId?: string;
   @IsOptional() @IsString() narration?: string;

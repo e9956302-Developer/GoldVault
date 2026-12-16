@@ -15,6 +15,8 @@ import { NumericInput } from '@/components/numeric-input';
 import { SearchSelect } from '@/components/search-select';
 import { numericFieldErrors } from '@/lib/numeric';
 import { VaultWheel, WaitState } from '@/components/vault-wheel';
+import { NO_BRANCH_MESSAGE, preferredBranchId, type MeBranchInfo } from '@/lib/assigned-branch';
+import { BranchReadOnlyInput } from '@/components/branch-selector';
 
 // Openings (spec 9.11, Gate 0): load a branch's starting position — party
 // gold/cash balances (Opening Balance, OB) and product stock (Opening Stock,
@@ -140,7 +142,7 @@ interface SectionShared {
 }
 
 export default function OpeningsPage() {
-  const [branchInvalid, setBranchInvalid] = useState(false);
+  const [noBranch, setNoBranch] = useState(false);
   const [branches, setBranches] = useState<Branch[] | null>(null);
   const [branchId, setBranchId] = useState('');
   const [allBal, setAllBal] = useState<DocRow[]>([]);
@@ -183,20 +185,20 @@ export default function OpeningsPage() {
 
   const loadAll = useCallback(async (keepBranch?: string): Promise<Branch | undefined> => {
     try {
-      const [profile, bal, stock] = await Promise.all([
+      const [profile, bal, stock, me] = await Promise.all([
         api<{ branches: Branch[] }>('/company/profile'),
         api<DocRow[]>('/openings/balance'),
         api<DocRow[]>('/openings/stock'),
+        api<MeBranchInfo>('/auth/me').catch(() => null),
       ]);
-      setBranches(profile.branches);
       setAllBal(bal);
       setAllStock(stock);
-      const wanted = keepBranch ?? branchId;
-      let selected = profile.branches.find((b) => b.id === wanted);
-      if (!selected) {
-        selected = profile.branches.find((b) => !b.is_opened) ?? profile.branches[0];
-        if (selected) setBranchId(selected.id);
-      }
+      // Single-branch employee: openings are for the fixed branch only.
+      const fixedId = preferredBranchId(me, profile.branches);
+      const selected = profile.branches.find((b) => b.id === (keepBranch || fixedId));
+      setBranches(selected ? [selected] : []);
+      setNoBranch(!selected);
+      if (selected) setBranchId(selected.id);
       return selected;
     } catch (err: any) { setError(err.message); return undefined; }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -235,7 +237,7 @@ export default function OpeningsPage() {
   const hasPostedStock = stockDocs.some((d) => d.status === 'posted');
   const opened = hasPostedBal && hasPostedStock;
 
-  const shared: SectionShared | null = branch ? { branch, branchPickerInvalid: branchInvalid, busy, setBusy, notify, fail, reload, onFormOpenChange: reportFormOpen } : null;
+  const shared: SectionShared | null = branch ? { branch, branchPickerInvalid: false, busy, setBusy, notify, fail, reload, onFormOpenChange: reportFormOpen } : null;
 
   return (
     <div>
@@ -243,23 +245,14 @@ export default function OpeningsPage() {
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
       {!branches && <WaitState size="md" />}
-      {branches && branches.length === 0 && <p className="gv-muted">No branches yet.</p>}
+      {noBranch && <p className="gv-error">{NO_BRANCH_MESSAGE}</p>}
 
       {branch && shared && (
         <>
           <div className="gv-field" style={{ maxWidth: '28rem' }}>
             <label>Branch</label>
             <div ref={(el) => { branchSelectRef.current = el?.querySelector('input') ?? null; }} onKeyDown={pickerEnterNext}>
-              <SearchSelect
-                ariaLabel="Branch"
-                placeholder="Select branch…"
-                emptyText="No branch found"
-                allowClear={false}
-                value={branchId}
-                options={branches!.map((b) => ({ id: b.id, label: `${b.code} - ${b.name}${b.is_opened ? ' — Opened' : ' — Not opened'}`, searchText: `${b.code ?? ''} ${b.name}` }))}
-                onChange={(id) => { setBranchId(id); setBalDeleted(null); setStockDeleted(null); setNotice(''); setError(''); }}
-                onInvalidChange={setBranchInvalid}
-              />
+              <BranchReadOnlyInput branches={branches ?? []} value={branchId} ariaLabel="Branch" />
             </div>
           </div>
 

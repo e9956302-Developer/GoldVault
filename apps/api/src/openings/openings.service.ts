@@ -6,6 +6,7 @@ import { NumberingService } from '../numbering/numbering.service';
 import { PostingService } from '../posting/posting.service';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
+import { branchScopeForList, resolveAccountBranch } from '../auth/branch-resolution';
 import { vDec, vDocDate, vNonNeg } from '../common/validate';
 import { assertReferencesLive, lineReferences, ref, refs } from '../posting/deleted-reference.guard';
 
@@ -97,6 +98,9 @@ export class OpeningsService {
 
   async createBalanceDoc(user: AuthedUser, dto: { branchId: string; asOfDate: string; isAdjustment?: boolean; adjustmentReason?: string; lines: BalanceLine[] }) {
     requireRight(user, 'openings.manage');
+    // Single branch (owner, 16 Dec 2026): branch staff act only in
+    // their one branch — a different client-sent branchId is refused.
+    dto.branchId = resolveAccountBranch(user, dto.branchId);
     this.validateBalanceLines(dto);
     return this.db.withTenant(user.companyId, async (client) => {
       await assertReferencesLive(client, user.companyId, [
@@ -218,6 +222,9 @@ export class OpeningsService {
 
   async createStockDoc(user: AuthedUser, dto: { branchId: string; asOfDate: string; isAdjustment?: boolean; adjustmentReason?: string; lines: StockLine[] }) {
     requireRight(user, 'openings.manage');
+    // Single branch (owner, 16 Dec 2026): branch staff act only in
+    // their one branch — a different client-sent branchId is refused.
+    dto.branchId = resolveAccountBranch(user, dto.branchId);
     this.validateStockLines(dto);
     return this.db.withTenant(user.companyId, async (client) => {
       await assertReferencesLive(client, user.companyId, [
@@ -300,6 +307,7 @@ export class OpeningsService {
   }
 
   async listBalanceDocs(user: AuthedUser, filter: { branchId?: string; status?: string; deleted?: boolean } = {}) {
+    const branchId = branchScopeForList(user, filter.branchId);
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT d.id, d.branch_id, d.company_doc_no, d.branch_serial_no, d.as_of_date, d.status, d.is_adjustment,
@@ -312,13 +320,14 @@ export class OpeningsService {
             AND ($3::boolean AND d.deleted_at IS NOT NULL OR NOT $3::boolean AND d.deleted_at IS NULL)
             AND ($1::uuid IS NULL OR d.branch_id = $1) AND ($2::text IS NULL OR d.status = $2)
           ORDER BY d.created_at DESC`,
-        [filter.branchId ?? null, filter.status ?? null, !!filter.deleted, user.companyId],
+        [branchId, filter.status ?? null, !!filter.deleted, user.companyId],
       );
       return res.rows;
     });
   }
 
   async listStockDocs(user: AuthedUser, filter: { branchId?: string; status?: string; deleted?: boolean } = {}) {
+    const branchId = branchScopeForList(user, filter.branchId);
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT d.id, d.branch_id, d.company_doc_no, d.branch_serial_no, d.as_of_date, d.status, d.is_adjustment,
@@ -331,7 +340,7 @@ export class OpeningsService {
             AND ($3::boolean AND d.deleted_at IS NOT NULL OR NOT $3::boolean AND d.deleted_at IS NULL)
             AND ($1::uuid IS NULL OR d.branch_id = $1) AND ($2::text IS NULL OR d.status = $2)
           ORDER BY d.created_at DESC`,
-        [filter.branchId ?? null, filter.status ?? null, !!filter.deleted, user.companyId],
+        [branchId, filter.status ?? null, !!filter.deleted, user.companyId],
       );
       return res.rows;
     });

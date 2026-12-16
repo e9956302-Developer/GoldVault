@@ -6,6 +6,7 @@ import { PostingService } from '../posting/posting.service';
 import { dIsZero, dNeg, GOLD_SCALE } from '../posting/dec';
 import { AuthedUser } from '../auth/auth.types';
 import { hasRight, requireRight } from '../auth/rights';
+import { resolveAccountBranch } from '../auth/branch-resolution';
 import { assertCounterSessionLive, assertReferencesLive, lineReferences, ref, refs } from '../posting/deleted-reference.guard';
 import { vDec, vDocDate, vNonNeg, vPositive } from '../common/validate';
 
@@ -86,6 +87,10 @@ export class TransfersService {
 
   async create(user: AuthedUser, dto: any) {
     requireRight(user, 'inter_branch_transfer.create');
+    // Single branch (owner, 16 Dec 2026): branch staff dispatch only
+    // FROM their one branch; the destination may be any same-company
+    // branch. Management accounts may name any from-branch.
+    dto.fromBranchId = resolveAccountBranch(user, dto.fromBranchId);
     this.assertTransferInput(dto);
     return this.db.withTenant(user.companyId, async (client) => {
       await this.assertBranches(client, user.companyId, [dto.fromBranchId, dto.toBranchId]);
@@ -373,7 +378,8 @@ export class TransfersService {
 
   /** Session validation shared by create and draft edit: both sessions
    *  exist, are open, and belong to one branch. Returns that branch id. */
-  private async counterTransferBranch(client: any, companyId: string, dto: any, requireOpen = true): Promise<string> {
+  private async counterTransferBranch(client: any, user: AuthedUser, dto: any, requireOpen = true): Promise<string> {
+    const companyId = user.companyId;
     await assertCounterSessionLive(client, companyId, dto.fromSessionId);
     await assertCounterSessionLive(client, companyId, dto.toSessionId);
     // Both sessions must belong to the caller's company (and to a branch and
@@ -391,6 +397,9 @@ export class TransfersService {
     const [from, to] = dto.fromSessionId === sessions.rows[0].id
       ? [sessions.rows[0], sessions.rows[1]] : [sessions.rows[1], sessions.rows[0]];
     if (from.branch_id !== to.branch_id) throw new BadRequestException('Counter transfers stay within one branch (spec 9.5)');
+    // Single branch: branch staff transfer only between their own
+    // branch's counters.
+    resolveAccountBranch(user, from.branch_id);
     if (requireOpen && (from.closed_at || to.closed_at)) throw new BadRequestException('Both counter sessions must be open');
     return from.branch_id;
   }
@@ -399,7 +408,7 @@ export class TransfersService {
     requireRight(user, 'counter_transfer.create');
     this.assertCounterTransferInput(dto);
     return this.db.withTenant(user.companyId, async (client) => {
-      const branchId = await this.counterTransferBranch(client, user.companyId, dto);
+      const branchId = await this.counterTransferBranch(client, user, dto);
       await this.assertCorrectsDocument(client, user.companyId, dto.correctsDocumentId);
       const doc = await client.query(
         `INSERT INTO counter_transfer_documents (company_id, branch_id, from_session_id, to_session_id, doc_date,
@@ -424,7 +433,7 @@ export class TransfersService {
       if (doc.status !== 'draft') throw new BadRequestException('Only a draft can be posted');
       // Re-verify the stored sessions still belong to this company/branch
       // before moving counter position (open-ness is a create/edit rule).
-      const sessionBranchId = await this.counterTransferBranch(client, user.companyId,
+      const sessionBranchId = await this.counterTransferBranch(client, user,
         { fromSessionId: doc.from_session_id, toSessionId: doc.to_session_id }, false);
       if (sessionBranchId !== doc.branch_id) throw new BadRequestException('Counter sessions do not belong to the document branch');
       await assertReferencesLive(client, user.companyId, [ref('branch', doc.branch_id)]);
@@ -508,7 +517,7 @@ export class TransfersService {
     this.assertCounterTransferInput(dto);
     return this.db.withTenant(user.companyId, async (client) => {
       await this.loadDraftCounterTransfer(client, user.companyId, id);
-      const branchId = await this.counterTransferBranch(client, user.companyId, dto);
+      const branchId = await this.counterTransferBranch(client, user, dto);
       await this.assertCorrectsDocument(client, user.companyId, dto.correctsDocumentId);
       await client.query(
         `UPDATE counter_transfer_documents

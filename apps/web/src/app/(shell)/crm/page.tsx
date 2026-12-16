@@ -16,9 +16,10 @@ import {
   ListEmpty, ListLoading, ToneBadge,
 } from '@/components/record-actions';
 import { NumericInput } from '@/components/numeric-input';
-import { SearchSelect } from '@/components/search-select';
 import { numericFieldErrors } from '@/lib/numeric';
 import { VaultWheel } from '@/components/vault-wheel';
+import { NO_BRANCH_MESSAGE, preferredBranchId, type MeBranchInfo } from '@/lib/assigned-branch';
+import { BranchReadOnlyInput } from '@/components/branch-selector';
 
 // CRM — Reminders & Messages (spec 9.9). Everything is generated from data
 // the system already holds. Until the company connects its own WhatsApp/SMS
@@ -138,7 +139,6 @@ export default function CrmPage() {
   // Owner summary
   const [branches, setBranches] = useState<Branch[]>([]);
   const [sumBranch, setSumBranch] = useState('');
-  const [sumBranchInvalid, setSumBranchInvalid] = useState(false);
   const [sumDate, setSumDate] = useState(today());
   const [summary, setSummary] = useState<any | null>(null);
   const [sumBusy, setSumBusy] = useState(false);
@@ -185,7 +185,10 @@ export default function CrmPage() {
       try {
         const profile = await api<any>('/company/profile');
         setBranches(profile.branches ?? []);
-        if (profile.branches?.[0]) setSumBranch(profile.branches[0].id);
+        // Single-branch employee: the summary is for the fixed branch.
+        const me = await api<MeBranchInfo>('/auth/me').catch(() => null);
+        const preferred = preferredBranchId(me, profile.branches ?? []);
+        if (preferred) setSumBranch(preferred);
       } catch { /* summary panel reports its own errors on use */ }
     })();
   }, [loadTemplates, loadLog, loadFollowups, loadOccasions]);
@@ -246,8 +249,7 @@ export default function CrmPage() {
   }
 
   async function loadSummary() {
-    if (sumBranchInvalid) { setError('Select a branch from the list.'); return; }
-    if (!sumBranch) { setError('Choose a branch first.'); return; }
+    if (!sumBranch) { setError(NO_BRANCH_MESSAGE); return; }
     setSumBusy(true); setError(''); setSumSent(null);
     try {
       setSummary(await api<any>(`/crm/owner-summary?branchId=${encodeURIComponent(sumBranch)}&date=${encodeURIComponent(sumDate)}`));
@@ -255,7 +257,6 @@ export default function CrmPage() {
   }
 
   async function sendSummary() {
-    if (sumBranchInvalid) { setError('Select a branch from the list.'); return; }
     { const errs = contactFieldErrors(); if (errs.length) { setError(errs.join(' ')); return; } }
     if (!summary) return;
     setSumBusy(true); setError('');
@@ -787,21 +788,13 @@ export default function CrmPage() {
         <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'end', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
           <div className="gv-field" style={{ marginBottom: 0, flex: '1 1 14rem', maxWidth: '20rem' }}>
             <label>Branch</label>
-            <SearchSelect
-              ariaLabel="Branch"
-              placeholder={branches.length === 0 ? 'No branches found' : 'Select a branch'}
-              emptyText="No branch found"
-              value={sumBranch}
-              options={branches.map((b) => ({ id: b.id, label: `${b.code} - ${b.name}`, searchText: `${b.code} ${b.name}` }))}
-              onChange={setSumBranch}
-              onInvalidChange={setSumBranchInvalid}
-            />
+            <BranchReadOnlyInput branches={branches} value={sumBranch} ariaLabel="Branch" />
           </div>
           <div className="gv-field" style={{ marginBottom: 0, width: '12rem' }}>
             <label>Date</label>
             <input type="date" value={sumDate} onChange={(e) => setSumDate(e.target.value)} />
           </div>
-          <button className="gv-btn-secondary" disabled={sumBusy || sumBranchInvalid} onClick={loadSummary}>{sumBusy ? <><VaultWheel size="sm" /> Loading…</> : 'Show summary'}</button>
+          <button className="gv-btn-secondary" disabled={sumBusy} onClick={loadSummary}>{sumBusy ? <><VaultWheel size="sm" /> Loading…</> : 'Show summary'}</button>
         </div>
         {summary && (
           <>
@@ -831,7 +824,7 @@ export default function CrmPage() {
                   {CHANNELS.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
                 </select>
               </div>
-              <button className="gv-btn-secondary" disabled={sumBusy || !sumRecipient || sumBranchInvalid} onClick={() => setPendingConfirm({
+              <button className="gv-btn-secondary" disabled={sumBusy || !sumRecipient} onClick={() => setPendingConfirm({
                 title: 'Queue this summary message?',
                 impact: `Owner daily summary for ${branches.find((b) => b.id === sumBranch)?.name ?? 'the chosen branch'}, ${fmtDate(sumDate)}, to ${sumRecipient} by ${channelLabel(sumChannel)} — sales ${summary?.sales?.n ?? 0} bills · Rs ${fmtRs(summary?.sales?.amount)}, cash in hand Rs ${fmtRs(summary?.cashInHand?.cash)}, gold in hand ${Number(summary?.cashInHand?.gold ?? 0).toFixed(3)} g.`,
                 confirmLabel: 'Queue summary message',

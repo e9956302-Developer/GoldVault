@@ -7,6 +7,7 @@ import { repairDeltas } from '../posting/repair.formula';
 import { dNeg, MONEY_SCALE } from '../posting/dec';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
+import { resolveAccountBranch } from '../auth/branch-resolution';
 import { assertCounterSessionLive, assertReferencesLive, ref, refs } from '../posting/deleted-reference.guard';
 import { vDocDate, vNonNeg } from '../common/validate';
 import { NotificationsService, NotificationRow } from '../notifications/notifications.service';
@@ -96,10 +97,12 @@ export class RepairsService {
     dto.grossWeightIntake = vNonNeg(dto.grossWeightIntake, 'Intake weight');
     dto.estimatedCharges = vNonNeg(dto.estimatedCharges, 'Estimated charges');
     return this.db.withTenant(user.companyId, async (client) => {
-      // Optional branch defaults to the caller's own branch; either way it
-      // (and the party) must belong to the caller's company — checked
-      // before a document number is allocated against it.
-      const branchId = dto.branchId ?? user.branchId;
+      // Single branch (owner, 16 Dec 2026): branch staff act on their
+      // one branch — a different client-sent branchId is refused 403;
+      // management accounts may name a same-company branch. Either way
+      // it (and the party) must belong to the caller's company —
+      // checked before a document number is allocated against it.
+      const branchId = resolveAccountBranch(user, dto.branchId);
       const branchCode = await this.assertBranchOwned(client, user, branchId);
       await this.assertPartyOwned(client, user, dto.partyId);
       const numbers = await this.numbering.allocate(client, {

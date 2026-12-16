@@ -2,8 +2,8 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthedUser } from '../auth/auth.types';
-import { resolveAccountBranch } from '../auth/branch-resolution';
-import { hasRight, requireRight } from '../auth/rights';
+import { isBranchManagementAccount, ownBranchId, resolveAccountBranch } from '../auth/branch-resolution';
+import { requireRight } from '../auth/rights';
 import { NotificationsService, NotificationRow } from '../notifications/notifications.service';
 import { vRate } from '../common/validate';
 
@@ -28,21 +28,36 @@ export class GoldRatesService {
   ) {}
 
   /** Resolve which branch a read/write targets, through the central
-   *  branch resolution (branch-resolution.ts): omitted = the account's
-   *  resolved branch (assigned branch even when home is NULL); a named
-   *  branch must be assigned to the account or its home branch. Naming
-   *  another branch of the same company remains a company-admin act
-   *  (the Branches page) — the queries below still prove the branch
-   *  belongs to the caller's company. */
+   *  branch resolution (branch-resolution.ts): branch staff always act
+   *  on their single branch (a different named branch is refused 403);
+   *  naming another branch of the same company remains a
+   *  management-account act (Owner / company_admin.manage / SaaS
+   *  Admin — the Branches page) — the queries below still prove the
+   *  branch belongs to the caller's company. */
   private targetBranch(user: AuthedUser, branchId?: string): string {
-    if (branchId && hasRight(user, 'company_admin.manage')) return branchId;
     return resolveAccountBranch(user, branchId);
   }
 
   /** The rate effective at a moment: latest entry with effective_at <= moment.
-   *  For a date, the moment is the end of that date. */
+   *  For a date, the moment is the end of that date.
+   *
+   *  Operational prefill (16 Dec 2026): branch staff reading the
+   *  CURRENT rate of their own single branch need no gold_rate.view —
+   *  every branch transaction form prefills from it, including for
+   *  staff who hold no gold-rate grant. Anything beyond that still
+   *  requires the view right: a point-in-time (date) read is history;
+   *  naming another branch is a management act, and management
+   *  accounts (Owner / company_admin.manage / SaaS Admin) are not
+   *  single-branch staff, so their reads — own branch or another —
+   *  keep requiring gold_rate.view (the Owner's '*' passes as a
+   *  management right). Branch staff naming another branch are
+   *  refused by targetBranch regardless of the view right. */
   async current(user: AuthedUser, branchId?: string, date?: string) {
-    requireRight(user, 'gold_rate.view');
+    const requested = branchId?.trim() ? branchId.trim() : null;
+    const own = ownBranchId(user);
+    const ownCurrent = !date && !!own && (!requested || requested === own)
+      && !isBranchManagementAccount(user);
+    if (!ownCurrent) requireRight(user, 'gold_rate.view');
     const branch = this.targetBranch(user, branchId);
     return this.db.withTenant(user.companyId, async (client) => {
       const moment = date ? `${date}T23:59:59.999Z` : new Date().toISOString();

@@ -5,8 +5,10 @@ import { NumberingService } from '../numbering/numbering.service';
 import { PostingService } from '../posting/posting.service';
 import { dAdd, dIsZero, dMul, dNeg, dRound, GOLD_SCALE, MONEY_SCALE } from '../posting/dec';
 import { vDocDate, vNonNeg, vPositive, vText } from '../common/validate';
+import { appendGoldRateAuditNote, resolveBranchGoldRate } from '../common/branch-gold-rate';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
+import { resolveAccountBranch } from '../auth/branch-resolution';
 import { assertCounterSessionLive, assertReferencesLive, ref, refs } from '../posting/deleted-reference.guard';
 
 /**
@@ -170,12 +172,20 @@ export class ExpensesService {
   // ---- Generic document engine for the two expense tables ----
   private async createDoc(user: AuthedUser, table: 'expense_documents' | 'gold_expense_documents', right: string, dto: any) {
     requireRight(user, right);
+    // Single branch (owner, 16 Dec 2026): branch staff act only in
+    // their one branch — a different client-sent branchId is refused.
+    dto.branchId = resolveAccountBranch(user, dto.branchId);
     this.validateDoc(table, dto);
     return this.db.withTenant(user.companyId, async (client) => {
       await this.assertBranchOwned(client, user.companyId, dto.branchId);
       await this.assertExpenseTypeOwned(client, user.companyId, dto.expenseTypeId);
       await this.assertCounterSessionOwned(client, user.companyId, dto.counterSessionId, dto.branchId);
       let res: any;
+      // Gold expense: omitted/blank rate defaults to the branch's latest
+      // gold rate; a differing entered rate is an audited override.
+      const rate = table === 'gold_expense_documents'
+        ? await resolveBranchGoldRate(client, { companyId: user.companyId, branchId: dto.branchId, provided: dto.goldRate })
+        : null;
       if (table === 'expense_documents') {
         res = await client.query(
           `INSERT INTO expense_documents (company_id, branch_id, expense_type_id, doc_date, description, amount, gold_weight, counter_session_id, created_by)
@@ -184,18 +194,19 @@ export class ExpensesService {
            dto.amount ?? '0', dto.goldWeight ?? '0', dto.counterSessionId ?? null, user.employeeId],
         );
       } else {
-        const amountEquivalent = dRound(dMul(dto.goldWeight ?? '0', dto.goldRate ?? '0', 10), 0);
+        const amountEquivalent = dRound(dMul(dto.goldWeight ?? '0', rate!.rate, 10), 0);
         res = await client.query(
           `INSERT INTO gold_expense_documents (company_id, branch_id, expense_type_id, doc_date, description, gold_weight, gold_rate, amount_equivalent, counter_session_id, created_by)
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
           [user.companyId, dto.branchId, dto.expenseTypeId ?? null, dto.docDate, dto.description ?? null,
-           dto.goldWeight ?? '0', dto.goldRate ?? '0', amountEquivalent, dto.counterSessionId ?? null, user.employeeId],
+           dto.goldWeight ?? '0', rate!.rate, amountEquivalent, dto.counterSessionId ?? null, user.employeeId],
         );
       }
       const id: string = res.rows[0].id;
       await this.audit.log(client, {
         companyId: user.companyId, employeeId: user.employeeId, sessionId: user.sessionId, deviceId: user.deviceId,
         entityTable: table, branchId: dto.branchId, entityId: id, action: 'create',
+        newValue: appendGoldRateAuditNote(undefined, rate),
       });
       return { id, status: 'draft' };
     });
@@ -325,6 +336,11 @@ export class ExpensesService {
       const doc = await this.loadDraftDoc(client, user.companyId, table, returnPrefix, id);
       await this.assertExpenseTypeOwned(client, user.companyId, dto.expenseTypeId);
       await this.assertCounterSessionOwned(client, user.companyId, dto.counterSessionId, doc.branch_id);
+      // Gold expense edit: omitted/blank keeps the stored rate; a
+      // provided rate differing from the branch rate is an override.
+      const rate = table === 'gold_expense_documents'
+        ? await resolveBranchGoldRate(client, { companyId: user.companyId, branchId: doc.branch_id, provided: dto.goldRate, fallback: doc.gold_rate })
+        : null;
       if (table === 'expense_documents') {
         await client.query(
           `UPDATE expense_documents SET expense_type_id = $2, doc_date = $3, description = $4, amount = $5,
@@ -334,17 +350,18 @@ export class ExpensesService {
         );
       } else {
         // amount_equivalent is recomputed with the create-time formula.
-        const amountEquivalent = dRound(dMul(dto.goldWeight ?? '0', dto.goldRate ?? '0', 10), 0);
+        const amountEquivalent = dRound(dMul(dto.goldWeight ?? '0', rate!.rate, 10), 0);
         await client.query(
           `UPDATE gold_expense_documents SET expense_type_id = $2, doc_date = $3, description = $4, gold_weight = $5,
                   gold_rate = $6, amount_equivalent = $7, counter_session_id = $8 WHERE id = $1 AND company_id = $9`,
           [id, dto.expenseTypeId ?? null, dto.docDate, dto.description ?? null,
-           dto.goldWeight ?? '0', dto.goldRate ?? '0', amountEquivalent, dto.counterSessionId ?? null, user.companyId],
+           dto.goldWeight ?? '0', rate!.rate, amountEquivalent, dto.counterSessionId ?? null, user.companyId],
         );
       }
       await this.audit.log(client, {
         companyId: user.companyId, employeeId: user.employeeId, sessionId: user.sessionId, deviceId: user.deviceId,
         entityTable: table, branchId: doc.branch_id, entityId: id, action: 'update',
+        newValue: appendGoldRateAuditNote(undefined, rate),
       });
       return { id, status: 'draft' };
     });

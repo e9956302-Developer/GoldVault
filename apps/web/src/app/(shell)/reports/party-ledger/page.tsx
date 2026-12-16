@@ -7,7 +7,7 @@ import { SearchSelect } from '@/components/search-select';
 import {
   type PartyOpt, type LedgerResult, filterGrid,
   fmtDate, fmtGold, fmtRs, fmtPair, today, monthStart,
-  useReportMessages, ReportMessages, useReportGrant, ReportGate, useReportShortcuts,
+  useBranches, useReportMessages, ReportMessages, useReportGrant, ReportGate, useReportShortcuts,
 } from '../shared';
 import { ListExportButtons } from '@/components/list-export-buttons';
 import { VaultWheel } from '@/components/vault-wheel';
@@ -21,6 +21,7 @@ import { VaultWheel } from '@/components/vault-wheel';
 export default function PartyLedgerPage() {
   const { ready, granted } = useReportGrant('reports.party_ledger');
   const { error, notice, fail, note } = useReportMessages();
+  const { branches, isManagement, fixedBranchId } = useBranches(fail);
   const [parties, setParties] = useState<PartyOpt[]>([]);
   const [partyId, setPartyId] = useState('');
   const [partyInvalid, setPartyInvalid] = useState(false);
@@ -62,7 +63,7 @@ export default function PartyLedgerPage() {
   ].join(' '));
 
   const criteria = [
-    'All branches',
+    isManagement === false && fixedBranchId ? `Branch: ${branches.find((b) => b.id === fixedBranchId)?.name ?? ''}` : 'All branches',
     ledger ? `Party: ${ledger.party.name}` : '',
     ledger ? `From: ${fmtDate(ledger.from)}` : '',
     ledger ? `To: ${fmtDate(ledger.to)}` : '',

@@ -14,7 +14,9 @@
 // loads, so focus lands after the form is populated, not before.
 // ConfirmDialog also uses firstEditableField for its initial focus,
 // so an edit form opened as a pop-up follows the same rule.
-// A surface can opt a field out with data-gv-no-edit-focus.
+// A surface can opt a field out with data-gv-no-edit-focus; an Edit
+// control carrying it (e.g. Gold Cast cart-line Edit, whose page focuses
+// the Product field itself) does not arm the generic first-field focus.
 
 export const EDITABLE_SELECTOR = [
   'input:not([type="hidden"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="image"]):not([type="file"])',
@@ -149,6 +151,7 @@ export function editTriggerFrom(target: EventTarget | null): HTMLElement | null 
   const control = el.closest<HTMLElement>('button, a[href], [role="button"]');
   if (!control) return null;
   if (asField(control).disabled || control.hasAttribute('disabled')) return null;
+  if (control.hasAttribute('data-gv-no-edit-focus')) return null;
   if (control.hasAttribute('data-gv-edit-focus')) return control;
   const action = control.getAttribute('data-action');
   // Rename and Update-rate open the same kind of inline edit form.

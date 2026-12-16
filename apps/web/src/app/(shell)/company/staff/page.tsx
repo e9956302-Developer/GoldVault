@@ -48,7 +48,8 @@ interface StaffPermissions {
 
 const inputStyle: React.CSSProperties = { padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' };
 
-// Staff Accounts (Company Admin): create with roles + branch assignments,
+// Staff Accounts (Company Admin): create with roles + exactly one branch
+// (single-branch employee, owner ruling 16 Dec 2026; Owner exempt),
 // edit, activate/deactivate, reset password, per-user rights overrides
 // (grant/revoke on top of role rights), delete with reason, restore.
 export default function CompanyStaffPage() {
@@ -60,10 +61,8 @@ export default function CompanyStaffPage() {
   const [showDeleted, setShowDeleted] = useState(false);
   const [form, setForm] = useState({ name: '', loginEmail: '', password: '', homeBranchId: '' });
   const [createRoles, setCreateRoles] = useState<string[]>([]);
-  const [createBranches, setCreateBranches] = useState<string[]>([]);
   const [editing, setEditing] = useState<Staff | null>(null);
   const [editRoles, setEditRoles] = useState<string[]>([]);
-  const [editBranches, setEditBranches] = useState<string[]>([]);
   const [overrides, setOverrides] = useState<Override[]>([]);
   const [newOverride, setNewOverride] = useState({ right_key: '', effect: 'grant' });
   const [resetId, setResetId] = useState<string | null>(null);
@@ -103,7 +102,6 @@ export default function CompanyStaffPage() {
       // Drop stale branch selections that are not in this company's
       // branch list (e.g. picked before the list was company-scoped).
       const own = new Set(b.map((x) => x.id));
-      setCreateBranches((prev) => prev.filter((id) => own.has(id)));
       setForm((prev) => (prev.homeBranchId && !own.has(prev.homeBranchId) ? { ...prev, homeBranchId: '' } : prev));
     } catch (err: any) { setError(err.message); }
   }, []);
@@ -111,10 +109,20 @@ export default function CompanyStaffPage() {
   useEffect(() => { load(showDeleted); }, [load, showDeleted]);
 
   const branchName = (id: string | null) => branches.find((b) => b.id === id)?.name ?? '—';
+  // The employee's single branch: home branch, else the primary/first
+  // assigned branch (a Manager may have an assignment with no home).
+  const singleBranchId = (s: Staff) =>
+    (s.home_branch_id && branches.some((b) => b.id === s.home_branch_id) ? s.home_branch_id : null)
+    ?? s.branches.find((b) => b.is_primary && branches.some((x) => x.id === b.id))?.id
+    ?? s.branches.find((b) => branches.some((x) => x.id === b.id))?.id
+    ?? null;
+  const singleBranchName = (s: Staff) => branchName(singleBranchId(s));
+  const isOwnerRoleSelected = (roleIds: string[]) =>
+    roles.some((r) => r.name === 'Owner' && roleIds.includes(r.id));
 
   const pager = useRecordPager(rows ?? [], (s) => [
     s.full_name, s.login_email ?? '', s.roles.map((r) => r.name).join(' '),
-    s.branches.map((b) => b.name).join(' '), branchName(s.home_branch_id),
+    s.branches.map((b) => b.name).join(' '), singleBranchName(s),
     showDeleted ? 'Deleted' : s.is_active ? 'Active staff-active' : 'Inactive staff-inactive',
     s.totp_enrolled ? 'totp-enrolled' : 'totp-not-enrolled', s.delete_reason ?? '',
   ].join(' '));
@@ -124,7 +132,8 @@ export default function CompanyStaffPage() {
   async function create(e: React.FormEvent) {
     e.preventDefault();
     { const errs = contactFieldErrors(); if (errs.length) { setError(errs.join(' ')); return; } }
-    if (createHomeBranchInvalid) { setError('Select a home branch from the list.'); return; }
+    if (createHomeBranchInvalid) { setError('Select a branch from the list.'); return; }
+    if (!form.homeBranchId && !isOwnerRoleSelected(createRoles)) { setError('Branch is required — each employee belongs to a single branch.'); return; }
     if (!form.name.trim()) { setError('Full name is required.'); return; }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.loginEmail.trim())) { setError('Login email must be a valid email address.'); return; }
     setBusy(true); setError(''); setNotice('');
@@ -133,12 +142,17 @@ export default function CompanyStaffPage() {
         method: 'POST',
         body: JSON.stringify({
           name: form.name, loginEmail: form.loginEmail, password: form.password,
-          roleIds: createRoles, branchIds: createBranches,
-          homeBranchId: form.homeBranchId || createBranches[0] || undefined,
+          roleIds: createRoles,
+          // Single branch: branchId is the contract; branchIds (array of
+          // one) + homeBranchId kept for the existing API until the
+          // single-branch API deploy lands together with this web build.
+          branchId: form.homeBranchId || undefined,
+          branchIds: form.homeBranchId ? [form.homeBranchId] : [],
+          homeBranchId: form.homeBranchId || undefined,
         }),
       });
       setForm({ name: '', loginEmail: '', password: '', homeBranchId: '' });
-      setCreateRoles([]); setCreateBranches([]);
+      setCreateRoles([]);
       setNotice('Staff account created.');
       load(showDeleted);
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
@@ -160,9 +174,8 @@ export default function CompanyStaffPage() {
 
   async function startEdit(s: Staff) {
     setDetailsId(null);
-    setEditing({ ...s, home_branch_id: s.home_branch_id && branches.some((b) => b.id === s.home_branch_id) ? s.home_branch_id : null });
+    setEditing({ ...s, home_branch_id: singleBranchId(s) });
     setEditRoles(s.roles.map((r) => r.id));
-    setEditBranches(s.branches.map((b) => b.id).filter((id) => branches.some((b) => b.id === id)));
     setError(''); setNotice('');
     setTab('create');
     setPermData(null); setOverrides([]); setBaselineOverrides([]);
@@ -173,7 +186,8 @@ export default function CompanyStaffPage() {
   async function saveEdit(e: React.FormEvent) {
     e.preventDefault();
     if (!editing) return;
-    if (editHomeBranchInvalid) { setError('Select a home branch from the list.'); return; }
+    if (editHomeBranchInvalid) { setError('Select a branch from the list.'); return; }
+    if (!editing.home_branch_id && !isOwnerRoleSelected(editRoles)) { setError('Branch is required — each employee belongs to a single branch.'); return; }
     if (!editing.full_name.trim()) { setError('Full name is required.'); return; }
     setBusy(true); setError(''); setNotice('');
     try {
@@ -184,7 +198,11 @@ export default function CompanyStaffPage() {
       await api(`/company/staff/${editing.id}/roles`, { method: 'PUT', body: JSON.stringify({ roleIds: editRoles }) });
       await api(`/company/staff/${editing.id}/branches`, {
         method: 'PUT',
-        body: JSON.stringify({ branchIds: editBranches, primaryBranchId: editing.home_branch_id ?? editBranches[0] ?? undefined }),
+        body: JSON.stringify({
+          branchId: editing.home_branch_id ?? undefined,
+          branchIds: editing.home_branch_id ? [editing.home_branch_id] : [],
+          primaryBranchId: editing.home_branch_id ?? undefined,
+        }),
       });
       setNotice('Staff account updated.');
       setEditing(null);
@@ -371,10 +389,10 @@ export default function CompanyStaffPage() {
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(14rem, 100%), 1fr))', gap: '0 1rem' }}>
               <div className="gv-field"><label>Full name</label><input ref={editNameRef} required value={editing.full_name} onChange={(e) => setEditing({ ...editing, full_name: e.target.value })} /></div>
               <div className="gv-field">
-                <label>Home branch</label>
+                <label>Branch</label>
                 <SearchSelect
-                  ariaLabel="Home branch"
-                  placeholder="No home branch"
+                  ariaLabel="Branch"
+                  placeholder="Select branch…"
                   emptyText="No branch found"
                   value={editing.home_branch_id ?? ''}
                   options={branches.map((b) => ({ id: b.id, label: `${b.code} - ${b.name}`, searchText: `${b.code} ${b.name}` }))}
@@ -390,10 +408,6 @@ export default function CompanyStaffPage() {
             <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
               {roles.map((r) => <span key={r.id}>{checkRow(editRoles.includes(r.id), () => toggleIn(editRoles, r.id, setEditRoles), r.name)}</span>)}
               {roles.length === 0 && <span className="gv-muted">No roles yet — create them on the Roles &amp; Permissions page.</span>}
-            </div>
-            <p style={{ margin: '0 0 0.4rem' }}><strong>Branches this person may work at</strong></p>
-            <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
-              {branches.map((b) => <span key={b.id}>{checkRow(editBranches.includes(b.id), () => toggleIn(editBranches, b.id, setEditBranches), `${b.name} [${b.code}]`)}</span>)}
             </div>
             <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
               <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? <><VaultWheel size="sm" /> Saving…</> : 'Save changes'}</button>
@@ -451,10 +465,10 @@ export default function CompanyStaffPage() {
               <div className="gv-field"><label>Login email</label><ContactInput kind="email" label="Login email" required value={form.loginEmail} onChange={(e) => setForm((f) => ({ ...f, loginEmail: e.target.value }))} /></div>
               <div className="gv-field"><label>Password (min 8 characters)</label><input required type="password" value={form.password} onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))} /></div>
               <div className="gv-field">
-                <label>Home branch</label>
+                <label>Branch</label>
                 <SearchSelect
-                  ariaLabel="Home branch"
-                  placeholder="First assigned branch"
+                  ariaLabel="Branch"
+                  placeholder="Select branch…"
                   emptyText="No branch found"
                   value={form.homeBranchId}
                   options={branches.map((b) => ({ id: b.id, label: `${b.code} - ${b.name}`, searchText: `${b.code} ${b.name}` }))}
@@ -467,10 +481,6 @@ export default function CompanyStaffPage() {
             <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
               {roles.map((r) => <span key={r.id}>{checkRow(createRoles.includes(r.id), () => toggleIn(createRoles, r.id, setCreateRoles), r.name)}</span>)}
               {roles.length === 0 && <span className="gv-muted">No roles yet — create them on the Roles &amp; Permissions page.</span>}
-            </div>
-            <p style={{ margin: '0 0 0.4rem' }}><strong>Branches this person may work at</strong></p>
-            <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
-              {branches.map((b) => <span key={b.id}>{checkRow(createBranches.includes(b.id), () => toggleIn(createBranches, b.id, setCreateBranches), `${b.name} [${b.code}]`)}</span>)}
             </div>
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? <><VaultWheel size="sm" /> Creating…</> : 'Add staff account'}</button>
           </form>
@@ -525,7 +535,7 @@ export default function CompanyStaffPage() {
             columns={[
               { header: 'Employee', value: (s) => `${s.full_name}${s.login_email ? ` (${s.login_email})` : ''}`, width: 36 },
               { header: 'Status', value: (s) => (showDeleted ? 'Deleted' : s.is_active ? 'Active' : 'Inactive'), width: 12 },
-              { header: 'Branch', value: (s) => branchName(s.home_branch_id), width: 22 },
+              { header: 'Branch', value: (s) => singleBranchName(s), width: 22 },
               { header: 'Role', value: (s) => s.roles.map((r) => r.name).join(', ') || null, width: 26 },
               { header: 'Authenticator', value: (s) => (s.totp_enrolled ? 'Enrolled' : 'Not enrolled'), width: 16 },
             ]}
@@ -552,7 +562,7 @@ export default function CompanyStaffPage() {
                     />
                   )}
                 </td>
-                <td>{branchName(s.home_branch_id)}</td>
+                <td>{singleBranchName(s)}</td>
                 <td>{s.roles.map((r) => r.name).join(', ') || '—'}</td>
                 <td style={{ whiteSpace: 'nowrap' }}>
                   {s.totp_enrolled ? <ToneBadge tone="ok">Enrolled</ToneBadge> : <ToneBadge tone="muted">Not enrolled</ToneBadge>}
@@ -601,8 +611,7 @@ export default function CompanyStaffPage() {
                   <span><span className="gv-muted">Employee: </span>{detailsStaff.full_name}</span>
                   <span><span className="gv-muted">Login email: </span>{detailsStaff.login_email ?? '—'}</span>
                   <span><span className="gv-muted">Status: </span>{showDeleted ? 'Deleted' : detailsStaff.is_active ? 'Active' : 'Inactive'}</span>
-                  <span><span className="gv-muted">Home branch: </span>{branchName(detailsStaff.home_branch_id)}</span>
-                  <span><span className="gv-muted">Branches: </span>{detailsStaff.branches.map((b) => b.name).join(', ') || '—'}</span>
+                  <span><span className="gv-muted">Branch: </span>{singleBranchName(detailsStaff)}</span>
                   <span><span className="gv-muted">Roles: </span>{detailsStaff.roles.map((r) => r.name).join(', ') || '—'}</span>
                   <span><span className="gv-muted">Authenticator: </span>{detailsStaff.totp_enrolled ? 'Enrolled' : 'Not enrolled'}</span>
                   <span><span className="gv-muted">Last sign-in: </span>{detailsStaff.last_login_at ? new Date(detailsStaff.last_login_at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : 'Never'}</span>

@@ -1,7 +1,7 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { AuthGuard } from './auth.guard';
-import { NO_BRANCH_MESSAGE, resolveAccountBranch } from './branch-resolution';
+import { NO_BRANCH_MESSAGE, WRONG_BRANCH_MESSAGE, resolveAccountBranch } from './branch-resolution';
 import { GoldCastService } from '../goldcast/goldcast.service';
 import { GoldCastJewelleryService } from '../goldcastjewellery/goldcastjewellery.service';
 import { JewelleryOrderService } from '../jewelleryorder/jewelleryorder.service';
@@ -57,21 +57,41 @@ describe('resolveAccountBranch', () => {
     })).toBe('br-second');
   });
 
-  it('requested branch must be assigned or the home branch', () => {
-    expect(resolveAccountBranch(manager, 'br-second')).toBe('br-second');
+  it('single branch: own branch accepted, any other refused 403', () => {
+    // Owner ruling 16 Dec 2026: an employee belongs to a single
+    // branch. Even a legacy second assignment row (pre-0067 data)
+    // does not make another branch workable.
+    expect(resolveAccountBranch(manager, 'br-main')).toBe('br-main');
+    expect(() => resolveAccountBranch(manager, 'br-second'))
+      .toThrow(WRONG_BRANCH_MESSAGE);
     const homeOnly: any = {
       ...manager, branchId: 'br-home', homeBranchId: 'br-home', assignedBranches: [MAIN],
     };
     expect(resolveAccountBranch(homeOnly, 'br-home')).toBe('br-home');
     expect(() => resolveAccountBranch(manager, 'br-other'))
-      .toThrow('That branch is not assigned to your account');
+      .toThrow(WRONG_BRANCH_MESSAGE);
+  });
+
+  it('management exception may still name another branch', () => {
+    const admin: any = { ...manager, rights: [...RIGHTS, 'company_admin.manage'] };
+    expect(resolveAccountBranch(admin, 'br-second')).toBe('br-second');
+    const owner: any = { ...manager, roles: ['Owner'], rights: ['*'] };
+    expect(resolveAccountBranch(owner, 'br-second')).toBe('br-second');
+    const platform: any = { ...manager, isPlatform: true, roles: ['SaaS Admin'] };
+    expect(resolveAccountBranch(platform, 'br-second')).toBe('br-second');
+    // A revoked company_admin.manage is no exception.
+    const revoked: any = {
+      ...admin, revokedRights: ['company_admin.manage'],
+    };
+    expect(() => resolveAccountBranch(revoked, 'br-second'))
+      .toThrow(WRONG_BRANCH_MESSAGE);
   });
 
   it('legacy caller carrying only branchId still resolves, others refused', () => {
     const legacy: any = { ...manager, branchId: 'br-home', homeBranchId: undefined, assignedBranches: undefined };
     expect(resolveAccountBranch(legacy)).toBe('br-home');
     expect(resolveAccountBranch(legacy, 'br-home')).toBe('br-home');
-    expect(() => resolveAccountBranch(legacy, 'br-other')).toThrow('not assigned');
+    expect(() => resolveAccountBranch(legacy, 'br-other')).toThrow(WRONG_BRANCH_MESSAGE);
   });
 
   it('no branch at all -> guidance to ask Company Admin to assign in Staff', () => {
@@ -241,27 +261,32 @@ describe.each(PAGES)('$name branch resolution', ({ make, dto }) => {
     expect(list.params).toContain('co-1');
   });
 
-  it('multiple assigned: requested valid branch is honoured on create and list', async () => {
+  it('single branch: naming own branch is accepted on create and list', async () => {
     const db = fakeDb();
     const svc = make(db);
-    await svc.create(manager, { ...dto, branchId: 'br-second' });
+    await svc.create(manager, { ...dto, branchId: 'br-main' });
     const insert = db.calls.find((c) => /^INSERT INTO \w+_documents/.test(c.sql))!;
-    expect(insert.params[1]).toBe('br-second');
+    expect(insert.params[1]).toBe('br-main');
 
     db.calls.length = 0;
-    await svc.list(manager, { branchId: 'br-second' });
+    await svc.list(manager, { branchId: 'br-main' });
     const list = db.calls.find((c) => c.sql.includes('AS line_count'))!;
-    expect(list.params).toContain('br-second');
-    expect(list.params).not.toContain('br-main');
+    expect(list.params).toContain('br-main');
+    expect(list.params).not.toContain('br-second');
   });
 
-  it('requested unassigned branch is refused, nothing inserted', async () => {
+  it('wrong branch is refused 403 on create and list, nothing inserted', async () => {
     const db = fakeDb();
     const svc = make(db);
-    await expect(svc.create(manager, { ...dto, branchId: 'br-other' }))
-      .rejects.toThrow('That branch is not assigned to your account');
-    await expect(svc.list(manager, { branchId: 'br-other' }))
-      .rejects.toThrow('That branch is not assigned to your account');
+    // br-second is a legacy second assignment row; br-other was never
+    // assigned. Both are "not your branch" under the single-branch
+    // ruling.
+    for (const wrong of ['br-second', 'br-other']) {
+      await expect(svc.create(manager, { ...dto, branchId: wrong }))
+        .rejects.toThrow(WRONG_BRANCH_MESSAGE);
+      await expect(svc.list(manager, { branchId: wrong }))
+        .rejects.toThrow(WRONG_BRANCH_MESSAGE);
+    }
     expect(db.calls.some((c) => /^INSERT INTO/.test(c.sql))).toBe(false);
   });
 
@@ -304,13 +329,14 @@ describe('gold-rates branch resolution', () => {
     await svc.history(manager, {});
     expect(db.calls[0].params[0]).toBe('br-main');
     db.calls.length = 0;
-    await svc.current(manager, 'br-second');
-    expect(db.calls[0].params[0]).toBe('br-second');
+    await svc.current(manager, 'br-main');
+    expect(db.calls[0].params[0]).toBe('br-main');
   });
 
-  it('unassigned branch refused; no branch gives Staff guidance', async () => {
+  it('wrong branch refused; no branch gives Staff guidance', async () => {
     const svc = make(fakeDb());
-    await expect(svc.current(manager, 'br-other')).rejects.toThrow('not assigned to your account');
+    await expect(svc.current(manager, 'br-second')).rejects.toThrow(WRONG_BRANCH_MESSAGE);
+    await expect(svc.current(manager, 'br-other')).rejects.toThrow(WRONG_BRANCH_MESSAGE);
     await expect(svc.current(noBranch)).rejects.toThrow(NO_BRANCH_MESSAGE);
     await expect(svc.setRate(noBranch, { rate: '25000' })).rejects.toThrow(NO_BRANCH_MESSAGE);
   });
@@ -369,32 +395,39 @@ describe('createStaff/setStaffBranches home sync', () => {
     const emp = db.calls.find((c) => c.sql.includes('INSERT INTO employees'))!;
     expect(emp.params[1]).toBe('br-main');
     const assign = db.calls.find((c) => c.sql.includes('INSERT INTO employee_branches'))!;
-    expect(assign.params).toEqual(['emp-1', 'br-main', true]);
+    expect(assign.params).toEqual(['emp-1', 'br-main']);
+    expect(assign.sql).toContain('true');
   });
 
-  it('createStaff with assignments only homes the first assigned branch', async () => {
+  it('createStaff with one assignment homes that branch; two branches refused', async () => {
     const db = staffDb();
     await make(db).createStaff(owner, {
       name: 'Manager', loginEmail: 'mgr@example.com', password: 'password-1',
-      branchIds: ['br-main', 'br-second'],
+      branchIds: ['br-main'],
     });
     const emp = db.calls.find((c) => c.sql.includes('INSERT INTO employees'))!;
     expect(emp.params[1]).toBe('br-main');
+    await expect(make(staffDb()).createStaff(owner, {
+      name: 'Manager', loginEmail: 'mgr2@example.com', password: 'password-1',
+      branchIds: ['br-main', 'br-second'],
+    })).rejects.toThrow('single branch');
   });
 
-  it('setStaffBranches clearing all branches clears the home branch too', async () => {
+  it('setStaffBranches clearing branch staff is refused (exactly one branch)', async () => {
     const db = staffDb();
     await expect(make(db).setStaffBranches(owner, 'emp-1', []))
-      .resolves.toEqual({ ok: true, branchIds: [], primaryBranchId: null });
-    const upd = db.calls.find((c) => c.sql.includes('UPDATE employees SET branch_id'))!;
-    expect(upd.params).toEqual(['emp-1', null]);
+      .rejects.toThrow('single branch');
+    expect(db.calls.some((c) => c.sql.includes('DELETE FROM employee_branches'))).toBe(false);
   });
 
-  it('setStaffBranches homes the primary assignment', async () => {
+  it('setStaffBranches sets the one branch as home + primary assignment', async () => {
     const db = staffDb();
-    await make(db).setStaffBranches(owner, 'emp-1', ['br-main', 'br-second'], 'br-second');
+    await expect(make(db).setStaffBranches(owner, 'emp-1', ['br-second'], 'br-second'))
+      .resolves.toEqual({ ok: true, branchIds: ['br-second'], primaryBranchId: 'br-second' });
     const upd = db.calls.find((c) => c.sql.includes('UPDATE employees SET branch_id'))!;
     expect(upd.params).toEqual(['emp-1', 'br-second']);
+    await expect(make(staffDb()).setStaffBranches(owner, 'emp-1', ['br-main', 'br-second']))
+      .rejects.toThrow('single branch');
   });
 });
 

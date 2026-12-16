@@ -1,7 +1,9 @@
 'use client';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
-import { preferredBranchId, type MeBranchInfo } from '@/lib/assigned-branch';
+import { NO_BRANCH_MESSAGE, preferredBranchId, type MeBranchInfo } from '@/lib/assigned-branch';
+import { useBranchGoldRatePrefill } from '@/lib/branch-gold-rate';
+import { BranchReadOnlyInput } from '@/components/branch-selector';
 import { adoptVisitFromQuery } from '@/components/visit-bar';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { ListExportButtons } from '@/components/list-export-buttons';
@@ -237,6 +239,13 @@ export default function SalesPage() {
   const [tagInput, setTagInput] = useState('');
   const [tagBusy, setTagBusy] = useState(false);
   const [lines, setLines] = useState<EditLine[]>([]);
+  // Latest branch gold rate prefilled on the create form, editable.
+  const goldRatePrefill = useBranchGoldRatePrefill({
+    branchId: fBranchId,
+    editing: !!editingId,
+    value: fGoldRate,
+    setValue: setFGoldRate,
+  });
 
   // view / confirm state
   const [view, setView] = useState<DocDetail | null>(null);
@@ -404,7 +413,7 @@ export default function SalesPage() {
     { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return; } }
     if (pickerError('tag:')) { fail('A search field has typed text that is not selected from the list. Select it from the list, or clear it, before saving.'); return; }
     e.preventDefault();
-    if (!tBranchId) { fail('Choose the branch for the new tag.'); return; }
+    if (!tBranchId) { fail(NO_BRANCH_MESSAGE); return; }
     if (!tProductId) { fail('Choose the product for the new tag.'); return; }
     const gross = parseNum(tGross); const net = parseNum(tNet); const purity = parseNum(tPurity);
     const labour = parseNum(tLabour); const stones = parseNum(tStones);
@@ -436,7 +445,8 @@ export default function SalesPage() {
   function resetForm() {
     setEditingId(null); setEditBranchId('');
     setCustomerMode('party'); setFPartyId(''); setFCustomerName('');
-    setFDate(today()); setFGoldRate(''); setFReceivedAmount(''); setFSessionId(''); setFNarration('');
+    setFDate(today()); setFGoldRate(''); goldRatePrefill.resetPrefill();
+    setFReceivedAmount(''); setFSessionId(''); setFNarration('');
     setTagInput(''); setLines([]);
   }
 
@@ -457,6 +467,7 @@ export default function SalesPage() {
       else { setCustomerMode('walkin'); setFPartyId(''); setFCustomerName(d.customer_name ?? ''); }
       setFDate(String(d.doc_date).slice(0, 10));
       setFGoldRate(d.gold_rate != null ? String(d.gold_rate) : '');
+      goldRatePrefill.markEdited();
       setFReceivedAmount(String(d.received_amount));
       setFSessionId(d.counter_session_id ?? ''); setFNarration(d.narration ?? '');
       setTagInput('');
@@ -510,7 +521,7 @@ export default function SalesPage() {
     if (e) e.preventDefault();
     const tag = tagInput.trim();
     if (tag === '') { fail('Type or scan a tag number first.'); return; }
-    if (!effectiveBranchId) { fail('Choose the branch first — a tag can only be sold from its own branch.'); return; }
+    if (!effectiveBranchId) { fail(NO_BRANCH_MESSAGE); return; }
     if (lines.some((l) => l.tagNo.toLowerCase() === tag.toLowerCase())) { fail(`Tag ${tag} is already on this sale.`); return; }
     setTagBusy(true); fail('');
     try {
@@ -537,8 +548,8 @@ export default function SalesPage() {
 
   function validateForm(): Record<string, unknown> | null {
     { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return null; } }
-    if (pickerErrorKeys([...(!editingId ? ['form:branch'] : []), ...(customerMode === 'party' ? ['form:party'] : []), ...(effectiveSessions.length > 0 ? ['form:session'] : [])])) { fail('A search field has typed text that is not selected from the list. Select it from the list, or clear it, before saving.'); return null; }
-    if (!editingId && !fBranchId) { fail('Choose the branch.'); return null; }
+    if (pickerErrorKeys([...(customerMode === 'party' ? ['form:party'] : []), ...(effectiveSessions.length > 0 ? ['form:session'] : [])])) { fail('A search field has typed text that is not selected from the list. Select it from the list, or clear it, before saving.'); return null; }
+    if (!editingId && !fBranchId) { fail(NO_BRANCH_MESSAGE); return null; }
     if (!fDate) { fail('Choose the document date.'); return null; }
     if (fDate > today()) { fail('The document date cannot be in the future.'); return null; }
     if (customerMode === 'party' && !fPartyId) { fail('Choose the customer, or switch to Walk-in.'); return null; }
@@ -785,15 +796,7 @@ export default function SalesPage() {
             <div className="gv-field">
               <label>Branch</label>
               <div onKeyDown={pickerEnterNext}>
-                <SearchSelect
-                  ariaLabel="Branch"
-                  placeholder="Select branch…"
-                  emptyText="No branch found"
-                  value={tBranchId}
-                  options={branches.map((b) => ({ id: b.id, label: b.code ? `${b.code} - ${b.name}` : b.name, searchText: `${b.code ?? ''} ${b.name}` }))}
-                  onChange={(id) => setTBranchId(id)}
-                  onInvalidChange={markPickerInvalid('tag:branch')}
-                />
+                <BranchReadOnlyInput branches={branches} value={tBranchId} ariaLabel="Branch" />
               </div>
             </div>
             <div className="gv-field">
@@ -1005,15 +1008,7 @@ export default function SalesPage() {
               <div className="gv-field">
                 <label>Branch</label>
                 <div ref={(el) => { branchRef.current = el?.querySelector('input') ?? null; }} onKeyDown={enterTo(customerRef)}>
-                  <SearchSelect
-                    ariaLabel="Branch"
-                    placeholder="Select branch…"
-                    emptyText="No branch found"
-                    value={fBranchId}
-                    options={branches.map((b) => ({ id: b.id, label: b.code ? `${b.code} - ${b.name}` : b.name, searchText: `${b.code ?? ''} ${b.name}` }))}
-                    onChange={(id) => { setFBranchId(id); setFSessionId(''); }}
-                    onInvalidChange={markPickerInvalid('form:branch')}
-                  />
+                  <BranchReadOnlyInput branches={branches} value={fBranchId} ariaLabel="Branch" />
                 </div>
               </div>
             )}
@@ -1091,7 +1086,7 @@ export default function SalesPage() {
             </div>
             <div className="gv-field">
               <label>Gold rate (Rs per gram)</label>
-              <NumericInput kind="rate" label="Gold rate (Rs per gram)" ref={(el) => { rateRef.current = el; }} value={fGoldRate} onChange={(e) => setFGoldRate(e.target.value)} onKeyDown={enterTo(narrationRef)} placeholder="0" />
+              <NumericInput kind="rate" label="Gold rate (Rs per gram)" ref={(el) => { rateRef.current = el; }} value={fGoldRate} onChange={(e) => { setFGoldRate(e.target.value); goldRatePrefill.markEdited(); }} onKeyDown={enterTo(narrationRef)} placeholder="0" />
             </div>
             <div className="gv-field">
               <label>Narration</label>

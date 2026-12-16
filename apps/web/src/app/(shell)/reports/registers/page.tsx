@@ -12,6 +12,8 @@ import {
 } from '../shared';
 import { ListExportButtons } from '@/components/list-export-buttons';
 import { VaultWheel } from '@/components/vault-wheel';
+import { BranchReadOnlyInput } from '@/components/branch-selector';
+import { NO_BRANCH_MESSAGE } from '../shared';
 
 // Registers report page (split from /reports, 15 Dec 2026). Same six
 // registers, same endpoints and filters. Summary totals are summed
@@ -35,7 +37,7 @@ const docValue = (r: any) => `${docNo(r)}${r.is_return ? ' (return)' : ''}${r.br
 export default function RegistersPage() {
   const { ready, granted } = useReportGrant('reports.registers');
   const { error, notice, fail } = useReportMessages();
-  const { branches } = useBranches(fail);
+  const { branches, isManagement, fixedBranchId, noBranch } = useBranches(fail);
   const [register, setRegister] = useState<RegisterKey>('old-gold');
   const [from, setFrom] = useState(monthStart());
   const [to, setTo] = useState(today());
@@ -62,6 +64,11 @@ export default function RegistersPage() {
     } catch (err: any) { fail(err); }
     finally { setBusy(false); }
   }, [register, from, to, branchId, fail]);
+
+  // Single-branch employee: the repairs register is fixed to the own branch.
+  useEffect(() => {
+    if (fixedBranchId) setBranchId((v) => v || fixedBranchId);
+  }, [fixedBranchId]);
 
   useEffect(() => {
     if (granted && !autoLoaded.current) {
@@ -141,9 +148,11 @@ export default function RegistersPage() {
       ? `From: ${fmtDate(loadedFilters.from)}` : '',
     loadedFilters && (loadedFilters.register === 'old-gold' || loadedFilters.register === 'sales' || loadedFilters.register === 'expenses')
       ? `To: ${fmtDate(loadedFilters.to)}` : '',
-    loadedFilters?.register === 'repairs' && loadedBranch
+    loadedBranch && (loadedFilters?.register === 'repairs' || isManagement === false)
       ? `Branch: ${loadedBranch.code ? `${loadedBranch.code} - ${loadedBranch.name}` : loadedBranch.name}`
-      : 'All branches',
+      : isManagement === false && fixedBranchId
+        ? `Branch: ${branches.find((b) => b.id === fixedBranchId)?.name ?? ''}`
+        : 'All branches',
     loadedFilters?.register === 'repairs' && status ? `Status: ${statusLabel(status)}` : '',
     query.trim() ? `Search: "${query.trim()}"` : '',
   ].filter(Boolean).join(' \u00b7 ') || undefined;
@@ -153,6 +162,7 @@ export default function RegistersPage() {
   return (
     <ReportGate ready={ready} granted={granted}>
       <ReportMessages error={error} notice={notice} />
+      {noBranch && <p className="gv-error">{NO_BRANCH_MESSAGE}</p>}
       <SummaryStrip loading={!loaded} items={summaryItems} />
       <div className="gv-card" style={{ padding: '1rem' }}>
         <div data-enter-chain style={{ ...filterGrid, marginBottom: '0.75rem' }}>
@@ -183,7 +193,8 @@ export default function RegistersPage() {
             <>
               <div className="gv-field">
                 <label>Branch</label>
-                <SearchSelect
+                {isManagement ? (
+<SearchSelect
                   ariaLabel="Branch"
                   placeholder="All branches"
                   emptyText="No branch found"
@@ -192,6 +203,9 @@ export default function RegistersPage() {
                   onChange={setBranchId}
                   onInvalidChange={setBranchInvalid}
                 />
+) : (
+<BranchReadOnlyInput branches={branches} value={branchId} ariaLabel="Branch" />
+)}
               </div>
               <div className="gv-field">
                 <label>Status</label>
@@ -208,7 +222,7 @@ export default function RegistersPage() {
             </button>
           </div>
         </div>
-        {register === 'transfers' && <p className="gv-muted">All branches.</p>}
+        {register === 'transfers' && isManagement && <p className="gv-muted">All branches.</p>}
         {register === 'melting' && <p className="gv-muted">Loss = issued pure − returned pure − gold charges.</p>}
         {register === 'repairs' && <p className="gv-muted"></p>}
 

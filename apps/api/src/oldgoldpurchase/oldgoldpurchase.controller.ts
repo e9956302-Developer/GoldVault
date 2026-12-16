@@ -26,7 +26,7 @@ class CreateOpDto {
   @IsOptional() @IsString() sellerCnic?: string;
   @IsOptional() @IsString() sellerPhone?: string;
   @IsDateString() docDate: string;
-  @IsNumberString() goldRate: string;
+  @IsOptional() @IsNumberString() goldRate?: string; // omitted/blank = branch gold rate
   @IsOptional() @IsNumberString() paidAmount?: string;
   @IsOptional() @IsString() counterSessionId?: string;
   @IsOptional() @IsString() narration?: string;

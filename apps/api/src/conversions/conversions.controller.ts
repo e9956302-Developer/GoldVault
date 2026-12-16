@@ -11,7 +11,7 @@ class CreateConversionDto {
   @IsIn(['G', 'A']) direction: string;
   @IsOptional() @IsNumberString() convGold?: string;
   @IsOptional() @IsNumberString() convAmount?: string;
-  @IsNumberString() goldRate: string;
+  @IsOptional() @IsNumberString() goldRate?: string; // omitted/blank = branch gold rate
   @IsOptional() @IsString() narration?: string;
 }
 class UpdateConversionDto {
@@ -20,7 +20,7 @@ class UpdateConversionDto {
   @IsIn(['G', 'A']) direction: string;
   @IsOptional() @IsNumberString() convGold?: string;
   @IsOptional() @IsNumberString() convAmount?: string;
-  @IsNumberString() goldRate: string;
+  @IsOptional() @IsNumberString() goldRate?: string; // omitted/blank = branch gold rate
   @IsOptional() @IsString() narration?: string;
 }
 class ScLineDto {

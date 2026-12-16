@@ -3,6 +3,7 @@ import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthedUser } from '../auth/auth.types';
 import { canUsePicker, hasRight, isManagementOnlyAccount, requireRight } from '../auth/rights';
+import { branchScopeForList, resolveAccountBranch } from '../auth/branch-resolution';
 import { vNonNeg, vText } from '../common/validate';
 import { NotificationsService, NotificationRow } from '../notifications/notifications.service';
 import { assertCounterSessionLive, assertReferencesLive, ref } from '../posting/deleted-reference.guard';
@@ -31,7 +32,15 @@ export class CountersService {
     private readonly notifications: NotificationsService,
   ) {}
 
+  /** Single branch (owner, 16 Dec 2026): counters belong to the
+   *  employee's one branch. Branch staff list/open/manage only their
+   *  branch's counters; management accounts keep every branch. */
+  private assertCounterBranch(user: AuthedUser, branchId: string) {
+    resolveAccountBranch(user, branchId); // 403 when not their branch
+  }
+
   async list(user: AuthedUser, deleted = false, picker = false) {
+    const branchId = branchScopeForList(user);
     if (picker) {
       if (!canUsePicker(user, 'counters.view')) throw new ForbiddenException('Missing right: counters.view');
       return this.db.withTenant(user.companyId, async (client) => {
@@ -39,7 +48,9 @@ export class CountersService {
           `SELECT c.id, c.branch_id, c.name, os.id AS open_session_id, os.opened_at
              FROM cash_counters c
              LEFT JOIN counter_sessions os ON os.counter_id=c.id AND os.company_id=c.company_id AND os.closed_at IS NULL
-            WHERE c.company_id=$1 AND c.deleted_at IS NULL ORDER BY c.name`, [user.companyId]);
+            WHERE c.company_id=$1 AND c.deleted_at IS NULL
+              AND ($2::uuid IS NULL OR c.branch_id = $2) ORDER BY c.name`,
+          [user.companyId, branchId]);
         return res.rows;
       });
     }
@@ -62,8 +73,9 @@ export class CountersService {
            LEFT JOIN employees ob ON ob.id = os.opened_by AND ob.company_id = c.company_id
           WHERE c.company_id = $4
             AND (CASE WHEN $3 THEN c.deleted_at IS NOT NULL ELSE c.deleted_at IS NULL END)
+            AND ($5::uuid IS NULL OR c.branch_id = $5)
           ORDER BY c.name`,
-        [user.employeeId, hasRight(user, '*'), deleted, user.companyId],
+        [user.employeeId, hasRight(user, '*'), deleted, user.companyId, branchId],
       );
       return res.rows;
     });
@@ -72,6 +84,12 @@ export class CountersService {
   async restore(user: AuthedUser, counterId: string) {
     requireRight(user, 'counters.manage');
     return this.db.withTenant(user.companyId, async (client) => {
+      const existing = await client.query(
+        'SELECT branch_id FROM cash_counters WHERE id = $1 AND company_id = $2 AND deleted_at IS NOT NULL',
+        [counterId, user.companyId],
+      );
+      if (!existing.rows[0]) throw new NotFoundException('Deleted counter not found');
+      this.assertCounterBranch(user, existing.rows[0].branch_id);
       const res = await client.query(
         'UPDATE cash_counters SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND company_id = $2 AND deleted_at IS NOT NULL RETURNING id, branch_id',
         [counterId, user.companyId],
@@ -88,6 +106,7 @@ export class CountersService {
   /** Session history for the company (newest first), each row carrying its
    *  derived `state` plus the names of who opened / closed / verified it. */
   async sessions(user: AuthedUser) {
+    const branchId = branchScopeForList(user);
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT s.id, s.counter_id, c.name AS counter_name, s.branch_id,
@@ -102,9 +121,10 @@ export class CountersService {
            LEFT JOIN employees cb ON cb.id = s.closed_by AND cb.company_id = s.company_id
            LEFT JOIN employees vb ON vb.id = s.verified_by AND vb.company_id = s.company_id
           WHERE s.company_id = $1
+            AND ($2::uuid IS NULL OR s.branch_id = $2)
           ORDER BY s.opened_at DESC
           LIMIT 10000`,
-        [user.companyId],
+        [user.companyId, branchId],
       );
       return res.rows;
     });
@@ -113,6 +133,9 @@ export class CountersService {
   async create(user: AuthedUser, dto: { branchId: string; name: string }) {
     requireRight(user, 'counters.manage');
     vText(dto.name, 'Counter name', { required: true, max: 80 });
+    // Branch staff create counters only in their single branch (the
+    // plan cap below then keys to that branch's package).
+    dto.branchId = resolveAccountBranch(user, dto.branchId);
     return this.db.withTenant(user.companyId, async (client) => {
       await assertReferencesLive(client, user.companyId, [ref('branch', dto.branchId)]);
       const branch = await client.query(
@@ -165,15 +188,28 @@ export class CountersService {
     return this.db.withTenant(user.companyId, async (client) => {
       await assertReferencesLive(client, user.companyId, [ref('counter', counterId), ref('employee', employeeId)]);
       const counter = await client.query(
-        'SELECT id FROM cash_counters WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL',
+        'SELECT id, branch_id FROM cash_counters WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL',
         [counterId, user.companyId],
       );
       if (!counter.rows[0]) throw new NotFoundException('Counter not found');
+      this.assertCounterBranch(user, counter.rows[0].branch_id);
       const employee = await client.query(
-        'SELECT id FROM employees WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL',
+        `SELECT e.id, COALESCE(e.branch_id,
+                  (SELECT eb.branch_id FROM employee_branches eb
+                    WHERE eb.employee_id = e.id LIMIT 1)) AS branch_id
+           FROM employees e
+          WHERE e.id = $1 AND e.company_id = $2 AND e.deleted_at IS NULL`,
         [employeeId, user.companyId],
       );
       if (!employee.rows[0]) throw new NotFoundException('Employee not found');
+      // Single branch: an employee works only their own branch's
+      // counters (a branchless management account is not assigned
+      // counters in practice, but is not blocked here).
+      if (employee.rows[0].branch_id
+        && employee.rows[0].branch_id !== counter.rows[0].branch_id) {
+        throw new BadRequestException(
+          'That employee belongs to another branch — counters are of the employee\'s single branch');
+      }
       await client.query(
         'INSERT INTO employee_counters (employee_id, counter_id) VALUES ($1,$2) ON CONFLICT DO NOTHING',
         [employeeId, counterId],
@@ -192,6 +228,7 @@ export class CountersService {
     return this.db.withTenant(user.companyId, async (client) => {
       const before = await client.query('SELECT * FROM cash_counters WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [counterId, user.companyId]);
       if (!before.rows[0]) throw new NotFoundException('Counter not found');
+      this.assertCounterBranch(user, before.rows[0].branch_id);
       await client.query('UPDATE cash_counters SET name = $2 WHERE id = $1 AND company_id = $3', [counterId, name.trim(), user.companyId]);
       const after = await client.query('SELECT * FROM cash_counters WHERE id = $1 AND company_id = $2', [counterId, user.companyId]);
       await this.audit.logDiff(client, {
@@ -205,6 +242,12 @@ export class CountersService {
   async softDelete(user: AuthedUser, counterId: string, reason: string) {
     requireRight(user, 'counters.manage');
     return this.db.withTenant(user.companyId, async (client) => {
+      const existing = await client.query(
+        'SELECT branch_id FROM cash_counters WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL',
+        [counterId, user.companyId],
+      );
+      if (!existing.rows[0]) throw new NotFoundException('Counter not found');
+      this.assertCounterBranch(user, existing.rows[0].branch_id);
       const open = await client.query('SELECT id FROM counter_sessions WHERE counter_id = $1 AND company_id = $2 AND closed_at IS NULL', [counterId, user.companyId]);
       if (open.rows[0]) throw new ConflictException('This counter has an open session — close the session before deleting the counter.');
       const res = await client.query(
@@ -235,6 +278,7 @@ export class CountersService {
         [counterId, user.employeeId, hasRight(user, '*'), user.companyId],
       );
       if (!access.rows[0]) throw new NotFoundException('Counter not found or not assigned to you');
+      this.assertCounterBranch(user, access.rows[0].branch_id);
       await assertReferencesLive(client, user.companyId, [ref('branch', access.rows[0].branch_id)]);
       try {
         const res = await client.query(

@@ -1,11 +1,10 @@
 'use client';
-import { useMemo, useState } from 'react';
-import { SearchSelect } from './search-select';
+import { useMemo } from 'react';
 import {
   NO_BRANCH_MESSAGE,
   assignedBranchesOf,
   branchLabel,
-  resolveSelectedBranchId,
+  defaultBranchIdOf,
   type AssignedBranch,
   type MeBranchInfo,
 } from '../lib/assigned-branch';
@@ -14,65 +13,66 @@ export { NO_BRANCH_MESSAGE };
 export type { AssignedBranch, MeBranchInfo };
 
 /**
- * Working-branch state for a transaction page, from /auth/me.
+ * Fixed working branch for a transaction page, from /auth/me.
  *
- * - branches: assignedBranches (fallback: home branch object, then the
- *   resolved branchId) — see lib/assigned-branch.ts.
- * - branchId: the selected branch, defaulting to the resolved / home /
- *   primary assigned branch. A Manager with no home branch but an
- *   assigned Main Branch therefore lands on Main Branch and the page
- *   works; switching the selector re-drives counter sessions, the list
- *   query and the save bodies that read branchId.
- * - noBranch: /auth/me has loaded and the account truly has no branch
- *   assigned — the page shows NoBranchGuidance instead of its form.
+ * Single-branch employee (owner ruling, 16 Dec 2026): branch staff
+ * belong to exactly one branch and never select one. branchId is that
+ * branch (resolved / home / primary assigned — see
+ * lib/assigned-branch.ts); it drives counter sessions, the list query
+ * and the save bodies that read branchId. noBranch: /auth/me has
+ * loaded and the account truly has no branch assigned — the page shows
+ * NoBranchGuidance instead of its form.
  */
 export function useAssignedBranch(me: MeBranchInfo | null | undefined) {
   const branches = useMemo(() => assignedBranchesOf(me), [me]);
-  const [picked, setPicked] = useState('');
-  const branchId = resolveSelectedBranchId(branches, me, picked);
+  const branchId = defaultBranchIdOf(branches, me);
   return {
     branches,
     branchId,
-    /** Ignore empty picks: clearing the field must not strand the page
-     *  without a branch — the current selection stands. */
-    setBranchId: (id: string) => { if (id) setPicked(id); },
     noBranch: me != null && branches.length === 0,
     selectedBranch: branches.find((b) => b.id === branchId) ?? null,
   };
 }
 
 /**
- * Branch picker for transaction pages: a SearchSelect with code–name
- * labels, rendered ONLY when more than one branch is assigned. With a
- * single assigned branch there is nothing to choose, so no selector is
- * shown and the page simply works in that branch.
+ * Read-only branch field: the employee's fixed branch as a plain
+ * code–name label. Rendered as a read-only input so form Enter chains
+ * and F8 focus targets that point at the old picker keep working —
+ * there is no dropdown and nothing to select.
  */
-export function BranchSelector({ branches, value, onChange, onInvalidChange, disabled = false }: {
-  branches: AssignedBranch[];
+export function BranchReadOnlyInput({ branches, value, ariaLabel = 'Branch', placeholder = NO_BRANCH_MESSAGE }: {
+  branches: { id: string; name: string; code?: string | null }[];
   value: string;
-  onChange: (id: string) => void;
-  onInvalidChange?: (invalid: boolean) => void;
-  disabled?: boolean;
+  ariaLabel?: string;
+  placeholder?: string;
 }) {
-  if (branches.length <= 1) return null;
+  const branch = branches.find((b) => b.id === value) ?? null;
+  return (
+    <input
+      aria-label={ariaLabel}
+      readOnly
+      value={branch ? branchLabel(branch) : ''}
+      placeholder={placeholder}
+    />
+  );
+}
+
+/**
+ * The fixed branch as a labelled field, for pages that showed the old
+ * branch picker as its own block. Shows the code–name label; renders
+ * nothing when there is no branch (the page shows NoBranchGuidance).
+ */
+export function BranchLabel({ branches, value, label = 'Branch' }: {
+  branches: { id: string; name: string; code?: string | null }[];
+  value: string;
+  label?: string;
+}) {
+  const branch = branches.find((b) => b.id === value) ?? null;
+  if (!branch) return null;
   return (
     <div className="gv-field" style={{ maxWidth: '24rem' }}>
-      <label>Branch</label>
-      <SearchSelect
-        ariaLabel="Branch"
-        placeholder="Select branch…"
-        emptyText="No branch found"
-        allowClear={false}
-        disabled={disabled}
-        value={value}
-        options={branches.map((b) => ({
-          id: b.id,
-          label: branchLabel(b),
-          searchText: `${b.code ?? ''} ${b.name}`,
-        }))}
-        onChange={onChange}
-        onInvalidChange={onInvalidChange}
-      />
+      <label>{label}</label>
+      <BranchReadOnlyInput branches={branches} value={value} ariaLabel={label} />
     </div>
   );
 }

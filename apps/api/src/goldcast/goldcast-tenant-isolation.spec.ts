@@ -38,6 +38,9 @@ function makeWorld() {
     docs: [] as any[],
     lines: [] as any[],
     archive: [] as any[],
+    // Branch gold rate register (16 Dec 2026 defaulting/override).
+    branchRates: [] as any[],
+    audit: [] as any[],
   };
   let seq = 0;
   const doc = (over: any) => ({
@@ -73,6 +76,14 @@ function makeWorld() {
     if (sql.startsWith('SELECT c.id FROM counter_sessions s JOIN cash_counters')) return { rows: [], rowCount: 0 };
     let m: RegExpMatchArray | null;
 
+    if (sql.startsWith('SELECT rate FROM branch_gold_rates')) {
+      // Scoped only when the SQL carries the predicates (params $1/$2).
+      const rows = store.branchRates
+        .filter((r: any) => !sql.includes('company_id = $1') || r.company_id === params[0])
+        .filter((r: any) => !sql.includes('branch_id = $2') || r.branch_id === params[1])
+        .map((r: any) => ({ rate: r.rate }));
+      return { rows: rows.slice(0, 1), rowCount: Math.min(rows.length, 1) };
+    }
     if ((m = sql.match(/^SELECT id FROM (branches|parties|counter_sessions) WHERE id = \$1/))) {
       const scope = companyScope(sql, params);
       const rows = store[m[1]].filter((r: any) => r.id === params[0] && (scope === null || r.company_id === scope));
@@ -225,13 +236,14 @@ function makeWorld() {
     applyStockDelta: jest.fn(async () => undefined),
     applyCounterMovement: jest.fn(async () => undefined),
   };
+  const audit = { log: jest.fn(async (_c: any, e: any) => { store.audit.push(e); }) };
   const svc = new GoldCastService(
     { withTenant: jest.fn(async (_c: string, fn: any) => fn({ query })) } as any,
-    { log: jest.fn(async () => undefined) } as any,
+    audit as any,
     { allocate: jest.fn(async () => ({ companyDocNo: 'GC-2026-000001', branchSerialNo: 'GC-01-2026-000001' })) } as any,
     posting as any,
   );
-  return { store, svc, posting, doc, line };
+  return { store, svc, posting, doc, line, audit };
 }
 
 const createDto = (over: any = {}) => ({
@@ -343,5 +355,43 @@ describe('goldcast tenant isolation (Lane A1)', () => {
     expect(posted.deltas).toEqual({ dGold: '6.000', dAmount: '0' }); // net 10 - received 4
     expect(own.status).toBe('posted');
     expect(store.lines[0].posted_stock_delta).toBe('-10.000');
+  });
+});
+
+describe('goldcast branch gold rate defaulting + override (16 Dec 2026)', () => {
+  it('create with omitted rate defaults to the branch rate (foreign rate never leaks)', async () => {
+    const { store, svc } = makeWorld();
+    store.branchRates.push(
+      { company_id: 'co-b', branch_id: 'br-a', rate: '9999' },
+      { company_id: 'co-a', branch_id: 'br-a', rate: '8500' },
+    );
+    const dto = createDto(); delete dto.goldRate;
+    const made = await svc.create(userA, dto);
+    expect(store.docs.find((d: any) => d.id === made.id).gold_rate).toBe('8500');
+    expect(store.audit.at(-1).newValue).toBeUndefined();
+  });
+
+  it('create with a differing entered rate stores it and audits the override', async () => {
+    const { store, svc } = makeWorld();
+    store.branchRates.push({ company_id: 'co-a', branch_id: 'br-a', rate: '8500' });
+    const made = await svc.create(userA, createDto({ goldRate: '8400' }));
+    expect(store.docs.find((d: any) => d.id === made.id).gold_rate).toBe('8400');
+    expect(store.audit.at(-1).newValue).toBe('gold rate override Rs 8400 (branch rate Rs 8500)');
+  });
+
+  it('draft edit with omitted rate keeps the document rate; a differing rate audits appended', async () => {
+    const { store, svc, doc, line } = makeWorld();
+    store.branchRates.push({ company_id: 'co-a', branch_id: 'br-a', rate: '8500' });
+    const own = doc({ gold_rate: '10000' });
+    store.docs.push(own);
+    store.lines.push(line({ document_id: own.id }));
+    const dto = createDto(); delete dto.goldRate;
+    await svc.update(userA, own.id, dto);
+    expect(own.gold_rate).toBe('10000');
+    expect(store.audit.at(-1).newValue).toBe('1 lines');
+    await svc.update(userA, own.id, createDto({ goldRate: '8400' }));
+    expect(own.gold_rate).toBe('8400');
+    expect(store.audit.at(-1).newValue)
+      .toBe('1 lines; gold rate override Rs 8400 (branch rate Rs 8500)');
   });
 });

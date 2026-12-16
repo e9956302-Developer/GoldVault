@@ -8,6 +8,7 @@ import { computePayLine } from '../posting/payroll.formula';
 import { dNeg, MONEY_SCALE } from '../posting/dec';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
+import { resolveAccountBranch } from '../auth/branch-resolution';
 import { assertCounterSessionLive, assertReferencesLive, lineReferences, ref, refs } from '../posting/deleted-reference.guard';
 import { vNonNeg } from '../common/validate';
 import { NotificationsService, NotificationRow } from '../notifications/notifications.service';
@@ -42,6 +43,10 @@ export class PayrollService {
   // Tenant isolation: RLS is ENABLEd, not FORCEd, and the API connects as
   // table owner, so only these explicit company_id predicates isolate.
   private async assertBranch(client: any, user: AuthedUser, branchId: string) {
+    // Single branch (owner, 16 Dec 2026): branch staff act only in
+    // their one branch; Company Admin / management keep naming any
+    // same-company branch across branches.
+    resolveAccountBranch(user, branchId);
     await assertReferencesLive(client, user.companyId, [ref('branch', branchId)]);
     const res = await client.query(
       'SELECT id FROM branches WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL',

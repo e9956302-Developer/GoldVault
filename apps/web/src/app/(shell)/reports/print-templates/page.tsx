@@ -13,6 +13,8 @@ import {
 import { ListExportButtons } from '@/components/list-export-buttons';
 import { VaultWheel, WaitState } from '@/components/vault-wheel';
 import { PrintPopup, type PrintPaper } from '@/components/print-popup';
+import { BranchReadOnlyInput } from '@/components/branch-selector';
+import { NO_BRANCH_MESSAGE } from '../shared';
 
 // Print Templates page (split from /reports, 15 Dec 2026; D1 own
 // page under Insights). The Print Voucher tool that sat beside it on
@@ -37,7 +39,7 @@ export default function PrintTemplatesPage() {
   const { ready, granted } = useReportGrant('reports.print_templates');
   const voucherGrant = useReportGrant('reports.print_voucher');
   const { error, notice, fail, note } = useReportMessages();
-  const { branches } = useBranches(fail);
+  const { branches, isManagement, fixedBranchId, noBranch } = useBranches(fail);
 
   const [templates, setTemplates] = useState<TemplateRow[] | null>(null);
   const [allTemplates, setAllTemplates] = useState<TemplateRow[] | null>(null);
@@ -86,6 +88,13 @@ export default function PrintTemplatesPage() {
   }, [fail]);
 
   useEffect(() => { if (granted) { void load(''); void loadAll(); } }, [granted, load, loadAll]);
+  // Single-branch employee: templates filter/scope fixed to the own branch.
+  useEffect(() => {
+    if (!fixedBranchId) return;
+    setBranchFilter((cur) => cur || fixedBranchId);
+    void load(filter, fixedBranchId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fixedBranchId]);
   useEffect(() => { if (showDeleted) void loadDeleted(); }, [showDeleted, loadDeleted]);
 
   const refresh = useCallback(async () => {
@@ -198,6 +207,7 @@ export default function PrintTemplatesPage() {
   return (
     <ReportGate ready={ready} granted={granted}>
       <ReportMessages error={error} notice={notice} />
+      {noBranch && <p className="gv-error">{NO_BRANCH_MESSAGE}</p>}
       <SummaryStrip
         loading={allTemplates === null}
         items={[
@@ -226,7 +236,8 @@ export default function PrintTemplatesPage() {
           </div>
           <div className="gv-field">
             <label>Branch</label>
-            <SearchSelect
+            {isManagement ? (
+<SearchSelect
               ariaLabel="Branch"
               placeholder="All scopes"
               emptyText="No branch found"
@@ -235,6 +246,9 @@ export default function PrintTemplatesPage() {
               onChange={(id) => { setBranchFilter(id); void load(filter, id); }}
               onInvalidChange={setBranchFilterInvalid}
             />
+) : (
+<BranchReadOnlyInput branches={branches} value={branchFilter} ariaLabel="Branch" />
+)}
           </div>
           <div>
             <button
@@ -289,7 +303,7 @@ export default function PrintTemplatesPage() {
                         {t.company_id === null ? (
                           <button
                             type="button" className="gv-btn-secondary"
-                            onClick={() => setForm({ id: null, docType: t.doc_type, name: `${t.name} (company copy)`, paperSize: t.paper_size, isActive: true, css: t.css, htmlBody: t.html_body, branchId: '' })}
+                            onClick={() => setForm({ id: null, docType: t.doc_type, name: `${t.name} (company copy)`, paperSize: t.paper_size, isActive: true, css: t.css, htmlBody: t.html_body, branchId: isManagement ? '' : fixedBranchId })}
                           >
                             Copy to company
                           </button>
@@ -393,7 +407,8 @@ export default function PrintTemplatesPage() {
               </div>
               <div className="gv-field">
                 <label>Scope</label>
-                <SearchSelect
+                {isManagement ? (
+<SearchSelect
                   ariaLabel="Scope"
                   placeholder="Company-wide"
                   emptyText="No branch found"
@@ -402,6 +417,9 @@ export default function PrintTemplatesPage() {
                   onChange={(id) => setForm({ ...form, branchId: id })}
                   onInvalidChange={setFormBranchInvalid}
                 />
+) : (
+<BranchReadOnlyInput branches={branches} value={form.branchId} ariaLabel="Scope" placeholder="Company-wide" />
+)}
               </div>
               <div className="gv-field">
                 <label>Paper size</label>

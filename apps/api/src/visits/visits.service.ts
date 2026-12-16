@@ -6,6 +6,7 @@ import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthedUser } from '../auth/auth.types';
 import { hasRight, isManagementOnlyAccount, requireRight } from '../auth/rights';
+import { branchScopeForList, resolveAccountBranch } from '../auth/branch-resolution';
 import { VISIT_FAMILIES, isVisitFamily } from './visits';
 import { loadVisitEntries, loadVisitTotalsMap } from './visit-entries';
 import { autoCloseStaleVisits, insertVisit } from './visit-posting';
@@ -100,6 +101,10 @@ export class VisitsService {
     shiftLabel?: string;
   }) {
     this.requireVisitRight(user, 'view');
+    // Single branch (owner, 16 Dec 2026): branch staff list only their
+    // one branch (a different named branch is refused 403); Owner /
+    // management view across branches as before.
+    const branchId = branchScopeForList(user, f.branchId);
     return this.db.withTenant(user.companyId, async (client) => {
       await autoCloseStaleVisits(client, user.companyId);
       const res = await client.query(
@@ -129,7 +134,7 @@ export class VisitsService {
           LIMIT 10000`,
         [
           user.companyId, !!f.deleted, f.date ?? null, f.from ?? null, f.to ?? null,
-          f.partyId ?? null, f.branchId ?? null, f.status ?? null,
+          f.partyId ?? null, branchId, f.status ?? null,
           f.counterSessionId ?? null, f.shiftLabel ?? null, f.search?.trim() || null,
         ],
       );
@@ -143,7 +148,7 @@ export class VisitsService {
           WHERE v.company_id = $1 AND v.deleted_at IS NULL
             AND v.visit_date = CURRENT_DATE
             AND ($2::uuid IS NULL OR v.branch_id = $2)`,
-        [user.companyId, f.branchId ?? null],
+        [user.companyId, branchId],
       );
       const todayTotals = await loadVisitTotalsMap(client, user.companyId, today.rows);
       let goldNet = 0, cashNet = 0;
@@ -203,8 +208,10 @@ export class VisitsService {
   }) {
     this.requireVisitRight(user, 'add');
     if (!dto.partyId) throw new BadRequestException('Choose a party first');
-    const branchId = dto.branchId ?? user.branchId;
-    if (!branchId) throw new BadRequestException('Choose a branch first');
+    // Single branch: branch staff open visits only in their one
+    // branch (different client-sent branchId refused 403); management
+    // accounts may name a same-company branch.
+    const branchId = resolveAccountBranch(user, dto.branchId);
     return this.db.withTenant(user.companyId, async (client) => {
       await assertReferencesLive(client, user.companyId, [
         ref('party', dto.partyId), ref('branch', branchId), ref('counter', dto.counterId),
@@ -541,6 +548,8 @@ export class VisitsService {
         || dto.from > dto.to) {
       throw new BadRequestException('Choose a valid date range');
     }
+    // Single branch: branch staff backfill only their one branch.
+    const branchId = branchScopeForList(user, dto.branchId);
     return this.db.withTenant(user.companyId, async (client) => {
       const unions = Object.keys(VISIT_FAMILIES).map((t) => `
         SELECT '${t}' AS entity_table, d.id AS entity_id, d.party_id, d.branch_id,
@@ -556,7 +565,7 @@ export class VisitsService {
                               AND l.deleted_at IS NULL)`).join('\n        UNION ALL');
       const docs = await client.query(
         `${unions} ORDER BY doc_date, created_at`,
-        [user.companyId, dto.from, dto.to, dto.branchId ?? null],
+        [user.companyId, dto.from, dto.to, branchId],
       );
       const groups = new Map<string, any[]>();
       for (const d of docs.rows) {

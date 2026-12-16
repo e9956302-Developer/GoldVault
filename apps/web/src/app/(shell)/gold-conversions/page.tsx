@@ -1,7 +1,9 @@
 'use client';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
-import { preferredBranchId, type MeBranchInfo } from '@/lib/assigned-branch';
+import { NO_BRANCH_MESSAGE, preferredBranchId, type MeBranchInfo } from '@/lib/assigned-branch';
+import { useBranchGoldRatePrefill } from '@/lib/branch-gold-rate';
+import { BranchReadOnlyInput } from '@/components/branch-selector';
 import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
 import { ListExportButtons } from '@/components/list-export-buttons';
 import {
@@ -154,6 +156,13 @@ export default function GoldConversionsPage() {
   const [fGiven, setFGiven] = useState(''); // the side the user types: gold for 'G', amount for 'A'
   const [fRate, setFRate] = useState('');
   const [fNarration, setFNarration] = useState('');
+  // Latest branch gold rate prefilled on the create form, editable.
+  const goldRatePrefill = useBranchGoldRatePrefill({
+    branchId: fBranchId,
+    editing: !!editingId,
+    value: fRate,
+    setValue: setFRate,
+  });
 
   // view / confirm state
   const [view, setView] = useState<DocDetail | null>(null);
@@ -242,7 +251,8 @@ export default function GoldConversionsPage() {
   function resetForm() {
     setEditingId(null); setEditBranchId('');
     setFPartyId(''); setFDate(today());
-    setFDirection('G'); setFGiven(''); setFRate(''); setFNarration('');
+    setFDirection('G'); setFGiven(''); setFRate(''); goldRatePrefill.resetPrefill();
+    setFNarration('');
   }
 
   async function openEdit(doc: DocRow) {
@@ -257,6 +267,7 @@ export default function GoldConversionsPage() {
       // side is re-derived from the rate by the server, exactly as at create.
       setFGiven(d.direction === 'G' ? String(d.conv_gold) : String(d.conv_amount));
       setFRate(String(d.gold_rate));
+      goldRatePrefill.markEdited();
       setFNarration(d.narration ?? '');
       setView(null); setPostConfirm(null); setReturnFor(null); setReturnConfirm(false); setRestoreConfirm(null);
       setTab('create');
@@ -288,8 +299,8 @@ export default function GoldConversionsPage() {
 
   function validateForm(): Record<string, unknown> | null {
     { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return null; } }
-    if (pickerErrorKeys([...(!editingId ? ['form:branch'] : []), 'form:party'])) { fail('A search field has typed text that is not selected from the list. Select it from the list, or clear it, before saving.'); return null; }
-    if (!editingId && !fBranchId) { fail('Choose the branch.'); return null; }
+    if (pickerErrorKeys(['form:party'])) { fail('A search field has typed text that is not selected from the list. Select it from the list, or clear it, before saving.'); return null; }
+    if (!editingId && !fBranchId) { fail(NO_BRANCH_MESSAGE); return null; }
     if (!fPartyId) { fail('Choose the party.'); return null; }
     if (!fDate) { fail('Choose the document date.'); return null; }
     if (fDate > today()) { fail('The document date cannot be in the future.'); return null; }
@@ -481,15 +492,7 @@ export default function GoldConversionsPage() {
               <div className="gv-field">
                 <label>Branch</label>
               <div ref={(el) => { branchRef.current = el?.querySelector('input') ?? null; }} onKeyDown={enterTo(partyRef)}>
-                <SearchSelect
-                  ariaLabel="Branch"
-                  placeholder="Select branch…"
-                  emptyText="No branch found"
-                  value={fBranchId}
-                  options={branches.map((b) => ({ id: b.id, label: b.code ? `${b.code} - ${b.name}` : b.name, searchText: `${b.code ?? ''} ${b.name}` }))}
-                  onChange={(id) => setFBranchId(id)}
-                  onInvalidChange={markPickerInvalid('form:branch')}
-                />
+                <BranchReadOnlyInput branches={branches} value={fBranchId} ariaLabel="Branch" />
               </div>
               </div>
             )}
@@ -549,7 +552,7 @@ export default function GoldConversionsPage() {
             </div>
             <div className="gv-field">
               <label>Gold rate (Rs per gram)</label>
-              <NumericInput kind="rate" label="Gold rate (Rs per gram)" ref={rateRef} value={fRate} onChange={(e) => setFRate(e.target.value)} placeholder="0"
+              <NumericInput kind="rate" label="Gold rate (Rs per gram)" ref={rateRef} value={fRate} onChange={(e) => { setFRate(e.target.value); goldRatePrefill.markEdited(); }} placeholder="0"
                 onKeyDown={enterTo(narrationRef)} />
               {preview && (
                 <span className="gv-muted" style={{ fontSize: '0.85rem' }}>

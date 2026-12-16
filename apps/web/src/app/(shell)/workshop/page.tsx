@@ -1,7 +1,9 @@
 'use client';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
-import { preferredBranchId, type MeBranchInfo } from '@/lib/assigned-branch';
+import { NO_BRANCH_MESSAGE, preferredBranchId, type MeBranchInfo } from '@/lib/assigned-branch';
+import { useBranchGoldRatePrefill } from '@/lib/branch-gold-rate';
+import { BranchReadOnlyInput } from '@/components/branch-selector';
 import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
 import { ListExportButtons } from '@/components/list-export-buttons';
 import { formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
@@ -227,6 +229,19 @@ export default function WorkshopPage() {
   const [retSettle, setRetSettle] = useState<SettleState>({ ...EMPTY_SETTLE });
   const [closeFor, setCloseFor] = useState<JobDetail | null>(null);
   const [closeSettle, setCloseSettle] = useState<SettleState>({ ...EMPTY_SETTLE });
+  // Latest branch gold rate prefilled in each settle panel, editable.
+  const retRatePrefill = useBranchGoldRatePrefill({
+    branchId: returnFor?.branch_id ?? fBranchId,
+    enabled: !!returnFor && retSettleOn,
+    value: retSettle.goldRate,
+    setValue: (v) => setRetSettle((cur) => ({ ...cur, goldRate: v })),
+  });
+  const closeRatePrefill = useBranchGoldRatePrefill({
+    branchId: closeFor?.branch_id ?? fBranchId,
+    enabled: !!closeFor,
+    value: closeSettle.goldRate,
+    setValue: (v) => setCloseSettle((cur) => ({ ...cur, goldRate: v })),
+  });
 
   // ---- balances / charges / loss entries ----
   const [balances, setBalances] = useState<KarigarBalanceRow[] | null>(null);
@@ -330,7 +345,7 @@ export default function WorkshopPage() {
     if (s.reason.trim() !== '') body.reason = s.reason.trim();
     return body;
   }
-  function settleInputs(s: SettleState, set: (v: SettleState) => void, amountReadOnly = false) {
+  function settleInputs(s: SettleState, set: (v: SettleState) => void, amountReadOnly = false, onRateEdit?: () => void) {
     return (
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(13rem, 100%), 1fr))', gap: '0 1rem' }}>
         <div className="gv-field">
@@ -352,7 +367,7 @@ export default function WorkshopPage() {
         </div>
         <div className="gv-field">
           <label>Gold rate (Rs/g) — for the cash charge</label>
-          <NumericInput kind="rate" label="Gold rate (Rs/g) — for the cash charge" value={s.goldRate} onChange={(e) => set({ ...s, goldRate: e.target.value })} placeholder="0" style={inputStyle} />
+          <NumericInput kind="rate" label="Gold rate (Rs/g) — for the cash charge" value={s.goldRate} onChange={(e) => { set({ ...s, goldRate: e.target.value }); onRateEdit?.(); }} placeholder="0" style={inputStyle} />
           {(parseNum(s.chargeCashWeight) ?? 0) > 0 && (parseNum(s.goldRate) ?? 0) > 0 && (
             <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
               Cash charge = Rs {fmtRs((parseNum(s.chargeCashWeight) ?? 0) * (parseNum(s.goldRate) ?? 0))}.
@@ -408,6 +423,7 @@ export default function WorkshopPage() {
       setReturnFor(d);
       setRetDate(today()); setRetLines([newRetLine()]); setRetNarration('');
       setRetSettleOn(false); setRetSettle({ ...EMPTY_SETTLE });
+      retRatePrefill.resetPrefill();
       setDetailsId(null);
       setView(null); setPostConfirm(null); setCloseFor(null); setReturnConfirm(false); setCloseConfirm(false);
     } catch (err: any) { fail(err.message); }
@@ -418,6 +434,7 @@ export default function WorkshopPage() {
       const d = await api<JobDetail>(`/workshop/${doc.id}`);
       setCloseFor(d);
       setCloseSettle({ ...EMPTY_SETTLE, amount: d.figures.unsettled });
+      closeRatePrefill.resetPrefill();
       setDetailsId(null);
       setView(null); setPostConfirm(null); setReturnFor(null); setReturnConfirm(false); setCloseConfirm(false);
     } catch (err: any) { fail(err.message); }
@@ -425,8 +442,8 @@ export default function WorkshopPage() {
 
   function validateForm(): Record<string, unknown> | null {
     { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return null; } }
-    if (pickerErrorKeys([...(!editingId ? ['form:branch'] : []), 'form:karigar', ...lines.map((l) => `form:line-${l.key}`)])) { fail('A search field has typed text that is not selected from the list. Select it from the list, or clear it, before saving.'); return null; }
-    if (!editingId && !fBranchId) { fail('Choose the branch.'); return null; }
+    if (pickerErrorKeys(['form:karigar', ...lines.map((l) => `form:line-${l.key}`)])) { fail('A search field has typed text that is not selected from the list. Select it from the list, or clear it, before saving.'); return null; }
+    if (!editingId && !fBranchId) { fail(NO_BRANCH_MESSAGE); return null; }
     if (!fKarigarId) { fail(fKarigarType === 'employee' ? 'Choose the karigar (employee).' : 'Choose the karigar (outside worker / party).'); return null; }
     if (!fDate) { fail('Choose the issue date.'); return null; }
     if (fDate > today()) { fail('The issue date cannot be in the future.'); return null; }
@@ -731,15 +748,7 @@ export default function WorkshopPage() {
               <div className="gv-field">
                 <label>Branch</label>
                 <div ref={(el) => { branchRef.current = el?.querySelector('input') ?? null; }}>
-                  <SearchSelect
-                    ariaLabel="Branch"
-                    placeholder="Select branch…"
-                    emptyText="No branch found"
-                    value={fBranchId}
-                    options={branches.map((b) => ({ id: b.id, label: b.code ? `${b.code} - ${b.name}` : b.name, searchText: `${b.code ?? ''} ${b.name}` }))}
-                    onChange={(id) => setFBranchId(id)}
-                    onInvalidChange={markPickerInvalid('form:branch')}
-                  />
+                  <BranchReadOnlyInput branches={branches} value={fBranchId} ariaLabel="Branch" />
                 </div>
               </div>
             )}
@@ -1207,7 +1216,7 @@ export default function WorkshopPage() {
                   ? ' A cash charge on an employee karigar becomes a pending charge for payroll.'
                   : ' A cash charge on an outside worker posts to his party cash balance.'}
               </p>
-              {settleInputs(retSettle, setRetSettle)}
+              {settleInputs(retSettle, setRetSettle, false, retRatePrefill.markEdited)}
             </div>
           )}
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
@@ -1231,7 +1240,7 @@ export default function WorkshopPage() {
                 <strong>{fmtGold(closeFor.figures.unsettled)} g is still unaccounted.</strong> A job cannot close
                 while material is unaccounted — settle the whole remainder as loss now, by decision:
               </p>
-              {settleInputs(closeSettle, setCloseSettle, true)}
+              {settleInputs(closeSettle, setCloseSettle, true, closeRatePrefill.markEdited)}
             </>
           ) : (
             <p className="gv-muted" style={{ margin: '0.25rem 0' }}>

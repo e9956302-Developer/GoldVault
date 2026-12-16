@@ -125,6 +125,115 @@ export class CompanyAdminService {
     if (res.rows.length !== new Set(branchIds).size) throw new BadRequestException('One or more branches do not belong to this company');
   }
 
+  // ---- single-branch employee (owner ruling, 16 Dec 2026) ----
+  // Each employee belongs to a single branch only (migration 0067:
+  // unique index on employee_branches.employee_id). Branch staff
+  // (Manager / Cashier / custom branch roles) must have exactly one
+  // branch; the only exception is a management account — Owner role,
+  // '*' right, or company_admin.manage (role or individual grant, an
+  // individual revoke of company_admin.manage removes the exception) —
+  // which may have no branch or one. employees.branch_id and the one
+  // employee_branches row (is_primary) are always kept in sync.
+
+  /** Management exception from role rows + individual overrides. */
+  private isManagementStaff(
+    roleRows: { name: string; rights: string[] }[],
+    overrides: { right_key: string; effect: string }[] = [],
+  ): boolean {
+    if (roleRows.some((r) => r.name === 'Owner' || r.rights.includes('*'))) return true;
+    const revoked = overrides.some(
+      (o) => o.right_key === 'company_admin.manage' && o.effect === 'revoke');
+    if (revoked) return false;
+    return roleRows.some((r) => r.rights.includes('company_admin.manage'))
+      || overrides.some(
+        (o) => o.right_key === 'company_admin.manage' && o.effect === 'grant');
+  }
+
+  /** Role name + management rights for a set of role ids (create path). */
+  private async staffRoleRows(client: any, companyId: string, roleIds: string[]) {
+    if (roleIds.length === 0) return [];
+    const res = await client.query(
+      `SELECT r.name,
+              COALESCE((SELECT jsonb_agg(rr.right_key) FROM role_rights rr
+                         WHERE rr.role_id = r.id
+                           AND rr.right_key IN ('*', 'company_admin.manage')), '[]') AS rights
+         FROM roles r
+        WHERE r.company_id = $1 AND r.deleted_at IS NULL AND r.id = ANY($2::uuid[])`,
+      [companyId, roleIds],
+    );
+    return res.rows.map((r: any) => ({ name: r.name, rights: r.rights ?? [] }));
+  }
+
+  /** Management-exception check for an EXISTING employee, optionally
+   *  against a proposed role set / override set (role and rights edits
+   *  must not strand branch staff without their one branch). */
+  private async employeeIsManagement(
+    client: any, companyId: string, employeeId: string,
+    proposed?: { roleIds?: string[]; overrides?: { right_key: string; effect: string }[] },
+  ): Promise<boolean> {
+    let roleRows: { name: string; rights: string[] }[];
+    if (proposed?.roleIds) {
+      roleRows = await this.staffRoleRows(client, companyId, proposed.roleIds);
+    } else {
+      const res = await client.query(
+        `SELECT r.name,
+                COALESCE((SELECT jsonb_agg(rr.right_key) FROM role_rights rr
+                           WHERE rr.role_id = r.id
+                             AND rr.right_key IN ('*', 'company_admin.manage')), '[]') AS rights
+           FROM employee_roles er JOIN roles r ON r.id = er.role_id
+          WHERE er.employee_id = $1 AND r.company_id = $2 AND r.deleted_at IS NULL`,
+        [employeeId, companyId],
+      );
+      roleRows = res.rows.map((r: any) => ({ name: r.name, rights: r.rights ?? [] }));
+    }
+    let overrides = proposed?.overrides;
+    if (!overrides) {
+      const res = await client.query(
+        `SELECT right_key, effect FROM employee_rights
+          WHERE employee_id = $1 AND right_key = 'company_admin.manage'`,
+        [employeeId],
+      );
+      overrides = res.rows;
+    }
+    return this.isManagementStaff(roleRows, overrides);
+  }
+
+  /** The employee's current single branch (home or assignment), if any. */
+  private async employeeBranchId(client: any, employeeId: string): Promise<string | null> {
+    const res = await client.query(
+      `SELECT COALESCE(e.branch_id,
+                (SELECT eb.branch_id FROM employee_branches eb
+                  WHERE eb.employee_id = e.id LIMIT 1)) AS branch_id
+         FROM employees e WHERE e.id = $1`,
+      [employeeId],
+    );
+    return res.rows[0]?.branch_id ?? null;
+  }
+
+  /** Collapse a create/edit branch payload to the one branch: every
+   *  spelling (branchId / branchIds / homeBranchId / primaryBranchId)
+   *  must name the same single branch; naming two is refused. */
+  private singleBranchFromPayload(named: (string | null | undefined)[]): string | null {
+    const unique = [...new Set(named.filter((b): b is string => !!b))];
+    if (unique.length > 1) {
+      throw new BadRequestException(
+        'An employee belongs to a single branch — choose one branch only');
+    }
+    return unique[0] ?? null;
+  }
+
+  /** Sync employees.branch_id + the one employee_branches row. */
+  private async syncStaffBranch(client: any, employeeId: string, branchId: string | null) {
+    await client.query('DELETE FROM employee_branches WHERE employee_id = $1', [employeeId]);
+    if (branchId) {
+      await client.query(
+        'INSERT INTO employee_branches (employee_id, branch_id, is_primary) VALUES ($1,$2,true)',
+        [employeeId, branchId],
+      );
+    }
+    await client.query('UPDATE employees SET branch_id = $2 WHERE id = $1', [employeeId, branchId]);
+  }
+
   // ================= branches (edit only; SaaS Admin adds branches — owner 11 Dec 2026) =================
 
   async listBranches(user: AuthedUser, deleted = false) {
@@ -245,9 +354,15 @@ export class CompanyAdminService {
 
   async createStaff(user: AuthedUser, dto: {
     name: string; loginEmail: string; password: string;
-    roleIds?: string[]; branchIds?: string[]; homeBranchId?: string | null;
+    roleIds?: string[]; branchId?: string | null; branchIds?: string[];
+    homeBranchId?: string | null;
   }) {
     requireRight(user, MANAGE);
+    // Single branch (owner, 16 Dec 2026): every branch spelling in the
+    // payload must name the same one branch; two branches is refused
+    // before anything is saved.
+    const singleBranchId = this.singleBranchFromPayload(
+      [dto.branchId, ...(dto.branchIds ?? []), dto.homeBranchId]);
     const email = dto.loginEmail.toLowerCase();
     const taken = await this.db.platformQuery('SELECT id FROM employees WHERE login_email = $1 AND deleted_at IS NULL', [email]);
     if (taken[0]) throw new ConflictException('This login email is already used by another account');
@@ -255,18 +370,19 @@ export class CompanyAdminService {
     let noteRows: NotificationRow[] = [];
     const result = await this.db.withTenant(user.companyId, async (client) => {
       const roleIds = [...new Set(dto.roleIds ?? [])];
-      const branchIds = [...new Set(dto.branchIds ?? [])];
       await this.assertRolesOwned(client, user.companyId, roleIds);
-      await this.assertBranchesOwned(client, user.companyId, branchIds);
-      // Home branch and assignments stay in sync (branch-resolution.ts):
-      // home defaults to the first assigned branch, and a named home
-      // branch is always one of the assignments (its primary row), so
-      // an account can never be assigned-but-homeless or home-but-
-      // unassigned from this path.
-      const homeBranchId = dto.homeBranchId ?? branchIds[0] ?? null;
+      // Exactly one branch for branch staff; only a management account
+      // (Owner / '*' / company_admin.manage role) may be created with
+      // no branch. Home branch and the one assignment row stay in sync
+      // (branch-resolution.ts), so an account can never be
+      // assigned-but-homeless or home-but-unassigned from this path.
+      const homeBranchId = singleBranchId;
       if (homeBranchId) {
         await this.assertBranchesOwned(client, user.companyId, [homeBranchId]);
-        if (!branchIds.includes(homeBranchId)) branchIds.push(homeBranchId);
+      } else if (!this.isManagementStaff(
+        await this.staffRoleRows(client, user.companyId, roleIds))) {
+        throw new BadRequestException(
+          'Choose a branch — every employee belongs to a single branch');
       }
       const { limit: employeeLimit, branchScoped } = await this.staffLimit(client, user.companyId, homeBranchId);
       if (employeeLimit !== null) {
@@ -294,10 +410,10 @@ export class CompanyAdminService {
       for (const roleId of roleIds) {
         await client.query('INSERT INTO employee_roles (employee_id, role_id) VALUES ($1,$2)', [id, roleId]);
       }
-      for (const branchId of branchIds) {
+      if (homeBranchId) {
         await client.query(
-          'INSERT INTO employee_branches (employee_id, branch_id, is_primary) VALUES ($1,$2,$3)',
-          [id, branchId, branchId === homeBranchId],
+          'INSERT INTO employee_branches (employee_id, branch_id, is_primary) VALUES ($1,$2,true)',
+          [id, homeBranchId],
         );
       }
       await this.audit.log(client, { ...this.ctx(user, 'employees'), entityId: id, action: 'create', newValue: dto.name });
@@ -317,41 +433,56 @@ export class CompanyAdminService {
     return result;
   }
 
-  async updateStaff(user: AuthedUser, id: string, dto: { name?: string; homeBranchId?: string | null; isActive?: boolean }) {
+  async updateStaff(user: AuthedUser, id: string, dto: {
+    name?: string; branchId?: string | null; branchIds?: string[];
+    homeBranchId?: string | null; isActive?: boolean;
+  }) {
     requireRight(user, MANAGE);
+    // Single branch (owner, 16 Dec 2026): branchId / branchIds /
+    // homeBranchId are spellings of the employee's one branch. The
+    // branch is only touched when one of them is present in the
+    // payload; an explicit null/empty clears it (management only).
+    const branchTouched = dto.branchId !== undefined
+      || dto.branchIds !== undefined || dto.homeBranchId !== undefined;
+    const singleBranchId = branchTouched
+      ? this.singleBranchFromPayload(
+        [dto.branchId, ...(dto.branchIds ?? []), dto.homeBranchId])
+      : undefined;
     return this.db.withTenant(user.companyId, async (client) => {
       const before = await client.query('SELECT * FROM employees WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [id, user.companyId]);
       if (!before.rows[0]) throw new NotFoundException('Staff member not found');
-      const map: Record<string, string> = { name: 'full_name', homeBranchId: 'branch_id', isActive: 'is_active' };
-      const keys = Object.keys(map).filter((k) => (dto as any)[k] !== undefined);
-      if (keys.length === 0) return { ok: true, changed: [] };
-      if (dto.homeBranchId) await this.assertBranchesOwned(client, user.companyId, [dto.homeBranchId]);
-      const sets = keys.map((k, i) => `${map[k]} = $${i + 2}`).join(', ');
-      await client.query(`UPDATE employees SET ${sets} WHERE id = $1`, [id, ...keys.map((k) => (dto as any)[k])]);
-      // Home/assignment sync: a named home branch becomes the primary
-      // assignment (added when missing, others demoted); clearing the
-      // home branch demotes every primary flag but keeps assignments.
-      if (dto.homeBranchId !== undefined) {
-        if (dto.homeBranchId) {
+      if (singleBranchId) {
+        await this.assertBranchesOwned(client, user.companyId, [singleBranchId]);
+      } else if (singleBranchId === null
+        && !await this.employeeIsManagement(client, user.companyId, id)) {
+        throw new BadRequestException(
+          'Choose a branch — every employee belongs to a single branch');
+      }
+      const updates: Record<string, any> = {};
+      if (dto.name !== undefined) updates.full_name = dto.name;
+      if (dto.isActive !== undefined) updates.is_active = dto.isActive;
+      if (singleBranchId !== undefined) updates.branch_id = singleBranchId;
+      const fields = Object.keys(updates);
+      if (fields.length === 0) return { ok: true, changed: [] };
+      const sets = fields.map((f, i) => `${f} = $${i + 2}`).join(', ');
+      await client.query(`UPDATE employees SET ${sets} WHERE id = $1`,
+        [id, ...fields.map((f) => updates[f])]);
+      // Home/assignment sync: the named branch becomes the ONE
+      // assignment row (any previous branch row goes); clearing the
+      // branch (management accounts only) removes the row too.
+      if (singleBranchId !== undefined) {
+        await client.query('DELETE FROM employee_branches WHERE employee_id = $1', [id]);
+        if (singleBranchId) {
           await client.query(
-            `INSERT INTO employee_branches (employee_id, branch_id, is_primary) VALUES ($1,$2,true)
-             ON CONFLICT (employee_id, branch_id) DO UPDATE SET is_primary = true`,
-            [id, dto.homeBranchId],
-          );
-          await client.query(
-            'UPDATE employee_branches SET is_primary = false WHERE employee_id = $1 AND branch_id <> $2',
-            [id, dto.homeBranchId],
-          );
-        } else {
-          await client.query(
-            'UPDATE employee_branches SET is_primary = false WHERE employee_id = $1',
-            [id],
+            'INSERT INTO employee_branches (employee_id, branch_id, is_primary) VALUES ($1,$2,true)',
+            [id, singleBranchId],
           );
         }
       }
       const after = await client.query('SELECT * FROM employees WHERE id = $1', [id]);
-      await this.audit.logDiff(client, { ...this.ctx(user, 'employees'), entityId: id }, before.rows[0], after.rows[0], keys.map((k) => map[k]));
-      return { ok: true, changed: keys };
+      await this.audit.logDiff(client, { ...this.ctx(user, 'employees'), entityId: id }, before.rows[0], after.rows[0], fields);
+      const changed = fields.map((f) => ({ full_name: 'name', is_active: 'isActive', branch_id: 'homeBranchId' } as Record<string, string>)[f]);
+      return { ok: true, changed };
     });
   }
 
@@ -455,6 +586,15 @@ export class CompanyAdminService {
       if (!emp.rows[0]) throw new NotFoundException('Staff member not found');
       const unique = [...new Set(roleIds)];
       await this.assertRolesOwned(client, user.companyId, unique);
+      // Single branch: dropping the management exception (Owner /
+      // company_admin.manage) from an account with no branch would
+      // strand branch staff without their one branch — assign the
+      // branch first, then change the roles.
+      if (!await this.employeeIsManagement(client, user.companyId, id, { roleIds: unique })
+        && !await this.employeeBranchId(client, id)) {
+        throw new BadRequestException(
+          'Assign a branch first — every employee belongs to a single branch');
+      }
       await client.query('DELETE FROM employee_roles WHERE employee_id = $1', [id]);
       for (const roleId of unique) {
         await client.query('INSERT INTO employee_roles (employee_id, role_id) VALUES ($1,$2)', [id, roleId]);
@@ -466,26 +606,28 @@ export class CompanyAdminService {
 
   async setStaffBranches(user: AuthedUser, id: string, branchIds: string[], primaryBranchId?: string | null) {
     requireRight(user, MANAGE);
+    // Single branch (owner, 16 Dec 2026): the payload may name at most
+    // one branch (primaryBranchId is the same branch, never a second).
+    const singleBranchId = this.singleBranchFromPayload(
+      [...(branchIds ?? []), primaryBranchId]);
     return this.db.withTenant(user.companyId, async (client) => {
       const emp = await client.query('SELECT id FROM employees WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [id, user.companyId]);
       if (!emp.rows[0]) throw new NotFoundException('Staff member not found');
-      const unique = [...new Set(branchIds)];
-      await this.assertBranchesOwned(client, user.companyId, unique);
-      const primary = primaryBranchId ?? unique[0] ?? null;
-      if (primary && !unique.includes(primary)) throw new BadRequestException('The primary branch must be one of the assigned branches');
-      await client.query('DELETE FROM employee_branches WHERE employee_id = $1', [id]);
-      for (const branchId of unique) {
-        await client.query(
-          'INSERT INTO employee_branches (employee_id, branch_id, is_primary) VALUES ($1,$2,$3)',
-          [id, branchId, branchId === primary],
-        );
+      if (singleBranchId) {
+        await this.assertBranchesOwned(client, user.companyId, [singleBranchId]);
+      } else if (!await this.employeeIsManagement(client, user.companyId, id)) {
+        throw new BadRequestException(
+          'Choose a branch — every employee belongs to a single branch');
       }
-      // Home stays synced with the primary assignment — including
-      // clearing ALL branches, which must clear the home branch too
-      // (previously the stale home survived an empty assignment set).
-      await client.query('UPDATE employees SET branch_id = $2 WHERE id = $1', [id, primary]);
-      await this.audit.log(client, { ...this.ctx(user, 'employees'), entityId: id, action: 'edit', fieldName: 'branches', newValue: unique.join(',') });
-      return { ok: true, branchIds: unique, primaryBranchId: primary };
+      // employees.branch_id and the one assignment row move together,
+      // atomically in this transaction; audited as before.
+      await this.syncStaffBranch(client, id, singleBranchId);
+      await this.audit.log(client, { ...this.ctx(user, 'employees'), entityId: id, action: 'edit', fieldName: 'branches', newValue: singleBranchId ?? '' });
+      return {
+        ok: true,
+        branchIds: singleBranchId ? [singleBranchId] : [],
+        primaryBranchId: singleBranchId,
+      };
     });
   }
 
@@ -568,6 +710,14 @@ export class CompanyAdminService {
       // Package ceiling bounds GRANTS (role or individual); revoking an
       // out-of-package right is always allowed.
       await this.assertPackageCut(client, user.companyId, deduped.filter((r) => r.effect === 'grant').map((r) => r.right_key));
+      // Single branch: revoking company_admin.manage from a branchless
+      // management account would strand branch staff without their one
+      // branch — assign the branch first, then change the rights.
+      if (!await this.employeeIsManagement(client, user.companyId, id, { overrides: deduped })
+        && !await this.employeeBranchId(client, id)) {
+        throw new BadRequestException(
+          'Assign a branch first — every employee belongs to a single branch');
+      }
       const before = await client.query('SELECT right_key, effect FROM employee_rights WHERE employee_id = $1 ORDER BY right_key', [id]);
       await client.query('DELETE FROM employee_rights WHERE employee_id = $1', [id]);
       for (const r of deduped) {

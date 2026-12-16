@@ -1,7 +1,9 @@
 'use client';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
-import { preferredBranchId, type MeBranchInfo } from '@/lib/assigned-branch';
+import { NO_BRANCH_MESSAGE, preferredBranchId, type MeBranchInfo } from '@/lib/assigned-branch';
+import { useBranchGoldRatePrefill } from '@/lib/branch-gold-rate';
+import { BranchReadOnlyInput } from '@/components/branch-selector';
 import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
 import { ListExportButtons } from '@/components/list-export-buttons';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
@@ -217,6 +219,13 @@ export default function MeltingPage() {
   const [closeOpen, setCloseOpen] = useState(false);
   const [closeDecision, setCloseDecision] = useState<'waive' | 'leave_owed' | 'charge_cash'>('waive');
   const [closeGoldRate, setCloseGoldRate] = useState('');
+  // Latest branch gold rate prefilled when the close panel opens, editable.
+  const closeRatePrefill = useBranchGoldRatePrefill({
+    branchId: view?.branch_id ?? fBranchId,
+    enabled: closeOpen,
+    value: closeGoldRate,
+    setValue: setCloseGoldRate,
+  });
 
   const fail = useCallback((msg: string) => { setNotice(''); setError(msg); }, []);
   const notify = useCallback((msg: string) => { setError(''); setNotice(msg); }, []);
@@ -246,7 +255,7 @@ export default function MeltingPage() {
         // the first company branch (Manager assigned elsewhere).
         const me = await api<MeBranchInfo>('/auth/me').catch(() => null);
         const preferred = preferredBranchId(me, profile.branches);
-        if (preferred) setFBranchId((cur) => cur || preferred);
+        if (preferred) { setFBranchId((cur) => cur || preferred); setBranchFilter((cur) => cur || preferred); }
       } catch (err: any) { fail(err.message); }
       try { setParties(await api<PartyOpt[]>('/parties?picker=1&limit=200')); } catch (err: any) { (/Missing right/.test(err.message ?? '') ? undefined : fail(err.message)); }
       try { setProducts(await api<ProductOpt[]>('/products?picker=1&limit=200')); } catch (err: any) { (/Missing right/.test(err.message ?? '') ? undefined : fail(err.message)); }
@@ -312,6 +321,7 @@ export default function MeltingPage() {
       setView(d);
       setIssueConfirm(null); setReturnFor(null);
       setCloseOpen(false); setCloseDecision('waive'); setCloseGoldRate('');
+      closeRatePrefill.resetPrefill();
       setRDate(today()); setRProductId(d.return_product_id ?? '');
       setRPureWeight(''); setRChargesGold(''); setRChargesCash(''); setRNarration('');
     } catch (err: any) { fail(err.message); }
@@ -324,8 +334,8 @@ export default function MeltingPage() {
 
   function validateForm(): Record<string, unknown> | null {
     { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return null; } }
-    if (pickerErrorKeys([...(!editingId ? ['form:branch'] : []), 'form:refiner', 'form:returnProduct', ...lines.map((l) => `form:line-${l.key}`)])) { fail('A search field has typed text that is not selected from the list. Select it from the list, or clear it, before saving.'); return null; }
-    if (!editingId && !fBranchId) { fail('Choose the branch.'); return null; }
+    if (pickerErrorKeys(['form:refiner', 'form:returnProduct', ...lines.map((l) => `form:line-${l.key}`)])) { fail('A search field has typed text that is not selected from the list. Select it from the list, or clear it, before saving.'); return null; }
+    if (!editingId && !fBranchId) { fail(NO_BRANCH_MESSAGE); return null; }
     if (!fPartyId) { fail('Choose the refiner.'); return null; }
     if (!fDate) { fail('Choose the issue date.'); return null; }
     if (fDate > today()) { fail('The issue date cannot be in the future.'); return null; }
@@ -628,15 +638,7 @@ export default function MeltingPage() {
               <div className="gv-field">
                 <label>Branch</label>
                 <div ref={(el) => { branchRef.current = el?.querySelector('input') ?? null; }} onKeyDown={enterTo(refinerRef)}>
-                  <SearchSelect
-                    ariaLabel="Branch"
-                    placeholder="Select branch…"
-                    emptyText="No branch found"
-                    value={fBranchId}
-                    options={branches.map((b) => ({ id: b.id, label: b.code ? `${b.code} - ${b.name}` : b.name, searchText: `${b.code ?? ''} ${b.name}` }))}
-                    onChange={(id) => setFBranchId(id)}
-                    onInvalidChange={markPickerInvalid('form:branch')}
-                  />
+                  <BranchReadOnlyInput branches={branches} value={fBranchId} ariaLabel="Branch" />
                 </div>
               </div>
             ) : (
@@ -770,15 +772,7 @@ export default function MeltingPage() {
         {!showDeleted && (
           <>
             <div className="gv-field" style={{ flex: '0 1 14rem', marginBottom: 0 }} onKeyDown={pickerEnterNext}>
-              <SearchSelect
-                ariaLabel="Branch filter"
-                placeholder="All branches"
-                emptyText="No branch found"
-                value={branchFilter}
-                options={branches.map((b) => ({ id: b.id, label: b.code ? `${b.code} - ${b.name}` : b.name, searchText: `${b.code ?? ''} ${b.name}` }))}
-                onChange={(id) => setBranchFilter(id)}
-                onInvalidChange={markPickerInvalid('filter:branch')}
-              />
+              <BranchReadOnlyInput branches={branches} value={branchFilter} ariaLabel="Branch filter" />
             </div>
             <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }} aria-label="Status filter">
               <option value="">All statuses</option>
@@ -1086,7 +1080,7 @@ export default function MeltingPage() {
                       {closeDecision === 'charge_cash' && (
                         <div className="gv-field" style={{ maxWidth: '20rem' }}>
                           <label>Gold rate (Rs per gram)</label>
-                          <NumericInput kind="rate" label="Gold rate (Rs per gram)" value={closeGoldRate} onChange={(e) => setCloseGoldRate(e.target.value)} placeholder="0" />
+                          <NumericInput kind="rate" label="Gold rate (Rs per gram)" value={closeGoldRate} onChange={(e) => { setCloseGoldRate(e.target.value); closeRatePrefill.markEdited(); }} placeholder="0" />
                           {(parseNum(closeGoldRate) ?? 0) > 0 && (
                             <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
                               Cash charge: Rs {fmtRs(viewLoss * (parseNum(closeGoldRate) ?? 0))} ({fmtGold4(view.current_loss)} g × rate).

@@ -8,7 +8,8 @@
 // in components/visit-bar.tsx.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
-import { preferredBranchId, type MeBranchInfo } from '@/lib/assigned-branch';
+import { NO_BRANCH_MESSAGE, preferredBranchId, type MeBranchInfo } from '@/lib/assigned-branch';
+import { BranchReadOnlyInput } from '@/components/branch-selector';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { ListExportButtons } from '@/components/list-export-buttons';
@@ -155,12 +156,17 @@ export default function VisitsPage() {
     api<any>('/company/profile')
       .then((p) => setBranches(p.branches ?? []))
       .catch(() => {});
-    // Preselect the resolved/primary ASSIGNED branch for a new visit
-    // (branch stays optional; no assignment leaves it unselected).
+    // Single-branch employee: a new visit and the list filter use the
+    // fixed branch. The Owner (management) keeps the branch filter.
     api<MeBranchInfo>('/auth/me')
       .then((me) => {
         const preferred = preferredBranchId(me, []);
-        if (preferred) setFBranchId((cur) => cur || preferred);
+        if (preferred) {
+          setFBranchId((cur) => cur || preferred);
+          if (!me.rights?.includes('*') && !me.roles?.includes('Owner')) {
+            setFBranchFilter((cur) => cur || preferred);
+          }
+        }
       })
       .catch(() => {});
     // Deep link from the visit bar: /visits?visit=<id> opens Details.
@@ -180,6 +186,7 @@ export default function VisitsPage() {
 
   async function startVisit() {
     if (!editing && pickerError('form:')) { setError('A search field has typed text that is not selected from the list. Select it from the list, or clear it, before saving.'); return; }
+    if (!editing && !isOwner && !fBranchId) { setError(NO_BRANCH_MESSAGE); return; }
     if (!fPartyId) { setError('Party: choose the party.'); partyRef.current?.focus(); return; }
     setBusy(true);
     try {
@@ -327,16 +334,7 @@ export default function VisitsPage() {
             <div className="gv-field">
               <label>Branch</label>
               <div onKeyDown={pickerEnterNext}>
-                  <SearchSelect
-                    disabled={!!editing}
-                    ariaLabel="Branch"
-                    placeholder="My branch"
-                    emptyText="No branch found"
-                    value={fBranchId}
-                    options={branches.map((b) => ({ id: b.id, label: b.code ? `${b.code} - ${b.name}` : b.name, searchText: `${b.code ?? ''} ${b.name}` }))}
-                    onChange={(id) => setFBranchId(id)}
-                    onInvalidChange={markPickerInvalid('form:branch')}
-                  />
+                  <BranchReadOnlyInput branches={branches} value={fBranchId} ariaLabel="Branch" />
               </div>
             </div>
             <div className="gv-field">
@@ -403,15 +401,19 @@ export default function VisitsPage() {
               <div className="gv-field">
                 <label>Branch</label>
               <div onKeyDown={pickerEnterNext}>
-                  <SearchSelect
+                  {isOwner ? (
+<SearchSelect
                     ariaLabel="Branch filter"
                     placeholder="All branches"
                     emptyText="No branch found"
                     value={fBranchFilter}
                     options={branches.map((b) => ({ id: b.id, label: b.code ? `${b.code} - ${b.name}` : b.name, searchText: `${b.code ?? ''} ${b.name}` }))}
                     onChange={(id) => setFBranchFilter(id)}
-                    onInvalidChange={markPickerInvalid('filter:branch')}
+                    onInvalidChange={markPickerInvalid('filter:party')}
                   />
+) : (
+<BranchReadOnlyInput branches={branches} value={fBranchFilter} ariaLabel="Branch filter" />
+)}
                 </div>
               </div>
               <ShowDeletedToggle showDeleted={showDeleted} onToggle={() => setShowDeleted(!showDeleted)} noun="visits" />

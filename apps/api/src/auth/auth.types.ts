@@ -1,4 +1,6 @@
-/** One live branch assigned to the account in Staff (employee_branches). */
+/** The live branch assigned to the account in Staff (employee_branches).
+ *  Single-branch ruling (16 Dec 2026, migration 0067): at most one row
+ *  per employee, so assignedBranches carries 0 or 1 entries. */
 export interface AssignedBranch {
   id: string;
   name: string;
@@ -16,7 +18,7 @@ export interface AuthedUser {
   // works even when its home branch (employees.branch_id) is NULL.
   branchId: string | null;
   homeBranchId?: string | null; // employees.branch_id exactly as stored
-  assignedBranches?: AssignedBranch[]; // live same-company employee_branches, primary first
+  assignedBranches?: AssignedBranch[]; // live same-company employee_branches (0 or 1), primary first
   sessionId: string;
   deviceId: string | null;
   isPlatform: boolean; // platform-company employee holding the NULL-company 'SaaS Admin' role (Lane E)

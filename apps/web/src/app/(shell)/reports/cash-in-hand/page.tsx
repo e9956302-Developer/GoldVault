@@ -10,6 +10,8 @@ import {
   useReportMessages, ReportMessages, useReportGrant, ReportGate, useReportShortcuts,
 } from '../shared';
 import { ListExportButtons } from '@/components/list-export-buttons';
+import { BranchReadOnlyInput } from '@/components/branch-selector';
+import { NO_BRANCH_MESSAGE } from '../shared';
 import { VaultWheel } from '@/components/vault-wheel';
 
 // Cash in Hand report page (split from /reports, 15 Dec 2026).
@@ -19,14 +21,14 @@ import { VaultWheel } from '@/components/vault-wheel';
 export default function CashInHandPage() {
   const { ready, granted } = useReportGrant('reports.cash_in_hand');
   const { error, notice, fail } = useReportMessages();
-  const { branches, branchId, setBranchId } = useBranches(fail);
+  const { branches, branchId, setBranchId, isManagement, noBranch } = useBranches(fail);
   const [cash, setCash] = useState<CashResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [branchInvalid, setBranchInvalid] = useState(false);
   const autoLoaded = useRef(false);
 
   const load = useCallback(async (id: string) => {
-    if (!id) { fail(new Error('Choose a branch first.')); return; }
+    if (!id) { fail(new Error(NO_BRANCH_MESSAGE)); return; }
     setBusy(true);
     try { setCash(await api<CashResult>(`/reports/cash-in-hand?branchId=${id}`)); }
     catch (err: any) { fail(err); }
@@ -57,6 +59,7 @@ export default function CashInHandPage() {
   return (
     <ReportGate ready={ready} granted={granted}>
       <ReportMessages error={error} notice={notice} />
+      {noBranch && <p className="gv-error">{NO_BRANCH_MESSAGE}</p>}
       <SummaryStrip
         loading={cash === null}
         items={[
@@ -73,7 +76,8 @@ export default function CashInHandPage() {
         <div data-enter-chain style={{ ...filterGrid, marginBottom: '0.75rem' }}>
           <div className="gv-field">
             <label>Branch</label>
-            <SearchSelect
+            {isManagement ? (
+<SearchSelect
               ariaLabel="Branch"
               placeholder="Choose a branch…"
               emptyText="No branch found"
@@ -82,6 +86,9 @@ export default function CashInHandPage() {
               onChange={setBranchId}
               onInvalidChange={setBranchInvalid}
             />
+) : (
+<BranchReadOnlyInput branches={branches} value={branchId} ariaLabel="Branch" />
+)}
           </div>
           <div>
             <button type="button" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={() => { if (branchInvalid) { fail(new Error('Select a branch from the list.')); return; } void load(branchId); }}>

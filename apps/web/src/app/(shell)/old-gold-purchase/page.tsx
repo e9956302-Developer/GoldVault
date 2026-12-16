@@ -18,7 +18,8 @@ import {
 } from '@/components/record-actions';
 import { NumericInput } from '@/components/numeric-input';
 import { SearchSelect } from '@/components/search-select';
-import { BranchSelector, NoBranchGuidance, useAssignedBranch, NO_BRANCH_MESSAGE } from '@/components/branch-selector';
+import { BranchLabel, NoBranchGuidance, useAssignedBranch, NO_BRANCH_MESSAGE } from '@/components/branch-selector';
+import { validBranchGoldRate } from '@/lib/branch-gold-rate';
 import { numericFieldErrors } from '@/lib/numeric';
 import { usePartyBalance } from '@/components/use-party-balance';
 import { VaultWheel, WaitState } from '@/components/vault-wheel';
@@ -195,7 +196,7 @@ export default function OldGoldPurchasePage() {
   const [me, setMe] = useState<MeInfo | null>(null);
   // Working branch from the ASSIGNED branches (not the home branch
   // alone): drives counter sessions, list query and save bodies.
-  const { branches: assignedBranches, branchId, setBranchId, noBranch } = useAssignedBranch(me);
+  const { branches: assignedBranches, branchId, noBranch } = useAssignedBranch(me);
   const [cnicThreshold, setCnicThreshold] = useState<string | null>(null);
   const [parties, setParties] = useState<PartyOpt[]>([]);
   const [counters, setCounters] = useState<CounterRow[]>([]);
@@ -377,16 +378,18 @@ export default function OldGoldPurchasePage() {
 
   // ---------- branch gold rate register ----------
   const canSetRate = !!me && (me.rights.includes('*') || me.rights.includes('gold_rate.set'));
-  const resolveRateForDate = useCallback(async (dateStr: string, applyPrefill: boolean) => {
+  // Owner ruling: prefill is the LATEST branch rate, not date-effective;
+  // the date argument is kept for call-site shape and ignored.
+  const resolveRateForDate = useCallback(async (_dateStr: string, applyPrefill: boolean) => {
     try {
-      const entry = await api<RateEntry | null>(`/gold-rates/current?branchId=${encodeURIComponent(effectiveBranchId)}&date=${encodeURIComponent(dateStr)}`);
+      const entry = validBranchGoldRate(await api<RateEntry | null>(`/gold-rates/current?branchId=${encodeURIComponent(effectiveBranchId)}`));
       setRateEntry(entry);
       if (applyPrefill) setFGoldRate(entry ? String(entry.rate) : '');
     } catch { /* register read is best-effort; the field stays editable */ }
   }, [effectiveBranchId]);
   const resolveCurrentRate = useCallback(async () => {
     try {
-      setCurrentRate(await api<RateEntry | null>(`/gold-rates/current?branchId=${encodeURIComponent(effectiveBranchId)}`));
+      setCurrentRate(validBranchGoldRate(await api<RateEntry | null>(`/gold-rates/current?branchId=${encodeURIComponent(effectiveBranchId)}`)));
     } catch { /* same */ }
   }, [effectiveBranchId]);
   useEffect(() => {
@@ -818,13 +821,7 @@ export default function OldGoldPurchasePage() {
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
       {noBranch && <NoBranchGuidance />}
       {!noBranch && (
-        <BranchSelector
-          branches={assignedBranches}
-          value={branchId}
-          disabled={!!editingId}
-          onChange={(id) => { setBranchId(id); setFSessionId(''); }}
-          onInvalidChange={markPickerInvalid('form:branch')}
-        />
+        <BranchLabel branches={assignedBranches} value={editingId ? (editBranchId || branchId) : branchId} />
       )}
 
       {/* ================= CREATE TAB ================= */}

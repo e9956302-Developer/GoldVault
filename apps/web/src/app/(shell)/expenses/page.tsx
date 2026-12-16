@@ -1,7 +1,9 @@
 'use client';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
-import { preferredBranchId, type MeBranchInfo } from '@/lib/assigned-branch';
+import { NO_BRANCH_MESSAGE, preferredBranchId, type MeBranchInfo } from '@/lib/assigned-branch';
+import { useBranchGoldRatePrefill } from '@/lib/branch-gold-rate';
+import { BranchReadOnlyInput } from '@/components/branch-selector';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { ListExportButtons } from '@/components/list-export-buttons';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
@@ -181,6 +183,19 @@ export default function ExpensesPage() {
   // snapshot of the form as loaded/reset, so Cancel only asks when the
   // operator would actually lose typed figures
   const formSnapshot = useRef([today(), '', '', '', '', '', ''].join('|'));
+  // Latest branch gold rate prefilled on the gold-expense form, editable.
+  const goldRatePrefill = useBranchGoldRatePrefill({
+    branchId: fBranchId,
+    enabled: kind === 'gold',
+    editing: !!editingId,
+    value: fGoldRate,
+    setValue: setFGoldRate,
+    onPrefill: (v) => {
+      const parts = formSnapshot.current.split('|');
+      parts[5] = v;
+      formSnapshot.current = parts.join('|');
+    },
+  });
 
   const fail = useCallback((msg: string) => { setNotice(''); setError(msg); }, []);
   const notify = useCallback((msg: string) => { setError(''); setNotice(msg); }, []);
@@ -278,6 +293,7 @@ export default function ExpensesPage() {
     setEditingId(null); setEditBranchId('');
     setFDate(today()); setFTypeId(''); setFDescription('');
     setFAmount(''); setFGoldWeight(''); setFGoldRate(''); setFSessionId('');
+    goldRatePrefill.resetPrefill();
     formSnapshot.current = [today(), '', '', '', '', '', ''].join('|');
   }
 
@@ -296,6 +312,7 @@ export default function ExpensesPage() {
       setFAmount(String(d.amount ?? '0'));
       setFGoldWeight(String(d.gold_weight ?? '0'));
       setFGoldRate(d.gold_rate !== null && d.gold_rate !== undefined ? String(d.gold_rate) : '');
+      goldRatePrefill.markEdited();
       setFSessionId(d.counter_session_id ?? '');
       formSnapshot.current = [
         String(d.doc_date).slice(0, 10), d.expense_type_id ?? '', d.description ?? '',
@@ -333,8 +350,8 @@ export default function ExpensesPage() {
 
   function validateForm(): Record<string, unknown> | null {
     { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return null; } }
-    if (pickerErrorKeys([...(!editingId ? ['form:branch'] : []), 'form:type', ...(effectiveSessions.length > 0 ? ['form:session'] : [])])) { fail('A search field has typed text that is not selected from the list. Select it from the list, or clear it, before saving.'); return null; }
-    if (!editingId && !fBranchId) { fail('Choose the branch.'); return null; }
+    if (pickerErrorKeys(['form:type', ...(effectiveSessions.length > 0 ? ['form:session'] : [])])) { fail('A search field has typed text that is not selected from the list. Select it from the list, or clear it, before saving.'); return null; }
+    if (!editingId && !fBranchId) { fail(NO_BRANCH_MESSAGE); return null; }
     if (!fDate) { fail('Choose the document date.'); return null; }
     if (fDate > today()) { fail('The document date cannot be in the future.'); return null; }
     const amount = parseNum(fAmount);
@@ -615,6 +632,7 @@ export default function ExpensesPage() {
           {(Object.keys(KIND_LABEL) as Kind[]).map((k) => (
             <button
               key={k}
+              type="button"
               className={kind === k ? 'gv-btn' : 'gv-btn-secondary'}
               style={{ width: 'auto' }}
               onClick={() => switchKind(k)}
@@ -644,15 +662,7 @@ export default function ExpensesPage() {
               <div className="gv-field">
                 <label>Branch</label>
                 <div ref={(el) => { branchRef.current = el?.querySelector('input') ?? null; }} onKeyDown={enterTo(dateRef)}>
-                  <SearchSelect
-                    ariaLabel="Branch"
-                    placeholder="Select branch…"
-                    emptyText="No branch found"
-                    value={fBranchId}
-                    options={branches.map((b) => ({ id: b.id, label: b.code ? `${b.code} - ${b.name}` : b.name, searchText: `${b.code ?? ''} ${b.name}` }))}
-                    onChange={(id) => { setFBranchId(id); setFSessionId(''); }}
-                    onInvalidChange={markPickerInvalid('form:branch')}
-                  />
+                  <BranchReadOnlyInput branches={branches} value={fBranchId} ariaLabel="Branch" />
                 </div>
               </div>
             )}
@@ -730,7 +740,7 @@ export default function ExpensesPage() {
                 </div>
                 <div className="gv-field">
                   <label>Gold rate (Rs per gram)</label>
-                  <NumericInput kind="rate" label="Gold rate (Rs per gram)" ref={goldRateRef} value={fGoldRate} onChange={(e) => setFGoldRate(e.target.value)} placeholder="0"
+                  <NumericInput kind="rate" label="Gold rate (Rs per gram)" ref={goldRateRef} value={fGoldRate} onChange={(e) => { setFGoldRate(e.target.value); goldRatePrefill.markEdited(); }} placeholder="0"
                     onKeyDown={enterTo(descRef)} />
                   {equivalentPreview !== null && (
                     <span className="gv-muted" style={{ fontSize: '0.85rem' }}>

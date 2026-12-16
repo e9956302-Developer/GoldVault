@@ -650,6 +650,13 @@ export class AdminLifecycleService {
       await client.query(
         'INSERT INTO employee_roles (employee_id, role_id) VALUES ($1,$2)',
         [emp.rows[0].id, role.rows[0].id]);
+      // Single branch (0067): the Owner's one assignment row matches
+      // the home branch (when the company has a branch yet).
+      if (branch.rows[0]?.id) {
+        await client.query(
+          'INSERT INTO employee_branches (employee_id, branch_id, is_primary) VALUES ($1,$2,true)',
+          [emp.rows[0].id, branch.rows[0].id]);
+      }
       await this.audit.log(client, {
         companyId, employeeId: user.employeeId, entityTable: 'employees', entityId: emp.rows[0].id,
         action: 'create', newValue: `Owner account ${email} created by SaaS Admin`,

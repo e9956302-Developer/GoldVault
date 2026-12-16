@@ -6,8 +6,10 @@ import { PostingService } from '../posting/posting.service';
 import { cvComplete, cvDeltas, scMovements, ScLine } from '../posting/utilities.formula';
 import { dAdd, dIsZero, dNeg, GOLD_SCALE, MONEY_SCALE } from '../posting/dec';
 import { vDocDate, vInt, vNonNeg, vPositive } from '../common/validate';
+import { appendGoldRateAuditNote, resolveBranchGoldRate } from '../common/branch-gold-rate';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
+import { resolveAccountBranch } from '../auth/branch-resolution';
 import { assertReferencesLive, lineReferences, ref, refs } from '../posting/deleted-reference.guard';
 
 /**
@@ -65,27 +67,36 @@ export class ConversionsService {
    *  client actually gave must be > 0. */
   private validateConversion(dto: any) {
     vDocDate(dto.docDate);
-    vPositive(dto.goldRate, 'Gold rate');
+    // A provided rate must be > 0; an omitted/blank one defaults to the
+    // branch gold rate (resolveBranchGoldRate, required-positive).
+    if (dto.goldRate !== undefined && dto.goldRate !== null && String(dto.goldRate).trim() !== '') {
+      vPositive(dto.goldRate, 'Gold rate');
+    }
     if (dto.convGold) vPositive(dto.convGold, 'Gold weight');
     if (dto.convAmount) vPositive(dto.convAmount, 'Amount');
   }
 
   async createConversion(user: AuthedUser, dto: any) {
     requireRight(user, 'gold_conversion.create');
+    // Single branch (owner, 16 Dec 2026): branch staff act only in
+    // their one branch — a different client-sent branchId is refused.
+    dto.branchId = resolveAccountBranch(user, dto.branchId);
     this.validateConversion(dto);
     return this.db.withTenant(user.companyId, async (client) => {
       await this.assertBranch(client, user.companyId, dto.branchId);
       await this.assertParty(client, user.companyId, dto.partyId);
-      const { convGold, convAmount } = cvComplete({ convGold: dto.convGold, convAmount: dto.convAmount, goldRate: dto.goldRate });
+      const rate = await resolveBranchGoldRate(client, { companyId: user.companyId, branchId: dto.branchId, provided: dto.goldRate, requiredPositive: true });
+      const { convGold, convAmount } = cvComplete({ convGold: dto.convGold, convAmount: dto.convAmount, goldRate: rate.rate });
       const res = await client.query(
         `INSERT INTO conversion_documents (company_id, branch_id, party_id, doc_date, direction, conv_gold, conv_amount, gold_rate, narration, created_by)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
-        [user.companyId, dto.branchId, dto.partyId, dto.docDate, dto.direction, convGold, convAmount, dto.goldRate, dto.narration ?? null, user.employeeId],
+        [user.companyId, dto.branchId, dto.partyId, dto.docDate, dto.direction, convGold, convAmount, rate.rate, dto.narration ?? null, user.employeeId],
       );
       const id: string = res.rows[0].id;
       await this.audit.log(client, {
         companyId: user.companyId, employeeId: user.employeeId, sessionId: user.sessionId, deviceId: user.deviceId,
         entityTable: 'conversion_documents', branchId: dto.branchId, entityId: id, action: 'create',
+        newValue: appendGoldRateAuditNote(undefined, rate),
       });
       return { id, status: 'draft', convGold, convAmount };
     });
@@ -219,6 +230,9 @@ export class ConversionsService {
 
   async createStockConversion(user: AuthedUser, dto: any) {
     requireRight(user, 'stock_conversion.create');
+    // Single branch (owner, 16 Dec 2026): branch staff act only in
+    // their one branch — a different client-sent branchId is refused.
+    dto.branchId = resolveAccountBranch(user, dto.branchId);
     vDocDate(dto.docDate);
     return this.db.withTenant(user.companyId, async (client) => {
       const { outLines, inLines } = this.normalizeScLines(dto);
@@ -434,17 +448,21 @@ export class ConversionsService {
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await this.loadDraft(client, user.companyId, 'conversion_documents', 'CVR', id);
       await this.assertParty(client, user.companyId, dto.partyId);
+      // Edit: omitted/blank keeps the stored rate; a provided rate
+      // differing from the branch's current rate is an override.
+      const rate = await resolveBranchGoldRate(client, { companyId: user.companyId, branchId: doc.branch_id, provided: dto.goldRate, fallback: doc.gold_rate, requiredPositive: true });
       // Same completion rule as create: the missing side of the conversion
       // is derived from the gold rate by cvComplete.
-      const { convGold, convAmount } = cvComplete({ convGold: dto.convGold, convAmount: dto.convAmount, goldRate: dto.goldRate });
+      const { convGold, convAmount } = cvComplete({ convGold: dto.convGold, convAmount: dto.convAmount, goldRate: rate.rate });
       await client.query(
         `UPDATE conversion_documents SET party_id = $2, doc_date = $3, direction = $4, conv_gold = $5,
                 conv_amount = $6, gold_rate = $7, narration = $8 WHERE id = $1 AND company_id = $9`,
-        [id, dto.partyId, dto.docDate, dto.direction, convGold, convAmount, dto.goldRate, dto.narration ?? null, user.companyId],
+        [id, dto.partyId, dto.docDate, dto.direction, convGold, convAmount, rate.rate, dto.narration ?? null, user.companyId],
       );
       await this.audit.log(client, {
         companyId: user.companyId, employeeId: user.employeeId, sessionId: user.sessionId, deviceId: user.deviceId,
         entityTable: 'conversion_documents', branchId: doc.branch_id, entityId: id, action: 'update',
+        newValue: appendGoldRateAuditNote(undefined, rate),
       });
       return { id, status: 'draft', convGold, convAmount };
     });

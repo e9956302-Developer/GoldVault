@@ -5,8 +5,10 @@ import { NumberingService } from '../numbering/numbering.service';
 import { PostingService } from '../posting/posting.service';
 import { expectedLoss, excessLoss } from '../posting/workshop.formula';
 import { dAdd, dNeg, GOLD_SCALE } from '../posting/dec';
+import { appendGoldRateAuditNote, BranchGoldRateResolution, resolveBranchGoldRate } from '../common/branch-gold-rate';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
+import { branchScopeForList, resolveAccountBranch } from '../auth/branch-resolution';
 import { assertCounterSessionLive, assertReferencesLive, lineReferences, ref, refs } from '../posting/deleted-reference.guard';
 import { vDocDate, vNonNeg, vPositive, vPurity96 } from '../common/validate';
 import { NotificationsService, NotificationRow } from '../notifications/notifications.service';
@@ -162,7 +164,10 @@ export class WorkshopService {
     vNonNeg(input.waive, 'Waived loss');
     vNonNeg(input.chargeGold, 'Charge in gold');
     vNonNeg(input.chargeCashWeight, 'Charge in cash (weight)');
-    if (Number(input.chargeCashWeight) > 0) {
+    if (Number(input.chargeCashWeight) > 0
+        && input.goldRate !== undefined && input.goldRate !== null && String(input.goldRate).trim() !== '') {
+      // A provided rate must be > 0; an omitted/blank one defaults to
+      // the branch gold rate at settle time (resolveSettleRate).
       vPositive(input.goldRate, 'Gold rate');
     }
     if (Number(input.amount) <= 0) return null;
@@ -174,6 +179,21 @@ export class WorkshopService {
       throw new BadRequestException(`Cannot settle ${input.amount} g — only ${unsettled} g is unaccounted on this job`);
     }
     return input;
+  }
+
+  /** Branch gold rate for a cash charge (16 Dec 2026): an omitted/blank
+   *  settle rate defaults to the job branch's latest gold rate
+   *  (required-positive — a cash charge cannot price at 0); a provided
+   *  rate differing from the branch rate is returned for the audit log.
+   *  Mutates settle.goldRate to the resolved rate so the return row and
+   *  settleLoss both record/use it. Null when no cash is charged. */
+  private async resolveSettleRate(client: any, user: AuthedUser, branchId: string, settle: SettleInput | null): Promise<BranchGoldRateResolution | null> {
+    if (!settle || Number(settle.chargeCashWeight) <= 0) return null;
+    const rateRes = await resolveBranchGoldRate(client, {
+      companyId: user.companyId, branchId, provided: settle.goldRate, requiredPositive: true,
+    });
+    settle.goldRate = rateRes.rate;
+    return rateRes;
   }
 
   // ---------------- Job cards ----------------
@@ -208,6 +228,9 @@ export class WorkshopService {
 
   async create(user: AuthedUser, dto: any) {
     requireRight(user, 'workshop.create');
+    // Single branch (owner, 16 Dec 2026): branch staff act only in
+    // their one branch — a different client-sent branchId is refused.
+    dto.branchId = resolveAccountBranch(user, dto.branchId);
     this.assertJobInput(dto);
     return this.db.withTenant(user.companyId, async (client) => {
       await this.assertOwned(client, user.companyId, 'branches', [dto.branchId], 'Branch');
@@ -322,6 +345,7 @@ export class WorkshopService {
       const settle = this.validateSettle(dto.settle, (
         Number(before.unsettled) - Number(returnedTotal)).toFixed(3));
       if (settle) requireRight(user, 'workshop.charge_loss');
+      const rateRes = await this.resolveSettleRate(client, user, doc.branch_id, settle);
       const branchCode = await this.branchCode(client, user.companyId, doc.branch_id);
       const numbers = await this.numbering.allocate(client, {
         companyId: user.companyId, branchId: doc.branch_id, branchCode,
@@ -369,7 +393,7 @@ export class WorkshopService {
       await this.audit.log(client, {
         ...this.ctx(user, 'workshop_returns'), branchId: doc.branch_id, entityId: returnId, action: 'create',
         documentNo: numbers.companyDocNo,
-        newValue: `returned ${returnedTotal} g${settle ? `; settled loss ${settle.amount} g (waive ${settle.waive} / gold ${settle.chargeGold} / cash ${settle.chargeCashWeight})` : ''}`,
+        newValue: appendGoldRateAuditNote(`returned ${returnedTotal} g${settle ? `; settled loss ${settle.amount} g (waive ${settle.waive} / gold ${settle.chargeGold} / cash ${settle.chargeCashWeight})` : ''}`, rateRes),
       });
       noteRows = await this.notifications.notify(client, 'workshop_material_returned', {
         title: 'Workshop material returned',
@@ -395,6 +419,7 @@ export class WorkshopService {
       await this.assertKarigarOwned(client, user.companyId, doc.karigar_employee_id, doc.karigar_party_id, false);
       if (doc.status === 'closed' || doc.status === 'draft') throw new BadRequestException('This job cannot be closed now');
       const figures = await this.jobFigures(client, user.companyId, doc);
+      let rateRes: BranchGoldRateResolution | null = null;
       if (Number(figures.unsettled) > 0) {
         // A job cannot close while material is unaccounted (spec 7.1): the
         // remainder must be settled as loss in this closing action.
@@ -403,6 +428,7 @@ export class WorkshopService {
           throw new BadRequestException(`${figures.unsettled} g is still unaccounted — settle it as loss (waive / charge gold / charge cash) to close the job`);
         }
         requireRight(user, 'workshop.charge_loss');
+        rateRes = await this.resolveSettleRate(client, user, doc.branch_id, settle);
         const company = await client.query('SELECT workshop_wastage_method, workshop_wastage_rate FROM companies WHERE id = $1', [user.companyId]);
         const expectedTotal = expectedLoss(doc.total_issued, company.rows[0].workshop_wastage_method, company.rows[0].workshop_wastage_rate);
         const cumulativeSettled = (Number(figures.settledLoss) + Number(settle.amount)).toFixed(3);
@@ -427,7 +453,7 @@ export class WorkshopService {
       await client.query("UPDATE workshop_documents SET status = 'closed' WHERE id = $1 AND company_id = $2", [id, user.companyId]);
       await this.audit.log(client, {
         ...this.ctx(user, 'workshop_documents'), branchId: doc.branch_id, entityId: id, action: 'post',
-        documentNo: doc.company_doc_no, newValue: 'job closed',
+        documentNo: doc.company_doc_no, newValue: appendGoldRateAuditNote('job closed', rateRes),
       });
       return { id, status: 'closed' };
     });
@@ -573,13 +599,14 @@ export class WorkshopService {
     });
   }
 
-  async lossEntries(user: AuthedUser, branchId?: string) {
+  async lossEntries(user: AuthedUser, requestedBranchId?: string) {
+    const branchId = branchScopeForList(user, requestedBranchId);
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT l.*, d.company_doc_no AS job_no FROM workshop_loss_entries l
            JOIN workshop_documents d ON d.id = l.job_id AND d.company_id = l.company_id
           WHERE l.company_id = $2 AND ($1::uuid IS NULL OR l.branch_id = $1)
-          ORDER BY l.created_at DESC LIMIT 10000`, [branchId ?? null, user.companyId]);
+          ORDER BY l.created_at DESC LIMIT 10000`, [branchId, user.companyId]);
       return res.rows;
     });
   }

@@ -5,10 +5,12 @@ import { NumberingService } from '../numbering/numbering.service';
 import { PostingService } from '../posting/posting.service';
 import { computeSaleLine, saleTotals, SaleLineComputed } from '../posting/ready-made-sale.formula';
 import { dAdd, dDiv, dIsNegative, dMul, dNeg, dSub, MONEY_SCALE } from '../posting/dec';
+import { appendGoldRateAuditNote, resolveBranchGoldRate } from '../common/branch-gold-rate';
 import { AuthedUser } from '../auth/auth.types';
 import { hasRight, requireRight } from '../auth/rights';
+import { branchScopeForList, resolveAccountBranch } from '../auth/branch-resolution';
 import { assertCounterSessionLive, assertReferencesLive, lineReferences, ref, refs } from '../posting/deleted-reference.guard';
-import { vDec, vDocDate, vNonNeg, vPositive, vPurity96 } from '../common/validate';
+import { vDocDate, vNonNeg, vPositive, vPurity96 } from '../common/validate';
 
 /**
  * Ready-made Sales (spec section 9.2) + Return (section 5A), over tagged
@@ -68,6 +70,9 @@ export class ReadyMadeSalesService {
   // ---------------- Tagged stock items ----------------
   async createTag(user: AuthedUser, dto: any) {
     requireRight(user, 'ready_made_sales.tag');
+    // Single branch (owner, 16 Dec 2026): branch staff act only in
+    // their one branch — a different client-sent branchId is refused.
+    dto.branchId = resolveAccountBranch(user, dto.branchId);
     // REQ-125 tagging rules: gross/net weights > 0 with net <= gross,
     // purity on the 96 scale, labour/stone charges >= 0.
     const grossWeight = vPositive(dto.grossWeight, 'Gross weight');
@@ -103,7 +108,8 @@ export class ReadyMadeSalesService {
     });
   }
 
-  async listItems(user: AuthedUser, branchId?: string, status?: string, deleted = false) {
+  async listItems(user: AuthedUser, requestedBranchId?: string, status?: string, deleted = false) {
+    const branchId = branchScopeForList(user, requestedBranchId);
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT i.*, p.name AS product_name FROM stock_items i
@@ -113,7 +119,7 @@ export class ReadyMadeSalesService {
             AND ($1::uuid IS NULL OR i.branch_id = $1)
             AND ($2::text IS NULL OR i.status = $2)
           ORDER BY i.created_at DESC LIMIT 10000`,
-        [branchId ?? null, status ?? null, deleted, user.companyId],
+        [branchId, status ?? null, deleted, user.companyId],
       );
       return res.rows;
     });
@@ -210,15 +216,24 @@ export class ReadyMadeSalesService {
 
   async create(user: AuthedUser, dto: any) {
     requireRight(user, 'ready_made_sales.create');
+    // Single branch (owner, 16 Dec 2026): branch staff act only in
+    // their one branch — a different client-sent branchId is refused.
+    dto.branchId = resolveAccountBranch(user, dto.branchId);
     // REQ-125 header rules: the rate prices every line, so it must be > 0;
     // received amount >= 0.
     vDocDate(dto.docDate, 'Date');
-    const goldRate = vDec(dto.goldRate, 'Gold rate', { required: true, min: '0', minExclusive: true });
+    // A provided rate must be > 0; an omitted/blank one defaults to the
+    // branch gold rate inside the transaction (required-positive).
+    if (dto.goldRate !== undefined && dto.goldRate !== null && String(dto.goldRate).trim() !== '') {
+      vPositive(dto.goldRate, 'Gold rate');
+    }
     const receivedAmount = vNonNeg(dto.receivedAmount, 'Received amount');
     return this.db.withTenant(user.companyId, async (client) => {
       await this.assertBranchOwned(client, user.companyId, dto.branchId);
       await this.assertPartyOwned(client, user.companyId, dto.partyId);
       await this.assertCounterSessionOwned(client, user.companyId, dto.counterSessionId, dto.branchId);
+      const rate = await resolveBranchGoldRate(client, { companyId: user.companyId, branchId: dto.branchId, provided: dto.goldRate, requiredPositive: true });
+      const goldRate = rate.rate;
       const computed = await this.computeLines(client, user.companyId, dto.branchId, dto.lines, goldRate);
       const totals = saleTotals(computed, receivedAmount);
       const doc = await client.query(
@@ -231,7 +246,7 @@ export class ReadyMadeSalesService {
       );
       const docId: string = doc.rows[0].id;
       await this.insertLines(client, docId, computed);
-      await this.audit.log(client, { ...this.ctx(user, 'sales_documents'), branchId: dto.branchId, entityId: docId, action: 'create' });
+      await this.audit.log(client, { ...this.ctx(user, 'sales_documents'), branchId: dto.branchId, entityId: docId, action: 'create', newValue: appendGoldRateAuditNote(undefined, rate) });
       return { id: docId, status: 'draft', totals };
     });
   }
@@ -378,6 +393,7 @@ export class ReadyMadeSalesService {
   }
 
   async list(user: AuthedUser, filter: { branchId?: string; status?: string; deleted?: boolean } = {}) {
+    const branchId = branchScopeForList(user, filter.branchId);
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT d.*, p.name AS party_name,
@@ -387,7 +403,7 @@ export class ReadyMadeSalesService {
             AND ($3::boolean AND d.deleted_at IS NOT NULL OR NOT $3::boolean AND d.deleted_at IS NULL)
             AND ($1::uuid IS NULL OR d.branch_id = $1) AND ($2::text IS NULL OR d.status = $2)
           ORDER BY d.created_at DESC LIMIT 10000`,
-        [filter.branchId ?? null, filter.status ?? null, !!filter.deleted, user.companyId]);
+        [branchId, filter.status ?? null, !!filter.deleted, user.companyId]);
       return res.rows;
     });
   }
@@ -436,8 +452,13 @@ export class ReadyMadeSalesService {
       const doc = await this.loadDraft(client, user.companyId, id);
       await this.assertPartyOwned(client, user.companyId, dto.partyId);
       await this.assertCounterSessionOwned(client, user.companyId, dto.counterSessionId, doc.branch_id);
-      const rate = dto.goldRate !== undefined && dto.goldRate !== null && dto.goldRate !== ''
-        ? vPositive(dto.goldRate, 'Gold rate') : doc.gold_rate;
+      // Edit: omitted/blank keeps the stored rate; a provided rate
+      // differing from the branch's current rate is an override.
+      if (dto.goldRate !== undefined && dto.goldRate !== null && String(dto.goldRate).trim() !== '') {
+        vPositive(dto.goldRate, 'Gold rate');
+      }
+      const rateRes = await resolveBranchGoldRate(client, { companyId: user.companyId, branchId: doc.branch_id, provided: dto.goldRate, fallback: doc.gold_rate, requiredPositive: true });
+      const rate = rateRes.rate;
       const computed = await this.computeLines(client, user.companyId, doc.branch_id, dto.lines, rate);
       const totals = saleTotals(computed, receivedAmount);
       await client.query(
@@ -457,7 +478,7 @@ export class ReadyMadeSalesService {
       await this.insertLines(client, id, computed);
       await this.audit.log(client, {
         ...this.ctx(user, 'sales_documents'), branchId: doc.branch_id, entityId: id, action: 'update',
-        newValue: `draft edited: ${computed.length} lines, total ${totals.totalAmount}`,
+        newValue: appendGoldRateAuditNote(`draft edited: ${computed.length} lines, total ${totals.totalAmount}`, rateRes),
       });
       return { id, status: 'draft', totals };
     });

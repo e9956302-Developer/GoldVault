@@ -5,7 +5,7 @@ import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { SummaryStrip } from '@/components/summary-strip';
 import {
   type BalanceRow, selectStyle, filterGrid, fmtGold, fmtRs, fmtPair,
-  useReportMessages, ReportMessages, useReportGrant, ReportGate, useReportShortcuts,
+  useBranches, useReportMessages, ReportMessages, useReportGrant, ReportGate, useReportShortcuts,
 } from '../shared';
 import { ListExportButtons } from '@/components/list-export-buttons';
 import { VaultWheel, WaitState } from '@/components/vault-wheel';
@@ -20,6 +20,7 @@ type BalanceFilter = 'all' | 'receivable' | 'payable';
 export default function PartyBalancesPage() {
   const { ready, granted } = useReportGrant('reports.party_balances');
   const { error, notice, fail } = useReportMessages();
+  const { branches, isManagement, fixedBranchId } = useBranches(fail);
   const [role, setRole] = useState('');
   const [balances, setBalances] = useState<BalanceRow[] | null>(null);
   const [busy, setBusy] = useState(false);
@@ -68,7 +69,7 @@ export default function PartyBalancesPage() {
   ].join(' '));
 
   const criteria = [
-    'All branches',
+    isManagement === false && fixedBranchId ? `Branch: ${branches.find((b) => b.id === fixedBranchId)?.name ?? ''}` : 'All branches',
     loadedRole ? `Role: ${{ customer: 'Customers', vendor: 'Vendors / Suppliers', refiner: 'Refiners', bullion_dealer: 'Bullion dealers' }[loadedRole] ?? loadedRole}` : '',
     filter === 'receivable' ? 'Receivable only' : filter === 'payable' ? 'Payable only' : '',
     pager.query.trim() ? `Search: "${pager.query.trim()}"` : '',

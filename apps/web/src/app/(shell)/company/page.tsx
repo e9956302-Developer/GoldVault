@@ -3,6 +3,10 @@ import { ShortcutGuide } from './page-shortcuts';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { WaitState } from '@/components/vault-wheel';
+import {
+  NO_BRANCH_MESSAGE, assignedBranchesOf, branchLabel, isManagementAccount,
+  singleBranchIdOf, type MeBranchInfo,
+} from '@/lib/assigned-branch';
 
 // Dashboard total-business boxes (owner, 15 Dec 2026; plans
 // goldvault-employee-dashboard-business-boxes-plan.md and
@@ -145,6 +149,12 @@ const PERIODS: [Period, string][] = [
 
 export default function CompanyDashboardPage() {
   const [branches, setBranches] = useState<Branch[]>([]);
+  // Single-branch employee (owner ruling, 16 Dec 2026): branch staff see
+  // their own branch only, with no branch picker; Company Admin/Owner
+  // keeps one/many/all branch selection. null until /auth/me answers.
+  const [isManagement, setIsManagement] = useState<boolean | null>(null);
+  const [ownBranch, setOwnBranch] = useState<{ id: string; name: string; code?: string | null } | null>(null);
+  const [noBranch, setNoBranch] = useState(false);
   const [selected, setSelected] = useState<string[] | 'all'>('all');
   const [period, setPeriod] = useState<Period>('today');
   const [from, setFrom] = useState('');
@@ -167,9 +177,19 @@ export default function CompanyDashboardPage() {
         ]);
         accountKey.current = String(me?.id ?? me?.employeeId ?? me?.email ?? 'account');
         setBranches(profile.branches);
+        const management = isManagementAccount(me as MeBranchInfo | null);
+        setIsManagement(management);
+        if (!management) {
+          const ownId = singleBranchIdOf(me as MeBranchInfo | null);
+          const assigned = assignedBranchesOf(me as MeBranchInfo | null).find((b) => b.id === ownId);
+          const profileBranch = profile.branches.find((b) => b.id === ownId);
+          setOwnBranch(ownId ? (profileBranch ?? assigned ?? { id: ownId, name: '', code: null }) : null);
+          setNoBranch(!ownId);
+          setSelected(ownId ? [ownId] : []);
+        }
         try {
           const savedSel = localStorage.getItem(`gv-dashboard-branches:${accountKey.current}`);
-          if (savedSel && savedSel !== 'all') {
+          if (management && savedSel && savedSel !== 'all') {
             const ids = JSON.parse(savedSel).filter((id: string) => profile.branches.some((b) => b.id === id));
             if (ids.length > 0) setSelected(ids);
           }
@@ -199,7 +219,7 @@ export default function CompanyDashboardPage() {
     if (selectedIds.length === 0) { setSummary(null); return; }
     if (period === 'custom' && (!from || !to)) return;
     const q = new URLSearchParams({
-      branchIds: selected === 'all' ? 'all' : selectedIds.join(','),
+      branchIds: isManagement && selected === 'all' ? 'all' : selectedIds.join(','),
       period,
     });
     if (period === 'custom') { q.set('from', from); q.set('to', to); }
@@ -210,7 +230,7 @@ export default function CompanyDashboardPage() {
       setSummary(null);
       setSummaryError(err.message ?? 'Business summary unavailable.');
     }
-  }, [branches.length, selected, selectedIds, period, from, to]);
+  }, [branches.length, selected, selectedIds, period, from, to, isManagement]);
 
   useEffect(() => { loadSummary(); }, [loadSummary]);
 
@@ -278,6 +298,7 @@ export default function CompanyDashboardPage() {
           )}
         </div>
 
+        {isManagement ? (
         <div role="group" aria-label="Branches" style={{ display: 'flex', flexWrap: 'wrap', gap: '0.25rem 0.9rem', alignItems: 'center', justifyContent: 'flex-end', marginLeft: 'auto' }}>
           <span className="gv-muted" style={{ fontSize: '0.85rem', fontWeight: 500 }}>Branches</span>
           <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
@@ -297,9 +318,16 @@ export default function CompanyDashboardPage() {
             </label>
           ))}
         </div>
+        ) : isManagement === false && ownBranch ? (
+          <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', marginLeft: 'auto' }}>
+            <span className="gv-muted" style={{ fontSize: '0.85rem', fontWeight: 500 }}>Branch</span>
+            <strong>{branchLabel(ownBranch)}</strong>
+          </div>
+        ) : null}
       </div>
 
-      {selectedIds.length === 0 && <p className="gv-muted">Select at least one branch.</p>}
+      {noBranch && <p className="gv-error">{NO_BRANCH_MESSAGE}</p>}
+      {isManagement && selectedIds.length === 0 && <p className="gv-muted">Select at least one branch.</p>}
       {summaryError && <p className="gv-error">{summaryError}</p>}
       {!s && !summaryError && selectedIds.length > 0 && !(period === 'custom' && (!from || !to)) && (
         <WaitState size="md" />

@@ -9,6 +9,7 @@ import {
 import { SAMPLE_TEMPLATES } from './sample-templates';
 import { dAdd, dSub } from '../posting/dec';
 import { AuthedUser } from '../auth/auth.types';
+import { resolveAccountBranch } from '../auth/branch-resolution';
 import { requireRight } from '../auth/rights';
 import { planFlagEnabled } from '../subscriptions/plan-flags';
 import { loadVisitEntries } from '../visits/visit-entries';
@@ -219,6 +220,9 @@ export class PrintingService {
   /** A branch id supplied for a template must belong to the user's company. */
   private async checkedBranch(client: any, user: AuthedUser, branchId?: string | null): Promise<string | null> {
     if (!branchId) return null;
+    // Single branch (owner, 16 Dec 2026): branch staff template only
+    // their one branch; management may name any same-company branch.
+    resolveAccountBranch(user, branchId);
     const b = await client.query('SELECT id FROM branches WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [branchId, user.companyId]);
     if (!b.rows[0]) throw new BadRequestException('Branch not found in your company');
     return branchId;

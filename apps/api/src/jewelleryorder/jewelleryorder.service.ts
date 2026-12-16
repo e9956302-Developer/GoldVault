@@ -6,6 +6,7 @@ import { PostingService } from '../posting/posting.service';
 import { computeJoLine, joDeltas, joHeadTotals, JoLineComputed } from '../posting/jewellery-order.formula';
 import { dNeg, MONEY_SCALE } from '../posting/dec';
 import { vDocDate, vFactor, vInt, vNonNeg, vPct, vPositive } from '../common/validate';
+import { appendGoldRateAuditNote, resolveBranchGoldRate } from '../common/branch-gold-rate';
 import { AuthedUser } from '../auth/auth.types';
 import { resolveAccountBranch } from '../auth/branch-resolution';
 import { requireRight } from '../auth/rights';
@@ -128,7 +129,11 @@ export class JewelleryOrderService {
    *  amount received are money legs >= 0. */
   private validateHeader(dto: any, goldRate: unknown) {
     vDocDate(dto.docDate);
-    vPositive(goldRate, 'Gold rate');
+    // A provided rate must be > 0; an omitted/blank one defaults to the
+    // branch gold rate (resolveBranchGoldRate, required-positive).
+    if (goldRate !== undefined && goldRate !== null && String(goldRate).trim() !== '') {
+      vPositive(goldRate, 'Gold rate');
+    }
     vNonNeg(dto.otherAmount, 'Other charges');
     vPct(dto.discountPercent, 'Discount %');
     vNonNeg(dto.receiveAmount, 'Amount received');
@@ -136,11 +141,12 @@ export class JewelleryOrderService {
 
   async create(user: AuthedUser, dto: any) {
     requireRight(user, 'jewellery_order.create');
-    this.validateHeader(dto, dto.goldRate ?? '0');
+    this.validateHeader(dto, dto.goldRate);
     const branchId = resolveAccountBranch(user, dto.branchId);
     return this.db.withTenant(user.companyId, async (client) => {
       await this.assertHeaderFks(client, user, branchId, dto.partyId, dto.counterSessionId);
-      const computedLines = await this.computeLines(client, user.companyId, dto.lines ?? [], dto.goldRate ?? '0');
+      const rate = await resolveBranchGoldRate(client, { companyId: user.companyId, branchId, provided: dto.goldRate, requiredPositive: true });
+      const computedLines = await this.computeLines(client, user.companyId, dto.lines ?? [], rate.rate);
       if (computedLines.length === 0) throw new BadRequestException('An order needs at least one line');
       const head = joHeadTotals(computedLines, {
         otherAmount: dto.otherAmount ?? '0',
@@ -153,14 +159,14 @@ export class JewelleryOrderService {
                                                 counter_session_id, created_by)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id`,
         [
-          user.companyId, branchId, dto.partyId, dto.docDate, dto.goldRate ?? '0', head.totalBill, dto.otherAmount ?? '0',
+          user.companyId, branchId, dto.partyId, dto.docDate, rate.rate, head.totalBill, dto.otherAmount ?? '0',
           dto.discountPercent ?? '0', head.discountAmount, head.payableAmount, dto.receiveAmount ?? '0',
           head.remainingAmount, dto.comments ?? null, dto.counterSessionId ?? null, user.employeeId,
         ],
       );
       const docId: string = doc.rows[0].id;
       await this.insertLines(client, docId, computedLines);
-      await this.audit.log(client, { ...this.ctx(user), branchId: branchId, entityId: docId, action: 'create' });
+      await this.audit.log(client, { ...this.ctx(user), branchId: branchId, entityId: docId, action: 'create', newValue: appendGoldRateAuditNote(undefined, rate) });
       return { id: docId, status: 'draft', head };
     });
   }
@@ -369,8 +375,11 @@ export class JewelleryOrderService {
       await this.assertHeaderFks(client, user, doc.branch_id, dto.partyId, dto.counterSessionId);
       // REQ-125 (draft edit): the rate falls back to the stored one when the
       // edit omits it, so validate the effective value.
-      this.validateHeader(dto, dto.goldRate ?? doc.gold_rate);
-      const computedLines = await this.computeLines(client, user.companyId, dto.lines ?? [], dto.goldRate ?? doc.gold_rate);
+      this.validateHeader(dto, dto.goldRate);
+      // Edit: omitted/blank keeps the stored rate; a provided rate
+      // differing from the branch's current rate is an override.
+      const rate = await resolveBranchGoldRate(client, { companyId: user.companyId, branchId: doc.branch_id, provided: dto.goldRate, fallback: doc.gold_rate, requiredPositive: true });
+      const computedLines = await this.computeLines(client, user.companyId, dto.lines ?? [], rate.rate);
       if (computedLines.length === 0) throw new BadRequestException('An order needs at least one line');
       // Header totals are derived from the lines at create time; a draft
       // edit recomputes them the same way (posted totals are never touched —
@@ -385,7 +394,7 @@ export class JewelleryOrderService {
                 discount_percent = $7, discount_amount = $8, payable_amount = $9, receive_amount = $10,
                 remaining_amount = $11, comments = $12, counter_session_id = $13 WHERE id = $1 AND company_id = $14`,
         [
-          id, dto.partyId, dto.docDate, dto.goldRate ?? doc.gold_rate, head.totalBill, dto.otherAmount ?? '0',
+          id, dto.partyId, dto.docDate, rate.rate, head.totalBill, dto.otherAmount ?? '0',
           dto.discountPercent ?? '0', head.discountAmount, head.payableAmount, dto.receiveAmount ?? '0',
           head.remainingAmount, dto.comments ?? null, dto.counterSessionId ?? null, user.companyId,
         ],
@@ -396,7 +405,7 @@ export class JewelleryOrderService {
         [id, user.companyId],
       );
       await this.insertLines(client, id, computedLines);
-      await this.audit.log(client, { ...this.ctx(user), branchId: doc.branch_id, entityId: id, action: 'update', newValue: `${computedLines.length} lines` });
+      await this.audit.log(client, { ...this.ctx(user), branchId: doc.branch_id, entityId: id, action: 'update', newValue: appendGoldRateAuditNote(`${computedLines.length} lines`, rate) });
       return { id, status: 'draft', head };
     });
   }

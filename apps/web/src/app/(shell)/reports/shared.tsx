@@ -4,6 +4,11 @@ import { api } from '@/lib/api';
 import { useCompanyPages, sectionVisible } from '@/components/use-company-pages';
 import { useShortcutKeys, focusSearchField } from '@/components/shortcut-keys';
 import { WaitState } from '@/components/vault-wheel';
+import {
+  NO_BRANCH_MESSAGE, isManagementAccount, preferredBranchId, type MeBranchInfo,
+} from '@/lib/assigned-branch';
+
+export { NO_BRANCH_MESSAGE };
 
 // Shared pieces for the separate report pages (owner, 15 Dec 2026 —
 // plan goldvault-report-pages-plan.md). Split from the old combined
@@ -115,23 +120,40 @@ export function fmtPair(gold: number, cash: number): string {
   return `${fmtGold(gold)} g · Rs ${fmtRs(cash)}`;
 }
 
-/** Branch list from the company profile, first branch preselected. */
+/**
+ * Branch list from the company profile. Single-branch employee (owner
+ * ruling, 16 Dec 2026): branch staff are fixed to their one branch —
+ * branchId is that branch and pages show it as a label, never a
+ * picker. Company Admin (Owner) keeps branch selection for reporting
+ * across branches (first branch preselected, as before).
+ */
 export function useBranches(onError: (err: any) => void) {
   const [branches, setBranches] = useState<Branch[]>([]);
   const [branchId, setBranchId] = useState('');
+  const [isManagement, setIsManagement] = useState<boolean | null>(null);
+  const [fixedBranchId, setFixedBranchId] = useState('');
+  const [noBranch, setNoBranch] = useState(false);
   useEffect(() => {
     let alive = true;
-    api<{ branches: Branch[] }>('/company/profile')
-      .then((profile) => {
+    Promise.all([
+      api<{ branches: Branch[] }>('/company/profile'),
+      api<MeBranchInfo>('/auth/me').catch(() => null),
+    ])
+      .then(([profile, me]) => {
         if (!alive) return;
         setBranches(profile.branches);
-        if (profile.branches[0]) setBranchId((v) => v || profile.branches[0].id);
+        const management = isManagementAccount(me);
+        const fixed = preferredBranchId(me, profile.branches);
+        setIsManagement(management);
+        setFixedBranchId(management ? '' : fixed);
+        setNoBranch(!management && me != null && !fixed);
+        if (fixed) setBranchId((v) => v || fixed);
       })
       .catch((err) => { if (alive) onError(err); });
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  return { branches, branchId, setBranchId };
+  return { branches, branchId, setBranchId, isManagement, fixedBranchId, noBranch };
 }
 
 export function BranchOptions({ branches, includeAll }: { branches: Branch[]; includeAll?: boolean }) {

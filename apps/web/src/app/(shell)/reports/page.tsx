@@ -10,6 +10,7 @@ import {
   useReportMessages, ReportMessages,
 } from './shared';
 import { WaitState } from '@/components/vault-wheel';
+import { preferredBranchId, type MeBranchInfo } from '@/lib/assigned-branch';
 
 // Reports overview (owner, 15 Dec 2026 — plan
 // goldvault-report-pages-plan.md, D2): /reports is a dashboard of
@@ -48,7 +49,9 @@ export default function ReportsOverviewPage() {
       let branchId = '';
       try {
         const profile = await api<{ branches: { id: string }[] }>('/company/profile');
-        branchId = profile.branches[0]?.id ?? '';
+        // Single-branch employee: headline figures are the own branch's.
+        const me = await api<MeBranchInfo>('/auth/me').catch(() => null);
+        branchId = preferredBranchId(me, profile.branches);
       } catch (err: any) { fail(err); }
       const jobs: Promise<void>[] = [];
       if (sectionVisible(pages, 'reports.party_balances')) {

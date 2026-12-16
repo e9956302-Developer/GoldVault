@@ -11,6 +11,7 @@ import { ShortcutKeysHost } from '@/components/shortcut-keys';
 import { SaveConfirmHost } from '@/components/save-confirm';
 import { VisitBar } from '@/components/visit-bar';
 import { WaitState } from '@/components/vault-wheel';
+import { assignedBranchesOf, singleBranchIdOf, type MeBranchInfo } from '@/lib/assigned-branch';
 
 // Separate report pages under Insights (owner, 15 Dec 2026): one page
 // per former /reports section, menu order = section order (D3), each
@@ -128,6 +129,10 @@ interface Me {
   email?: string | null; phone?: string | null;
   designation?: string | null; totpEnrolled?: boolean;
   uiMode?: string | null;
+  // Single fixed branch (owner ruling, 16 Dec 2026).
+  branchId?: string | null;
+  branch?: { id: string; name: string; code?: string | null } | null;
+  assignedBranches?: { id: string; name: string; code?: string | null; isPrimary?: boolean }[] | null;
 }
 
 // Landing redirector for /home (owner, 15 Dec 2026: no Modules page):
@@ -669,7 +674,15 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
   const companyLine = profile.company
     ? `${profile.company.name}${profile.company.code ? ` [${profile.company.code}]` : ''}`
     : '';
-  const branchLine = !isAdmin && homeBranch ? homeBranch.name : '';
+  // Branch staff: the sidebar shows their single fixed branch (never
+  // simply the first company branch). Management keeps the first.
+  const ownBranchId = singleBranchIdOf(me as MeBranchInfo);
+  const ownBranch = assignedBranchesOf(me as MeBranchInfo).find((b) => b.id === ownBranchId);
+  const branchLine = isAdmin
+    ? ''
+    : isOwner
+      ? (homeBranch?.name ?? '')
+      : (profile.branches.find((b) => b.id === ownBranchId)?.name ?? ownBranch?.name ?? '');
   const toggleFavourite = async (href: string, text: string) => {
     const pinned = favourites.includes(href);
     if (!pinned && favourites.length >= MAX_FAVOURITES) {

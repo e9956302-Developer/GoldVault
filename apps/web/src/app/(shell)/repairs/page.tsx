@@ -1,7 +1,8 @@
 'use client';
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
-import { preferredBranchId, type MeBranchInfo } from '@/lib/assigned-branch';
+import { NO_BRANCH_MESSAGE, preferredBranchId, type MeBranchInfo } from '@/lib/assigned-branch';
+import { BranchReadOnlyInput } from '@/components/branch-selector';
 import { AttachmentsSection, uploadAttachment } from '@/components/attachments';
 import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
 import { ListExportButtons } from '@/components/list-export-buttons';
@@ -250,7 +251,7 @@ export default function RepairsPage() {
   function validateIntake(): Record<string, unknown> | null {
     { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return null; } }
     if (pickerError('form:')) { fail('A search field has typed text that is not selected from the list. Select it from the list, or clear it, before saving.'); return null; }
-    if (!fBranchId) { fail('Choose the branch.'); return null; }
+    if (!fBranchId) { fail(NO_BRANCH_MESSAGE); return null; }
     if (!fPartyId) { fail('Choose the customer — a repair job is always booked against a customer record.'); return null; }
     if (!fDate) { fail('Choose the intake date.'); return null; }
     if (fDate > today()) { fail('The intake date cannot be in the future.'); return null; }
@@ -502,15 +503,7 @@ export default function RepairsPage() {
             <div className="gv-field">
               <label>Branch</label>
               <div ref={(el) => { branchRef.current = el?.querySelector('input') ?? null; }}>
-                <SearchSelect
-                  ariaLabel="Branch"
-                  placeholder="Select branch…"
-                  emptyText="No branch found"
-                  value={fBranchId}
-                  options={branches.map((b) => ({ id: b.id, label: b.code ? `${b.code} - ${b.name}` : b.name, searchText: `${b.code ?? ''} ${b.name}` }))}
-                  onChange={(id) => setFBranchId(id)}
-                  onInvalidChange={markPickerInvalid('form:branch')}
-                />
+                <BranchReadOnlyInput branches={branches} value={fBranchId} ariaLabel="Branch" />
               </div>
             </div>
             <div className="gv-field">

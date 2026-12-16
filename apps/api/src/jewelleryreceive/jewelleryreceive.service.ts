@@ -6,6 +6,7 @@ import { PostingService } from '../posting/posting.service';
 import { computeJrLine, jrDeltas, JrLineComputed } from '../posting/jewellery-receive.formula';
 import { dAdd, dIsZero, dNeg, GOLD_SCALE, MONEY_SCALE } from '../posting/dec';
 import { vDocDate, vInt, vNonNeg, vPositive, vWholeFactor } from '../common/validate';
+import { appendGoldRateAuditNote, resolveBranchGoldRate } from '../common/branch-gold-rate';
 import { AuthedUser } from '../auth/auth.types';
 import { resolveAccountBranch } from '../auth/branch-resolution';
 import { requireRight } from '../auth/rights';
@@ -76,19 +77,22 @@ export class JewelleryReceiveService {
       await this.assertBranchOwned(client, user.companyId, branchId);
       await this.assertPartyOwned(client, user.companyId, dto.partyId);
       await this.assertCounterSessionOwned(client, user.companyId, dto.counterSessionId);
+      // Branch gold rate (16 Dec 2026): omitted/blank defaults to the
+      // branch's latest rate; a differing entered rate is an override.
+      const rate = await resolveBranchGoldRate(client, { companyId: user.companyId, branchId, provided: dto.goldRate });
       const doc = await client.query(
         `INSERT INTO jewellery_receive_documents (company_id, branch_id, party_id, doc_date, gold_rate, sale_return, order_ref, paid_gold,
                                                   paid_amount, paid_labour, counter_session_id, narration, created_by)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
         [
-          user.companyId, branchId, dto.partyId, dto.docDate, dto.goldRate ?? '0', dto.saleReturn ?? false, dto.orderRef ?? null,
+          user.companyId, branchId, dto.partyId, dto.docDate, rate.rate, dto.saleReturn ?? false, dto.orderRef ?? null,
           dto.paidGold ?? '0', dto.paidAmount ?? '0', dto.paidLabour ?? '0',
           dto.counterSessionId ?? null, dto.narration ?? null, user.employeeId,
         ],
       );
       const docId: string = doc.rows[0].id;
-      await this.insertLines(client, user.companyId, docId, dto.lines ?? [], dto.goldRate ?? '0');
-      await this.audit.log(client, { ...this.ctx(user), branchId: branchId, entityId: docId, action: 'create' });
+      await this.insertLines(client, user.companyId, docId, dto.lines ?? [], rate.rate);
+      await this.audit.log(client, { ...this.ctx(user), branchId: branchId, entityId: docId, action: 'create', newValue: appendGoldRateAuditNote(undefined, rate) });
       return { id: docId, status: 'draft' };
     });
   }
@@ -351,7 +355,10 @@ export class JewelleryReceiveService {
       // REQ-125 (draft edit): same header rules; the rate falls back to the
       // stored one when the edit omits it, so validate the effective value.
       vDocDate(dto.docDate);
-      vNonNeg(dto.goldRate ?? doc.gold_rate, 'Gold rate');
+      // Edit: omitted/blank keeps the stored rate; a provided rate
+      // differing from the branch's current rate is an override.
+      const rate = await resolveBranchGoldRate(client, { companyId: user.companyId, branchId: doc.branch_id, provided: dto.goldRate, fallback: doc.gold_rate });
+      vNonNeg(rate.rate, 'Gold rate');
       vNonNeg(dto.paidGold, 'Paid gold');
       vNonNeg(dto.paidAmount, 'Paid amount');
       vNonNeg(dto.paidLabour, 'Paid labour');
@@ -360,7 +367,7 @@ export class JewelleryReceiveService {
                 paid_gold = $7, paid_amount = $8, paid_labour = $9, counter_session_id = $10, narration = $11
           WHERE id = $1 AND company_id = $12`,
         [
-          id, dto.partyId, dto.docDate, dto.goldRate ?? doc.gold_rate, dto.saleReturn ?? false, dto.orderRef ?? null,
+          id, dto.partyId, dto.docDate, rate.rate, dto.saleReturn ?? false, dto.orderRef ?? null,
           dto.paidGold ?? '0', dto.paidAmount ?? '0', dto.paidLabour ?? '0',
           dto.counterSessionId ?? null, dto.narration ?? null, user.companyId,
         ],
@@ -369,8 +376,8 @@ export class JewelleryReceiveService {
         `DELETE FROM jewellery_receive_lines WHERE document_id = $1
            AND EXISTS (SELECT 1 FROM jewellery_receive_documents d WHERE d.id = document_id AND d.company_id = $2)`,
         [id, user.companyId]);
-      await this.insertLines(client, user.companyId, id, dto.lines ?? [], dto.goldRate ?? doc.gold_rate);
-      await this.audit.log(client, { ...this.ctx(user), branchId: doc.branch_id, entityId: id, action: 'update', newValue: `${(dto.lines ?? []).length} lines` });
+      await this.insertLines(client, user.companyId, id, dto.lines ?? [], rate.rate);
+      await this.audit.log(client, { ...this.ctx(user), branchId: doc.branch_id, entityId: id, action: 'update', newValue: appendGoldRateAuditNote(`${(dto.lines ?? []).length} lines`, rate) });
       return { id, status: 'draft' };
     });
   }

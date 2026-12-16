@@ -58,7 +58,7 @@ describe('counters tenant isolation', () => {
     await service(db).sessions(owner);
     expect(db.calls[0].sql).toContain('WHERE s.company_id = $1');
     expect(db.calls[0].sql).toContain('c.company_id = s.company_id');
-    expect(db.calls[0].params).toEqual(['co-1']);
+    expect(db.calls[0].params).toEqual(['co-1', null]); // management: all branches
   });
 
   it('create refuses a branch from another company', async () => {
@@ -83,7 +83,7 @@ describe('counters tenant isolation', () => {
     await expect(service(db).assign(owner, 'ctr-1', 'foreign-employee'))
       .rejects.toThrow('Employee not found');
     const emp = db.calls.find((c) => c.sql.includes('FROM employees'))!;
-    expect(emp.sql).toContain('WHERE id = $1 AND company_id = $2');
+    expect(emp.sql).toContain('WHERE e.id = $1 AND e.company_id = $2');
     expect(emp.params).toEqual(['foreign-employee', 'co-1']);
     expect(db.calls.some((c) => c.sql.includes('INSERT INTO employee_counters'))).toBe(false);
   });
