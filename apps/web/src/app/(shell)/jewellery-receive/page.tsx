@@ -1083,7 +1083,7 @@ export default function JewelleryReceivePage() {
               ) : (
                 <p className="gv-gc-warnline" style={{ marginBottom: 0, gridColumn: '1 / -1' }}>
                   <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" style={{ flex: '0 0 auto' }}><path d="M8 1.5 15 14H1Z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round"/><path d="M8 6v3.4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/><circle cx="8" cy="11.8" r="0.9" fill="currentColor"/></svg>
-                  <NoCounterSessionText counters={counters} branchId={effectiveBranchId} />
+                  <NoCounterSessionText counters={counters} branchId={effectiveBranchId} onOpened={async (sid) => { await reload(); setFSessionId(sid); }} />
                 </p>
               )}
             </div>
@@ -1368,7 +1368,7 @@ export default function JewelleryReceivePage() {
                   <>
                     <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
                     <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
-                      <NoCounterSessionText counters={counters} branchId={returnFor?.branch_id} />
+                      <NoCounterSessionText counters={counters} branchId={returnFor?.branch_id} onOpened={async (sid) => { await reload(); setReturnSessionId(sid); }} />
                     </span>
                   </>
                 )}

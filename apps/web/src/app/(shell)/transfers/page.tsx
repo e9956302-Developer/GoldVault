@@ -1159,7 +1159,7 @@ export default function TransfersPage() {
               ) : (
                 <>
                   <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
-                  <span className="gv-muted" style={{ fontSize: '0.85rem' }}><NoCounterSessionText counters={counters} branchId={ctBranchId} /></span>
+                  <span className="gv-muted" style={{ fontSize: '0.85rem' }}><NoCounterSessionText counters={counters} branchId={ctBranchId} onOpened={async (sid) => { await reload(); setCtFromSessionId(sid); }} /></span>
                 </>
               )}
             </div>
@@ -1180,7 +1180,7 @@ export default function TransfersPage() {
               ) : (
                 <>
                   <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
-                  <span className="gv-muted" style={{ fontSize: '0.85rem' }}><NoCounterSessionText counters={counters} branchId={ctBranchId} /></span>
+                  <span className="gv-muted" style={{ fontSize: '0.85rem' }}><NoCounterSessionText counters={counters} branchId={ctBranchId} onOpened={async (sid) => { await reload(); setCtToSessionId(sid); }} /></span>
                 </>
               )}
             </div>

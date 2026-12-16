@@ -597,7 +597,7 @@ export function GoldCashPage({ kind }: { kind: GoldCashKind }) {
                 <>
                   <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
                   <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
-                    <NoCounterSessionText counters={counters} branchId={effectiveBranchId} />
+                    <NoCounterSessionText counters={counters} branchId={effectiveBranchId} onOpened={async (sid) => { await reload(); setFSessionId(sid); }} />
                   </span>
                 </>
               )}
@@ -925,7 +925,7 @@ export function GoldCashPage({ kind }: { kind: GoldCashKind }) {
                 <>
                   <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
                   <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
-                    <NoCounterSessionText counters={counters} branchId={returnFor?.branch_id} />
+                    <NoCounterSessionText counters={counters} branchId={returnFor?.branch_id} onOpened={async (sid) => { await reload(); setReturnSessionId(sid); }} />
                   </span>
                 </>
               )}

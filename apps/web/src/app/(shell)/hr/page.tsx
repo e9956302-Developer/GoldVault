@@ -2588,7 +2588,7 @@ export default function HrPage() {
                     ) : (
                       <>
                         <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
-                        <span className="gv-muted" style={{ fontSize: '0.85rem' }}><NoCounterSessionText counters={counters} branchId={payDetail?.branch_id} message="No counter session is open for this branch — a payroll cannot finalise without one." /></span>
+                        <span className="gv-muted" style={{ fontSize: '0.85rem' }}><NoCounterSessionText counters={counters} branchId={payDetail?.branch_id} message="No counter session is open for this branch — a payroll cannot finalise without one." onOpened={async (sid) => { try { setCounters(await api<CounterRow[]>('/counters?picker=1')); } catch { /* keep stale */ } setPaySessionId(sid); }} /></span>
                       </>
                     )}
                   </div>

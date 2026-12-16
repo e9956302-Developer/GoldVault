@@ -821,7 +821,7 @@ export default function RepairsPage() {
                 <>
                   <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
                   <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
-                    <NoCounterSessionText counters={counters} branchId={fBranchId} />
+                    <NoCounterSessionText counters={counters} branchId={fBranchId} onOpened={async (sid) => { await reload(); setDSessionId(sid); }} />
                   </span>
                 </>
               )}
@@ -874,7 +874,7 @@ export default function RepairsPage() {
                 ) : (
                   <>
                     <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
-                    <span className="gv-muted" style={{ fontSize: '0.85rem' }}><NoCounterSessionText counters={counters} branchId={returnFor?.branch_id} /></span>
+                    <span className="gv-muted" style={{ fontSize: '0.85rem' }}><NoCounterSessionText counters={counters} branchId={returnFor?.branch_id} onOpened={async (sid) => { await reload(); setReturnSessionId(sid); }} /></span>
                   </>
                 )}
               </div>

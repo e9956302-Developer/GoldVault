@@ -1134,7 +1134,7 @@ export default function SalesStockItemsPage({ mode }: { mode: 'sales' | 'stock-i
                 <>
                   <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
                   <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
-                    <NoCounterSessionText counters={counters} branchId={effectiveBranchId} />
+                    <NoCounterSessionText counters={counters} branchId={effectiveBranchId} onOpened={async (sid) => { await reloadDocs(); setFSessionId(sid); }} />
                   </span>
                 </>
               )}
@@ -1501,7 +1501,7 @@ export default function SalesStockItemsPage({ mode }: { mode: 'sales' | 'stock-i
                 <>
                   <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
                   <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
-                    <NoCounterSessionText counters={counters} branchId={returnFor?.branch_id} />
+                    <NoCounterSessionText counters={counters} branchId={returnFor?.branch_id} onOpened={async (sid) => { await reloadDocs(); setReturnSessionId(sid); }} />
                   </span>
                 </>
               )}
