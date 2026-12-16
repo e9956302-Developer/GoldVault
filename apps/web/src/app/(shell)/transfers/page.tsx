@@ -193,8 +193,8 @@ export default function TransfersPage() {
         }
         if (profile.branches[1]) setFToBranchId((cur) => cur || profile.branches[1].id);
       } catch (err: any) { fail(err.message); }
-      try { setProducts(await api<ProductOpt[]>('/products?limit=200')); } catch (err: any) { fail(err.message); }
-      try { setCounters(await api<CounterRow[]>('/counters')); } catch (err: any) { fail(err.message); }
+      try { setProducts(await api<ProductOpt[]>('/products?picker=1&limit=200')); } catch (err: any) { (/Missing right/.test(err.message ?? '') ? undefined : fail(err.message)); }
+      try { setCounters(await api<CounterRow[]>('/counters?picker=1')); } catch (err: any) { (/Missing right/.test(err.message ?? '') ? undefined : fail(err.message)); }
     })();
   }, [fail]);
 
@@ -202,7 +202,7 @@ export default function TransfersPage() {
     await loadDocs(); await loadCt();
     if (showDeleted) await loadDeleted();
     if (ctShowDeleted) await loadCtDeleted();
-    try { setCounters(await api<CounterRow[]>('/counters')); } catch { /* keep stale sessions on a refresh hiccup */ }
+    try { setCounters(await api<CounterRow[]>('/counters?picker=1')); } catch { /* keep stale sessions on a refresh hiccup */ }
   }, [loadDocs, loadCt, loadDeleted, loadCtDeleted, showDeleted, ctShowDeleted]);
 
   const openSessionsFor = useCallback((branchId: string) =>

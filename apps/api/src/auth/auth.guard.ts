@@ -167,7 +167,7 @@ export class AuthGuard implements CanActivate {
     // Company Admin = management only (owner, 14/15 Dec 2026): panel
     // separation enforced server-side on every route, reads included.
     assertPanelAccess(user, req.method, req.path);
-    assertActionAccess(user, req.method, req.path);
+    assertActionAccess(user, req.method, req.originalUrl ?? req.url ?? req.path); // originalUrl keeps ?picker=1
     return true;
   }
 }

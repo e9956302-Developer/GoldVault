@@ -2,7 +2,7 @@ import { ConflictException, ForbiddenException, Injectable, NotFoundException } 
 import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthedUser } from '../auth/auth.types';
-import { hasRight, isManagementOnlyAccount, requireRight } from '../auth/rights';
+import { canUsePicker, hasRight, isManagementOnlyAccount, requireRight } from '../auth/rights';
 import { vAmount, vFactor, vText } from '../common/validate';
 
 const EDITABLE = ['name', 'sku', 'waste', 'impurity', 'div_factor', 'mul_factor', 'per_gram_lab', 'labour_jeweller', 'is_scrap'];
@@ -43,7 +43,22 @@ export class ProductsService {
 
   // ---------- products ----------
 
-  async list(user: AuthedUser, search = '', limit = 100, offset = 0, categoryId = '', deleted = false) {
+  async list(user: AuthedUser, search = '', limit = 100, offset = 0, categoryId = '', deleted = false, picker = false) {
+    if (picker) {
+      if (!canUsePicker(user, 'products.view')) throw new ForbiddenException('Missing right: products.view');
+      return this.db.withTenant(user.companyId, async (client) => {
+        const res = await client.query(
+          `SELECT p.id, p.name, p.sku, p.category_id, p.mul_factor, p.div_factor, p.per_gram_lab, p.labour_jeweller, p.waste, p.impurity
+             FROM products p
+            WHERE p.company_id=$5 AND p.deleted_at IS NULL
+              AND ($1='' OR p.name ILIKE '%'||$1||'%' OR p.sku ILIKE '%'||$1||'%')
+              AND ($4='' OR p.category_id=$4::uuid)
+            ORDER BY p.name LIMIT $2 OFFSET $3`,
+          [search, limit, offset, categoryId, user.companyId]);
+        return res.rows;
+      });
+    }
+    if (!user.isPlatform && !isManagementOnlyAccount(user) && !hasRight(user, 'products.view')) throw new ForbiddenException('Missing right: products.view');
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT p.id, p.name, p.sku, p.waste, p.impurity, p.div_factor, p.mul_factor,

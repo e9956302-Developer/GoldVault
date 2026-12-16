@@ -31,9 +31,11 @@ export class PartiesController {
   constructor(private readonly parties: PartiesService) {}
 
   @Get()
-  list(@CurrentUser() user: AuthedUser, @Query('search') search = '', @Query('limit') limit = '50', @Query('offset') offset = '0', @Query('deleted') deleted = '') {
-    return this.parties.list(user, search, Math.min(Number(limit) || 50, 200), Number(offset) || 0, deleted === '1');
+  list(@CurrentUser() user: AuthedUser, @Query('search') search = '', @Query('limit') limit = '50', @Query('offset') offset = '0', @Query('deleted') deleted = '', @Query('picker') picker = '') {
+    return this.parties.list(user, search, Math.min(Number(limit) || 50, 200), Number(offset) || 0, deleted === '1', picker === '1');
   }
+  @Get(':id/balance')
+  balance(@CurrentUser() user: AuthedUser, @Param('id') id: string) { return this.parties.balancePreview(user, id); }
   @Get('summary')
   summary(@CurrentUser() user: AuthedUser) {
     return this.parties.summary(user);

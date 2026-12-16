@@ -181,7 +181,7 @@ export default function ExpensesPage() {
         setBranches(profile.branches);
         if (profile.branches[0]) setFBranchId((cur) => cur || profile.branches[0].id);
       } catch (err: any) { fail(err.message); }
-      try { setCounters(await api<CounterRow[]>('/counters')); } catch (err: any) { fail(err.message); }
+      try { setCounters(await api<CounterRow[]>('/counters?picker=1')); } catch (err: any) { (/Missing right/.test(err.message ?? '') ? undefined : fail(err.message)); }
       loadTypes();
     })();
   }, [fail, loadTypes]);
@@ -189,7 +189,7 @@ export default function ExpensesPage() {
   const reload = useCallback(async () => {
     await loadDocs();
     if (showDeleted) await loadDeleted();
-    try { setCounters(await api<CounterRow[]>('/counters')); } catch { /* keep stale picker on a refresh hiccup */ }
+    try { setCounters(await api<CounterRow[]>('/counters?picker=1')); } catch { /* keep stale picker on a refresh hiccup */ }
   }, [loadDocs, loadDeleted, showDeleted]);
 
   const branchName = useMemo(() => {

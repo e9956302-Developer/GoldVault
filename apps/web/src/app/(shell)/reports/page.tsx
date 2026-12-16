@@ -66,7 +66,7 @@ export default function ReportsOverviewPage() {
         jobs.push(api<any[]>(`/reports/old-gold-register?from=${monthStart()}&to=${today()}`).then((registers) => put({ registers })).catch(() => {}));
       }
       if (sectionVisible(pages, 'reports.party_ledger')) {
-        jobs.push(api<{ id: string }[]>('/parties?limit=200').then((parties) => put({ parties })).catch(() => {}));
+        jobs.push(api<{ id: string }[]>('/parties?picker=1&limit=200').then((parties) => put({ parties })).catch(() => {}));
       }
       if (sectionVisible(pages, 'reports.print_templates')) {
         jobs.push(api<TemplateRow[]>('/print/templates').then((templates) => put({ templates })).catch(() => {}));

@@ -1,8 +1,8 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthedUser } from '../auth/auth.types';
-import { requireRight } from '../auth/rights';
+import { canUsePicker, hasRight, isManagementOnlyAccount, requireRight } from '../auth/rights';
 import { vCnic, vDec, vMobile, vText } from '../common/validate';
 import { OpeningsService } from '../openings/openings.service';
 
@@ -33,7 +33,21 @@ export class PartiesService {
     };
   }
 
-  async list(user: AuthedUser, search = '', limit = 50, offset = 0, deleted = false) {
+  async list(user: AuthedUser, search = '', limit = 50, offset = 0, deleted = false, picker = false) {
+    if (picker) {
+      if (!canUsePicker(user, 'parties.view')) throw new ForbiddenException('Missing right: parties.view');
+      return this.db.withTenant(user.companyId, async (client) => {
+        const res = await client.query(
+          `SELECT p.id, p.name, p.mobile, p.is_customer, p.is_vendor, p.is_refiner, p.is_bullion_dealer
+             FROM parties p
+            WHERE p.company_id = $4 AND p.deleted_at IS NULL
+              AND ($1 = '' OR p.name ILIKE '%' || $1 || '%' OR p.mobile ILIKE '%' || $1 || '%')
+            ORDER BY p.name LIMIT $2 OFFSET $3`,
+          [search, limit, offset, user.companyId]);
+        return res.rows;
+      });
+    }
+    if (!user.isPlatform && !isManagementOnlyAccount(user) && !hasRight(user, 'parties.view')) throw new ForbiddenException('Missing right: parties.view');
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT p.id, p.name, p.mobile, p.cnic, p.address,
@@ -50,6 +64,19 @@ export class PartiesService {
         [search, limit, offset, deleted, user.companyId],
       );
       return res.rows;
+    });
+  }
+
+  /** Single selected party balance preview for transaction pages. */
+  async balancePreview(user: AuthedUser, id: string) {
+    if (!canUsePicker(user, 'parties.view')) throw new ForbiddenException('Missing right: parties.view');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query(
+        `SELECT p.id, p.name, COALESCE(b.gold_balance,0) AS gold_balance, COALESCE(b.amount_balance,0) AS amount_balance
+           FROM parties p LEFT JOIN party_balances b ON b.party_id=p.id AND b.company_id=p.company_id
+          WHERE p.id=$1 AND p.company_id=$2 AND p.deleted_at IS NULL`, [id, user.companyId]);
+      if (!res.rows[0]) throw new NotFoundException('Party not found');
+      return res.rows[0];
     });
   }
 

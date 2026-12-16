@@ -191,7 +191,7 @@ export default function HrPage() {
         }
       } catch (err: any) { fail(err.message); }
       try { setStaff(await api<StaffOpt[]>('/company/staff')); } catch (err: any) { fail(err.message); }
-      if (!owner) { try { setCounters(await api<CounterRow[]>('/counters')); } catch (err: any) { fail(err.message); } }
+      if (!owner) { try { setCounters(await api<CounterRow[]>('/counters?picker=1')); } catch (err: any) { (/Missing right/.test(err.message ?? '') ? undefined : fail(err.message)); } }
     })();
   }, [fail]);
 
@@ -980,7 +980,7 @@ export default function HrPage() {
       notify(`Payroll finalised — ${r.companyDocNo ?? ''} · Branch serial ${r.branchSerialNo ?? ''}. Total net Rs ${fmtRs(r.totalNet)} paid out of the counter; the month's attendance is now locked.`);
       await openPayroll(payDetail.id);
       await loadPayrolls();
-      try { setCounters(await api<CounterRow[]>('/counters')); } catch { /* counters refresh is best-effort */ }
+      try { setCounters(await api<CounterRow[]>('/counters?picker=1')); } catch { /* counters refresh is best-effort */ }
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
   }
   async function doUnfinalise() {

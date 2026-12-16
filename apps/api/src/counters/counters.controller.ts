@@ -38,8 +38,8 @@ export class CountersController {
   constructor(private readonly counters: CountersService) {}
 
   @Get()
-  list(@CurrentUser() user: AuthedUser, @Query('deleted') deleted?: string) {
-    return this.counters.list(user, deleted === '1' || deleted === 'true');
+  list(@CurrentUser() user: AuthedUser, @Query('deleted') deleted?: string, @Query('picker') picker?: string) {
+    return this.counters.list(user, deleted === '1' || deleted === 'true', picker === '1');
   }
   @Post(':id/restore')
   restore(@CurrentUser() user: AuthedUser, @Param('id') id: string) {

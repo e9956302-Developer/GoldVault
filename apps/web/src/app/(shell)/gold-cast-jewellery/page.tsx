@@ -16,6 +16,7 @@ import {
 } from '@/components/record-actions';
 import { NumericInput } from '@/components/numeric-input';
 import { numericFieldErrors } from '@/lib/numeric';
+import { usePartyBalance } from '@/components/use-party-balance';
 
 // Gold Cast Jewellery (spec section 4) + Return (section 5A) — GCJ / GCJR.
 // Compact fast-entry rebuild (four-pages batch, 4 Dec 2026): two tabs
@@ -40,7 +41,7 @@ import { numericFieldErrors } from '@/lib/numeric';
 // documents still display in the Existing tab's document view.
 // Posted documents are never edited; correction is the paired Return (GCJR).
 
-interface PartyOpt { id: string; name: string; mobile: string | null; gold_balance: string; amount_balance: string }
+interface PartyOpt { id: string; name: string; mobile: string | null }
 interface ProductOpt {
   id: string; name: string; sku: string | null;
   mul_factor: string | null; div_factor: string | null; per_gram_lab: string | null;
@@ -253,17 +254,17 @@ export default function GoldCastJewelleryPage() {
   useEffect(() => {
     (async () => {
       try { setMe(await api<MeInfo>('/auth/me')); } catch (err: any) { fail(err.message); }
-      try { setParties(await api<PartyOpt[]>('/parties?limit=200')); } catch (err: any) { fail(err.message); }
-      try { setProducts(await api<ProductOpt[]>('/products?limit=200')); } catch (err: any) { fail(err.message); }
-      try { setCounters(await api<CounterRow[]>('/counters')); } catch (err: any) { fail(err.message); }
+      try { setParties(await api<PartyOpt[]>('/parties?picker=1&limit=200')); } catch (err: any) { (/Missing right/.test(err.message ?? '') ? undefined : fail(err.message)); }
+      try { setProducts(await api<ProductOpt[]>('/products?picker=1&limit=200')); } catch (err: any) { (/Missing right/.test(err.message ?? '') ? undefined : fail(err.message)); }
+      try { setCounters(await api<CounterRow[]>('/counters?picker=1')); } catch (err: any) { (/Missing right/.test(err.message ?? '') ? undefined : fail(err.message)); }
     })();
   }, [fail]);
 
   const reload = useCallback(async () => {
     await loadDocs();
     if (showDeleted) await loadDeleted();
-    try { setParties(await api<PartyOpt[]>('/parties?limit=200')); } catch { /* keep stale picker on a refresh hiccup */ }
-    try { setCounters(await api<CounterRow[]>('/counters')); } catch { /* same */ }
+    try { setParties(await api<PartyOpt[]>('/parties?picker=1&limit=200')); } catch { /* keep stale picker on a refresh hiccup */ }
+    try { setCounters(await api<CounterRow[]>('/counters?picker=1')); } catch { /* same */ }
   }, [loadDocs, loadDeleted, showDeleted]);
 
   const partyById = useMemo(() => new Map(parties.map((p) => [p.id, p])), [parties]);
@@ -271,6 +272,7 @@ export default function GoldCastJewelleryPage() {
   const docsPager = useRecordPager(shownDocs ?? []);
   const productById = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
   const selectedParty = fPartyId ? partyById.get(fPartyId) : undefined;
+  const partyBalance = usePartyBalance(fPartyId);
 
   const openSessionsFor = useCallback((branchId: string) =>
     counters.filter((c) => c.branch_id === branchId && c.open_session_id), [counters]);
@@ -318,15 +320,15 @@ export default function GoldCastJewelleryPage() {
   // GCJ posting: gold delta = Σ Net − Gold received; amount delta =
   // Σ Labour total − Labour received. Amount received moves NEITHER balance.
   const balanceView = useMemo(() => {
-    if (!selectedParty) return null;
-    const curGold = Number(selectedParty.gold_balance);
-    const curAmount = Number(selectedParty.amount_balance);
+    if (!selectedParty || !partyBalance) return null;
+    const curGold = Number(partyBalance.gold_balance);
+    const curAmount = Number(partyBalance.amount_balance);
     const rg = parseNum(fReceiveGold);
     const rl = parseNum(fReceiveLabour);
     const updGold = roundHalfEven(curGold + totals.net - (rg !== null && !Number.isNaN(rg) ? rg : 0), 3);
     const updAmount = roundHalfEven(curAmount + totals.labour - (rl !== null && !Number.isNaN(rl) ? rl : 0), 2);
     return { curGold, curAmount, updGold, updAmount };
-  }, [selectedParty, totals, fReceiveGold, fReceiveLabour]);
+  }, [selectedParty, partyBalance, totals, fReceiveGold, fReceiveLabour]);
 
   function balanceTag(v: number): { text: string; color: string } {
     if (v > 0) return { text: 'owes', color: 'var(--gv-danger)' };
@@ -792,14 +794,14 @@ export default function GoldCastJewelleryPage() {
                   <option value="">Select party…</option>
                   {parties.map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.name}{p.mobile ? ` — ${p.mobile}` : ''} (owes {fmtGold(p.gold_balance)} g · Rs {fmtRs(p.amount_balance)})
+                      {p.name}{p.mobile ? ` — ${p.mobile}` : ''}
                     </option>
                   ))}
                 </select>
-                {selectedParty && (
+                {selectedParty && partyBalance && (
                   <div className="gv-gc-prevline">
-                    Previous — Gold: <span style={{ color: balanceColor(Number(selectedParty.gold_balance)), fontWeight: 600 }}>{fmtGold(selectedParty.gold_balance)} g</span>
-                    {' · '}Amount: <span style={{ color: balanceColor(Number(selectedParty.amount_balance)), fontWeight: 600 }}>Rs {fmtRs(selectedParty.amount_balance)}</span>
+                    Previous — Gold: <span style={{ color: balanceColor(Number(partyBalance.gold_balance)), fontWeight: 600 }}>{fmtGold(partyBalance.gold_balance)} g</span>
+                    {' · '}Amount: <span style={{ color: balanceColor(Number(partyBalance.amount_balance)), fontWeight: 600 }}>Rs {fmtRs(partyBalance.amount_balance)}</span>
                   </div>
                 )}
               </div>

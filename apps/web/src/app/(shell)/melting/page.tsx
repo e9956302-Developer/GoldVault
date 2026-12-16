@@ -30,7 +30,7 @@ import { numericFieldErrors } from '@/lib/numeric';
 //   Pure = Round(Gross * Purity / 96, 4)   (half-even, server decides).
 
 interface Branch { id: string; name: string; code: string; is_opened: boolean }
-interface PartyOpt { id: string; name: string; mobile: string | null; gold_balance: string; amount_balance: string }
+interface PartyOpt { id: string; name: string; mobile: string | null }
 interface ProductOpt { id: string; name: string; sku: string | null }
 
 interface JobRow {
@@ -204,15 +204,15 @@ export default function MeltingPage() {
         setBranches(profile.branches);
         if (profile.branches[0]) setFBranchId((cur) => cur || profile.branches[0].id);
       } catch (err: any) { fail(err.message); }
-      try { setParties(await api<PartyOpt[]>('/parties?limit=200')); } catch (err: any) { fail(err.message); }
-      try { setProducts(await api<ProductOpt[]>('/products?limit=200')); } catch (err: any) { fail(err.message); }
+      try { setParties(await api<PartyOpt[]>('/parties?picker=1&limit=200')); } catch (err: any) { (/Missing right/.test(err.message ?? '') ? undefined : fail(err.message)); }
+      try { setProducts(await api<ProductOpt[]>('/products?picker=1&limit=200')); } catch (err: any) { (/Missing right/.test(err.message ?? '') ? undefined : fail(err.message)); }
     })();
   }, [fail]);
 
   const reload = useCallback(async () => {
     await loadJobs();
     if (showDeleted) await loadDeleted();
-    try { setParties(await api<PartyOpt[]>('/parties?limit=200')); } catch { /* keep stale picker */ }
+    try { setParties(await api<PartyOpt[]>('/parties?picker=1&limit=200')); } catch { /* keep stale picker */ }
   }, [loadJobs, loadDeleted, showDeleted]);
 
   const refreshView = useCallback(async (id: string) => {
@@ -596,7 +596,7 @@ export default function MeltingPage() {
                 <option value="">Select refiner…</option>
                 {parties.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.name}{p.mobile ? ` — ${p.mobile}` : ''} (carries {fmtGold(p.gold_balance)} g)
+                    {p.name}{p.mobile ? ` — ${p.mobile}` : ''}
                   </option>
                 ))}
               </select>

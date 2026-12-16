@@ -15,6 +15,7 @@ import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
 import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
 import { NumericInput } from '@/components/numeric-input';
 import { numericFieldErrors } from '@/lib/numeric';
+import { usePartyBalance } from '@/components/use-party-balance';
 
 // Gold Conversion (CV / CVR) — spec section 5, decision 21's standalone
 // utility. A conversion reclassifies a party's OWN balances at a rate: gold
@@ -30,7 +31,7 @@ import { numericFieldErrors } from '@/lib/numeric';
 // original's recorded deltas exactly.
 
 interface Branch { id: string; name: string; code: string; is_opened: boolean }
-interface PartyOpt { id: string; name: string; mobile: string | null; gold_balance: string; amount_balance: string }
+interface PartyOpt { id: string; name: string; mobile: string | null }
 
 interface DocRow {
   id: string;
@@ -154,14 +155,14 @@ export default function GoldConversionsPage() {
         setBranches(profile.branches);
         if (profile.branches[0]) setFBranchId((cur) => cur || profile.branches[0].id);
       } catch (err: any) { fail(err.message); }
-      try { setParties(await api<PartyOpt[]>('/parties?limit=200')); } catch (err: any) { fail(err.message); }
+      try { setParties(await api<PartyOpt[]>('/parties?picker=1&limit=200')); } catch (err: any) { (/Missing right/.test(err.message ?? '') ? undefined : fail(err.message)); }
     })();
   }, [fail]);
 
   const reload = useCallback(async () => {
     await loadDocs();
     if (showDeleted) await loadDeleted();
-    try { setParties(await api<PartyOpt[]>('/parties?limit=200')); } catch { /* keep stale picker on a refresh hiccup */ }
+    try { setParties(await api<PartyOpt[]>('/parties?picker=1&limit=200')); } catch { /* keep stale picker on a refresh hiccup */ }
   }, [loadDocs, loadDeleted, showDeleted]);
 
   const partyById = useMemo(() => new Map(parties.map((p) => [p.id, p])), [parties]);
@@ -171,6 +172,7 @@ export default function GoldConversionsPage() {
     return (id: string) => m.get(id) ?? '—';
   }, [branches]);
   const selectedParty = fPartyId ? partyById.get(fPartyId) : undefined;
+  const partyBalance = usePartyBalance(fPartyId);
 
   const docText = useCallback((d: DocRow) => [
     d.company_doc_no ?? '', d.branch_serial_no ?? '', fmtDate(d.doc_date), partyName(d.party_id),
@@ -453,13 +455,13 @@ export default function GoldConversionsPage() {
                 <option value="">Select party…</option>
                 {parties.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.name}{p.mobile ? ` — ${p.mobile}` : ''} (owes {fmtGold(p.gold_balance)} g · Rs {fmtRs(p.amount_balance)})
+                    {p.name}{p.mobile ? ` — ${p.mobile}` : ''}
                   </option>
                 ))}
               </select>
-              {selectedParty && (
+              {selectedParty && partyBalance && (
                 <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
-                  Current balance — Gold: {fmtGold(selectedParty.gold_balance)} g · Cash: Rs {fmtRs(selectedParty.amount_balance)}
+                  Current balance — Gold: {fmtGold(partyBalance.gold_balance)} g · Cash: Rs {fmtRs(partyBalance.amount_balance)}
                 </span>
               )}
             </div>
@@ -510,11 +512,11 @@ export default function GoldConversionsPage() {
             </div>
           </div>
 
-          {preview && selectedParty && (
+          {preview && selectedParty && partyBalance && (
             <p style={{ borderLeft: '0.25rem solid var(--gv-accent)', padding: '0.5rem 0.75rem', background: 'var(--gv-bg)' }}>
               <strong>Preview — effect on {selectedParty.name}&apos;s balance if posted:</strong>{' '}
-              Gold {fmtGold(selectedParty.gold_balance)} g → {fmtGold(Number(selectedParty.gold_balance) + preview.dGold)} g ({preview.dGold >= 0 ? '+' : ''}{fmtGold(preview.dGold)} g) ·{' '}
-              Cash Rs {fmtRs(selectedParty.amount_balance)} → Rs {fmtRs(Number(selectedParty.amount_balance) + preview.dAmount)} ({preview.dAmount >= 0 ? '+' : ''}Rs {fmtRs(preview.dAmount)}).
+              Gold {fmtGold(partyBalance.gold_balance)} g → {fmtGold(Number(partyBalance.gold_balance) + preview.dGold)} g ({preview.dGold >= 0 ? '+' : ''}{fmtGold(preview.dGold)} g) ·{' '}
+              Cash Rs {fmtRs(partyBalance.amount_balance)} → Rs {fmtRs(Number(partyBalance.amount_balance) + preview.dAmount)} ({preview.dAmount >= 0 ? '+' : ''}Rs {fmtRs(preview.dAmount)}).
             </p>
           )}
 

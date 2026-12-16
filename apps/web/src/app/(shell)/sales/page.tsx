@@ -17,6 +17,7 @@ import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-short
 import { useCompanyPages, sectionVisible } from '@/components/use-company-pages';
 import { NumericInput } from '@/components/numeric-input';
 import { numericFieldErrors } from '@/lib/numeric';
+import { usePartyBalance } from '@/components/use-party-balance';
 
 // Ready-made Sales (spec section 9.2) + Return (section 5A) — SL / SLR,
 // over TAGGED stock items. Tagging an item brings it into branch stock
@@ -32,7 +33,7 @@ import { numericFieldErrors } from '@/lib/numeric';
 // in full. Posted documents are never edited; correction is the Return.
 
 interface Branch { id: string; name: string; code: string; is_opened: boolean }
-interface PartyOpt { id: string; name: string; mobile: string | null; gold_balance: string; amount_balance: string }
+interface PartyOpt { id: string; name: string; mobile: string | null }
 interface ProductOpt { id: string; name: string; sku: string | null }
 interface CounterRow { id: string; branch_id: string; name: string; open_session_id: string | null; opened_at: string | null }
 
@@ -262,9 +263,9 @@ export default function SalesPage() {
           setTBranchId((cur) => cur || profile.branches[0].id);
         }
       } catch (err: any) { fail(err.message); }
-      try { setParties(await api<PartyOpt[]>('/parties?limit=200')); } catch (err: any) { fail(err.message); }
-      try { setProducts(await api<ProductOpt[]>('/products?limit=200')); } catch (err: any) { fail(err.message); }
-      try { setCounters(await api<CounterRow[]>('/counters')); } catch (err: any) { fail(err.message); }
+      try { setParties(await api<PartyOpt[]>('/parties?picker=1&limit=200')); } catch (err: any) { (/Missing right/.test(err.message ?? '') ? undefined : fail(err.message)); }
+      try { setProducts(await api<ProductOpt[]>('/products?picker=1&limit=200')); } catch (err: any) { (/Missing right/.test(err.message ?? '') ? undefined : fail(err.message)); }
+      try { setCounters(await api<CounterRow[]>('/counters?picker=1')); } catch (err: any) { (/Missing right/.test(err.message ?? '') ? undefined : fail(err.message)); }
     })();
   }, [fail]);
 
@@ -272,8 +273,8 @@ export default function SalesPage() {
     await loadDocs();
     if (showDeleted) await loadDeleted();
     await loadItems();
-    try { setParties(await api<PartyOpt[]>('/parties?limit=200')); } catch { /* keep stale picker on a refresh hiccup */ }
-    try { setCounters(await api<CounterRow[]>('/counters')); } catch { /* same */ }
+    try { setParties(await api<PartyOpt[]>('/parties?picker=1&limit=200')); } catch { /* keep stale picker on a refresh hiccup */ }
+    try { setCounters(await api<CounterRow[]>('/counters?picker=1')); } catch { /* same */ }
   }, [loadDocs, loadDeleted, loadItems, showDeleted]);
 
 
@@ -305,6 +306,7 @@ export default function SalesPage() {
   const shownDocs = showDeleted ? deletedDocs : docs;
   const docsPager = useRecordPager(shownDocs ?? []);
   const selectedParty = fPartyId ? partyById.get(fPartyId) : undefined;
+  const partyBalance = usePartyBalance(fPartyId);
 
   const openSessionsFor = useCallback((branchId: string) =>
     counters.filter((c) => c.branch_id === branchId && c.open_session_id), [counters]);
@@ -943,13 +945,13 @@ export default function SalesPage() {
                     <option value="">Select party…</option>
                     {parties.map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.name}{p.mobile ? ` — ${p.mobile}` : ''} (owes {fmtGold(p.gold_balance)} g · Rs {fmtRs(p.amount_balance)})
+                        {p.name}{p.mobile ? ` — ${p.mobile}` : ''}
                       </option>
                     ))}
                   </select>
-                  {selectedParty && (
+                  {selectedParty && partyBalance && (
                     <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
-                      Current balance — Gold: {fmtGold(selectedParty.gold_balance)} g · Cash: Rs {fmtRs(selectedParty.amount_balance)}
+                      Current balance — Gold: {fmtGold(partyBalance.gold_balance)} g · Cash: Rs {fmtRs(partyBalance.amount_balance)}
                     </span>
                   )}
                 </>

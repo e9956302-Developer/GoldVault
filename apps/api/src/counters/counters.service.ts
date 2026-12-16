@@ -1,8 +1,8 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthedUser } from '../auth/auth.types';
-import { hasRight, requireRight } from '../auth/rights';
+import { canUsePicker, hasRight, isManagementOnlyAccount, requireRight } from '../auth/rights';
 import { vNonNeg, vText } from '../common/validate';
 import { NotificationsService, NotificationRow } from '../notifications/notifications.service';
 
@@ -30,7 +30,19 @@ export class CountersService {
     private readonly notifications: NotificationsService,
   ) {}
 
-  async list(user: AuthedUser, deleted = false) {
+  async list(user: AuthedUser, deleted = false, picker = false) {
+    if (picker) {
+      if (!canUsePicker(user, 'counters.view')) throw new ForbiddenException('Missing right: counters.view');
+      return this.db.withTenant(user.companyId, async (client) => {
+        const res = await client.query(
+          `SELECT c.id, c.branch_id, c.name, os.id AS open_session_id, os.opened_at
+             FROM cash_counters c
+             LEFT JOIN counter_sessions os ON os.counter_id=c.id AND os.company_id=c.company_id AND os.closed_at IS NULL
+            WHERE c.company_id=$1 AND c.deleted_at IS NULL ORDER BY c.name`, [user.companyId]);
+        return res.rows;
+      });
+    }
+    if (!user.isPlatform && !isManagementOnlyAccount(user) && !hasRight(user, 'counters.view')) throw new ForbiddenException('Missing right: counters.view');
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT c.id, c.branch_id, c.name, c.deleted_at, c.delete_reason,

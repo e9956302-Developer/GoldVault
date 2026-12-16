@@ -27,7 +27,7 @@ import { numericFieldErrors } from '@/lib/numeric';
 // shows the stored lifecycle facts and the linked Return documents only.
 
 interface Branch { id: string; name: string; code: string; is_opened: boolean }
-interface PartyOpt { id: string; name: string; mobile: string | null; gold_balance: string; amount_balance: string }
+interface PartyOpt { id: string; name: string; mobile: string | null }
 interface CounterRow { id: string; branch_id: string; name: string; open_session_id: string | null; opened_at: string | null }
 
 interface ReturnLink {
@@ -166,16 +166,16 @@ export default function RepairsPage() {
         setBranches(profile.branches);
         if (profile.branches[0]) setFBranchId((cur) => cur || profile.branches[0].id);
       } catch (err: any) { fail(err.message); }
-      try { setParties(await api<PartyOpt[]>('/parties?limit=200')); } catch (err: any) { fail(err.message); }
-      try { setCounters(await api<CounterRow[]>('/counters')); } catch (err: any) { fail(err.message); }
+      try { setParties(await api<PartyOpt[]>('/parties?picker=1&limit=200')); } catch (err: any) { (/Missing right/.test(err.message ?? '') ? undefined : fail(err.message)); }
+      try { setCounters(await api<CounterRow[]>('/counters?picker=1')); } catch (err: any) { (/Missing right/.test(err.message ?? '') ? undefined : fail(err.message)); }
     })();
   }, [fail]);
 
   const reload = useCallback(async () => {
     await loadJobs();
     if (showDeleted) await loadDeleted();
-    try { setCounters(await api<CounterRow[]>('/counters')); } catch { /* keep stale sessions */ }
-    try { setParties(await api<PartyOpt[]>('/parties?limit=200')); } catch { /* keep stale picker */ }
+    try { setCounters(await api<CounterRow[]>('/counters?picker=1')); } catch { /* keep stale sessions */ }
+    try { setParties(await api<PartyOpt[]>('/parties?picker=1&limit=200')); } catch { /* keep stale picker */ }
   }, [loadJobs, loadDeleted, showDeleted]);
 
   const openSessionsFor = useCallback((branchId: string) =>
@@ -465,7 +465,7 @@ export default function RepairsPage() {
                 <option value="">Select customer…</option>
                 {parties.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.name}{p.mobile ? ` — ${p.mobile}` : ''} (owes {fmtGold(p.gold_balance)} g · Rs {fmtRs(p.amount_balance)})
+                    {p.name}{p.mobile ? ` — ${p.mobile}` : ''}
                   </option>
                 ))}
               </select>

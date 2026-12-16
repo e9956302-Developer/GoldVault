@@ -172,8 +172,8 @@ export default function OpeningsPage() {
   useEffect(() => {
     loadAll();
     (async () => {
-      try { setParties(await api<PartyOpt[]>('/parties?limit=200')); } catch (err: any) { setError(err.message); }
-      try { setProducts(await api<ProductOpt[]>('/products?limit=200')); } catch (err: any) { setError(err.message); }
+      try { setParties(await api<PartyOpt[]>('/parties?picker=1&limit=200')); } catch (err: any) { (/Missing right/.test(err.message ?? '') ? undefined : setError(err.message)); }
+      try { setProducts(await api<ProductOpt[]>('/products?picker=1&limit=200')); } catch (err: any) { (/Missing right/.test(err.message ?? '') ? undefined : setError(err.message)); }
     })();
   }, [loadAll]);
 

@@ -159,14 +159,14 @@ export default function StockConversionsPage() {
         setBranches(profile.branches);
         if (profile.branches[0]) setFBranchId((cur) => cur || profile.branches[0].id);
       } catch (err: any) { fail(err.message); }
-      try { setProducts(await api<ProductOpt[]>('/products?limit=200')); } catch (err: any) { fail(err.message); }
+      try { setProducts(await api<ProductOpt[]>('/products?picker=1&limit=200')); } catch (err: any) { (/Missing right/.test(err.message ?? '') ? undefined : fail(err.message)); }
     })();
   }, [fail]);
 
   const reload = useCallback(async () => {
     await loadDocs();
     if (showDeleted) await loadDeleted();
-    try { setProducts(await api<ProductOpt[]>('/products?limit=200')); } catch { /* keep stale picker on a refresh hiccup */ }
+    try { setProducts(await api<ProductOpt[]>('/products?picker=1&limit=200')); } catch { /* keep stale picker on a refresh hiccup */ }
   }, [loadDocs, loadDeleted, showDeleted]);
 
   const branchName = useMemo(() => {

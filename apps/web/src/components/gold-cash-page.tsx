@@ -16,6 +16,7 @@ import { SummaryStrip } from '@/components/summary-strip';
 import { PrintButton } from '@/components/print-button';
 import { NumericInput } from '@/components/numeric-input';
 import { numericFieldErrors } from '@/lib/numeric';
+import { usePartyBalance } from '@/components/use-party-balance';
 
 // Gold/Cash Receive and Gold/Cash Payment are separate pages (owner,
 // 16 Dec 2026) sharing this direction-fixed component: the page fixes
@@ -32,7 +33,7 @@ import { numericFieldErrors } from '@/lib/numeric';
 // labelled a preview — the server's posted deltas are what count.
 
 interface Branch { id: string; name: string; code: string; is_opened: boolean }
-interface PartyOpt { id: string; name: string; mobile: string | null; gold_balance: string; amount_balance: string }
+interface PartyOpt { id: string; name: string; mobile: string | null }
 interface CounterRow { id: string; branch_id: string; name: string; open_session_id: string | null; opened_at: string | null }
 
 interface DocRow {
@@ -203,22 +204,23 @@ export function GoldCashPage({ kind }: { kind: GoldCashKind }) {
         setBranches(profile.branches);
         if (profile.branches[0]) setFBranchId((cur) => cur || profile.branches[0].id);
       } catch (err: any) { fail(err.message); }
-      try { setParties(await api<PartyOpt[]>('/parties?limit=200')); } catch (err: any) { fail(err.message); }
-      try { setCounters(await api<CounterRow[]>('/counters')); } catch (err: any) { fail(err.message); }
+      try { setParties(await api<PartyOpt[]>('/parties?picker=1&limit=200')); } catch (err: any) { (/Missing right/.test(err.message ?? '') ? undefined : fail(err.message)); }
+      try { setCounters(await api<CounterRow[]>('/counters?picker=1')); } catch (err: any) { (/Missing right/.test(err.message ?? '') ? undefined : fail(err.message)); }
     })();
   }, [fail]);
 
   const reload = useCallback(async () => {
     await loadDocs();
     if (showDeleted) await loadDeleted();
-    try { setParties(await api<PartyOpt[]>('/parties?limit=200')); } catch { /* keep stale picker on a refresh hiccup */ }
-    try { setCounters(await api<CounterRow[]>('/counters')); } catch { /* same */ }
+    try { setParties(await api<PartyOpt[]>('/parties?picker=1&limit=200')); } catch { /* keep stale picker on a refresh hiccup */ }
+    try { setCounters(await api<CounterRow[]>('/counters?picker=1')); } catch { /* same */ }
   }, [loadDocs, loadDeleted, showDeleted]);
 
   const partyById = useMemo(() => new Map(parties.map((p) => [p.id, p])), [parties]);
   const shownDocs = showDeleted ? deletedDocs : docs;
   const docsPager = useRecordPager(shownDocs ?? []);
   const selectedParty = fPartyId ? partyById.get(fPartyId) : undefined;
+  const partyBalance = usePartyBalance(fPartyId);
 
   const openSessionsFor = useCallback((branchId: string) =>
     counters.filter((c) => c.branch_id === branchId && c.open_session_id), [counters]);
@@ -229,16 +231,16 @@ export function GoldCashPage({ kind }: { kind: GoldCashKind }) {
   const effectiveSessions = openSessionsFor(effectiveBranchId);
 
   const preview = useMemo(() => {
-    if (!selectedParty) return null;
+    if (!selectedParty || !partyBalance) return null;
     const g1 = parseNum(fGold1); const a1 = parseNum(fAmount1);
     const g2 = parseNum(fGold2); const a2 = parseNum(fAmount2);
     const gc = parseNum(fGoldConvert); const ac = parseNum(fAmountConvert);
     if ([g1, a1, g2, a2, gc, ac].some((v) => v !== null && Number.isNaN(v))) return null;
-    const oldGold = Number(selectedParty.gold_balance);
-    const oldAmount = Number(selectedParty.amount_balance);
+    const oldGold = Number(partyBalance.gold_balance);
+    const oldAmount = Number(partyBalance.amount_balance);
     const d = previewDeltas(fKind, g1 ?? 0, a1 ?? 0, g2 ?? 0, a2 ?? 0, fConvType, gc ?? 0, ac ?? 0, oldGold, oldAmount);
     return { oldGold, oldAmount, ...d, newGold: oldGold + d.dGold, newAmount: oldAmount + d.dAmount };
-  }, [selectedParty, fKind, fGold1, fAmount1, fGold2, fAmount2, fConvType, fGoldConvert, fAmountConvert]);
+  }, [selectedParty, partyBalance, fKind, fGold1, fAmount1, fGold2, fAmount2, fConvType, fGoldConvert, fAmountConvert]);
 
   function resetForm() {
     setEditingId(null); setEditBranchId('');
@@ -532,13 +534,13 @@ export function GoldCashPage({ kind }: { kind: GoldCashKind }) {
                 <option value="">Select party…</option>
                 {parties.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.name}{p.mobile ? ` — ${p.mobile}` : ''} (owes {fmtGold(p.gold_balance)} g · Rs {fmtRs(p.amount_balance)})
+                    {p.name}{p.mobile ? ` — ${p.mobile}` : ''}
                   </option>
                 ))}
               </select>
-              {selectedParty && (
+              {selectedParty && partyBalance && (
                 <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
-                  Current balance — Gold: {fmtGold(selectedParty.gold_balance)} g · Cash: Rs {fmtRs(selectedParty.amount_balance)}
+                  Current balance — Gold: {fmtGold(partyBalance.gold_balance)} g · Cash: Rs {fmtRs(partyBalance.amount_balance)}
                 </span>
               )}
             </div>
@@ -626,7 +628,7 @@ export function GoldCashPage({ kind }: { kind: GoldCashKind }) {
             </div>
           </div>
 
-          {preview && selectedParty && (
+          {preview && selectedParty && partyBalance && (
             <p style={{ borderLeft: '0.25rem solid var(--gv-accent)', padding: '0.5rem 0.75rem', background: 'var(--gv-bg)' }}>
               <strong>Preview — effect on {selectedParty.name}&apos;s balance if posted:</strong>{' '}
               Gold {fmtGold(preview.oldGold)} g → {fmtGold(preview.newGold)} g ({preview.dGold >= 0 ? '+' : ''}{fmtGold(preview.dGold)} g) ·{' '}

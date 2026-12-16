@@ -386,6 +386,31 @@ export function actionForRoute(method: string, rawPath: string): string | null {
   }
   return null;
 }
+/** Transaction families whose grant makes master pickers usable
+ *  (owner plan 16 Dec 2026): a transaction grant must work on its own. */
+export const PICKER_OPERATION_PREFIXES = [
+  'gold_cast','gold_cast_jewellery','jewellery_order','jewellery_receive',
+  'gold_cash','old_gold_purchase','ready_made_sales','expenses','gold_expense',
+  'gold_conversion','stock_conversion','inter_branch_transfer','counter_transfer',
+  'melting_refining','repair_jobs','workshop','visits','openings',
+];
+export function hasPickerOperationRight(user: AuthedUser): boolean {
+  if (user.isPlatform) return true;
+  if (isManagementOnlyAccount(user)) return false;
+  return (user.rights ?? []).some((k) => {
+    if (k === '*' || (user.revokedRights ?? []).includes(k)) return false;
+    if (!PICKER_OPERATION_PREFIXES.includes(k.split('.')[0])) return false;
+    if (isManagementRight(k)) return false; // visits.view/print/export alone do not qualify
+    const mod = moduleForRight(k);
+    if (mod && user.modules && user.modules.length > 0 && !user.modules.includes(mod)) return false;
+    return true;
+  });
+}
+export function canUsePicker(user: AuthedUser, masterViewRight: string): boolean {
+  return user.isPlatform || isManagementOnlyAccount(user)
+    || hasRight(user, masterViewRight) || hasPickerOperationRight(user);
+}
+
 export function assertActionAccess(user: AuthedUser, method: string, rawPath: string): void {
   if (user.isPlatform) return;
   const right = actionForRoute(method, rawPath);
@@ -398,6 +423,15 @@ export function assertActionAccess(user: AuthedUser, method: string, rawPath: st
   // management (writes above stay products.categories.<action>).
   // The deleted-categories view is management, service-enforced.
   if (right === 'products.categories.view' && hasRight(user, 'products.view')) return;
+  // Picker mode (owner plan 16 Dec 2026): dropdown fields only, usable
+  // with any transaction right; full lists stay behind master View.
+  const [pathOnly, query = ''] = rawPath.replace(/^\/api\//, '').replace(/^\//, '').split('?');
+  const pickerHeads: Record<string,string> = { parties:'parties.view', counters:'counters.view', products:'products.view' };
+  const head = pathOnly.split('/')[0];
+  if ((method||'GET').toUpperCase() === 'GET' && pickerHeads[head]
+      && (pathOnly === head && /(^|&)picker=1(&|$)/.test(query)
+          || (head === 'parties' && /^parties\/[^/]+\/balance$/.test(pathOnly)))
+      && canUsePicker(user, pickerHeads[head])) return;
   if (!hasRight(user, right)) {
     throw new ForbiddenException(`Missing right: ${right}`);
   }

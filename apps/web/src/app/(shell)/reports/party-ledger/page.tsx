@@ -35,7 +35,7 @@ export default function PartyLedgerPage() {
 
   useEffect(() => {
     if (!granted) return;
-    api<PartyOpt[]>('/parties?limit=200').then(setParties).catch(fail);
+    api<PartyOpt[]>('/parties?picker=1&limit=200').then(setParties).catch((err: any) => { if (!/Missing right/.test(err.message ?? '')) fail(err.message); });
     const deepParty = new URLSearchParams(window.location.search).get('party');
     if (deepParty) {
       setPartyId(deepParty);

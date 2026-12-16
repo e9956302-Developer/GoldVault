@@ -110,7 +110,7 @@ export default function VisitsPage() {
 
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
-    api<PartyOpt[]>('/parties?limit=200').then(setParties).catch(() => {});
+    api<PartyOpt[]>('/parties?picker=1&limit=200').then(setParties).catch(() => {});
     api<any>('/company/profile')
       .then((p) => setBranches(p.branches ?? []))
       .catch(() => {});

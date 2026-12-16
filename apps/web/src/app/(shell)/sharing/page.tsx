@@ -128,7 +128,7 @@ export default function SharingPage() {
         setMyCompanyId(profile.company?.id ?? null);
       } catch { /* own/cross split falls back to showing all cards together */ }
       try {
-        setProducts(await api<Product[]>('/products?limit=200'));
+        setProducts(await api<Product[]>('/products?picker=1&limit=200'));
       } catch { /* flag form simply stays empty */ }
     })();
   }, [loadSettings, loadLibrary]);
