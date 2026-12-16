@@ -1,6 +1,7 @@
 import './globals.css';
 import type { ReactNode } from 'react';
 import AutoFocusFirst from '@/components/auto-focus';
+import FaviconWheel from '@/components/favicon-wheel';
 
 export const metadata = {
   title: 'GoldVault',
@@ -38,6 +39,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       </head>
       <body>
         <AutoFocusFirst />
+        <FaviconWheel />
         {children}
       </body>
     </html>
