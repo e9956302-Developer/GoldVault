@@ -1,7 +1,8 @@
 // Shared numeric field rules (owner, 16 Dec 2026): every field where a
 // number is expected is checked in the form and again on the server.
-// Kinds mirror the server limits: weight 3dp, gold 4dp, amount/rate
-// numeric(18,2), factors/waste numeric(16,4), purity out of 96.
+// Owner rule (16 Dec 2026): weights/gold decimal max 3dp; money
+// (amount/rate/labour/salary) whole rupees only, no paisa; other
+// user-entered decimals (factor/purity/waste/percent) capped at 3dp.
 export type NumericKind =
   | 'weight' | 'gold' | 'signedWeight' | 'signedGold' | 'qty'
   | 'amount' | 'signedAmount' | 'rate'
@@ -19,19 +20,19 @@ export interface NumericRules {
 
 export const NUMERIC_RULES: Record<NumericKind, NumericRules> = {
   weight:       { decimals: 3, min: 0, max: 1_000_000 },
-  gold:         { decimals: 4, min: 0, max: 1_000_000 },
+  gold:         { decimals: 3, min: 0, max: 1_000_000 },
   signedWeight: { decimals: 3, min: -1_000_000, max: 1_000_000, allowNegative: true },
-  signedGold:   { decimals: 4, min: -1_000_000, max: 1_000_000, allowNegative: true },
+  signedGold:   { decimals: 3, min: -1_000_000, max: 1_000_000, allowNegative: true },
   qty:          { decimals: 3, min: 0, max: 1_000_000 },
-  amount:       { decimals: 2, min: 0, max: 999_999_999_999 },
-  signedAmount: { decimals: 2, min: -999_999_999_999, max: 999_999_999_999, allowNegative: true },
-  rate:         { decimals: 2, min: 0, minExclusive: true, max: 10_000_000 },
-  percent:      { decimals: 2, min: 0, max: 100 },
-  purity96:     { decimals: 4, min: 0, max: 96 },
+  amount:       { decimals: 0, min: 0, max: 999_999_999_999, whole: true },
+  signedAmount: { decimals: 0, min: -999_999_999_999, max: 999_999_999_999, allowNegative: true, whole: true },
+  rate:         { decimals: 0, min: 0, minExclusive: true, max: 10_000_000, whole: true },
+  percent:      { decimals: 3, min: 0, max: 100 },
+  purity96:     { decimals: 3, min: 0, max: 96 },
   count:        { decimals: 0, min: 0, max: 1_000_000, whole: true },
-  factor:       { decimals: 4, min: 0, minExclusive: true, max: 10_000 },
-  factorOrZero: { decimals: 4, min: 0, max: 10_000 },
-  waste:        { decimals: 4, min: 0, max: 100 },
+  factor:       { decimals: 3, min: 0, minExclusive: true, max: 10_000 },
+  factorOrZero: { decimals: 3, min: 0, max: 10_000 },
+  waste:        { decimals: 3, min: 0, max: 100 },
   decimal:      { decimals: 3, min: 0, max: 999_999_999_999 },
 };
 
@@ -50,13 +51,13 @@ export function numericRules(opts: NumericOptions): NumericRules {
     ...base,
     decimals: opts.decimals ?? base.decimals,
     min: opts.minValue ?? base.min,
-    // An explicit minimum is inclusive (e.g. count min 1, amount min 0.01).
+    // An explicit minimum is inclusive (e.g. count min 1, amount min 1).
     minExclusive: opts.minValue !== undefined ? false : base.minExclusive,
     max: opts.maxValue ?? base.max,
   };
 }
 
-const fmtBound = (n: number) => n.toLocaleString('en-PK', { maximumFractionDigits: 4 });
+const fmtBound = (n: number) => n.toLocaleString('en-PK', { maximumFractionDigits: 3 });
 
 /** Validate a raw field value. Returns a plain error message or null. */
 export function validateNumeric(raw: string | number | null | undefined, opts: NumericOptions = {}): string | null {
@@ -91,7 +92,8 @@ export function validateNumeric(raw: string | number | null | undefined, opts: N
 export function numericTypingError(next: string, opts: NumericOptions = {}): string | null {
   const label = opts.label || 'Value';
   const rules = numericRules(opts);
-  if (next === '' || next === '.') return null;
+  if (next === '') return null;
+  if (next === '.') return rules.whole ? `${label} must be a whole number.` : null;
   if (next === '-') return rules.allowNegative ? null : `${label} cannot be negative.`;
   if (next.includes('-') && !rules.allowNegative) return `${label} cannot be negative.`;
   if (!/^-?[\d,]*(\.\d*)?$/.test(next)) return `${label} must be a number.`;

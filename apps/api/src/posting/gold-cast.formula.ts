@@ -64,5 +64,5 @@ export function goldCastDeltas(
   });
   dGold = dSub(dGold, settlement.receiveGold, 4);
   // Balances are stored at gold scale 3 / money scale 2.
-  return { dGold: dRound(dGold, 3), dAmount: '0.00', stock };
+  return { dGold: dRound(dGold, 3), dAmount: '0', stock };
 }

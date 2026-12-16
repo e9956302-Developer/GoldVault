@@ -56,7 +56,7 @@ function fmtSetAt(iso: string): string {
 }
 function fmtRs(v: string | number): string {
   const n = Number(v);
-  return Number.isFinite(n) ? n.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 }) : '—';
+  return Number.isFinite(n) ? n.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 }) : '—';
 }
 // API null (no rate) arrives as {} through the JSON client — only an
 // entry with a real positive rate counts as set; anything else is the

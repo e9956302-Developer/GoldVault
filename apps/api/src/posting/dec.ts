@@ -21,6 +21,8 @@ function toUnits(value: string, scale: number): bigint {
     const first = rest[0];
     if (first > '5' || (first === '5' && /[1-9]/.test(rest.slice(1)))) {
       carry = 1n;
+    } else if (first === '5' && scale === 0) {
+      carry = 1n; // money: nearest rupee, .5 up (owner rule)
     } else if (first === '5') {
       // exactly half: round to even
       const lastKept = kept.length > 0 ? kept[kept.length - 1] : (intPart[intPart.length - 1] ?? '0');
@@ -55,8 +57,18 @@ function divRoundHalfEven(numerator: bigint, denominator: bigint): bigint {
   return q % 2n === 0n ? q : q + step; // tie: to even
 }
 
+function divRoundHalfUp(numerator: bigint, denominator: bigint): bigint {
+  const q = numerator / denominator;
+  const r = numerator % denominator;
+  if (r === 0n) return q;
+  const twice = (r < 0n ? -r : r) * 2n;
+  const den = denominator < 0n ? -denominator : denominator;
+  const step = numerator < 0n !== denominator < 0n ? -1n : 1n;
+  return twice >= den ? q + step : q;
+}
+
 export const GOLD_SCALE = 3;
-export const MONEY_SCALE = 2;
+export const MONEY_SCALE = 0; // integer rupees (owner rule); .5 rounds up
 
 export function dAdd(a: string, b: string, scale: number): string {
   return fromUnits(toUnits(a, scale) + toUnits(b, scale), scale);
@@ -83,7 +95,7 @@ export function dMul(a: string, b: string, dp: number): string {
   const ub = toUnits(b, WORK_SCALE);
   const product = ua * ub; // scale 2*WORK_SCALE
   const divisor = 10n ** BigInt(2 * WORK_SCALE - dp);
-  return fromUnits(divRoundHalfEven(product, divisor), dp);
+  return fromUnits(dp === 0 ? divRoundHalfUp(product, divisor) : divRoundHalfEven(product, divisor), dp);
 }
 /** Exact divide, result rounded half-even at dp places. */
 export function dDiv(a: string, b: string, dp: number): string {
@@ -91,5 +103,5 @@ export function dDiv(a: string, b: string, dp: number): string {
   const ub = toUnits(b, WORK_SCALE);
   if (ub === 0n) throw new Error('Division by zero');
   const numerator = ua * 10n ** BigInt(dp);
-  return fromUnits(divRoundHalfEven(numerator, ub), dp);
+  return fromUnits(dp === 0 ? divRoundHalfUp(numerator, ub) : divRoundHalfEven(numerator, ub), dp);
 }

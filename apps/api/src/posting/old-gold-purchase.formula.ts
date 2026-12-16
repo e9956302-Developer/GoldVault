@@ -27,7 +27,7 @@ export function computeOpLine(input: OpLineInput): OpLineComputed {
     : input.deductionValue;
   const netWeight = dRound(dSub(input.grossWeight, deduction, 4), 4);
   const pureWeight = dRound(dDiv(dMul(netWeight, input.purity, 10), '96', 10), 4);
-  const amount = dRound(dMul(pureWeight, input.goldRate, 10), 2);
+  const amount = dRound(dMul(pureWeight, input.goldRate, 10), 0);
   return { ...input, netWeight, pureWeight, amount };
 }
 
@@ -45,11 +45,11 @@ export function opDeltas(
   let totalAmount = '0';
   let gross = '0';
   for (const line of lines) {
-    totalAmount = dAdd(totalAmount, line.amount, 2);
+    totalAmount = dAdd(totalAmount, line.amount, 0);
     gross = dAdd(gross, line.grossWeight, 3);
   }
   return {
-    dAmount: dSub(paidAmount, totalAmount, 2),
+    dAmount: dSub(paidAmount, totalAmount, 0),
     totalAmount,
     stock: { productId: scrapProductId, dQty: String(lines.length), dWeight: gross },
   };

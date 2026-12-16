@@ -7,7 +7,7 @@ import { dSub } from './dec';
  */
 export function repairDeltas(finalCharges: string, paidAmount: string, intakeWeight: string, deliveryWeight: string) {
   return {
-    dAmount: dSub(finalCharges, paidAmount, 2),
+    dAmount: dSub(finalCharges, paidAmount, 0),
     weightDifference: dSub(deliveryWeight, intakeWeight, 3),
   };
 }

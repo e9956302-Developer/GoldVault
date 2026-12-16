@@ -118,7 +118,7 @@ function Badge({ children, tone }: { children: React.ReactNode; tone: 'ok' | 'mu
 
 function fmtMoney(v: string | number) {
   const n = Number(v);
-  return Number.isFinite(n) ? `Rs ${n.toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : String(v);
+  return Number.isFinite(n) ? `Rs ${n.toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}` : String(v);
 }
 function fmtDate(v: string | null | undefined) {
   if (!v) return '—';
@@ -525,7 +525,7 @@ export default function CompanySubscriptionPage() {
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(14rem, 100%), 1fr))', gap: '0 1rem' }}>
                     <div className="gv-field">
                       <label>Amount (Rs)</label>
-                      <NumericInput kind="amount" label="Amount (Rs)" min="0.01" value={payAmount} onChange={(e) => setPayAmount(e.target.value)} />
+                      <NumericInput kind="amount" label="Amount (Rs)" min="1" value={payAmount} onChange={(e) => setPayAmount(e.target.value)} />
                     </div>
                     <div className="gv-field">
                       <label>Method</label>

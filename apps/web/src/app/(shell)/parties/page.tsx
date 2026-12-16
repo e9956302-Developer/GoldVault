@@ -244,7 +244,7 @@ export default function PartiesPage() {
   const sumNegAbs = (pick: (p: Party) => string) =>
     (summaryRows ?? []).reduce((s, p) => s + Math.abs(Math.min(0, bal(pick(p)))), 0);
   const goldRs = (gold: number, amount: number) =>
-    `${gold.toFixed(3)} g · Rs ${amount.toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    `${gold.toFixed(3)} g · Rs ${amount.toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
   // Role cards filter through the universal search, whose text
   // already carries 'Customer' / 'Vendor' per party; clicking one
   // from the deleted view returns to the live list first. The total
@@ -381,13 +381,13 @@ export default function PartiesPage() {
                   <div className="gv-muted" style={{ fontSize: '0.82rem' }}>{balanceWord(p.gold_balance)}</div>
                 </td>
                 <td className="gv-num">
-                  {Number(p.amount_balance).toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  {Number(p.amount_balance).toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
                   <div className="gv-muted" style={{ fontSize: '0.82rem' }}>{balanceWord(p.amount_balance)}</div>
                 </td>
                 <td style={{ whiteSpace: 'nowrap' }}>
                   {deletingId === p.id ? (
                     <InlineDeleteConfirm
-                      impact={`Deleting ${p.name} removes the party from pickers and lists. Balances on record: ${Number(p.gold_balance).toFixed(3)} g gold, Rs ${Number(p.amount_balance).toLocaleString('en-PK', { minimumFractionDigits: 2 })} — documents and balances stay and return if the party is restored.`}
+                      impact={`Deleting ${p.name} removes the party from pickers and lists. Balances on record: ${Number(p.gold_balance).toFixed(3)} g gold, Rs ${Number(p.amount_balance).toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 0 })} — documents and balances stay and return if the party is restored.`}
                       reason={deleteReason}
                       onReasonChange={setDeleteReason}
                       onConfirm={() => void doDelete(p.id)}
@@ -430,7 +430,7 @@ export default function PartiesPage() {
             <span><span className="gv-muted">Address: </span>{detailsParty.address ?? '—'}</span>
             <span><span className="gv-muted">Roles: </span>{roles(detailsParty)}</span>
             <span><span className="gv-muted">Gold balance: </span>{Number(detailsParty.gold_balance).toFixed(3)} g ({balanceWord(detailsParty.gold_balance).toLowerCase()})</span>
-            <span><span className="gv-muted">Amount balance: </span>Rs {Number(detailsParty.amount_balance).toLocaleString('en-PK', { minimumFractionDigits: 2 })} ({balanceWord(detailsParty.amount_balance).toLowerCase()})</span>
+            <span><span className="gv-muted">Amount balance: </span>Rs {Number(detailsParty.amount_balance).toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 0 })} ({balanceWord(detailsParty.amount_balance).toLowerCase()})</span>
             {showDeleted && detailsParty.delete_reason && <span><span className="gv-muted">Delete reason: </span>{detailsParty.delete_reason}</span>}
           </div>
         </DetailsDialog>
@@ -439,7 +439,7 @@ export default function PartiesPage() {
       {restoring && (
         <ConfirmAction
           title="Restore this party?"
-          impact={`${restoring.name} returns to pickers and lists with balances on record: ${Number(restoring.gold_balance).toFixed(3)} g gold, Rs ${Number(restoring.amount_balance).toLocaleString('en-PK', { minimumFractionDigits: 2 })}.`}
+          impact={`${restoring.name} returns to pickers and lists with balances on record: ${Number(restoring.gold_balance).toFixed(3)} g gold, Rs ${Number(restoring.amount_balance).toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}.`}
           confirmLabel="Restore"
           busyLabel="Restoring…"
           busy={busy}

@@ -25,8 +25,8 @@ export interface SaleLineComputed extends SaleLineInput {
  */
 export function computeSaleLine(input: SaleLineInput): SaleLineComputed {
   const pureWeight = dRound(dDiv(dMul(input.netWeight, input.purity, 10), '96', 10), 4);
-  const goldValue = dRound(dMul(pureWeight, input.goldRate, 10), 2);
-  const lineTotal = dSub(dAdd(dAdd(goldValue, input.labour, 2), input.stoneCharges, 2), input.discount, 2);
+  const goldValue = dRound(dMul(pureWeight, input.goldRate, 10), 0);
+  const lineTotal = dSub(dAdd(dAdd(goldValue, input.labour, 0), input.stoneCharges, 0), input.discount, 0);
   return { ...input, pureWeight, goldValue, lineTotal };
 }
 
@@ -36,8 +36,8 @@ export function saleTotals(lines: SaleLineComputed[], receivedAmount: string) {
   let total = '0';
   let discountTotal = '0';
   for (const line of lines) {
-    total = dAdd(total, line.lineTotal, 2);
-    discountTotal = dAdd(discountTotal, line.discount, 2);
+    total = dAdd(total, line.lineTotal, 0);
+    discountTotal = dAdd(discountTotal, line.discount, 0);
   }
-  return { totalAmount: total, discountTotal, dAmount: dSub(total, receivedAmount, 2) };
+  return { totalAmount: total, discountTotal, dAmount: dSub(total, receivedAmount, 0) };
 }

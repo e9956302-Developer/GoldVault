@@ -95,15 +95,15 @@ export function fmtGold(v: string | number | null | undefined): string {
 }
 export function fmtGold4(v: string | number | null | undefined): string {
   if (v === null || v === undefined) return '—';
-  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 4, maximumFractionDigits: 4 });
+  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
 }
 export function fmtRs(v: string | number | null | undefined): string {
   if (v === null || v === undefined) return '—';
-  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
 }
 export function fmtQty(v: string | number | null | undefined): string {
   if (v === null || v === undefined) return '—';
-  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
 }
 export function today(): string { return new Date().toLocaleDateString('en-CA'); }
 export function monthStart(): string { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`; }

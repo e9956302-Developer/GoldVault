@@ -214,7 +214,7 @@ const controlStyle: React.CSSProperties = {
 function formatPrice(price: string) {
   const value = Number(price);
   return Number.isFinite(value)
-    ? `Rs ${value.toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+    ? `Rs ${value.toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`
     : price;
 }
 

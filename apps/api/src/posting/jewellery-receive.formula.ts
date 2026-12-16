@@ -51,6 +51,6 @@ export function jrDeltas(
     return { productId: line.productId, dQty: line.noOfPieces, dWeight: line.castWeight };
   });
   const dGold = dRound(dAdd(`-${net}`, settlement.paidGold, 4), 3);
-  const dAmount = dRound(`-${settlement.paidLabour}`, 2);
+  const dAmount = dRound(`-${settlement.paidLabour}`, 0);
   return { dGold, dAmount, stock };
 }

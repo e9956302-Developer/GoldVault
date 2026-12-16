@@ -60,7 +60,7 @@ export function gcjDeltas(
   let dAmount = '0';
   const stock = lines.map((line) => {
     dGold = dAdd(dGold, line.netWeight, 4);
-    dAmount = dAdd(dAmount, line.labourTotal, 2);
+    dAmount = dAdd(dAmount, line.labourTotal, 0);
     return {
       productId: line.productId,
       dQty: `-${line.noOfPieces}`,
@@ -68,6 +68,6 @@ export function gcjDeltas(
     };
   });
   dGold = dSub(dGold, settlement.receiveGold, 4);
-  dAmount = dSub(dAmount, settlement.receiveLabour, 2);
-  return { dGold: dRound(dGold, 3), dAmount: dRound(dAmount, 2), stock };
+  dAmount = dSub(dAmount, settlement.receiveLabour, 0);
+  return { dGold: dRound(dGold, 3), dAmount: dRound(dAmount, 0), stock };
 }

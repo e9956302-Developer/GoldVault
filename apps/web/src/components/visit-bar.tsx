@@ -122,7 +122,7 @@ export function adoptVisitFromQuery(): string | null {
 export const fmtGold = (v: string | number | null | undefined) =>
   Number(v ?? 0).toLocaleString('en-PK', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
 export const fmtRs = (v: string | number | null | undefined) =>
-  Number(v ?? 0).toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  Number(v ?? 0).toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
 
 export function VisitBar() {
   const [active, setActive] = useState<ActiveVisit | null>(null);

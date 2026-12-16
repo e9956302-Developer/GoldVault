@@ -32,7 +32,7 @@ interface Overview {
   }[];
 }
 
-const money = (v: string | number) => `Rs ${Number(v).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
+const money = (v: string | number) => `Rs ${Number(v).toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
 const when = (iso: string) =>
   new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
