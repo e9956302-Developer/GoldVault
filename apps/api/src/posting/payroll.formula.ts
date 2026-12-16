@@ -25,12 +25,12 @@ export interface PayLineComputed extends PayLineInput {
 export function computePayLine(input: PayLineInput): PayLineComputed {
   const days = String(input.daysInMonth);
   const grossPay = input.payMethod === 'daily'
-    ? dRound(dDiv(dMul(input.monthlySalary, input.payableDays, 10), days, 10), 2)
-    : dSub(input.monthlySalary, dRound(dDiv(dMul(input.monthlySalary, input.unpaidUnits, 10), days, 10), 2), 2);
+    ? dRound(dDiv(dMul(input.monthlySalary, input.payableDays, 10), days, 10), 0)
+    : dSub(input.monthlySalary, dRound(dDiv(dMul(input.monthlySalary, input.unpaidUnits, 10), days, 10), 0), 0);
   const netPay = dSub(
-    dAdd(grossPay, input.bonusTotal, 2),
-    dAdd(input.advanceDeduction, input.otherDeductionsTotal, 2),
-    2,
+    dAdd(grossPay, input.bonusTotal, 0),
+    dAdd(input.advanceDeduction, input.otherDeductionsTotal, 0),
+    0,
   );
   return { ...input, grossPay, netPay };
 }

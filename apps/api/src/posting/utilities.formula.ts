@@ -11,7 +11,7 @@ import { dAdd, dDiv, dMul, dNeg, dRound } from './dec';
  */
 export function cvComplete(input: { convGold?: string; convAmount?: string; goldRate: string }): { convGold: string; convAmount: string } {
   if (input.convGold && !input.convAmount) {
-    return { convGold: input.convGold, convAmount: dRound(dMul(input.convGold, input.goldRate, 10), 2) };
+    return { convGold: input.convGold, convAmount: dRound(dMul(input.convGold, input.goldRate, 10), 0) };
   }
   if (input.convAmount && !input.convGold) {
     return { convGold: dRound(dDiv(input.convAmount, input.goldRate, 10), 3), convAmount: input.convAmount };
@@ -22,7 +22,7 @@ export function cvComplete(input: { convGold?: string; convAmount?: string; gold
 
 export function cvDeltas(direction: string, convGold: string, convAmount: string): { dGold: string; dAmount: string } {
   if (direction === 'G') return { dGold: dNeg(convGold, 3), dAmount: convAmount };
-  if (direction === 'A') return { dGold: convGold, dAmount: dNeg(convAmount, 2) };
+  if (direction === 'A') return { dGold: convGold, dAmount: dNeg(convAmount, 0) };
   throw new Error(`Unknown conversion direction: ${direction}`);
 }
 

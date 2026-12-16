@@ -5,7 +5,7 @@ import { NumberingService } from '../numbering/numbering.service';
 import { PostingService } from '../posting/posting.service';
 import { computeGcjLine, gcjDeltas, GcjLineComputed } from '../posting/gold-cast-jewellery.formula';
 import { dAdd, dNeg, GOLD_SCALE, MONEY_SCALE } from '../posting/dec';
-import { vDocDate, vInt, vNonNeg, vPositive } from '../common/validate';
+import { vDocDate, vFactor, vInt, vNonNeg, vPositive } from '../common/validate';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
 import { assertCounterSessionLive, assertReferencesLive, lineReferences, ref, refs } from '../posting/deleted-reference.guard';
@@ -134,8 +134,8 @@ export class GoldCastJewelleryService {
       const castWeight = vPositive(line.castWeight, 'Cast weight');
       const noOfPieces = line.noOfPieces ?? '0';
       vInt(noOfPieces, 'Number of pieces', { min: 1 });
-      const mulFactor = vNonNeg(line.mulFactor ?? String(prod.rows[0].mul_factor ?? '0'), 'Mul factor');
-      const divFactor = vPositive(line.divFactor ?? String(prod.rows[0].div_factor ?? '0'), 'Div factor');
+      const mulFactor = vFactor(line.mulFactor ?? String(prod.rows[0].mul_factor ?? '0'), 'Mul factor');
+      const divFactor = vFactor(line.divFactor ?? String(prod.rows[0].div_factor ?? '0'), 'Div factor', { positive: true });
       const labourPerGram = vNonNeg(line.labourPerGram ?? String(prod.rows[0].per_gram_lab ?? '0'), 'Labour per gram');
       const computed = computeGcjLine({
         productId: line.productId,

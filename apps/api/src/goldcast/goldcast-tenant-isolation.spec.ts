@@ -267,7 +267,7 @@ describe('goldcast tenant isolation (Lane A1)', () => {
     const foreignDraft = doc({ company_id: 'co-b', party_id: 'party-b', branch_id: 'br-b' });
     const foreignPosted = doc({
       company_id: 'co-b', party_id: 'party-b', branch_id: 'br-b', status: 'posted',
-      company_doc_no: 'GC-2026-000009', posted_gold_delta: '5.000', posted_amount_delta: '0.00',
+      company_doc_no: 'GC-2026-000009', posted_gold_delta: '5.000', posted_amount_delta: '0',
     });
     const foreignDeleted = doc({ company_id: 'co-b', party_id: 'party-b', deleted_at: 'x', delete_reason: 'r' });
     store.docs.push(foreignDraft, foreignPosted, foreignDeleted);
@@ -320,7 +320,7 @@ describe('goldcast tenant isolation (Lane A1)', () => {
     const { store, svc, posting, doc, line } = makeWorld();
     const own = doc({
       status: 'posted', company_doc_no: 'GC-2026-000001',
-      posted_gold_delta: '10.000', posted_amount_delta: '0.00',
+      posted_gold_delta: '10.000', posted_amount_delta: '0',
     });
     store.docs.push(own);
     store.lines.push(line({ document_id: own.id, posted_stock_delta: '-10.000' }));
@@ -328,9 +328,9 @@ describe('goldcast tenant isolation (Lane A1)', () => {
       .rejects.toThrow('Counter session not found: sess-b');
     expect(store.docs).toHaveLength(1);
     const ret = await svc.returnDocument(userA, own.id, { docDate: '2026-12-02', counterSessionId: 'sess-a' });
-    expect(ret.deltas).toEqual({ dGold: '-10.000', dAmount: '0.00' });
+    expect(ret.deltas).toEqual({ dGold: '-10.000', dAmount: '0' });
     expect(posting.applyPartyDelta).toHaveBeenCalledWith(
-      expect.anything(), 'co-a', 'party-a', '-10.000', '0.00', expect.anything(),
+      expect.anything(), 'co-a', 'party-a', '-10.000', '0', expect.anything(),
     );
   });
 
@@ -340,7 +340,7 @@ describe('goldcast tenant isolation (Lane A1)', () => {
     store.docs.push(own);
     store.lines.push(line({ document_id: own.id }));
     const posted = await svc.post(userA, own.id);
-    expect(posted.deltas).toEqual({ dGold: '6.000', dAmount: '0.00' }); // net 10 - received 4
+    expect(posted.deltas).toEqual({ dGold: '6.000', dAmount: '0' }); // net 10 - received 4
     expect(own.status).toBe('posted');
     expect(store.lines[0].posted_stock_delta).toBe('-10.000');
   });

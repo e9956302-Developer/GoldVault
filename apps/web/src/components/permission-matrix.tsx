@@ -346,7 +346,7 @@ export function PermissionMatrix(props: Props) {
                               minWidth: '4.75rem', padding: '0.25rem 0.35rem', cursor: 'pointer',
                               border: changed ? '2px dashed #b26a00' : '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)',
                               background: ov === 'grant' ? 'var(--gv-accent)' : ov === 'revoke' ? '#b3261e' : eff.allowed ? 'color-mix(in srgb, var(--gv-accent) 14%, transparent)' : 'transparent',
-                              color: ov ? '#fff' : eff.allowed ? 'var(--gv-accent)' : 'var(--gv-muted)',
+                              color: ov === 'grant' ? 'var(--gv-accent-ink)' : ov === 'revoke' ? '#fff' : eff.allowed ? 'var(--gv-accent-strong)' : 'var(--gv-muted)',
                               fontWeight: eff.allowed || ov === 'revoke' ? 700 : 400,
                               fontSize: '0.72rem', lineHeight: 1.25, whiteSpace: 'normal',
                             }}

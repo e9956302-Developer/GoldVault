@@ -34,7 +34,7 @@ export function computeJoLine(input: JoLineInput): JoLineComputed {
   const perTwelve = dDiv(input.itemWeight, '12', 10);
   const polish = dRound(dMul(perTwelve, input.polishRate, 10), 2);
   const totalWeight = dRound(dAdd(input.itemWeight, polish, 4), 2);
-  const labour = dRound(dMul(perTwelve, input.labourRate, 10), 0);
+  const labour = dDiv(dMul(input.itemWeight, input.labourRate, 10), '12', 0); // exact chain, nearest rupee .5 up
   const goldPrice = dRound(dMul(totalWeight, input.goldRate, 10), 0);
   const totalAmount = dAdd(goldPrice, labour, 0);
   return { ...input, polish, totalWeight, labour, goldPrice, totalAmount };
@@ -56,12 +56,12 @@ export function joHeadTotals(
   args: { otherAmount: string; discountPercent: string; receiveAmount: string },
 ): JoHeadTotals {
   let totalBill = '0';
-  for (const line of lines) totalBill = dAdd(totalBill, line.totalAmount, 2);
+  for (const line of lines) totalBill = dAdd(totalBill, line.totalAmount, 0);
   // Desktop rounds discount and payable to whole rupees; the web keeps those
   // values but renders all head money canonically at 2dp like every other module.
-  const discountAmount = dAdd(dRound(dDiv(dMul(totalBill, args.discountPercent, 10), '100', 10), 0), '0', 2);
-  const payableAmount = dAdd(dRound(dSub(dAdd(totalBill, args.otherAmount, 2), discountAmount, 2), 0), '0', 2);
-  const remainingAmount = dSub(payableAmount, args.receiveAmount, 2);
+  const discountAmount = dAdd(dRound(dDiv(dMul(totalBill, args.discountPercent, 10), '100', 10), 0), '0', 0);
+  const payableAmount = dAdd(dRound(dSub(dAdd(totalBill, args.otherAmount, 0), discountAmount, 0), 0), '0', 0);
+  const remainingAmount = dSub(payableAmount, args.receiveAmount, 0);
   return { totalBill, discountAmount, payableAmount, remainingAmount };
 }
 

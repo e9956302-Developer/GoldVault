@@ -5,7 +5,7 @@ import { NumberingService } from '../numbering/numbering.service';
 import { PostingService } from '../posting/posting.service';
 import { computeJoLine, joDeltas, joHeadTotals, JoLineComputed } from '../posting/jewellery-order.formula';
 import { dNeg, MONEY_SCALE } from '../posting/dec';
-import { vDocDate, vInt, vNonNeg, vPct, vPositive } from '../common/validate';
+import { vDocDate, vFactor, vInt, vNonNeg, vPct, vPositive } from '../common/validate';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
 import { assertCounterSessionLive, assertReferencesLive, lineReferences, ref, refs } from '../posting/deleted-reference.guard';
@@ -98,8 +98,8 @@ export class JewelleryOrderService {
       // REQ-125: validate the EFFECTIVE line values (client value or the
       // product default it falls back to) before they feed the formula.
       const itemWeight = vPositive(line.itemWeight, 'Item weight');
-      const polishRate = vNonNeg(line.polishRate ?? String(prod.rows[0].waste ?? '0'), 'Polish rate');
-      const labourRate = vNonNeg(line.labourRate ?? String(prod.rows[0].impurity ?? '0'), 'Labour rate');
+      const polishRate = vFactor(line.polishRate ?? String(prod.rows[0].waste ?? '0'), 'Polish rate');
+      const labourRate = vFactor(line.labourRate ?? String(prod.rows[0].impurity ?? '0'), 'Labour rate');
       vInt(line.noOfPieces ?? '0', 'Number of pieces', { min: 0 });
       computedLines.push(computeJoLine({
         productId: line.productId,

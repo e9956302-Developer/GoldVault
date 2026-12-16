@@ -257,7 +257,7 @@ export class AuthService {
    *  Roles come from the guard-filtered AuthedUser, never re-derived here. */
   async myProfile(user: AuthedUser) {
     const rows = await this.db.platformQuery<any>(
-      `SELECT e.id, e.full_name, e.login_email, e.phone, e.designation,
+      `SELECT e.id, e.full_name, e.login_email, e.phone, e.designation, e.ui_mode,
               (e.totp_secret IS NOT NULL) AS totp_enrolled,
               c.id AS company_id, c.name AS company_name, c.code AS company_code,
               b.id AS branch_id, b.name AS branch_name, b.code AS branch_code
@@ -287,6 +287,7 @@ export class AuthService {
         ? { id: r.branch_id, name: r.branch_name, code: r.branch_code ?? null }
         : null,
       totpEnrolled: r.totp_enrolled === true,
+      uiMode: r.ui_mode === 'dark' ? 'dark' : 'light',
     };
   }
 
@@ -303,13 +304,18 @@ export class AuthService {
     };
   }
 
-  /** Edit own profile: name + phone only. Email, designation, role and
-   *  branch are read-only here (admin/HR-owned), whatever the client sends. */
+  /** Edit own profile: name + phone + Light/Dark mode only. Email,
+   *  designation, role and branch are read-only here (admin/HR-owned),
+   *  whatever the client sends. */
   async updateProfile(
     user: AuthedUser,
-    dto: { name?: string; fullName?: string; phone?: string | null },
+    dto: { name?: string; fullName?: string; phone?: string | null; uiMode?: string },
     ctx: ProfileContext = {},
   ) {
+    const uiMode = dto.uiMode === undefined ? undefined : String(dto.uiMode).trim().toLowerCase();
+    if (uiMode !== undefined && uiMode !== 'light' && uiMode !== 'dark') {
+      throw new BadRequestException("Mode must be 'light' or 'dark'");
+    }
     const rawName = dto.fullName ?? dto.name;
     const name = rawName === undefined ? undefined : String(rawName).trim();
     if (name !== undefined && (name.length < 2 || name.length > 120)) {
@@ -321,26 +327,27 @@ export class AuthService {
     if (phone !== undefined && phone !== null && (phone.length > 30 || !/^[+0-9][0-9\s\-()]*$/.test(phone))) {
       throw new BadRequestException('Phone number is not valid');
     }
-    if (name === undefined && phone === undefined) {
+    if (name === undefined && phone === undefined && uiMode === undefined) {
       throw new BadRequestException('Nothing to update');
     }
     await this.db.withTenant(user.companyId, async (client) => {
       const cur = await client.query(
-        'SELECT full_name, phone FROM employees WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL FOR UPDATE',
+        'SELECT full_name, phone, ui_mode FROM employees WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL FOR UPDATE',
         [user.employeeId, user.companyId],
       );
       if (!cur.rows[0]) throw new UnauthorizedException('Employee not found');
       const after = {
         full_name: name ?? cur.rows[0].full_name,
         phone: phone === undefined ? cur.rows[0].phone : phone,
+        ui_mode: uiMode ?? cur.rows[0].ui_mode ?? 'light',
       };
       await client.query(
-        'UPDATE employees SET full_name = $1, phone = $2 WHERE id = $3 AND company_id = $4',
-        [after.full_name, after.phone, user.employeeId, user.companyId],
+        'UPDATE employees SET full_name = $1, phone = $2, ui_mode = $3 WHERE id = $4 AND company_id = $5',
+        [after.full_name, after.phone, after.ui_mode, user.employeeId, user.companyId],
       );
       await this.audit.logDiff(client,
         { ...this.auditCtx(user, ctx), entityTable: 'employees', entityId: user.employeeId },
-        cur.rows[0], after, ['full_name', 'phone']);
+        cur.rows[0], after, ['full_name', 'phone', 'ui_mode']);
     });
     return this.myProfile(user);
   }

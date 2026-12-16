@@ -48,11 +48,21 @@ export const NumericInput = forwardRef<HTMLInputElement, NumericInputProps>(func
     return () => el.removeEventListener('gv-numeric-show', show);
   }, [error]);
 
+  const dotRejectedRef = useRef(false);
   function handleChange(e: React.ChangeEvent<HTMLInputElement>) {
     const next = e.target.value;
+    const current = String(value ?? '');
+    // Money is whole rupees: after a rejected decimal point, freeze
+    // further digits so typing 100.50 can never silently become 10050.
+    // Deleting (shorter value) unfreezes.
+    if (dotRejectedRef.current) {
+      if (next.length >= current.length) { setTouched(true); return; }
+      dotRejectedRef.current = false;
+    }
     const typingError = numericTypingError(next, opts);
     if (typingError) {
       // Never silently change the value: reject the edit, show why.
+      if (typingError.includes('whole number')) dotRejectedRef.current = true;
       setRejected(typingError);
       setTouched(true);
       return;
@@ -74,7 +84,7 @@ export const NumericInput = forwardRef<HTMLInputElement, NumericInputProps>(func
           else if (forwardedRef) (forwardedRef as React.MutableRefObject<HTMLInputElement | null>).current = el;
         }}
         type="text"
-        inputMode={kind === 'count' ? 'numeric' : 'decimal'}
+        inputMode={kind === 'count' || kind === 'amount' || kind === 'signedAmount' || kind === 'rate' ? 'numeric' : 'decimal'}
         value={value}
         required={required}
         aria-invalid={showError || undefined}

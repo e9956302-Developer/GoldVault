@@ -25,7 +25,7 @@ describe('Jewellery Receive posting parity', () => {
     const l1 = computeJrLine({ productId: 'p1', castWeight: '10', noOfPieces: '1', mulFactor: '4', divFactor: '92', labourAmount: '5000', goldRate: '20000' });
     const deltas = jrDeltas([l1], { paidGold: '2', paidLabour: '1500' });
     expect(deltas.dGold).toBe('-8.214');    // -10.2143 + 2 = -8.2143 -> -8.214
-    expect(deltas.dAmount).toBe('-1500.00');
+    expect(deltas.dAmount).toBe('-1500');
     expect(deltas.stock).toEqual([{ productId: 'p1', dQty: '1', dWeight: '10' }]);
   });
 });

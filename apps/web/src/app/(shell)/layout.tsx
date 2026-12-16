@@ -2,7 +2,7 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import { api, getToken, setToken } from '@/lib/api';
-import { applyGvTheme } from '@/lib/theme';
+import { applyGvMode, applyGvTheme, storedGvMode } from '@/lib/theme';
 import NotificationBell from '@/components/notification-bell';
 import { CompanyLogoMark } from '@/components/company-logo';
 import { ProfileMenu, SidebarIdentity, type ProfileAction, type ShellIdentity } from '@/components/profile-menu';
@@ -123,6 +123,7 @@ interface Me {
   name?: string | null; fullName?: string | null; displayName?: string | null;
   email?: string | null; phone?: string | null;
   designation?: string | null; totpEnrolled?: boolean;
+  uiMode?: string | null;
 }
 
 // Landing redirector for /home (owner, 15 Dec 2026: no Modules page):
@@ -226,6 +227,9 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
     // Paint the cached company theme at once; the profile fetch below
     // confirms (or corrects) it from the server.
     try { applyGvTheme(localStorage.getItem('gv-theme')); } catch { /* ignore */ }
+    // Light/Dark mode: cached choice at once; /auth/me confirms the
+    // per-account saved mode below.
+    try { applyGvMode(storedGvMode()); } catch { /* ignore */ }
     if (!getToken()) {
       router.replace('/login');
       return;
@@ -238,6 +242,7 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
           return;
         }
         setMe(meRes);
+        if (meRes.uiMode === 'dark' || meRes.uiMode === 'light') applyGvMode(meRes.uiMode);
         const prof = await api<Profile>('/company/profile');
         setProfile(prof);
         applyGvTheme(prof.company?.theme_key);

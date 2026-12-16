@@ -48,7 +48,7 @@ export function vDec(value: unknown, field: string, opts: VDecOpts = {}): string
     const decimals = s.includes('.') ? s.split('.')[1].length : 0;
     if (decimals > opts.maxDecimals) {
       throw new BadRequestException(
-        `${field} can have at most ${opts.maxDecimals} decimal place${opts.maxDecimals === 1 ? '' : 's'}`,
+        opts.maxDecimals === 0 ? `${field} must be a whole number (no paisa)` : `${field} can have at most ${opts.maxDecimals} decimal place${opts.maxDecimals === 1 ? '' : 's'}`,
       );
     }
   }
@@ -98,25 +98,25 @@ export const vWeight = (value: unknown, field: string, opts: { positive?: boolea
     min: '0', minExclusive: !!opts.positive, required: opts.required,
     max: NUMERIC_LIMITS.weight, maxDecimals: 3,
   });
-/** Gold leg in grams: stored at 4 decimals on balances, >= 0. */
+/** Gold leg in grams: max 3 decimals (owner rule), >= 0. */
 export const vGold = (value: unknown, field: string, opts: { positive?: boolean; required?: boolean } = {}) =>
   vDec(value, field, {
     min: '0', minExclusive: !!opts.positive, required: opts.required,
-    max: NUMERIC_LIMITS.weight, maxDecimals: 4,
+    max: NUMERIC_LIMITS.weight, maxDecimals: 3,
   });
-/** Money (Rs): >= 0 (or > 0 when required), max 2 decimals. */
+/** Money (Rs): integers only, no paisa (owner rule). */
 export const vAmount = (value: unknown, field: string, opts: { positive?: boolean; required?: boolean } = {}) =>
   vDec(value, field, {
     min: '0', minExclusive: !!opts.positive, required: opts.required,
-    max: NUMERIC_LIMITS.amount, maxDecimals: 2,
+    max: NUMERIC_LIMITS.amount, maxDecimals: 0,
   });
-/** Gold/conversion rate: > 0, max 2 decimals, sane ceiling. */
+/** Gold/conversion rate: integer rupees, > 0. */
 export const vRate = (value: unknown, field: string) =>
-  vDec(value, field, { min: '0', minExclusive: true, required: true, max: NUMERIC_LIMITS.rate, maxDecimals: 2 });
-/** Factor (div/mul, waste, impurity): max 4 decimals; div factors > 0. */
+  vDec(value, field, { min: '0', minExclusive: true, required: true, max: NUMERIC_LIMITS.rate, maxDecimals: 0 });
+/** Factor (div/mul, waste, impurity, purity factor, labour/polish/workshop rates): max 3 decimals (owner rule); div factors > 0. */
 export const vFactor = (value: unknown, field: string, opts: { positive?: boolean } = {}) =>
   vDec(value, field, {
-    min: '0', minExclusive: !!opts.positive, max: NUMERIC_LIMITS.factor, maxDecimals: 4,
+    min: '0', minExclusive: !!opts.positive, max: NUMERIC_LIMITS.factor, maxDecimals: 3,
   });
 
 export function vInt(
@@ -201,7 +201,9 @@ export function numericClassFor(key: string, urlPath = ''): NumericClass | null 
   if (/(percent|percentage)$/.test(k)) return 'pct';
   if (k === 'purity') return 'purity';
   if (k.startsWith('div') && k.includes('factor')) return 'divFactor';
-  if (k.includes('factor') || k === 'waste' || k === 'wasteperten' || k === 'impurity') return 'factor';
+  if (k.includes('factor') || k === 'waste' || k === 'wasteperten' || k === 'waste_per_ten' || k === 'impurity' ||
+      k === 'labourrate' || k === 'labour_rate' || k === 'polishrate' || k === 'polish_rate' ||
+      k === 'workshopwastagerate' || k === 'workshop_wastage_rate') return 'factor';
   if (/(days|months|pieces|count|limit|offset|page|brancheswanted|qtyup)$/.test(k) || k === 'noofpieces') return 'count';
   if (k === 'qty' || k === 'quantity' || k.endsWith('qty')) return 'qty';
   if (k === 'goldrate' || k === 'conversionrate' || k === 'rate') return 'rate';
@@ -215,7 +217,7 @@ export function numericClassFor(key: string, urlPath = ''): NumericClass | null 
   if (
     /(amount|cash|price|salary|charges|charge|discount|bonus|advance|deduction|labour)$/.test(k) ||
     k === 'per_gram_lab' || k === 'labour_jeweller' || k === 'amountconvert' || k === 'convamount' ||
-    k === 'labourrate' || k === 'polishrate' || k === 'pergramlab' || k === 'labourpergram'
+    k === 'pergramlab' || k === 'labourpergram'
   ) return 'amount';
   return null;
 }
@@ -228,14 +230,14 @@ function checkNumericClass(cls: NumericClass, value: unknown, label: string): st
     case 'rate': return vRate(value, label);
     case 'factor': return vFactor(value, label);
     case 'divFactor': return vFactor(value, label, { positive: true });
-    case 'pct': return vDec(value, label, { min: '0', max: '100', maxDecimals: 2 });
-    case 'purity': return vDec(value, label, { min: '0', max: '96', maxDecimals: 4 });
+    case 'pct': return vDec(value, label, { min: '0', max: '100', maxDecimals: 3 });
+    case 'purity': return vDec(value, label, { min: '0', max: '96', maxDecimals: 3 });
     case 'qty': return vDec(value, label, { min: '0', max: String(NUMERIC_LIMITS.count), maxDecimals: 3 });
     case 'count': return String(vInt(value, label, { min: 0, max: NUMERIC_LIMITS.count }));
     case 'signedGold':
-      return vDec(value, label, { min: `-${NUMERIC_LIMITS.weight}`, max: NUMERIC_LIMITS.weight, maxDecimals: 4 });
+      return vDec(value, label, { min: `-${NUMERIC_LIMITS.weight}`, max: NUMERIC_LIMITS.weight, maxDecimals: 3 });
     case 'signedAmount':
-      return vDec(value, label, { min: `-${NUMERIC_LIMITS.amount}`, max: NUMERIC_LIMITS.amount, maxDecimals: 2 });
+      return vDec(value, label, { min: `-${NUMERIC_LIMITS.amount}`, max: NUMERIC_LIMITS.amount, maxDecimals: 0 });
   }
 }
 

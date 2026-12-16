@@ -5,7 +5,7 @@ import { NumberingService } from '../numbering/numbering.service';
 import { PostingService } from '../posting/posting.service';
 import { computeJrLine, jrDeltas, JrLineComputed } from '../posting/jewellery-receive.formula';
 import { dAdd, dIsZero, dNeg, GOLD_SCALE, MONEY_SCALE } from '../posting/dec';
-import { vDocDate, vInt, vNonNeg, vPositive } from '../common/validate';
+import { vDocDate, vFactor, vInt, vNonNeg, vPositive } from '../common/validate';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
 import { assertCounterSessionLive, assertReferencesLive, lineReferences, ref, refs } from '../posting/deleted-reference.guard';
@@ -114,8 +114,8 @@ export class JewelleryReceiveService {
       // cast weight > 0, mul factor >= 0, div factor > 0 (it is a divisor).
       const castWeight = vPositive(line.castWeight, 'Cast weight');
       vInt(line.noOfPieces ?? '0', 'Number of pieces', { min: 0 });
-      const mulFactor = vNonNeg(line.mulFactor ?? String(prod.rows[0].mul_factor ?? '0'), 'Mul factor');
-      const divFactor = vPositive(line.divFactor ?? String(prod.rows[0].div_factor ?? '0'), 'Div factor');
+      const mulFactor = vFactor(line.mulFactor ?? String(prod.rows[0].mul_factor ?? '0'), 'Mul factor');
+      const divFactor = vFactor(line.divFactor ?? String(prod.rows[0].div_factor ?? '0'), 'Div factor', { positive: true });
       const computed = computeJrLine({
         productId: line.productId,
         castWeight,

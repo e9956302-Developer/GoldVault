@@ -7,15 +7,15 @@ describe('exact decimal strings (build rule 3)', () => {
     expect(dAdd('10', '0.005', GOLD_SCALE)).toBe('10.005');
   });
   it('subtracts money exactly', () => {
-    expect(dSub('1250369', '0.01', MONEY_SCALE)).toBe('1250368.99');
-    expect(dSub('0', '500', MONEY_SCALE)).toBe('-500.00');
+    expect(dSub('1250369', '1', MONEY_SCALE)).toBe('1250368');
+    expect(dSub('0', '500', MONEY_SCALE)).toBe('-500');
   });
   it('multiplies and divides exactly with desktop rounding points', () => {
     expect(dMul('10.5', '92', 4)).toBe('966.0000');
     expect(dDiv('966', '96', 4)).toBe('10.0625');
     expect(dDiv('714.56', '96', 4)).toBe('7.4433');
     expect(dMul('450.5', '7.25', 0)).toBe('3266'); // 3266.125 -> 3266
-    expect(dRound('2.5', 0)).toBe('2'); // half-even
+    expect(dRound('2.5', 0)).toBe('3'); // money half-up (owner rule)
     expect(dRound('3.5', 0)).toBe('4');
   });
   it('negates and detects sign, treating -0 as zero', () => {

@@ -19,8 +19,16 @@ export const metadata = {
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
       <head>
+        {/* Light/Dark mode (owner, 16 Dec 2026): paint the saved mode
+            before first paint — no flash. Default Light. The shell
+            confirms the per-account choice from /auth/me. */}
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `(function(){try{var m=window.localStorage.getItem('gv-mode');document.documentElement.setAttribute('data-gv-mode',m==='dark'?'dark':'light');}catch(e){document.documentElement.setAttribute('data-gv-mode','light');}})();`,
+          }}
+        />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
         <link

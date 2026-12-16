@@ -87,7 +87,7 @@ function normalise(raw: any): Summary {
 }
 
 const fmtG = (v: number) => `${v.toLocaleString(undefined, { minimumFractionDigits: 3, maximumFractionDigits: 3 })} g`;
-const fmtRs = (v: number) => `Rs ${v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const fmtRs = (v: number) => `Rs ${v.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
 
 function Growth({ value }: { value: number | null }) {
   if (value === null) return <span className="gv-muted">—</span>;
@@ -247,62 +247,58 @@ export default function CompanyDashboardPage() {
       <ShortcutGuide variant="view" hideGuide onEscClear={() => { setPeriod('today'); setFrom(''); setTo(''); }} />
       {error && <p className="gv-error">{error}</p>}
 
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem 1.5rem', alignItems: 'flex-start', marginBottom: '1rem' }}>
-        <fieldset style={{ border: 'none', margin: 0, padding: 0 }}>
-          <legend className="gv-muted" style={{ fontSize: '0.85rem', fontWeight: 500, marginBottom: '0.25rem' }}>Branches</legend>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.25rem 1rem' }}>
-            <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
-              <input
-                type="checkbox"
-                checked={selected === 'all'}
-                onChange={(e) => setSelected(e.target.checked ? 'all' : branches[0] ? [branches[0].id] : [])}
-              /> All branches
-            </label>
-            {branches.map((b) => (
-              <label key={b.id} style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
-                <input
-                  type="checkbox"
-                  checked={selected === 'all' || selected.includes(b.id)}
-                  onChange={(e) => toggleBranch(b.id, e.target.checked)}
-                /> {b.name} ({b.code})
-              </label>
-            ))}
-          </div>
-        </fieldset>
-
-        <div>
-          <div className="gv-muted" style={{ fontSize: '0.85rem', fontWeight: 500, marginBottom: '0.25rem' }}>Period</div>
+      {/* Compact top bar (owner, 16 Dec 2026): dates/period left,
+          branches right, one row; wraps only when width runs out. */}
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem 0.75rem', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.75rem' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', alignItems: 'center' }}>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }} role="group" aria-label="Period">
             {PERIODS.map(([p, label]) => (
               <button
                 key={p}
                 type="button"
                 className={period === p ? 'gv-btn' : 'gv-btn-secondary'}
-                style={{ width: 'auto' }}
+                style={{ width: 'auto', padding: '0.3rem 0.55rem' }}
                 aria-pressed={period === p}
                 onClick={() => setPeriod(p)}
               >{label}</button>
             ))}
           </div>
           {period === 'custom' && (
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', marginTop: '0.5rem' }}>
-              <div className="gv-field">
-                <label htmlFor="gv-dash-from">From</label>
-                <input id="gv-dash-from" type="date" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} />
+            <>
+              <div className="gv-field" style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: '0.3rem', margin: 0 }}>
+                <label htmlFor="gv-dash-from" style={{ margin: 0 }}>From</label>
+                <input id="gv-dash-from" type="date" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} style={{ width: '8.4rem', padding: '0.3rem 0.35rem' }} />
               </div>
-              <div className="gv-field">
-                <label htmlFor="gv-dash-to">To</label>
-                <input id="gv-dash-to" type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} />
+              <div className="gv-field" style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: '0.3rem', margin: 0 }}>
+                <label htmlFor="gv-dash-to" style={{ margin: 0 }}>To</label>
+                <input id="gv-dash-to" type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} style={{ width: '8.4rem', padding: '0.3rem 0.35rem' }} />
               </div>
-            </div>
+            </>
           )}
+        </div>
+
+        <div role="group" aria-label="Branches" style={{ display: 'flex', flexWrap: 'wrap', gap: '0.25rem 0.9rem', alignItems: 'center', justifyContent: 'flex-end', marginLeft: 'auto' }}>
+          <span className="gv-muted" style={{ fontSize: '0.85rem', fontWeight: 500 }}>Branches</span>
+          <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              checked={selected === 'all'}
+              onChange={(e) => setSelected(e.target.checked ? 'all' : branches[0] ? [branches[0].id] : [])}
+            /> All branches
+          </label>
+          {branches.map((b) => (
+            <label key={b.id} style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={selected === 'all' || selected.includes(b.id)}
+                onChange={(e) => toggleBranch(b.id, e.target.checked)}
+              /> {b.name} ({b.code})
+            </label>
+          ))}
         </div>
       </div>
 
       {selectedIds.length === 0 && <p className="gv-muted">Select at least one branch.</p>}
-      {period === 'custom' && (!from || !to) && selectedIds.length > 0 && (
-        <p className="gv-muted">Select From and To dates.</p>
-      )}
       {summaryError && <p className="gv-error">{summaryError}</p>}
       {!s && !summaryError && selectedIds.length > 0 && !(period === 'custom' && (!from || !to)) && (
         <p className="gv-muted">Loading…</p>

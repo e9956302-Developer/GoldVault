@@ -35,7 +35,7 @@ describe('GCJ posting deltas parity', () => {
     const l2 = computeGcjLine({ productId: 'p2', castWeight: '10', noOfPieces: '1', mulFactor: '4', divFactor: '92', labourPerGram: '500', goldRate: '0' });
     const deltas = gcjDeltas([l1, l2], { receiveGold: '3', receiveLabour: '1000' });
     expect(deltas.dGold).toBe('14.440');    // 7.44 + 10.00 - 3
-    expect(deltas.dAmount).toBe('8872.00'); // 4872 + 5000 - 1000
+    expect(deltas.dAmount).toBe('8872'); // 4872 + 5000 - 1000
     expect(deltas.stock).toEqual([
       { productId: 'p1', dQty: '-2', dWeight: '-8.12' },
       { productId: 'p2', dQty: '-1', dWeight: '-10' },

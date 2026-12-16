@@ -98,7 +98,7 @@ describe('edit own profile', () => {
     const { svc, audit, clientCalls } = await harness();
     await svc.updateProfile(user, { name: 'Ali Raza Khan', phone: '' });
     const upd = clientCalls.find((c) => c.sql.startsWith('UPDATE employees SET full_name'))!;
-    expect(upd.params).toEqual(['Ali Raza Khan', null, 'emp-1', 'co-1']);
+    expect(upd.params).toEqual(['Ali Raza Khan', null, 'light', 'emp-1', 'co-1']);
     expect(audit.logDiff).toHaveBeenCalled();
   });
 
@@ -267,5 +267,28 @@ describe('logout audit', () => {
     await expect(svc.logout(user)).resolves.toEqual({ ok: true });
     expect(clientCalls[0].sql).toContain('UPDATE sessions SET revoked_at');
     expect((audit.log as jest.Mock).mock.calls[0][1].action).toBe('logout');
+  });
+});
+
+describe('light/dark mode preference (owner, 16 Dec 2026)', () => {
+  it('me defaults uiMode to light and carries dark when saved', async () => {
+    const { svc } = await harness();
+    expect((await svc.me(user)).uiMode).toBe('light');
+    const dark = await harness({ profileRow: { ui_mode: 'dark' } });
+    expect((await dark.svc.me(user)).uiMode).toBe('dark');
+  });
+
+  it('updateProfile saves uiMode alone, scoped to own employee+company, audit-logged', async () => {
+    const { svc, clientCalls, audit } = await harness();
+    await svc.updateProfile(user, { uiMode: 'dark' });
+    const upd = clientCalls.find((c) => c.sql.includes('UPDATE employees SET'));
+    expect(upd?.params).toEqual(['Ali Raza', '0300-1234567', 'dark', 'emp-1', 'co-1']);
+    expect((audit.logDiff as jest.Mock).mock.calls[0][4]).toContain('ui_mode');
+  });
+
+  it('rejects any mode other than light/dark and saves nothing', async () => {
+    const { svc, clientCalls } = await harness();
+    await expect(svc.updateProfile(user, { uiMode: 'midnight' })).rejects.toThrow("Mode must be 'light' or 'dark'");
+    expect(clientCalls).toHaveLength(0);
   });
 });

@@ -25,6 +25,9 @@ class UpdateProfileDto {
   @IsOptional() @IsString() @MaxLength(120) name?: string;
   @IsOptional() @IsString() @MaxLength(120) fullName?: string;
   @IsOptional() @IsString() @MaxLength(30) phone?: string | null;
+  // Light/Dark mode (owner, 16 Dec 2026): 'light' | 'dark', validated
+  // in the service so the error names the allowed values.
+  @IsOptional() @IsString() @MaxLength(10) uiMode?: string;
 }
 class ChangePasswordDto {
   @IsString() @MinLength(1) currentPassword: string;

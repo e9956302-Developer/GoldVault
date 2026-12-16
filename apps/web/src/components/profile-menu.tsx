@@ -4,6 +4,7 @@ import QRCode from 'qrcode';
 import { api } from '@/lib/api';
 import { ACTION_REGISTRY, ConfirmAction, ConfirmDialog, type ActionKey } from './record-actions';
 import { RecoveryCodes } from './recovery-codes';
+import { ModeToggle } from './mode-toggle';
 
 // User identity + profile menu (owner, 15 Dec 2026): the person's
 // name and designation sit at the bottom of the side menu; the top
@@ -242,6 +243,11 @@ export function ProfileMenu({ identity, companyLine, branchLine, onIdentityChang
                 {item.label}
               </button>
             ))}
+            <div className="gv-profile-sep" role="separator" />
+            <div className="gv-profile-mode-row">
+              <span className="gv-profile-mode-label">Mode</span>
+              <ModeToggle saveToAccount />
+            </div>
             <div className="gv-profile-sep" role="separator" />
             <button
               ref={(el) => { itemRefs.current[MENU_ITEMS.length] = el; }}

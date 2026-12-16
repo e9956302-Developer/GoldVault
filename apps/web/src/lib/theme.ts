@@ -17,3 +17,36 @@ export function applyGvTheme(key: string | null | undefined) {
   else document.documentElement.setAttribute('data-gv-theme', k);
   try { localStorage.setItem('gv-theme', k); } catch { /* private mode */ }
 }
+
+// Light / Dark modes (owner, 16 Dec 2026): Light is the current
+// design; Dark is the login-page vault-navy + gold scheme. Applied
+// via data-gv-mode on <html> (globals.css token blocks); saved per
+// account on the server (employees.ui_mode, returned by /auth/me)
+// and in localStorage so the login screen and first paint match.
+export type GvMode = 'light' | 'dark';
+export const GV_MODE_KEY = 'gv-mode';
+export const GV_MODE_EVENT = 'gv-mode-change';
+
+export function storedGvMode(): GvMode {
+  try {
+    return localStorage.getItem(GV_MODE_KEY) === 'dark' ? 'dark' : 'light';
+  } catch {
+    return 'light';
+  }
+}
+
+export function currentGvMode(): GvMode {
+  if (typeof document !== 'undefined') {
+    const attr = document.documentElement.getAttribute('data-gv-mode');
+    if (attr === 'dark' || attr === 'light') return attr;
+  }
+  return storedGvMode();
+}
+
+export function applyGvMode(mode: string | null | undefined): GvMode {
+  const m: GvMode = mode === 'dark' ? 'dark' : 'light';
+  document.documentElement.setAttribute('data-gv-mode', m);
+  try { localStorage.setItem(GV_MODE_KEY, m); } catch { /* private mode */ }
+  try { window.dispatchEvent(new CustomEvent(GV_MODE_EVENT, { detail: m })); } catch { /* ignore */ }
+  return m;
+}

@@ -51,7 +51,7 @@ function postingHarness(docs: Record<string, Doc>) {
         return { rows: [{ last_no: n }], rowCount: 1 };
       }
       if (flat.includes('FROM party_balances')) {
-        return { rows: [{ gold: '5.000', amount: '1000.00' }], rowCount: 1 };
+        return { rows: [{ gold: '5.000', amount: '1000' }], rowCount: 1 };
       }
       if (flat.startsWith('SELECT counter_id FROM counter_sessions')) {
         return { rows: [{ counter_id: 'counter-1' }], rowCount: 1 };
@@ -173,18 +173,18 @@ describe('customer visits — posting grouping', () => {
 
 describe('customer visits — totals and labels', () => {
   it('running gold/cash balances across the sitting', () => {
-    const { totals, running } = computeVisitTotals('5.000', '1000.00', [
-      { gold_delta: '-10.000', cash_delta: '0.00' },       // Gold Cast out
-      { gold_delta: '-2.500', cash_delta: '5000.00' },     // Gold Cast 2
-      { gold_delta: '3.000', cash_delta: '-2000.00' },     // GCJ
-      { gold_delta: '0.000', cash_delta: '-4000.00' },     // Payment
+    const { totals, running } = computeVisitTotals('5.000', '1000', [
+      { gold_delta: '-10.000', cash_delta: '0' },       // Gold Cast out
+      { gold_delta: '-2.500', cash_delta: '5000' },     // Gold Cast 2
+      { gold_delta: '3.000', cash_delta: '-2000' },     // GCJ
+      { gold_delta: '0.000', cash_delta: '-4000' },     // Payment
     ]);
     expect(running.map((r) => r.running_gold)).toEqual(['-5.000', '-7.500', '-4.500', '-4.500']);
-    expect(running.map((r) => r.running_cash)).toEqual(['1000.00', '6000.00', '4000.00', '0.00']);
+    expect(running.map((r) => r.running_cash)).toEqual(['1000', '6000', '4000', '0']);
     expect(totals).toMatchObject({
       entry_count: 4, gold_in: '3.000', gold_out: '12.500', gold_net: '-9.500',
-      cash_in: '5000.00', cash_out: '6000.00', cash_net: '-1000.00',
-      closing_gold: '-4.500', closing_cash: '0.00',
+      cash_in: '5000', cash_out: '6000', cash_net: '-1000',
+      closing_gold: '-4.500', closing_cash: '0',
     });
   });
 

@@ -346,6 +346,142 @@ html[data-gv-theme="midnight"] {
   --gv-danger: #e5736b; --gv-warn: #e0a458; --gv-ok: #4cc07a;
 }
 
+/* ---- Light / Dark modes (owner, 16 Dec 2026) ----------------------------
+   Two modes for the whole website: Light (the current design above,
+   unchanged) and Dark (the login page scheme — deep vault navy with
+   gold accents). The shell/login set data-gv-mode on <html>; the
+   choice is saved per account (employees.ui_mode) + localStorage.
+   Mode controls background/text; the company theme still controls
+   the accent (dark variants below keep each accent readable on
+   navy). Colours only — no layout or sizing changes. Print stays
+   white paper (end of this block). The public landing keeps its
+   own day/night switch, independent of mode. */
+html[data-gv-mode="dark"] {
+  color-scheme: dark;
+  --gv-bg: #101a2a; --gv-surface: #1b2739; --gv-surface-2: #22324a;
+  --gv-ink: #f7f1de; --gv-muted: #b9c6d8; --gv-line: #33455f;
+  --gv-accent: #d4af37; --gv-accent-strong: #eccf6d; --gv-accent-soft: #2e2a18;
+  --gv-accent-ink: #1c1508;
+  --gv-danger: #ffa198; --gv-warn: #f0b26b; --gv-ok: #6fd598;
+}
+html[data-gv-mode="dark"][data-gv-theme="emerald"] {
+  --gv-accent: #4cc07a; --gv-accent-strong: #7fd8a4; --gv-accent-soft: #173325;
+  --gv-accent-ink: #0c1f14;
+}
+html[data-gv-mode="dark"][data-gv-theme="royal"] {
+  --gv-accent: #7aa7e8; --gv-accent-strong: #a8c6f5; --gv-accent-soft: #1c2f4d;
+  --gv-accent-ink: #0d1a2e;
+}
+html[data-gv-mode="dark"][data-gv-theme="burgundy"] {
+  --gv-accent: #e58aa0; --gv-accent-strong: #f2b3c2; --gv-accent-soft: #3a2230;
+  --gv-accent-ink: #2a1018;
+}
+/* Landing page: independent day/night — pin day tokens in dark mode
+   (the night block later in this file still wins when night). */
+html[data-gv-mode="dark"] .gv-lp {
+  --gv-bg: #f8f7f4; --gv-surface: #ffffff; --gv-surface-2: #f1eee6;
+  --gv-ink: #1f2430; --gv-muted: #5f6b7a; --gv-line: #e3e0d8;
+  --gv-accent: #8a6d1f; --gv-accent-strong: #6f5610; --gv-accent-soft: #f5edd7;
+  --gv-accent-ink: #ffffff;
+  --gv-danger: #b3261e; --gv-warn: #b45309; --gv-ok: #1e7d46;
+  background: var(--gv-bg); color: var(--gv-ink);
+}
+html[data-gv-mode="dark"] body { background: var(--gv-bg); }
+html[data-gv-mode="dark"] ::selection { background: var(--gv-accent); color: var(--gv-accent-ink); }
+html[data-gv-mode="dark"] * { scrollbar-color: var(--gv-line) var(--gv-bg); }
+html[data-gv-mode="dark"] .gv-card { box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35); }
+html[data-gv-mode="dark"] .gv-field input::placeholder,
+html[data-gv-mode="dark"] .gv-field textarea::placeholder { color: #8fa3ba; opacity: 1; }
+html[data-gv-mode="dark"] .gv-field input:-webkit-autofill,
+html[data-gv-mode="dark"] .gv-field select:-webkit-autofill {
+  -webkit-text-fill-color: var(--gv-ink);
+  -webkit-box-shadow: 0 0 0 1000px var(--gv-surface) inset;
+  caret-color: var(--gv-ink);
+}
+html[data-gv-mode="dark"] .gv-badge-ok { background: #173325; }
+html[data-gv-mode="dark"] .gv-badge-danger { background: #3d1f1c; }
+html[data-gv-mode="dark"] .gv-badge-warn { background: #3a2a16; }
+html[data-gv-mode="dark"] .gv-nav-tooltip { background: var(--gv-surface-2); color: var(--gv-ink); border: 1px solid var(--gv-line); }
+/* Light mode login pane: warm light panel (dark mode keeps the
+   vault-navy pane defined with .gv-auth-pane below). */
+html[data-gv-mode="light"] .gv-auth-pane {
+  color-scheme: light;
+  background:
+    radial-gradient(120% 90% at 85% 0%, rgba(212, 175, 55, 0.18), rgba(212, 175, 55, 0) 55%),
+    linear-gradient(160deg, #faf7ef 0%, #f3ecda 100%);
+  color: #1f2430;
+}
+html[data-gv-mode="light"] .gv-auth-pane .gv-card {
+  background: #ffffff; color: #1f2430;
+  border: 1px solid #e3d9bd;
+  box-shadow: 0 1.25rem 2.75rem rgba(111, 86, 16, 0.16);
+}
+html[data-gv-mode="light"] .gv-auth-pane .gv-auth-brandline h1,
+html[data-gv-mode="light"] .gv-auth-pane h2 { color: #6f5610; }
+html[data-gv-mode="light"] .gv-auth-pane .gv-field label { color: #5f6b7a; }
+html[data-gv-mode="light"] .gv-auth-pane .gv-field input {
+  background: #ffffff; color: #1f2430; border: 1px solid #e3e0d8;
+}
+html[data-gv-mode="light"] .gv-auth-pane .gv-field input::placeholder { color: #8a94a3; }
+html[data-gv-mode="light"] .gv-auth-pane .gv-field input:focus {
+  border-color: #8a6d1f; box-shadow: 0 0 0 3px #f5edd7;
+}
+html[data-gv-mode="light"] .gv-auth-pane .gv-btn {
+  background: #8a6d1f; color: #ffffff; box-shadow: none;
+}
+html[data-gv-mode="light"] .gv-auth-pane .gv-btn:hover:not(:disabled) { background: #6f5610; }
+html[data-gv-mode="light"] .gv-auth-pane .gv-btn-secondary {
+  background: #ffffff; color: #1f2430; border: 1px solid #e3e0d8;
+}
+html[data-gv-mode="light"] .gv-auth-pane a { color: #6f5610; }
+html[data-gv-mode="light"] .gv-auth-pane .gv-error { color: #b3261e; }
+html[data-gv-mode="light"] .gv-auth-pane .gv-muted { color: #5f6b7a; }
+html[data-gv-mode="light"] .gv-auth-pane .gv-field input:-webkit-autofill {
+  -webkit-text-fill-color: #1f2430;
+  -webkit-box-shadow: 0 0 0 1000px #ffffff inset;
+  caret-color: #1f2430;
+}
+/* Mode toggle (profile menu row + login corner): Light | Dark pill. */
+.gv-mode-toggle {
+  display: inline-flex; gap: 0.25rem; padding: 0.25rem;
+  background: var(--gv-surface-2); border: 1px solid var(--gv-line);
+  border-radius: 999px;
+}
+.gv-mode-toggle button {
+  border: 0; cursor: pointer; border-radius: 999px;
+  padding: 0.3rem 0.85rem; font: inherit; font-size: 0.9rem; font-weight: 600;
+  background: transparent; color: var(--gv-muted);
+  display: inline-flex; align-items: center; gap: 0.4rem;
+  transition: background 150ms ease, color 150ms ease;
+}
+.gv-mode-toggle button[aria-pressed="true"] {
+  background: var(--gv-accent); color: var(--gv-accent-ink);
+}
+.gv-mode-toggle button:focus-visible { outline: 2px solid var(--gv-accent); outline-offset: 2px; }
+.gv-mode-toggle svg { width: 1rem; height: 1rem; flex: none; }
+.gv-profile-mode-row {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 0.75rem; padding: 0.45rem 0.65rem;
+}
+.gv-profile-mode-label { font-weight: 600; font-size: 0.93rem; }
+.gv-auth-mode-corner {
+  position: absolute; top: clamp(0.75rem, 2vw, 1.25rem);
+  right: clamp(0.75rem, 2vw, 1.25rem); z-index: 5;
+}
+.gv-auth-pane { position: relative; }
+/* Print/PDF/receipts stay white paper in both modes. */
+@media print {
+  html[data-gv-mode="dark"] {
+    color-scheme: light;
+    --gv-bg: #ffffff; --gv-surface: #ffffff; --gv-surface-2: #f1eee6;
+    --gv-ink: #1f2430; --gv-muted: #5f6b7a; --gv-line: #e3e0d8;
+    --gv-accent: #8a6d1f; --gv-accent-strong: #6f5610; --gv-accent-soft: #f5edd7;
+    --gv-accent-ink: #ffffff;
+    --gv-danger: #b3261e; --gv-warn: #b45309; --gv-ok: #1e7d46;
+  }
+  html[data-gv-mode="dark"] body { background: #ffffff; }
+}
+
 /* ---- Responsive foundation ----------------------------------------------
    Pages compose .gv-form-grid / .gv-form-grid-3 for field layouts and wrap
    wide tables in .gv-table-wrap; the breakpoints below collapse them.
@@ -737,7 +873,13 @@ html { scroll-behavior: smooth; }
 /* RecordPager (REQ-151): one bar above every records list — universal
    search, count, page-size select and page navigation. */
 .gv-pager { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; margin: 0.5rem 0; }
-.gv-pager-search { flex: 1 1 12rem; max-width: 22rem; }
+.gv-pager-search {
+  flex: 1 1 12rem; max-width: 22rem;
+  padding: 0.5rem 0.65rem; border: 1px solid var(--gv-line);
+  border-radius: var(--gv-radius); font-size: 1rem;
+  background: var(--gv-surface); color: var(--gv-ink);
+}
+.gv-pager-search:focus { border-color: var(--gv-accent); box-shadow: 0 0 0 3px var(--gv-accent-soft); outline: none; }
 .gv-pager-count { color: var(--gv-muted, #5f6b7a); font-size: 0.85rem; white-space: nowrap; }
 .gv-pager-size { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.85rem; color: var(--gv-muted, #5f6b7a); }
 .gv-pager-nav { display: inline-flex; gap: 0.25rem; align-items: center; }
@@ -1513,12 +1655,14 @@ html[data-landing-mode="night"] .gv-lp-mode-icon-moon { display: flex; }
 .gv-action-btn-confirm:hover:not(:disabled) {
   background: color-mix(in srgb, var(--gv-action) 85%, black);
 }
-html[data-gv-theme="midnight"] .gv-action-btn:not(.gv-action-btn-confirm) {
+html[data-gv-theme="midnight"] .gv-action-btn:not(.gv-action-btn-confirm),
+html[data-gv-mode="dark"] .gv-action-btn:not(.gv-action-btn-confirm) {
   color: color-mix(in srgb, var(--gv-action) 45%, white);
   border-color: color-mix(in srgb, var(--gv-action) 65%, white);
   background: color-mix(in srgb, var(--gv-action) 18%, transparent);
 }
-html[data-gv-theme="midnight"] .gv-action-btn:not(.gv-action-btn-confirm):hover:not(:disabled) {
+html[data-gv-theme="midnight"] .gv-action-btn:not(.gv-action-btn-confirm):hover:not(:disabled),
+html[data-gv-mode="dark"] .gv-action-btn:not(.gv-action-btn-confirm):hover:not(:disabled) {
   background: color-mix(in srgb, var(--gv-action) 32%, transparent);
 }
 
@@ -1555,7 +1699,8 @@ html[data-gv-theme="midnight"] .gv-action-btn:not(.gv-action-btn-confirm):hover:
   font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
   color: color-mix(in srgb, var(--gv-summary) 80%, black);
 }
-html[data-gv-theme="midnight"] .gv-summary-value {
+html[data-gv-theme="midnight"] .gv-summary-value,
+html[data-gv-mode="dark"] .gv-summary-value {
   color: color-mix(in srgb, var(--gv-summary) 45%, white);
 }
 .gv-summary-card-btn {
@@ -1731,7 +1876,8 @@ html[data-gv-theme="midnight"] .gv-summary-value {
   color: color-mix(in srgb, var(--gv-action, var(--gv-accent)) 82%, black);
   background: color-mix(in srgb, var(--gv-action, var(--gv-accent)) 13%, var(--gv-surface));
 }
-html[data-gv-theme="midnight"] .gv-profile-item-icon {
+html[data-gv-theme="midnight"] .gv-profile-item-icon,
+html[data-gv-mode="dark"] .gv-profile-item-icon {
   color: color-mix(in srgb, var(--gv-action, var(--gv-accent)) 45%, white);
   background: color-mix(in srgb, var(--gv-action, var(--gv-accent)) 22%, var(--gv-surface));
 }

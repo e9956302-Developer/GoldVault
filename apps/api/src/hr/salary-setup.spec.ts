@@ -43,13 +43,13 @@ describe('salary overview', () => {
       if (sql.includes('LEFT JOIN LATERAL')) return [
         { employee_id: 'e1', full_name: 'Ali', branch_id: 'br-1', branch_name: 'Main', designation: null,
           is_active: true, joining_date: '2025-01-01', roles: 'Manager', entry_id: 's2',
-          current_salary: '66000.00', effective_since: '2026-01-01', previous_salary: '60000.00' },
+          current_salary: '66000', effective_since: '2026-01-01', previous_salary: '60000' },
         { employee_id: 'e2', full_name: 'Bibi', branch_id: 'br-1', branch_name: 'Main', designation: null,
           is_active: true, joining_date: null, roles: null, entry_id: null,
           current_salary: null, effective_since: null, previous_salary: null },
         { employee_id: 'e3', full_name: 'Chen', branch_id: 'br-1', branch_name: 'Main', designation: null,
           is_active: true, joining_date: null, roles: 'Cashier', entry_id: 's3',
-          current_salary: '44000.00', effective_since: '2026-06-01', previous_salary: null },
+          current_salary: '44000', effective_since: '2026-06-01', previous_salary: null },
       ];
       return [];
     });
@@ -57,9 +57,9 @@ describe('salary overview', () => {
     const res: any = await svc.salaryOverview(owner, {});
     expect(res.summary).toEqual({
       employees_total: 3, employees_with_salary: 2, employees_without_salary: 1,
-      total_monthly_burden: '110000.00', average_salary: '55000.00',
+      total_monthly_burden: '110000', average_salary: '55000',
     });
-    expect(res.rows[0].last_increment_rs).toBe('6000.00');
+    expect(res.rows[0].last_increment_rs).toBe('6000');
     expect(res.rows[0].last_increment_pct).toBe('10.00');
     expect(res.rows[1].salary_set).toBe(false);
     const q = db.calls.find((c) => c.sql.includes('LEFT JOIN LATERAL'))!;
@@ -89,7 +89,7 @@ describe('paid-month + joining guards', () => {
       if (sql.includes('joining_date FROM employees')) return [{ joining_date: null }];
       if (sql.includes('FROM payroll_documents')) return [{
         id: 'pay-1', status: 'finalised', month: '2026-11-01',
-        company_doc_no: 'PAY-2026-1', monthly_salary: '60000.00', net_pay: '58000.00' }];
+        company_doc_no: 'PAY-2026-1', monthly_salary: '60000', net_pay: '58000' }];
       if (sql.includes('INSERT INTO salary_history')) return [{ id: 'sal-1' }];
       return null;
     });
@@ -99,7 +99,7 @@ describe('paid-month + joining guards', () => {
     expect(err.getStatus()).toBe(409);
     expect(err.getResponse()).toMatchObject({
       code: 'PAID_MONTH', month: '2026-11', payrollStatus: 'finalised',
-      payrollMonthlySalary: '60000.00',
+      payrollMonthlySalary: '60000',
     });
     const ok: any = await svc.setSalary(owner, 'emp-1',
       { monthlySalary: '66000', effectiveFrom: '2026-11-15', confirmPaidMonth: true });
@@ -112,10 +112,10 @@ describe('entry edit / delete / restore', () => {
   const entryDb = (deletedAt: any = null) => fakeDb((sql) => {
     if (sql.includes('FROM salary_history s')) return [{
       id: 'sal-1', employee_id: 'emp-1', branch_id: 'br-1', employee_name: 'Ali',
-      monthly_salary: '60000.00', effective_from: '2026-01-01', note: null, deleted_at: deletedAt }];
+      monthly_salary: '60000', effective_from: '2026-01-01', note: null, deleted_at: deletedAt }];
     if (sql.includes('joining_date FROM employees')) return [{ joining_date: null }];
     if (sql.includes('effective_from <= CURRENT_DATE')) return [
-      { monthly_salary: '55000.00', effective_from: '2025-01-01' }];
+      { monthly_salary: '55000', effective_from: '2025-01-01' }];
     return [];
   });
 
@@ -124,8 +124,8 @@ describe('entry edit / delete / restore', () => {
     await svc.updateSalaryEntry(owner, 'sal-1',
       { monthlySalary: '61000', effectiveFrom: '2026-01-01', note: 'correction' });
     expect(audit.logDiff).toHaveBeenCalledWith(expect.anything(), expect.anything(),
-      expect.objectContaining({ monthly_salary: '60000.00' }),
-      expect.objectContaining({ monthly_salary: '61000.00' }),
+      expect.objectContaining({ monthly_salary: '60000' }),
+      expect.objectContaining({ monthly_salary: '61000' }),
       ['monthly_salary', 'effective_from', 'note']);
   });
 
@@ -133,7 +133,7 @@ describe('entry edit / delete / restore', () => {
     const db = entryDb(); const { svc } = service(db);
     await expect(svc.deleteSalaryEntry(owner, 'sal-1', '  ')).rejects.toThrow(/reason is required/);
     const res: any = await svc.deleteSalaryEntry(owner, 'sal-1', 'typing mistake');
-    expect(res).toMatchObject({ deleted: true, currentSalary: '55000.00' });
+    expect(res).toMatchObject({ deleted: true, currentSalary: '55000' });
     const upd = db.calls.find((c) => c.sql.includes('SET deleted_at = now()'))!;
     expect(upd.params).toContain('typing mistake');
     expect(upd.sql).toContain('company_id');
@@ -151,7 +151,7 @@ describe('entry edit / delete / restore', () => {
 describe('bulk increment', () => {
   const bulkDb = () => fakeDb((sql) => {
     if (sql.includes('AS base_salary')) return [
-      { id: 'e1', full_name: 'Ali', branch_id: 'br-1', joining_date: null, base_salary: '60000.00' },
+      { id: 'e1', full_name: 'Ali', branch_id: 'br-1', joining_date: null, base_salary: '60000' },
       { id: 'e2', full_name: 'Bibi', branch_id: 'br-1', joining_date: null, base_salary: null },
       { id: 'e3', full_name: 'Chen', branch_id: 'br-1', joining_date: null, base_salary: '33333.33' },
     ];
@@ -164,8 +164,8 @@ describe('bulk increment', () => {
     const res: any = await svc.bulkIncrement(owner, {
       mode: 'percent', value: '10', effectiveFrom: '2027-01-01', preview: true });
     expect(res.rows).toHaveLength(2);
-    expect(res.rows[0]).toMatchObject({ old_salary: '60000.00', increase_rs: '6000.00', new_salary: '66000.00' });
-    expect(res.rows[1].new_salary).toBe('36666.66');
+    expect(res.rows[0]).toMatchObject({ old_salary: '60000', increase_rs: '6000', new_salary: '66000' });
+    expect(res.rows[1].new_salary).toBe('36666');
     expect(res.skipped[0]).toMatchObject({ full_name: 'Bibi', reason: 'No salary set yet' });
     expect(db.calls.some((c) => c.sql.includes('INSERT INTO salary_history'))).toBe(false);
   });
@@ -175,7 +175,7 @@ describe('bulk increment', () => {
     const res: any = await svc.bulkIncrement(owner, {
       mode: 'amount', value: '5000', effectiveFrom: '2027-01-01' });
     expect(res.applied).toHaveLength(2);
-    expect(res.applied[0].new_salary).toBe('65000.00');
+    expect(res.applied[0].new_salary).toBe('65000');
     expect(db.calls.filter((c) => c.sql.includes('INSERT INTO salary_history'))).toHaveLength(2);
     expect(audit.log).toHaveBeenCalledTimes(2);
   });

@@ -189,7 +189,7 @@ describe('goldcash tenant isolation (Lane A1)', () => {
     const foreignDraft = doc({ company_id: 'co-b', branch_id: 'br-b', party_id: 'party-b' });
     const foreignPosted = doc({
       company_id: 'co-b', branch_id: 'br-b', party_id: 'party-b', status: 'posted',
-      company_doc_no: 'GR-2026-000009', posted_gold_delta: '-5.000', posted_amount_delta: '0.00',
+      company_doc_no: 'GR-2026-000009', posted_gold_delta: '-5.000', posted_amount_delta: '0',
     });
     const foreignDeleted = doc({ company_id: 'co-b', branch_id: 'br-b', party_id: 'party-b', deleted_at: 'x', delete_reason: 'r' });
     store.docs.push(foreignDraft, foreignPosted, foreignDeleted);
@@ -235,16 +235,16 @@ describe('goldcash tenant isolation (Lane A1)', () => {
     const { store, svc, posting, doc } = makeWorld();
     const own = doc({
       status: 'posted', company_doc_no: 'GR-2026-000001',
-      posted_gold_delta: '-5.000', posted_amount_delta: '0.00',
+      posted_gold_delta: '-5.000', posted_amount_delta: '0',
     });
     store.docs.push(own);
     await expect(svc.returnDocument(userA, own.id, { docDate: '2026-12-02', counterSessionId: 'sess-b' }))
       .rejects.toThrow('Counter session not found: sess-b');
     expect(store.docs).toHaveLength(1);
     const ret = await svc.returnDocument(userA, own.id, { docDate: '2026-12-02', counterSessionId: 'sess-a' });
-    expect(ret.deltas).toEqual({ dGold: '5.000', dAmount: '0.00' });
+    expect(ret.deltas).toEqual({ dGold: '5.000', dAmount: '0' });
     expect(posting.applyPartyDelta).toHaveBeenCalledWith(
-      expect.anything(), 'co-a', 'party-a', '5.000', '0.00', expect.anything(),
+      expect.anything(), 'co-a', 'party-a', '5.000', '0', expect.anything(),
     );
   });
 
@@ -253,7 +253,7 @@ describe('goldcash tenant isolation (Lane A1)', () => {
     const own = doc({});
     store.docs.push(own);
     const posted = await svc.post(userA, own.id);
-    expect(posted.deltas).toEqual({ dGold: '-5.000', dAmount: '0.00' }); // receive reduces the balance
+    expect(posted.deltas).toEqual({ dGold: '-5.000', dAmount: '0' }); // receive reduces the balance
     expect(own.status).toBe('posted');
   });
 });

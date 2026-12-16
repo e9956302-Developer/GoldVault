@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { api, landingPathFor, login, setToken } from '@/lib/api';
+import { ModeToggle } from '@/components/mode-toggle';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -77,6 +78,7 @@ export default function LoginPage() {
         </span>
       </div>
       <div className="gv-auth-pane">
+        <span className="gv-auth-mode-corner"><ModeToggle /></span>
       <form className="gv-card gv-auth-card" onSubmit={submit}>
         <div className="gv-auth-brandline">
           {/* eslint-disable-next-line @next/next/no-img-element */}

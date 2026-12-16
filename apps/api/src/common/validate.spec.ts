@@ -24,14 +24,18 @@ describe('numeric field checks (owner, 16 Dec 2026)', () => {
     expect(() => vWeight('0', 'Weight', { positive: true })).toThrow('Weight must be greater than 0');
   });
 
-  it('amount: max 2 decimals; gold legs 4; rate > 0; factor div > 0', () => {
-    expect(() => vAmount('100.999', 'Amount')).toThrow('Amount can have at most 2 decimal places');
-    expect(vGold('1.2345', 'Gold')).toBe('1.2345');
-    expect(() => vGold('1.23456', 'Gold')).toThrow('at most 4 decimal places');
+  it('money integer only; gold max 3dp; rate integer > 0; factor div > 0', () => {
+    expect(() => vAmount('100.50', 'Amount')).toThrow('Amount must be a whole number (no paisa)');
+    expect(vAmount('100', 'Amount')).toBe('100');
+    expect(vGold('1.234', 'Gold')).toBe('1.234');
+    expect(() => vGold('1.2345', 'Gold')).toThrow('at most 3 decimal places');
+    expect(() => vRate('450000.50', 'Gold rate')).toThrow('whole number');
     expect(() => vRate('0', 'Gold rate')).toThrow('Gold rate must be greater than 0');
     expect(() => vRate('-5', 'Gold rate')).toThrow('Gold rate must be greater than 0');
     expect(() => vFactor('0', 'Div factor', { positive: true })).toThrow('Div factor must be greater than 0');
     expect(() => vFactor('-0.5', 'Waste')).toThrow('Waste cannot be less than 0');
+    expect(vFactor('1.234', 'Mul factor')).toBe('1.234');
+    expect(() => vFactor('1.2345', 'Mul factor')).toThrow('Mul factor can have at most 3 decimal places');
   });
 
   it('counts are whole numbers', () => {
@@ -47,6 +51,12 @@ describe('numeric field checks (owner, 16 Dec 2026)', () => {
     expect(numericClassFor('discountPercent')).toBe('pct');
     expect(numericClassFor('purity')).toBe('purity');
     expect(numericClassFor('div_factor')).toBe('divFactor');
+    expect(numericClassFor('mulFactor')).toBe('factor');
+    expect(numericClassFor('waste_per_ten')).toBe('factor');
+    expect(numericClassFor('purityFactor')).toBe('factor');
+    expect(numericClassFor('labourRate')).toBe('factor'); // JO rate, not money
+    expect(numericClassFor('polish_rate')).toBe('factor');
+    expect(numericClassFor('workshop_wastage_rate')).toBe('factor');
     expect(numericClassFor('employeeLimit')).toBe('count');
     expect(numericClassFor('partyId')).toBeNull();
     expect(numericClassFor('sku')).toBeNull();
@@ -63,12 +73,12 @@ describe('numeric field checks (owner, 16 Dec 2026)', () => {
     const errors = validateNumericPayload(body, '/api/products');
     expect(errors).toEqual(expect.arrayContaining([
       'Waste cannot be less than 0',
-      'Per gram lab can have at most 2 decimal places',
+      'Per gram lab must be a whole number (no paisa)',
       'Div factor must be greater than 0',
       'Line 1 Cast weight must be a number',
       'Line 2 Cast weight can have at most 3 decimal places',
     ]));
-    expect(body.lines[1].amount).toBe('1000.50');
+    expect(errors).toContain('Line 2 Amount must be a whole number (no paisa)');
   });
 
   it('signed opening balances pass; negative document legs refused', () => {
