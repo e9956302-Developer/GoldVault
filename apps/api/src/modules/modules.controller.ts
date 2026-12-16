@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
-import { IsArray, IsBoolean, IsDateString, IsEmail, IsOptional, IsString, IsUUID, MinLength } from 'class-validator';
+import { IsArray, IsBoolean, IsDateString, IsEmail, IsOptional, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
 import { ModulesService } from './modules.service';
 import { CurrentUser } from '../auth/decorators';
 import { AuthedUser } from '../auth/auth.types';
@@ -16,6 +16,14 @@ class CreateCompanyDto {
   /** Optional: assign a subscription plan atomically at onboarding (SB1). */
   @IsOptional() @IsUUID() planId?: string;
   @IsOptional() @IsDateString() startDate?: string;
+  // Contact fields (0060) for the print/export header; all optional.
+  @IsOptional() @IsString() @MaxLength(500) address?: string | null;
+  @IsOptional() @IsString() @MaxLength(40) phone?: string | null;
+  @IsOptional() @IsString() @MaxLength(254) email?: string | null;
+  @IsOptional() @IsString() @MaxLength(300) website?: string | null;
+  @IsOptional() @IsString() @MaxLength(500) branchAddress?: string | null;
+  @IsOptional() @IsString() @MaxLength(40) branchPhone?: string | null;
+  @IsOptional() @IsString() @MaxLength(254) branchEmail?: string | null;
 }
 class SetModulesDto {
   @IsArray() modules: string[];
@@ -35,6 +43,12 @@ class DeleteAdminAccountDto {
 class SetThemeDto {
   @IsString() @MinLength(1) themeKey: string;
 }
+class SetCompanyContactDto {
+  @IsOptional() @IsString() @MaxLength(500) address?: string | null;
+  @IsOptional() @IsString() @MaxLength(40) phone?: string | null;
+  @IsOptional() @IsString() @MaxLength(254) email?: string | null;
+  @IsOptional() @IsString() @MaxLength(300) website?: string | null;
+}
 
 @Controller()
 export class ModulesController {
@@ -48,6 +62,11 @@ export class ModulesController {
   @Patch('company/theme')
   setTheme(@CurrentUser() user: AuthedUser, @Body() dto: SetThemeDto) {
     return this.modules.setTheme(user, dto.themeKey);
+  }
+
+  @Patch('company/contact')
+  setCompanyContact(@CurrentUser() user: AuthedUser, @Body() dto: SetCompanyContactDto) {
+    return this.modules.setCompanyContact(user, dto);
   }
 
   // ----- SaaS Admin accounts (Part 1, REQ-140) -----

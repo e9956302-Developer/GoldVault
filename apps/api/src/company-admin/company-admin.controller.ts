@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Query, Res, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { IsArray, IsBoolean, IsEmail, IsOptional, IsString, IsUUID, MinLength } from 'class-validator';
+import { IsArray, IsBoolean, IsEmail, IsOptional, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
 import { Response } from 'express';
 import { CompanyAdminService } from './company-admin.service';
 import { CompanyLogoService, COMPANY_LOGO_MAX_BYTES } from './company-logo.service';
@@ -10,6 +10,10 @@ import { AuthedUser } from '../auth/auth.types';
 class UpdateBranchDto {
   @IsOptional() @IsString() @MinLength(1) name?: string;
   @IsOptional() @IsString() @MinLength(1) code?: string;
+  // Contact fields (0060) for the print/export header; null/blank clears.
+  @IsOptional() @IsString() @MaxLength(500) address?: string | null;
+  @IsOptional() @IsString() @MaxLength(40) phone?: string | null;
+  @IsOptional() @IsString() @MaxLength(254) email?: string | null;
 }
 class DeleteDto {
   @IsString() @MinLength(3) reason: string;

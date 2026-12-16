@@ -68,7 +68,14 @@ export const MODULE_PAGES: Record<string, ModulePage[]> = {
     { page_key: 'ready_made_sales.stock_items', display_name: 'Tagged Stock Items' },
   ],
   inter_branch_transfer: [{ page_key: 'inter_branch_transfer', display_name: 'Transfers' }],
-  party_accounts: [{ page_key: 'party_accounts', display_name: 'Parties' }],
+  // Party Types (owner, 16 Dec 2026): a separate page in Party
+  // Accounts, like Categories under Products — rights
+  // parties.types.<action>; the page key keeps the module prefix so
+  // plan grants derive the party_accounts module.
+  party_accounts: [
+    { page_key: 'party_accounts', display_name: 'Parties' },
+    { page_key: 'party_accounts.types', display_name: 'Party Types' },
+  ],
   counter_transfer: [{ page_key: 'counter_transfer', display_name: 'Counter Transfer' }],
   melting_refining: [{ page_key: 'melting_refining', display_name: 'Melting & Refining' }],
   repair_jobs: [{ page_key: 'repair_jobs', display_name: 'Repair Jobs' }],

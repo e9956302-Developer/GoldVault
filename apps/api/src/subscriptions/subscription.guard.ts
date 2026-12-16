@@ -32,6 +32,7 @@ const ROUTE_MODULES: [string, string][] = [
   ['/api/transfers', 'inter_branch_transfer'],
   ['/api/product-categories', 'products'],
   ['/api/products', 'products'],
+  ['/api/party-types', 'party_accounts'],
   ['/api/parties', 'party_accounts'],
   ['/api/expense-types', 'expenses'],
   ['/api/expenses', 'expenses'],

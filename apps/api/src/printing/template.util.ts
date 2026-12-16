@@ -48,15 +48,30 @@ function renderScalars(text: string, scope: any, root: any): string {
   });
 }
 
-/** Wraps a rendered body in a full HTML document with the paper size applied. */
-export function wrapDocument(body: string, css: string, paperSize: string): string {
+/** Professional frame injected around every template body (print-frame.ts). */
+export interface DocumentFrame {
+  headerHtml: string;
+  footerHtml: string;
+  css: string;
+}
+
+/**
+ * Wraps a rendered body in a full HTML document with the paper size
+ * applied. When a frame is supplied (every real receipt/voucher render),
+ * the standard GoldVault header/footer surrounds the template body —
+ * custom templates keep their body; the frame is not theirs to remove.
+ * Thermal paper gets tighter margins so the compact frame fits 80mm.
+ */
+export function wrapDocument(body: string, css: string, paperSize: string, frame?: DocumentFrame): string {
   const size = paperSize === 'thermal80' ? '80mm auto' : paperSize === 'A5' ? 'A5' : 'A4';
+  const margin = paperSize === 'thermal80' ? '4mm' : '10mm';
   return `<!DOCTYPE html>
 <html><head><meta charset="utf-8"><style>
-@page { size: ${size}; margin: 10mm; }
+@page { size: ${size}; margin: ${margin}; }
 body { font-family: sans-serif; font-size: 12px; }
 table { width: 100%; border-collapse: collapse; }
 th, td { border: 1px solid #999; padding: 3px 5px; text-align: left; }
 ${css}
-</style></head><body>${body}</body></html>`;
+${frame?.css ?? ''}
+</style></head><body>${frame?.headerHtml ?? ''}${body}${frame?.footerHtml ?? ''}</body></html>`;
 }

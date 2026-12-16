@@ -5,7 +5,7 @@ import FaviconWheel from '@/components/favicon-wheel';
 
 export const metadata = {
   title: 'GoldVault',
-  description: 'GoldVault Jewellers POS',
+  description: 'GoldVault — Every gram. Every rupee. Accounted. Jewellers POS',
   manifest: '/manifest.webmanifest',
   icons: {
     icon: [

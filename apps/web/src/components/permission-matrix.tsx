@@ -44,7 +44,7 @@ function actionsForPage(pageKey: string): PermissionAction[] {
   if (pageKey.startsWith('reports.')) return REPORT;
   if (pageKey.startsWith('crm_reminders.')) return SIMPLE;
   if (pageKey.startsWith('hr_payroll.')) return [...MASTER, 'approve'];
-  if (['party_accounts', 'products.categories', 'products.products', 'ready_made_sales.stock_items', 'sharing', 'photos_attachments'].includes(pageKey)) return MASTER;
+  if (['party_accounts', 'parties.types', 'products.categories', 'products.products', 'ready_made_sales.stock_items', 'sharing', 'photos_attachments'].includes(pageKey)) return MASTER;
   return TXN;
 }
 
@@ -54,7 +54,7 @@ const BANDS: { name: string; pageKeys: string[] }[] = [
   { name: 'Counter & Sales', pageKeys: ['ready_made_sales.counter', 'old_gold_purchase', 'gold_cash.receive', 'gold_cash.payment', 'counter_transfer'] },
   { name: 'Gold Work', pageKeys: ['gold_cast', 'gold_cast_jewellery', 'jewellery_order', 'jewellery_receive', 'gold_conversion', 'melting_refining'] },
   { name: 'Workshop & Repairs', pageKeys: ['workshop.job_cards', 'workshop.karigar_balances', 'workshop.charges', 'workshop.loss_entries', 'repair_jobs'] },
-  { name: 'Parties & Stock', pageKeys: ['stock_conversion', 'inter_branch_transfer', 'products.categories', 'products.products', 'ready_made_sales.stock_items', 'party_accounts'] },
+  { name: 'Parties & Stock', pageKeys: ['stock_conversion', 'inter_branch_transfer', 'products.categories', 'products.products', 'ready_made_sales.stock_items', 'party_accounts', 'parties.types'] },
   { name: 'People', pageKeys: ['hr_payroll.salary_setup', 'hr_payroll.attendance', 'hr_payroll.advances', 'hr_payroll.bonuses', 'hr_payroll.payroll'] },
   { name: 'Reports & Printing', pageKeys: ['reports.party_balances', 'reports.party_ledger', 'reports.stock_report', 'reports.cash_in_hand', 'reports.daily_summary', 'reports.registers', 'reports.print_voucher', 'reports.print_templates'] },
   { name: 'CRM Reminders', pageKeys: ['crm_reminders.message_templates', 'crm_reminders.balance_followups', 'crm_reminders.occasions', 'crm_reminders.ready_for_collection', 'crm_reminders.owner_summary'] },
@@ -86,12 +86,22 @@ export function grantedPages(modules: MatrixModule[]): MatrixPage[] {
         // Products and Product Categories are separate pages (owner,
         // 15 Dec 2026) — label the categories row by its page name.
         display_name: p.page_key === 'products.categories' ? 'Product Categories'
+          : p.page_key === 'parties.types' ? 'Party Types'
           : p.page_key === 'gold_cash.receive' ? 'Gold/Cash Receive'
           : p.page_key === 'gold_cash.payment' ? 'Gold/Cash Payment'
           : p.display_name,
         module_key: m.module_key,
       });
     }
+  }
+  // Party Types is a separate page under the party_accounts module
+  // (like Product Categories under products): if the registry response
+  // carries no parties.types page yet, the row still appears wherever
+  // party_accounts is granted so it can be granted/revoked — the
+  // rights it writes (parties.types.*) are the ones the API enforces.
+  if (modules.some((m) => m.module_key === 'party_accounts' && m.granted_to_company)
+    && !pages.some((p) => p.page_key === 'parties.types')) {
+    pages.push({ page_key: 'parties.types', display_name: 'Party Types', module_key: 'party_accounts' });
   }
   // Dashboard is in every package (owner, 15 Dec 2026): if the registry
   // response carries no dashboard page yet, the row still appears so it
@@ -105,10 +115,10 @@ export function grantedPages(modules: MatrixModule[]): MatrixPage[] {
 }
 
 // Pages whose Use/Manage are their own grant, not the shared module
-// one — Products/Product Categories (15 Dec 2026) and Gold/Cash
-// Receive/Payment (16 Dec 2026) are granted separately, so ticking
-// one direction's Use must not grant the other.
-const OWN_USE_MANAGE = new Set(['products.products', 'products.categories', 'gold_cash.receive', 'gold_cash.payment']);
+// one — Products/Product Categories (15 Dec 2026), Party Types and
+// Gold/Cash Receive/Payment (16 Dec 2026) are granted separately, so
+// ticking one page's Use must not grant the other.
+const OWN_USE_MANAGE = new Set(['products.products', 'products.categories', 'parties.types', 'gold_cash.receive', 'gold_cash.payment']);
 const keyOf = (page: MatrixPage, action: string) =>
   // Dashboard Use and View are the single dashboard.view grant.
   page.page_key === 'dashboard' ? 'dashboard.view'

@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
-import { IsBoolean, IsIn, IsNumberString, IsOptional, IsString, MinLength, ValidateNested } from 'class-validator';
+import { IsArray, IsBoolean, IsIn, IsNumberString, IsOptional, IsString, IsUUID, MinLength, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
 import { PartiesService } from './parties.service';
 import { CurrentUser } from '../auth/decorators';
@@ -20,6 +20,10 @@ class PartyDto {
   @IsOptional() @IsBoolean() is_vendor?: boolean;
   @IsOptional() @IsBoolean() is_refiner?: boolean;
   @IsOptional() @IsBoolean() is_bullion_dealer?: boolean;
+  // Party Types (owner, 16 Dec 2026): when present the party's types
+  // become exactly these and the role flags sync from them; when
+  // absent, flags alone drive the system-type joins (legacy).
+  @IsOptional() @IsArray() @IsUUID('all', { each: true }) type_ids?: string[];
   @IsOptional() @ValidateNested() @Type(() => PartyOpeningDto) opening?: PartyOpeningDto;
 }
 class DeleteDto {

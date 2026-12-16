@@ -25,6 +25,8 @@ interface Party {
   is_vendor: boolean;
   is_refiner: boolean;
   is_bullion_dealer: boolean;
+  type_ids?: string[];
+  type_names?: string[];
   gold_balance: string;
   amount_balance: string;
   deleted_at?: string | null;
@@ -33,7 +35,54 @@ interface Party {
 
 interface PartySummary { total: number; customers: number; vendors: number; receivable_gold: string | number; receivable_amount: string | number; payable_gold: string | number; payable_amount: string | number }
 
-const EMPTY = { name: '', mobile: '', cnic: '', address: '', is_customer: true, is_vendor: false, is_refiner: false, is_bullion_dealer: false };
+interface PartyType {
+  id: string;
+  name: string;
+  code?: string | null;
+  system_key?: string | null;
+  is_system?: boolean;
+  party_count?: number;
+}
+
+type PartyFlag = 'is_customer' | 'is_vendor' | 'is_refiner' | 'is_bullion_dealer';
+
+const FLAG_BY_SYSTEM_KEY: Record<string, PartyFlag> = {
+  customer: 'is_customer',
+  vendor: 'is_vendor',
+  supplier: 'is_vendor',
+  vendor_supplier: 'is_vendor',
+  refiner: 'is_refiner',
+  bullion_dealer: 'is_bullion_dealer',
+};
+
+const normalizeKey = (v: string | null | undefined) =>
+  (v ?? '').toLowerCase().replace(/[^a-z]+/g, '_').replace(/^_+|_+$/g, '');
+
+// The legacy flag a system type drives, matched on system_key first,
+// then code/name so a renamed standard type still syncs its flag.
+function flagForType(t: PartyType): PartyFlag | null {
+  if (!t.is_system && !t.system_key) return null;
+  return FLAG_BY_SYSTEM_KEY[normalizeKey(t.system_key)]
+    ?? FLAG_BY_SYSTEM_KEY[normalizeKey(t.code)]
+    ?? FLAG_BY_SYSTEM_KEY[normalizeKey(t.name)]
+    ?? null;
+}
+
+function flagsForTypeIds(types: PartyType[], typeIds: string[]) {
+  const flags = { is_customer: false, is_vendor: false, is_refiner: false, is_bullion_dealer: false };
+  for (const t of types) {
+    if (!typeIds.includes(t.id)) continue;
+    const flag = flagForType(t);
+    if (flag) flags[flag] = true;
+  }
+  return flags;
+}
+
+function typeIdsForFlags(types: PartyType[], flags: Record<PartyFlag, boolean>) {
+  return types.filter((t) => { const flag = flagForType(t); return flag !== null && flags[flag]; }).map((t) => t.id);
+}
+
+const EMPTY = { name: '', mobile: '', cnic: '', address: '', is_customer: true, is_vendor: false, is_refiner: false, is_bullion_dealer: false, type_ids: [] as string[] };
 
 // Parties — the ONE unified Party master (spec 9.4): a party can be customer,
 // vendor, refiner and bullion dealer in any combination, with ONE gold and
@@ -61,6 +110,48 @@ export default function PartiesPage() {
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<RecordTabKey>('existing');
   const nameRef = useRef<HTMLInputElement | null>(null);
+  // Party types for the form tick boxes (Party Types page owns the
+  // list). null = not loaded yet; on failure partyTypesError is set
+  // and the form falls back to the four standard flag tick boxes.
+  const [partyTypes, setPartyTypes] = useState<PartyType[] | null>(null);
+  const [partyTypesError, setPartyTypesError] = useState('');
+  const typesReconciledRef = useRef(false);
+
+  const loadPartyTypes = useCallback(async () => {
+    try {
+      const data = await api<PartyType[]>('/party-types');
+      if (!Array.isArray(data) || data.length === 0) throw new Error('No party types returned.');
+      const sorted = [...data].sort((a, b) =>
+        Number(Boolean(b.is_system)) - Number(Boolean(a.is_system)) || a.name.localeCompare(b.name));
+      setPartyTypes(sorted);
+      setPartyTypesError('');
+      // First successful load: bring the open form onto type_ids —
+      // keep any ids already chosen (edit pre-tick), otherwise derive
+      // from the flag tick boxes (create default: Customer).
+      const wasReconciled = typesReconciledRef.current;
+      typesReconciledRef.current = true;
+      if (!wasReconciled) {
+        setForm((f) => {
+          const known = new Set(sorted.map((t) => t.id));
+          const typeIds = f.type_ids.length > 0
+            ? f.type_ids.filter((id) => known.has(id))
+            : typeIdsForFlags(sorted, f);
+          return { ...f, ...flagsForTypeIds(sorted, typeIds), type_ids: typeIds };
+        });
+      }
+    } catch (err: any) {
+      setPartyTypesError(err?.message || 'Party types could not be loaded.');
+    }
+  }, []);
+
+  useEffect(() => { void loadPartyTypes(); }, [loadPartyTypes]);
+
+  const typesLoaded = partyTypes !== null && partyTypes.length > 0;
+  // Fresh create form: Customer ticked when that standard type exists.
+  const emptyForm = useCallback(() => {
+    const customer = (partyTypes ?? []).find((t) => flagForType(t) === 'is_customer');
+    return { ...EMPTY, type_ids: customer ? [customer.id] : [] };
+  }, [partyTypes]);
 
   const load = useCallback(async (del = false) => {
     try {
@@ -78,6 +169,7 @@ export default function PartiesPage() {
 
   const pager = useRecordPager(rows ?? [], (p) => [
     p.name, p.mobile ?? '', p.cnic ?? '', p.address ?? '',
+    ...(p.type_names ?? []),
     p.is_customer ? 'Customer' : '', p.is_vendor ? 'Vendor' : '',
     p.is_refiner ? 'Refiner' : '', p.is_bullion_dealer ? 'Bullion dealer' : '',
     p.gold_balance, p.amount_balance,
@@ -101,6 +193,13 @@ export default function PartiesPage() {
 
   function set<K extends keyof typeof form>(k: K, v: any) { setForm((f) => ({ ...f, [k]: v })); }
 
+  function toggleType(id: string, checked: boolean) {
+    setForm((f) => {
+      const typeIds = checked ? [...new Set([...f.type_ids, id])] : f.type_ids.filter((x) => x !== id);
+      return { ...f, ...flagsForTypeIds(partyTypes ?? [], typeIds), type_ids: typeIds };
+    });
+  }
+
   async function save(e: React.FormEvent) {
     e.preventDefault();
     { const numErrs = numericFieldErrors(); if (numErrs.length) { setError(numErrs.join(' ')); return; } }
@@ -111,16 +210,27 @@ export default function PartiesPage() {
     const cnic = form.cnic.trim();
     if (cnic && !/^(\d{13}|\d{5}-\d{7}-\d)$/.test(cnic)) { setError('CNIC must be 13 digits or in the format #####-#######-#.'); return; }
     setBusy(true); setError(''); setNotice('');
+    // With types loaded, type_ids is the selection and the flags are
+    // derived from its system types. In fallback (types failed / not
+    // loaded yet) type_ids is omitted entirely so an edit can never
+    // wipe type assignments the form could not show.
+    const payload = typesLoaded
+      ? {
+          ...form,
+          ...flagsForTypeIds(partyTypes ?? [], form.type_ids),
+          type_ids: form.type_ids.filter((id) => (partyTypes ?? []).some((t) => t.id === id)),
+        }
+      : { ...form, type_ids: undefined };
     try {
       if (editingId) {
-        await api(`/parties/${editingId}`, { method: 'PATCH', body: JSON.stringify(form) });
+        await api(`/parties/${editingId}`, { method: 'PATCH', body: JSON.stringify(payload) });
         setNotice('Party updated.');
       } else {
         const hasOpening = opening.amount.trim() !== '' || opening.gold.trim() !== '';
         const created = await api<{ id: string; openingDoc: { companyDocNo: string } | null }>('/parties', {
           method: 'POST',
           body: JSON.stringify({
-            ...form,
+            ...payload,
             opening: hasOpening
               ? { amount: opening.amount.trim() || '0', gold: opening.gold.trim() || '0', direction: opening.direction }
               : undefined,
@@ -129,7 +239,7 @@ export default function PartiesPage() {
         setNotice(created.openingDoc ? `Party created. Opening balance posted as ${created.openingDoc.companyDocNo}.` : 'Party created.');
       }
       const wasEditing = Boolean(editingId);
-      setForm({ ...EMPTY }); setOpening({ amount: '', gold: '', direction: 'party_owes' }); setEditingId(null);
+      setForm(emptyForm()); setOpening({ amount: '', gold: '', direction: 'party_owes' }); setEditingId(null);
       load(showDeleted);
       if (wasEditing) setTab('existing');
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
@@ -138,9 +248,21 @@ export default function PartiesPage() {
   function edit(p: Party) {
     setDetailsId(null);
     setEditingId(p.id);
+    const flags = {
+      is_customer: p.is_customer, is_vendor: p.is_vendor,
+      is_refiner: p.is_refiner, is_bullion_dealer: p.is_bullion_dealer,
+    };
+    // Pre-tick the party's types; fall back to deriving them from the
+    // flags by system_key when type_ids is missing (or empty while a
+    // flag is set). If types have not loaded yet the flags carry the
+    // selection and the first load reconciles it.
+    const typeIds = Array.isArray(p.type_ids) && (p.type_ids.length > 0 || !Object.values(flags).some(Boolean))
+      ? [...p.type_ids]
+      : typeIdsForFlags(partyTypes ?? [], flags);
     setForm({
       name: p.name, mobile: p.mobile ?? '', cnic: p.cnic ?? '', address: p.address ?? '',
-      is_customer: p.is_customer, is_vendor: p.is_vendor, is_refiner: p.is_refiner, is_bullion_dealer: p.is_bullion_dealer,
+      ...flags,
+      type_ids: typeIds,
     });
     setTab('create');
   }
@@ -155,7 +277,7 @@ export default function PartiesPage() {
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
-  function cancelEdit() { setEditingId(null); setForm({ ...EMPTY }); setTab('existing'); }
+  function cancelEdit() { setEditingId(null); setForm(emptyForm()); setTab('existing'); }
 
   // REQ-139 shortcuts, tab-aware: F2 saves the party form only while the
   // Create tab is showing (and not while the inline delete-reason prompt
@@ -197,7 +319,13 @@ export default function PartiesPage() {
     if (n < 0) return 'We owe';
     return 'Settled';
   };
-  const roles = (p: Party) => [p.is_customer && 'Customer', p.is_vendor && 'Vendor', p.is_refiner && 'Refiner', p.is_bullion_dealer && 'Bullion dealer'].filter(Boolean).join(', ') || '—';
+  const flagNames = (p: Party) => [p.is_customer && 'Customer', p.is_vendor && 'Vendor', p.is_refiner && 'Refiner', p.is_bullion_dealer && 'Bullion dealer'].filter(Boolean).join(', ');
+  // Type column / details / export: the party's type names, falling
+  // back to the standard flags when type_names is missing or empty.
+  const typeNames = (p: Party) => {
+    const names = (p.type_names ?? []).filter((n) => n && n.trim());
+    return names.length > 0 ? names.join(', ') : flagNames(p) || '—';
+  };
 
   // The record's action set (Details excluded), rendered identically
   // in the table row and in the Details pop-up footer.
@@ -310,12 +438,24 @@ export default function PartiesPage() {
             <div className="gv-field"><label>CNIC</label><input value={form.cnic} onChange={(e) => set('cnic', e.target.value)} /></div>
             <div className="gv-field"><label>Address</label><input value={form.address} onChange={(e) => set('address', e.target.value)} /></div>
           </div>
+          {partyTypesError && (
+            <p className="gv-error" style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
+              <span>Party types could not be loaded: {partyTypesError}</span>
+              <button type="button" className="gv-btn-secondary" onClick={() => void loadPartyTypes()}>Retry</button>
+            </p>
+          )}
           <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
-            {([['is_customer', 'Customer'], ['is_vendor', 'Vendor / Supplier'], ['is_refiner', 'Refiner'], ['is_bullion_dealer', 'Bullion dealer']] as const).map(([k, label]) => (
-              <label key={k} style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
-                <input type="checkbox" checked={(form as any)[k]} onChange={(e) => set(k, e.target.checked)} /> {label}
-              </label>
-            ))}
+            {typesLoaded
+              ? (partyTypes ?? []).map((t) => (
+                <label key={t.id} style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
+                  <input type="checkbox" checked={form.type_ids.includes(t.id)} onChange={(e) => toggleType(t.id, e.target.checked)} /> {t.name}
+                </label>
+              ))
+              : ([['is_customer', 'Customer'], ['is_vendor', 'Vendor / Supplier'], ['is_refiner', 'Refiner'], ['is_bullion_dealer', 'Bullion dealer']] as const).map(([k, label]) => (
+                <label key={k} style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
+                  <input type="checkbox" checked={(form as any)[k]} onChange={(e) => set(k, e.target.checked)} /> {label}
+                </label>
+              ))}
           </div>
           {!editingId && (
             <>
@@ -378,7 +518,7 @@ export default function PartiesPage() {
             { header: 'Party', value: (p) => p.name, width: 28 },
             { header: 'Mobile', value: (p) => p.mobile, width: 18 },
             { header: 'CNIC', value: (p) => p.cnic, width: 20 },
-            { header: 'Roles', value: (p) => (showDeleted ? 'Deleted' : roles(p)), width: 30 },
+            { header: 'Type', value: (p) => typeNames(p), width: 30 },
             { header: 'Gold balance (g)', value: (p) => Number(p.gold_balance), kind: 'gold', total: true },
             { header: 'Amount balance (Rs)', value: (p) => Number(p.amount_balance), kind: 'money', total: true },
           ]}
@@ -386,7 +526,7 @@ export default function PartiesPage() {
         </div>
         <div className="gv-table-wrap">
         <table className="gv-table" style={{ width: '100%' }}>
-          <thead><tr><th>Party</th><th>Roles</th><th className="gv-num">Gold balance (g)</th><th className="gv-num">Amount balance (Rs)</th><th>Action</th></tr></thead>
+          <thead><tr><th>Party</th><th>Type</th><th className="gv-num">Gold balance (g)</th><th className="gv-num">Amount balance (Rs)</th><th>Action</th></tr></thead>
           <tbody>
             {pager.pageRows.map((p) => (
               <Fragment key={p.id}>
@@ -395,7 +535,7 @@ export default function PartiesPage() {
                   <strong>{p.name}</strong>
                   <div className="gv-muted">{[p.mobile, p.cnic].filter(Boolean).join(' · ') || '—'}</div>
                 </td>
-                <td>{showDeleted ? <DeletedBadge /> : roles(p)}</td>
+                <td>{showDeleted ? <DeletedBadge /> : typeNames(p)}</td>
                 <td className="gv-num">
                   {Number(p.gold_balance).toFixed(3)}
                   <div className="gv-muted" style={{ fontSize: '0.82rem' }}>{balanceWord(p.gold_balance)}</div>
@@ -448,7 +588,7 @@ export default function PartiesPage() {
             <span><span className="gv-muted">Mobile: </span>{detailsParty.mobile ?? '—'}</span>
             <span><span className="gv-muted">CNIC: </span>{detailsParty.cnic ?? '—'}</span>
             <span><span className="gv-muted">Address: </span>{detailsParty.address ?? '—'}</span>
-            <span><span className="gv-muted">Roles: </span>{roles(detailsParty)}</span>
+            <span><span className="gv-muted">Type: </span>{typeNames(detailsParty)}</span>
             <span><span className="gv-muted">Gold balance: </span>{Number(detailsParty.gold_balance).toFixed(3)} g ({balanceWord(detailsParty.gold_balance).toLowerCase()})</span>
             <span><span className="gv-muted">Amount balance: </span>Rs {Number(detailsParty.amount_balance).toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 0 })} ({balanceWord(detailsParty.amount_balance).toLowerCase()})</span>
             {showDeleted && detailsParty.delete_reason && <span><span className="gv-muted">Delete reason: </span>{detailsParty.delete_reason}</span>}

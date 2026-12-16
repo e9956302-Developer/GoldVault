@@ -22,6 +22,9 @@ interface Branch {
   is_active: boolean;
   deleted_at?: string | null;
   delete_reason?: string | null;
+  address?: string | null;
+  phone?: string | null;
+  email?: string | null;
   counter_count?: number;
   staff_count?: number;
   plan_name?: string | null;
@@ -74,7 +77,7 @@ function validRate(e: RateEntry | null | undefined): RateEntry | null {
 // delete or restore here; activate/deactivate stays as a detail edit.
 export default function CompanyBranchesPage() {
   const [rows, setRows] = useState<Branch[] | null>(null);
-  const [form, setForm] = useState({ name: '', code: '' });
+  const [form, setForm] = useState({ name: '', code: '', address: '', phone: '', email: '' });
   const [editingId, setEditingId] = useState<string | null>(null);
   const [confirmToggle, setConfirmToggle] = useState<Branch | null>(null);
   const [detailsId, setDetailsId] = useState<string | null>(null);
@@ -164,9 +167,20 @@ export default function CompanyBranchesPage() {
     if (!form.code.trim()) { setError('Branch code is required.'); return; }
     setBusy(true); setError(''); setNotice('');
     try {
-      await api(`/company/branches/${editingId}`, { method: 'PATCH', body: JSON.stringify(form) });
+      // Address/phone/email print on reports/receipts (16 Dec 2026).
+      // Blank sends null (clears); the API whitelist strips unknown
+      // fields, so this is safe before the columns land.
+      await api(`/company/branches/${editingId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          name: form.name.trim(), code: form.code.trim(),
+          address: form.address.trim() || null,
+          phone: form.phone.trim() || null,
+          email: form.email.trim() || null,
+        }),
+      });
       setNotice('Branch updated.');
-      setForm({ name: '', code: '' }); setEditingId(null);
+      setForm({ name: '', code: '', address: '', phone: '', email: '' }); setEditingId(null);
       load();
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
@@ -180,10 +194,10 @@ export default function CompanyBranchesPage() {
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
-  function cancelEdit() { setEditingId(null); setForm({ name: '', code: '' }); }
+  function cancelEdit() { setEditingId(null); setForm({ name: '', code: '', address: '', phone: '', email: '' }); }
 
   const pager = useRecordPager(rows ?? [], (b) => [
-    b.name, b.code, b.plan_name ?? '', b.subscription_status ?? '', b.is_opened ? 'Opened' : 'Not opened',
+    b.name, b.code, b.address ?? '', b.phone ?? '', b.email ?? '', b.plan_name ?? '', b.subscription_status ?? '', b.is_opened ? 'Opened' : 'Not opened',
     b.is_active ? 'Active branch-active' : 'Inactive branch-inactive',
     currentRates[b.id] ? 'rate-set' : 'rate-not-set',
     currentRates[b.id]?.rate ?? '',
@@ -210,7 +224,7 @@ export default function CompanyBranchesPage() {
   function branchActions(b: Branch) {
     return (
       <>
-        <ActionButton action="edit" onClick={() => { setDetailsId(null); setEditingId(b.id); setForm({ name: b.name, code: b.code }); }}>
+        <ActionButton action="edit" onClick={() => { setDetailsId(null); setEditingId(b.id); setForm({ name: b.name, code: b.code, address: b.address ?? '', phone: b.phone ?? '', email: b.email ?? '' }); }}>
           Edit
         </ActionButton>
         {canSetRate && (
@@ -258,6 +272,18 @@ export default function CompanyBranchesPage() {
             <label>Branch code (used in document numbers)</label>
             <input required value={form.code} onChange={(e) => setForm((f) => ({ ...f, code: e.target.value }))} placeholder="e.g. 02" />
           </div>
+          <div className="gv-field" style={{ marginBottom: 0, flex: '1 1 16rem' }}>
+            <label>Address</label>
+            <input value={form.address} onChange={(e) => setForm((f) => ({ ...f, address: e.target.value }))} placeholder="e.g. Main Bazaar, Gujrat" />
+          </div>
+          <div className="gv-field" style={{ marginBottom: 0 }}>
+            <label>Phone</label>
+            <input type="tel" value={form.phone} onChange={(e) => setForm((f) => ({ ...f, phone: e.target.value }))} placeholder="e.g. 0300 1234567" />
+          </div>
+          <div className="gv-field" style={{ marginBottom: 0 }}>
+            <label>Email</label>
+            <input type="email" value={form.email} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))} placeholder="e.g. branch@example.com" />
+          </div>
           <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? <><VaultWheel size="sm" /> Saving…</> : 'Save changes'}</button>
           <button type="button" className="gv-btn-secondary" onClick={cancelEdit}>Cancel edit</button>
         </form>
@@ -292,6 +318,9 @@ export default function CompanyBranchesPage() {
             criteria={branchCriteria}
             columns={[
               { header: 'Branch', value: (b) => `${b.name} (${b.code})`, width: 26 },
+              { header: 'Address', value: (b) => b.address ?? null, width: 36 },
+              { header: 'Phone', value: (b) => b.phone ?? null, width: 18 },
+              { header: 'Email', value: (b) => b.email ?? null, width: 26 },
               { header: 'Status', value: (b) => (b.is_active ? 'Active' : 'Inactive'), width: 12 },
               { header: 'Opened', value: (b) => (b.is_opened ? 'Opened' : 'Not opened'), width: 14 },
               { header: 'Plan', value: (b) => (b.plan_name ? `${b.plan_name}${b.subscription_status ? ` \u2014 ${subStatusLabel(b.subscription_status)}` : ''}` : 'No plan'), width: 24 },
@@ -311,6 +340,8 @@ export default function CompanyBranchesPage() {
                 <td>
                   <strong>{b.name}</strong>
                   <div className="gv-muted">{b.code}</div>
+                  {b.address && <div className="gv-muted">{b.address}</div>}
+                  {(b.phone || b.email) && <div className="gv-muted">{[b.phone, b.email].filter(Boolean).join(' · ')}</div>}
                 </td>
                 <td>
                   {(
@@ -390,6 +421,9 @@ export default function CompanyBranchesPage() {
                 <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
                   <span><span className="gv-muted">Branch: </span>{detailsBranch.name}</span>
                   <span><span className="gv-muted">Code: </span>{detailsBranch.code}</span>
+                  {detailsBranch.address && <span><span className="gv-muted">Address: </span>{detailsBranch.address}</span>}
+                  {detailsBranch.phone && <span><span className="gv-muted">Phone: </span>{detailsBranch.phone}</span>}
+                  {detailsBranch.email && <span><span className="gv-muted">Email: </span>{detailsBranch.email}</span>}
                   <span><span className="gv-muted">Status: </span>{detailsBranch.is_active ? 'Active' : 'Inactive'}</span>
                   <span><span className="gv-muted">Opened: </span>{detailsBranch.is_opened ? 'Opened' : 'Not opened yet'}</span>
                   <span><span className="gv-muted">Plan: </span>{detailsBranch.plan_name ?? 'No plan'}{detailsBranch.subscription_status ? ` — ${subStatusLabel(detailsBranch.subscription_status)}` : ''}</span>

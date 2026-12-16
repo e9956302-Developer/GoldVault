@@ -26,6 +26,7 @@ export interface FavouritePage {
 export const FAVOURITE_PAGES: FavouritePage[] = [
   { href: '/company', label: 'Dashboard', page_key: 'dashboard' },
   { href: '/parties', label: 'Parties', page_key: 'party_accounts' },
+  { href: '/party-types', label: 'Party Types', page_key: 'party_accounts.types' },
   { href: '/products', label: 'Products', page_key: 'products.products' },
   { href: '/products/categories', label: 'Product Categories', page_key: 'products.categories' },
   { href: '/counters', label: 'Counters', page_key: null },
@@ -120,7 +121,7 @@ const RIGHT_FAMILIES: Record<string, string[]> = {
 };
 
 const MODULES: Record<string, string[]> = {
-  '/parties': ['party_accounts'], '/products': ['products'],
+  '/parties': ['party_accounts'], '/party-types': ['party_accounts'], '/products': ['products'],
   '/products/categories': ['products'], '/gold-cash/receive': ['gold_cash'],
   '/gold-cash/payment': ['gold_cash'], '/visits': ['visits'],
   '/gold-cast': ['gold_cast'], '/gold-cast-jewellery': ['gold_cast_jewellery'],
@@ -184,7 +185,12 @@ export function canOpenFavourite(user: AuthedUser, rawHref: string): boolean {
   }
   if (reportKey) return reportVisible();
 
-  if (href === '/products/categories') {
+  if (href === '/party-types') {
+    if (!rights.some((k) => k.startsWith('parties.types.'))) return false;
+  } else if (href === '/parties') {
+    const party = rights.filter((k) => k.startsWith('parties.') && !k.startsWith('parties.types.'));
+    if (party.length === 0 && !rights.includes('*')) return false;
+  } else if (href === '/products/categories') {
     if (!rights.some((k) => k.startsWith('products.categories.'))) return false;
   } else if (href === '/products') {
     const prod = rights.filter((k) => k.startsWith('products.') && !k.startsWith('products.categories.'));

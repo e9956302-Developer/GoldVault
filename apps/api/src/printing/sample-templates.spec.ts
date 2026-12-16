@@ -5,10 +5,13 @@ import { SAMPLE_TEMPLATES, seedBranchSampleTemplates } from './sample-templates'
 /**
  * REQ-138 acceptance: the migration's SQL copy of the Gold Cast sample must
  * be byte-identical to the service constant (single source of truth), and
- * the seeding function must be idempotent under the skip rule.
+ * the seeding function must be idempotent under the skip rule. The current
+ * copy lives in 0060 (professional print frame replaced the sample's own
+ * head/foot, 16 Dec 2026); 0035 holds the superseded original the 0060
+ * upgrade matches on.
  */
 describe('sample templates (REQ-138)', () => {
-  const sql = readFileSync(join(__dirname, '../../../../db/migrations/0035_branch_print_templates.sql'), 'utf8');
+  const sql = readFileSync(join(__dirname, '../../../../db/migrations/0060_contact_fields.sql'), 'utf8');
 
   it('migration SQL copy is byte-identical to the service constant', () => {
     const html = sql.split('$gvhtml$')[1];

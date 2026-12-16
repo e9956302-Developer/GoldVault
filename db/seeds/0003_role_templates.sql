@@ -15,7 +15,7 @@ SELECT NULL, 'Technician' WHERE NOT EXISTS (SELECT 1 FROM roles WHERE company_id
 -- override and workshop loss-charging — those stay with the Owner by default.
 INSERT INTO role_rights (role_id, right_key)
 SELECT r.id, k FROM roles r, unnest(ARRAY[
-  'parties.view','parties.manage','products.view','products.manage','products.categories.view','products.categories.manage','counters.view','counters.manage','counters.verify','openings.view','openings.manage','openings.post',
+  'parties.view','parties.manage','parties.types.view','parties.types.manage','products.view','products.manage','products.categories.view','products.categories.manage','counters.view','counters.manage','counters.verify','openings.view','openings.manage','openings.post',
   'company_admin.view','company_admin.manage','dashboard.view','attachments.upload','crm.view','crm.manage','crm.send','sharing.share',
   'gold_cash.receive.create','gold_cash.receive.post','gold_cash.receive.return',
   'gold_cash.payment.create','gold_cash.payment.post','gold_cash.payment.return',
@@ -43,7 +43,7 @@ ON CONFLICT DO NOTHING;
 -- Cashier: counter work only — no returns, no masters beyond parties lookup.
 INSERT INTO role_rights (role_id, right_key)
 SELECT r.id, k FROM roles r, unnest(ARRAY[
-  'parties.view','parties.manage','attachments.upload','gold_rate.view',
+  'parties.view','parties.manage','parties.types.view','parties.types.manage','attachments.upload','gold_rate.view',
   'gold_cash.receive.create','gold_cash.receive.post',
   'gold_cash.payment.create','gold_cash.payment.post',
   'ready_made_sales.create','ready_made_sales.post','ready_made_sales.tag',

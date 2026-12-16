@@ -5,6 +5,7 @@ import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthedUser } from '../auth/auth.types';
 import { NotificationsService, NotificationRow } from '../notifications/notifications.service';
+import { contactUpdates } from '../common/contact-fields';
 
 /**
  * Company lifecycle (admin batch SB1; closes CRUD-audit gap 3 — companies
@@ -53,6 +54,7 @@ export class AdminLifecycleService {
     this.requirePlatform(user);
     const companies = await this.db.platformQuery(
       `SELECT c.id, c.name, c.status, c.code, c.software_name, c.tagline, c.receipt_footer,
+              c.address, c.phone, c.email, c.website,
               c.logo_attachment_id, c.created_at, c.default_plan_id,
               dp.name AS default_plan_name
          FROM companies c
@@ -75,7 +77,7 @@ export class AdminLifecycleService {
     const subscription = subs[0] ?? null;
 
     const branchRows = await this.db.platformQuery(
-      `SELECT b.id, b.name, b.code, b.is_opened, b.is_active, b.created_at,
+      `SELECT b.id, b.name, b.code, b.address, b.phone, b.email, b.is_opened, b.is_active, b.created_at,
               bs.id AS sub_id, bs.status AS sub_status, bs.plan_id AS sub_plan_id,
               bs.starts_on AS sub_starts_on, bs.trial_ends_on AS sub_trial_ends_on,
               bs.current_period_start AS sub_period_start,
@@ -94,6 +96,9 @@ export class AdminLifecycleService {
       id: b.id,
       name: b.name,
       code: b.code,
+      address: b.address ?? null,
+      phone: b.phone ?? null,
+      email: b.email ?? null,
       is_opened: b.is_opened,
       is_active: b.is_active,
       created_at: b.created_at,
@@ -208,12 +213,17 @@ export class AdminLifecycleService {
   async updateCompany(
     user: AuthedUser,
     companyId: string,
-    dto: { name?: string; code?: string | null; softwareName?: string | null; tagline?: string | null; receiptFooter?: string | null },
+    dto: {
+      name?: string; code?: string | null; softwareName?: string | null; tagline?: string | null;
+      receiptFooter?: string | null;
+      address?: string | null; phone?: string | null; email?: string | null; website?: string | null;
+    },
   ) {
     this.requirePlatform(user);
+    const contacts = contactUpdates(dto, ['address', 'phone', 'email', 'website']);
     return this.db.withTransaction(async (client) => {
       const cur = await client.query(
-        `SELECT id, name, code, software_name, tagline, receipt_footer
+        `SELECT id, name, code, software_name, tagline, receipt_footer, address, phone, email, website
            FROM companies WHERE id = $1 AND deleted_at IS NULL`,
         [companyId],
       );
@@ -225,18 +235,24 @@ export class AdminLifecycleService {
         software_name: dto.softwareName !== undefined ? dto.softwareName : before.software_name,
         tagline: dto.tagline !== undefined ? dto.tagline : before.tagline,
         receipt_footer: dto.receiptFooter !== undefined ? dto.receiptFooter : before.receipt_footer,
+        address: contacts.address !== undefined ? contacts.address : before.address ?? null,
+        phone: contacts.phone !== undefined ? contacts.phone : before.phone ?? null,
+        email: contacts.email !== undefined ? contacts.email : before.email ?? null,
+        website: contacts.website !== undefined ? contacts.website : before.website ?? null,
       };
       await client.query(
-        `UPDATE companies SET name = $2, code = $3, software_name = $4, tagline = $5, receipt_footer = $6
+        `UPDATE companies SET name = $2, code = $3, software_name = $4, tagline = $5, receipt_footer = $6,
+                address = $7, phone = $8, email = $9, website = $10
           WHERE id = $1`,
-        [companyId, after.name, after.code, after.software_name, after.tagline, after.receipt_footer],
+        [companyId, after.name, after.code, after.software_name, after.tagline, after.receipt_footer,
+         after.address, after.phone, after.email, after.website],
       );
       await this.audit.logDiff(
         client,
         { companyId, employeeId: user.employeeId, entityTable: 'companies', entityId: companyId },
         before,
         after,
-        ['name', 'code', 'software_name', 'tagline', 'receipt_footer'],
+        ['name', 'code', 'software_name', 'tagline', 'receipt_footer', 'address', 'phone', 'email', 'website'],
       );
       return { ok: true, company: { id: companyId, ...after } };
     });

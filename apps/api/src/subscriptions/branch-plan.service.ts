@@ -7,6 +7,7 @@ import { NotificationsService, NotificationRow } from '../notifications/notifica
 import { computeBranchPlanTerms, round2 } from './branch-plan-terms';
 import { deriveBranchStatus, isoDay, BranchSubRow } from './subscription-status';
 import { seedBranchSampleTemplates } from '../printing/sample-templates';
+import { contactUpdates } from '../common/contact-fields';
 
 export interface BranchPlanResult {
   branchId: string;
@@ -456,13 +457,14 @@ export class BranchPlanService {
   async createBranchForCompany(
     user: AuthedUser,
     companyId: string,
-    dto: { name: string; code: string; planId?: string },
+    dto: { name: string; code: string; planId?: string; address?: string | null; phone?: string | null; email?: string | null },
   ) {
     this.requirePlatform(user);
     const name = dto.name?.trim();
     const code = dto.code?.trim();
     if (!name) throw new BadRequestException('Branch name is required');
     if (!code) throw new BadRequestException('Branch code is required');
+    const contacts = contactUpdates(dto, ['address', 'phone', 'email']);
     let noteRows: NotificationRow[] = [];
     const result = await this.db.withTransaction(async (client) => {
       const comp = await client.query(
@@ -474,8 +476,8 @@ export class BranchPlanService {
       let res: any;
       try {
         res = await client.query(
-          'INSERT INTO branches (company_id, name, code) VALUES ($1,$2,$3) RETURNING id',
-          [companyId, name, code],
+          'INSERT INTO branches (company_id, name, code, address, phone, email) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id',
+          [companyId, name, code, contacts.address ?? null, contacts.phone ?? null, contacts.email ?? null],
         );
       } catch (err: any) {
         if (err?.code === '23505') throw new ConflictException(`A branch with code "${code}" already exists in this company`);
@@ -502,7 +504,11 @@ export class BranchPlanService {
           periodEnd: assigned.result.periodEnd,
         };
       }
-      return { id: branchId, name, code, subscription };
+      return {
+        id: branchId, name, code,
+        address: contacts.address ?? null, phone: contacts.phone ?? null, email: contacts.email ?? null,
+        subscription,
+      };
     });
     await this.notifications.emit(noteRows);
     return result;
@@ -518,7 +524,7 @@ export class BranchPlanService {
       throw new BadRequestException('companyId is not a valid company id');
     }
     const rows = await this.db.platformQuery(
-      `SELECT b.id, b.name, b.code, b.is_active, b.is_opened, b.created_at,
+      `SELECT b.id, b.name, b.code, b.address, b.phone, b.email, b.is_active, b.is_opened, b.created_at,
               b.deleted_at, b.deleted_by, b.delete_reason,
               c.id AS company_id, c.name AS company_name, c.default_plan_id AS company_default_plan_id,
               (b.id = (SELECT fb.id FROM branches fb
@@ -554,6 +560,7 @@ export class BranchPlanService {
     const today = this.today();
     return rows.map((r: any) => ({
       id: r.id, name: r.name, code: r.code,
+      address: r.address ?? null, phone: r.phone ?? null, email: r.email ?? null,
       isActive: r.is_active, isOpened: r.is_opened, createdAt: r.created_at,
       deletedAt: r.deleted_at, deletedBy: r.deleted_by, deleteReason: r.delete_reason,
       companyId: r.company_id, companyName: r.company_name,
@@ -603,10 +610,10 @@ export class BranchPlanService {
   async updateAdminBranch(
     user: AuthedUser,
     branchId: string,
-    dto: { name?: string; code?: string; isActive?: boolean },
+    dto: { name?: string; code?: string; isActive?: boolean; address?: string | null; phone?: string | null; email?: string | null },
   ) {
     this.requirePlatform(user);
-    const updates: Record<string, unknown> = {};
+    const updates: Record<string, unknown> = { ...contactUpdates(dto, ['address', 'phone', 'email']) };
     if (dto.name !== undefined) {
       if (!dto.name.trim()) throw new BadRequestException('Branch name is required');
       updates.name = dto.name.trim();
@@ -622,6 +629,7 @@ export class BranchPlanService {
       if (fields.length === 0) {
         return {
           id: before.id, companyId: before.company_id, name: before.name, code: before.code,
+          address: before.address ?? null, phone: before.phone ?? null, email: before.email ?? null,
           isActive: before.is_active, isOpened: before.is_opened, changed: [] as string[],
         };
       }
@@ -646,6 +654,7 @@ export class BranchPlanService {
       );
       return {
         id: after.id, companyId: after.company_id, name: after.name, code: after.code,
+        address: after.address ?? null, phone: after.phone ?? null, email: after.email ?? null,
         isActive: after.is_active, isOpened: after.is_opened, changed: fields,
       };
     });

@@ -126,6 +126,7 @@ SELECT pm.plan_id, pairs.page_key
     ('ready_made_sales', 'ready_made_sales.stock_items'),
     ('inter_branch_transfer', 'inter_branch_transfer'),
     ('party_accounts', 'party_accounts'),
+    ('party_accounts', 'party_accounts.types'),
     ('counter_transfer', 'counter_transfer'),
     ('melting_refining', 'melting_refining'),
     ('repair_jobs', 'repair_jobs'),

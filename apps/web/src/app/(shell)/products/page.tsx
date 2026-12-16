@@ -408,7 +408,7 @@ export default function ProductsPage() {
           ]}
         />
         </div>
-        <div className="gv-table-wrap">
+        <div className="gv-table-wrap gv-actions-single-row">
         <table className="gv-table" style={{ width: '100%' }}>
           <thead><tr><th>Product</th><th className="gv-num">Impurity</th><th className="gv-num">Waste /10g</th><th className="gv-num">Labour /g</th><th className="gv-num">Stock</th><th>Action</th></tr></thead>
           <tbody>

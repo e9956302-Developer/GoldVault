@@ -62,6 +62,7 @@ export default function PartyLedgerPage() {
   ].join(' '));
 
   const criteria = [
+    'All branches',
     ledger ? `Party: ${ledger.party.name}` : '',
     ledger ? `From: ${fmtDate(ledger.from)}` : '',
     ledger ? `To: ${fmtDate(ledger.to)}` : '',

@@ -1034,7 +1034,12 @@ export default function LandingPage() {
 
       <header className="gv-lp-header" ref={headerRef}>
         <div className="gv-lp-header-row">
-          <a href="#top" className="gv-lp-brand" aria-label="GoldVault — back to top">GoldVault</a>
+          <a href="#top" className="gv-lp-brand" aria-label="GoldVault — Every gram. Every rupee. Accounted. — back to top">
+            <span className="gv-brand-text">
+              <span>GoldVault</span>
+              <span className="gv-tagline">Every gram. Every rupee. Accounted.</span>
+            </span>
+          </a>
           <nav className="gv-lp-nav" aria-label="Landing">
             {NAV_LINKS.map(([label, hash]) => (
               <a key={hash} href={hash}>{label}</a>
@@ -1308,7 +1313,10 @@ export default function LandingPage() {
       {/* Module 13 — Footer */}
       <footer style={{ borderTop: '1px solid var(--gv-line)', background: 'var(--gv-surface)' }}>
         <div style={{ ...wrap, paddingTop: '1.25rem', paddingBottom: '1.25rem', display: 'flex', gap: '1.25rem', flexWrap: 'wrap', alignItems: 'center' }}>
-          <span style={{ fontWeight: 600, color: 'var(--gv-ink)' }}>GoldVault</span>
+          <span className="gv-brand-text">
+            <span style={{ fontWeight: 600, color: 'var(--gv-ink)' }}>GoldVault</span>
+            <span className="gv-tagline">Every gram. Every rupee. Accounted.</span>
+          </span>
           <a href="#top">Back to top</a>
           <a href="#screens">Modules</a>
           <a href="#plans">Plans</a>

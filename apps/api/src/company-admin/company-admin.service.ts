@@ -7,6 +7,7 @@ import { requireRight, moduleForRight, computeEffectiveRights, expandPermissionS
 import { assertReferencesLive, refs } from '../posting/deleted-reference.guard';
 import { NotificationsService, NotificationRow } from '../notifications/notifications.service';
 import { deriveBranchStatus, BranchSubRow } from '../subscriptions/subscription-status';
+import { contactUpdates } from '../common/contact-fields';
 
 const MANAGE = 'company_admin.manage';
 
@@ -129,7 +130,8 @@ export class CompanyAdminService {
   async listBranches(user: AuthedUser, deleted = false) {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
-        `SELECT branches.id, branches.name, branches.code, branches.is_opened, branches.is_active,
+        `SELECT branches.id, branches.name, branches.code, branches.address, branches.phone, branches.email,
+                branches.is_opened, branches.is_active,
                 branches.deleted_at, branches.delete_reason,
                 (SELECT COUNT(*)::int FROM cash_counters cc
                   WHERE cc.branch_id = branches.id AND cc.deleted_at IS NULL) AS counter_count,
@@ -164,16 +166,27 @@ export class CompanyAdminService {
     });
   }
 
-  async updateBranch(user: AuthedUser, id: string, dto: { name?: string; code?: string }) {
+  async updateBranch(
+    user: AuthedUser, id: string,
+    dto: { name?: string; code?: string; address?: string | null; phone?: string | null; email?: string | null },
+  ) {
     requireRight(user, MANAGE);
+    // Contact fields (0060): optional, blank clears to NULL; validated
+    // before the transaction so a bad value saves nothing.
+    const contacts = contactUpdates(dto, ['address', 'phone', 'email']);
     return this.db.withTenant(user.companyId, async (client) => {
       const before = await client.query('SELECT * FROM branches WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [id, user.companyId]);
       if (!before.rows[0]) throw new NotFoundException('Branch not found');
-      const fields = ['name', 'code'].filter((f) => (dto as any)[f] !== undefined);
+      const updates: Record<string, string | null> = { ...contacts };
+      for (const f of ['name', 'code'] as const) {
+        if (dto[f] !== undefined) updates[f] = dto[f]!.trim();
+      }
+      const fields = Object.keys(updates);
       if (fields.length === 0) return { ok: true, changed: [] };
       const sets = fields.map((f, i) => `${f} = $${i + 2}`).join(', ');
       try {
-        await client.query(`UPDATE branches SET ${sets} WHERE id = $1`, [id, ...fields.map((f) => (dto as any)[f].trim())]);
+        await client.query(`UPDATE branches SET ${sets} WHERE id = $1 AND company_id = $${fields.length + 2}`,
+          [id, ...fields.map((f) => updates[f]), user.companyId]);
       } catch (err: any) {
         if (err?.code === '23505') throw new ConflictException('A branch with this code already exists in this company');
         throw err;

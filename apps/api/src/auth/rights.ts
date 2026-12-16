@@ -313,7 +313,7 @@ export function assertPanelAccess(user: AuthedUser, method: string, rawPath: str
   if (path.startsWith('reports/') || path === 'reports') return;
   if (path.startsWith('gold-rates')) return;
   if (path === 'crm/owner-summary' && verb === 'GET') return;
-  if (['parties', 'products', 'product-categories'].some((p) => path === p || path.startsWith(`${p}/`))) {
+  if (['parties', 'party-types', 'products', 'product-categories'].some((p) => path === p || path.startsWith(`${p}/`))) {
     if (owner && verb !== 'GET') refuseOperation();
     return;
   }
@@ -353,6 +353,9 @@ const ROUTE_RIGHT_PREFIX: Record<string, string> = {
   transfers: 'inter_branch_transfer', 'counter-transfers': 'counter_transfer',
   melting: 'melting_refining', repairs: 'repair_jobs', workshop: 'workshop',
   parties: 'parties', products: 'products',
+  // Party Types are a separate page (owner, 16 Dec 2026): writes need
+  // parties.types.<action>, not parties rights.
+  'party-types': 'parties.types',
   // Categories are a separate page (owner, 15 Dec 2026): writes need
   // products.categories.<action>, not products rights.
   'product-categories': 'products.categories',
@@ -433,6 +436,14 @@ export function assertActionAccess(user: AuthedUser, method: string, rawPath: st
     throw new ForbiddenException('Missing right: products.categories.view');
   }
   if (right === 'products.categories.view' && hasRight(user, 'products.view')) return;
+  // Party Types picker: the live type list loads the party form, so
+  // parties.view / parties.manage alone may read it — that does not
+  // grant Party Types management, and the deleted list stays
+  // parties.types.view (service-enforced too).
+  const [typesPath, typesQuery = ''] = rawPath.replace(/^\/api\//, '').replace(/^\//, '').split('?');
+  if (right === 'parties.types.view' && typesPath === 'party-types'
+    && !/(^|&)deleted=(1|true)(&|$)/.test(typesQuery)
+    && (hasRight(user, 'parties.view') || hasRight(user, 'parties.manage'))) return;
   // Picker mode (owner plan 16 Dec 2026): dropdown fields only, usable
   // with any transaction right; full lists stay behind master View.
   const [pathOnly, query = ''] = rawPath.replace(/^\/api\//, '').replace(/^\//, '').split('?');

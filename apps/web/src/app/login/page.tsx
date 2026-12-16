@@ -76,7 +76,10 @@ export default function LoginPage() {
         <span className="gv-auth-visual-brand">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/brand/icon-192.webp" alt="" width={192} height={192} />
-          GoldVault
+          <span className="gv-brand-text">
+            <span>GoldVault</span>
+            <span className="gv-tagline">Every gram. Every rupee. Accounted.</span>
+          </span>
         </span>
       </div>
       <div className="gv-auth-pane">
@@ -85,7 +88,10 @@ export default function LoginPage() {
         <div className="gv-auth-brandline">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/brand/icon-192.webp" alt="" width={192} height={192} />
-          <h1>GoldVault</h1>
+          <span className="gv-brand-text">
+            <h1>GoldVault</h1>
+            <span className="gv-tagline">Every gram. Every rupee. Accounted.</span>
+          </span>
         </div>
         <div className="gv-field">
           <label htmlFor="email">Email</label>

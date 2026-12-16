@@ -1,7 +1,11 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
+import { StorageService } from '../attachments/storage.service';
 import { renderTemplate, wrapDocument } from './template.util';
+import {
+  buildPrintFooter, buildPrintHeader, formatGeneratedAt, frameInfoFromRecord, printFrameCss,
+} from './print-frame';
 import { SAMPLE_TEMPLATES } from './sample-templates';
 import { dAdd, dSub } from '../posting/dec';
 import { AuthedUser } from '../auth/auth.types';
@@ -79,7 +83,13 @@ export const PRINT_DOC_TYPES = [...Object.keys(VOUCHER_TABLES), 'payslip', 'visi
 
 @Injectable()
 export class PrintingService {
-  constructor(private readonly db: DbService, private readonly audit: AuditService) {}
+  constructor(
+    private readonly db: DbService,
+    private readonly audit: AuditService,
+    // Optional so unit tests can construct the service without storage;
+    // without it the frame simply omits the logo.
+    @Optional() private readonly storage?: StorageService,
+  ) {}
 
   private ctx(user: AuthedUser) {
     return {
@@ -236,23 +246,77 @@ export class PrintingService {
   }
 
   // ---------------- Voucher data ----------------
-  private async voucherData(client: any, companyId: string, docType: string, docId: string) {
-    const company = await client.query('SELECT name, code, tagline, receipt_footer, software_name FROM companies WHERE id = $1', [companyId]);
+
+  /** Company logo as an embedded data URI for the print frame (and for
+   *  templates via {{company_logo_data_uri}}). Tenant-scoped exactly like
+   *  CompanyLogoService.download: only this company's live logo row
+   *  counts. Any failure (no logo, missing file, oversize) reads as "no
+   *  logo" — a receipt must never break or show a broken image. */
+  private async logoDataUri(client: any, companyId: string): Promise<string | null> {
+    if (!this.storage) return null;
+    try {
+      const res = await client.query(
+        `SELECT a.storage_key, a.mime_type
+           FROM companies c
+           JOIN attachments a ON a.id = c.logo_attachment_id
+          WHERE c.id = $1 AND a.company_id = c.id
+            AND a.entity_table = 'companies' AND a.entity_id = c.id
+            AND a.kind = 'logo' AND a.deleted_at IS NULL`,
+        [companyId],
+      );
+      const meta = res.rows[0];
+      if (!meta || !['image/png', 'image/jpeg', 'image/webp'].includes(meta.mime_type)) return null;
+      const data = await this.storage.get(meta.storage_key);
+      if (!data?.length || data.length > 2 * 1024 * 1024) return null;
+      return `data:${meta.mime_type};base64,${data.toString('base64')}`;
+    } catch {
+      return null;
+    }
+  }
+
+  private async voucherData(client: any, companyId: string, docType: string, docId: string, user?: AuthedUser) {
+    const company = await client.query(
+      'SELECT name, code, tagline, receipt_footer, software_name, address, phone, email, website FROM companies WHERE id = $1',
+      [companyId]);
+    const co = company.rows[0] ?? {};
+    // Professional frame fields (owner, 16 Dec 2026), available to the
+    // injected header/footer AND to templates as placeholders.
+    let generatedBy: string | null = null;
+    let generatedByDesignation: string | null = null;
+    if (user?.employeeId) {
+      const me = await client.query(
+        'SELECT full_name, designation FROM employees WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL',
+        [user.employeeId, companyId]);
+      generatedBy = me.rows[0]?.full_name ?? null;
+      generatedByDesignation = me.rows[0]?.designation ?? null;
+    }
+    const frameFields = {
+      company_name: co.name, company_code: co.code, company_tagline: co.tagline,
+      company_receipt_footer: co.receipt_footer, company_software_name: co.software_name,
+      company_address: co.address ?? null, company_phone: co.phone ?? null,
+      company_email: co.email ?? null, company_website: co.website ?? null,
+      company_logo_data_uri: await this.logoDataUri(client, companyId),
+      generated_by: generatedBy, generated_by_designation: generatedByDesignation,
+      generated_at: formatGeneratedAt(new Date()),
+    };
     if (docType === 'payslip') {
       const res = await client.query(
         `SELECT l.*, e.full_name AS employee_name, e.designation, d.month, d.company_doc_no, d.branch_serial_no,
-                b.name AS branch_name
+                d.branch_id, b.name AS branch_name, b.code AS branch_code,
+                b.address AS branch_address, b.phone AS branch_phone, b.email AS branch_email
            FROM payroll_lines l
            JOIN employees e ON e.id = l.employee_id AND e.company_id = $2
            JOIN payroll_documents d ON d.id = l.payroll_id AND d.company_id = $2
            JOIN branches b ON b.id = d.branch_id AND b.company_id = $2
           WHERE l.id = $1`, [docId, companyId]);
       if (!res.rows[0]) throw new NotFoundException('Payslip line not found');
-      return { company_name: company.rows[0].name, company_code: company.rows[0].code, company_tagline: company.rows[0].tagline, company_receipt_footer: company.rows[0].receipt_footer, company_software_name: company.rows[0].software_name, ...res.rows[0], lines: [] };
+      return { ...res.rows[0], ...frameFields, lines: [] };
     }
     if (docType === 'visit_summary') {
       const res = await client.query(
-        `SELECT v.*, p.name AS party_name, p.mobile AS party_mobile, b.name AS branch_name
+        `SELECT v.*, p.name AS party_name, p.mobile AS party_mobile, b.name AS branch_name,
+                b.code AS branch_code, b.address AS branch_address,
+                b.phone AS branch_phone, b.email AS branch_email
            FROM customer_visits v
            JOIN parties p ON p.id = v.party_id AND p.company_id = v.company_id
            JOIN branches b ON b.id = v.branch_id AND b.company_id = v.company_id
@@ -262,12 +326,8 @@ export class PrintingService {
       const v = res.rows[0];
       const { entries, totals } = await loadVisitEntries(client, companyId, v);
       return {
-        company_name: company.rows[0].name, company_code: company.rows[0].code,
-        company_tagline: company.rows[0].tagline,
-        company_receipt_footer: company.rows[0].receipt_footer,
-        company_software_name: company.rows[0].software_name,
         doc_no: v.visit_no, branch_serial: v.branch_serial_no,
-        doc_date: v.visit_date, ...v, ...totals, lines: entries, in_lines: [],
+        doc_date: v.visit_date, ...v, ...totals, ...frameFields, lines: entries, in_lines: [],
       };
     }
     const cfg = VOUCHER_TABLES[docType];
@@ -275,7 +335,8 @@ export class PrintingService {
     const head = await client.query(
       `SELECT d.*,
               ${cfg.party === false ? 'NULL AS party_name, NULL AS party_mobile' : 'p.name AS party_name, p.mobile AS party_mobile'},
-              b.name AS branch_name${cfg.branchViaJob ? ', j.branch_id AS branch_id' : cfg.branchCol ? `, d.${cfg.branchCol} AS branch_id` : ''}${cfg.extraSelect ? `, ${cfg.extraSelect}` : ''},
+              b.name AS branch_name, b.code AS branch_code,
+              b.address AS branch_address, b.phone AS branch_phone, b.email AS branch_email${cfg.branchViaJob ? ', j.branch_id AS branch_id' : cfg.branchCol ? `, d.${cfg.branchCol} AS branch_id` : ''}${cfg.extraSelect ? `, ${cfg.extraSelect}` : ''},
               ${cfg.karigar ? 'ke.full_name AS karigar_name, kp.name AS karigar_party_name' : 'NULL AS karigar_name, NULL AS karigar_party_name'}
          FROM ${cfg.head} d
          ${cfg.party === false ? '' : 'LEFT JOIN parties p ON p.id = d.party_id AND p.company_id = $2'}
@@ -315,12 +376,9 @@ export class PrintingService {
     }
     const h = head.rows[0];
     const data: any = {
-      company_name: company.rows[0].name, company_code: company.rows[0].code,
-      company_tagline: company.rows[0].tagline, company_receipt_footer: company.rows[0].receipt_footer,
-      company_software_name: company.rows[0].software_name,
       doc_no: h.company_doc_no, branch_serial: h.branch_serial_no,
       doc_date: h.doc_date ?? h.return_date,
-      ...h, lines, in_lines: inLines,
+      ...h, ...frameFields, lines, in_lines: inLines,
     };
     if (docType === 'gold_cast') {
       // REQ-138 print-data additions for the sample receipt design: line
@@ -367,10 +425,21 @@ export class PrintingService {
    *  (figures never recomputed) plus the resolved template — branch copy
    *  first, company-wide fallback, platform default last. Resolution is
    *  read-only: a customised branch template is never overwritten here. */
+  /** The standard professional header/footer for one render. */
+  private frame(docType: string, record: any, paperSize: string) {
+    const info = frameInfoFromRecord(docType, record, new Date());
+    if (record?.generated_at) info.generatedAt = record.generated_at;
+    return {
+      headerHtml: buildPrintHeader(info, paperSize),
+      footerHtml: buildPrintFooter(info, paperSize),
+      css: printFrameCss(info, paperSize),
+    };
+  }
+
   async printData(user: AuthedUser, docType: string, docId: string) {
     this.assertPrintRight(user, docType);
     return this.db.withTenant(user.companyId, async (client) => {
-      const record = await this.voucherData(client, user.companyId, docType, docId);
+      const record = await this.voucherData(client, user.companyId, docType, docId, user);
       this.assertGoldCashPrintRight(user, docType, record);
       const t = await this.resolveTemplate(client, user.companyId, docType,
         docType === 'payslip' ? null : (record as any).branch_id ?? null);
@@ -383,7 +452,7 @@ export class PrintingService {
           html_body: t.html_body, css: t.css, scope: t._scope,
           company_id: t.company_id, branch_id: t.branch_id ?? null,
         },
-        html: wrapDocument(body, t.css, t.paper_size),
+        html: wrapDocument(body, t.css, t.paper_size, this.frame(docType, record, t.paper_size)),
       };
     });
   }
@@ -404,12 +473,15 @@ export class PrintingService {
   async renderVoucher(user: AuthedUser, docType: string, docId: string) {
     this.assertPrintRight(user, docType);
     return this.db.withTenant(user.companyId, async (client) => {
-      const data = await this.voucherData(client, user.companyId, docType, docId);
+      const data = await this.voucherData(client, user.companyId, docType, docId, user);
       this.assertGoldCashPrintRight(user, docType, data);
       const template = await this.resolveTemplate(client, user.companyId, docType,
         docType === 'payslip' ? null : (data as any).branch_id ?? null);
       const body = renderTemplate(template.html_body, data);
-      return { html: wrapDocument(body, template.css, template.paper_size), templateId: template.id, paperSize: template.paper_size };
+      return {
+        html: wrapDocument(body, template.css, template.paper_size, this.frame(docType, data, template.paper_size)),
+        templateId: template.id, paperSize: template.paper_size,
+      };
     });
   }
 

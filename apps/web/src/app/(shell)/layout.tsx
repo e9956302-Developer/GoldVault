@@ -35,6 +35,7 @@ const MAX_FAVOURITES = 8;
 const NAV_ICON_PATHS: Record<string, ReactNode> = {
   '/company': <><rect x="3" y="3" width="18" height="18" rx="2" /><path d="M3 9h18" /><path d="M9 21V9" /></>,
   '/parties': <><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20c.8-3.2 3.4-5 6.5-5s5.7 1.8 6.5 5" /><path d="M16 5.2a3.5 3.5 0 0 1 0 5.9" /><path d="M17.8 15.3c2 .7 3.3 2.3 3.7 4.7" /></>,
+  '/party-types': <><circle cx="8" cy="8" r="3.2" /><path d="M2.8 20c.7-3 2.7-4.6 5.2-4.6" /><path d="M14.5 5.5H21M14.5 11H21M14.5 16.5h4" /></>,
   '/products': <><path d="M12.6 2.6 21.4 11.4a2 2 0 0 1 0 2.8l-7.2 7.2a2 2 0 0 1-2.8 0L2.6 12.6A2 2 0 0 1 2 11.2V4a2 2 0 0 1 2-2h7.2a2 2 0 0 1 1.4.6Z" /><circle cx="7.5" cy="7.5" r="1" fill="currentColor" /></>,
   '/products/categories': <><path d="M4 6h16M4 12h16M4 18h10" /><circle cx="19" cy="18" r="2.2" /></>,
   '/counters': <><rect x="2.5" y="6" width="19" height="12" rx="2" /><circle cx="12" cy="12" r="2.6" /><path d="M6 12h.01M18 12h.01" /></>,
@@ -359,6 +360,7 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
       title: 'Masters',
       links: [
         ['/parties', 'Parties'],
+        ['/party-types', 'Party Types'],
         ['/products', 'Products'],
         ['/products/categories', 'Product Categories'],
         ['/counters', 'Counters'],
@@ -491,6 +493,18 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
     const reportPage = REPORT_PAGES.find((p) => p.href === href);
     if (reportPage) return reportPageVisible(reportPage);
     if (href === '/reports') return REPORT_PAGES.some(reportPageVisible);
+    // Parties / Party Types are separate pages with separate grants:
+    // Party Types needs its own parties.types.* right; Parties needs
+    // a parties right that is not a types right (legacy parties.use/
+    // manage/create still open Parties). Module cut below (the
+    // party_accounts module, as for /parties) applies to both.
+    if (href === '/party-types') {
+      if (!(myRights ?? []).includes('*')
+        && !(myRights ?? []).some((k) => k.startsWith('parties.types.'))) return false;
+    } else if (href === '/parties') {
+      const partyRights = (myRights ?? []).filter((k) => k.startsWith('parties.') && !k.startsWith('parties.types.'));
+      if (!(myRights ?? []).includes('*') && partyRights.length === 0) return false;
+    }
     // Products / Product Categories are separate pages with separate
     // grants (owner, 15 Dec 2026): Categories needs its own
     // products.categories.* right; Products needs a products right
@@ -516,7 +530,7 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
       if (!own && !legacy) return false;
     }
     const fam: Record<string, string[]> = {
-      '/parties': ['parties'], '/counters': ['counters'], '/openings': ['openings'], '/visits': ['visits'],
+      '/parties': ['parties'], '/party-types': ['parties.types'], '/counters': ['counters'], '/openings': ['openings'], '/visits': ['visits'],
       '/gold-cash/receive': ['gold_cash'], '/gold-cash/payment': ['gold_cash'], '/gold-cast': ['gold_cast'], '/gold-cast-jewellery': ['gold_cast_jewellery'],
       '/jewellery-order': ['jewellery_order'], '/jewellery-receive': ['jewellery_receive'],
       '/old-gold-purchase': ['old_gold_purchase'], '/sales': ['ready_made_sales'], '/expenses': ['expenses'],
@@ -536,7 +550,7 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
     const mods = me?.modules ?? [];
     if (myRights !== null && mods.length > 0) {
       const modMap: Record<string, string[]> = {
-        '/parties': ['party_accounts'], '/products': ['products'], '/products/categories': ['products'],
+        '/parties': ['party_accounts'], '/party-types': ['party_accounts'], '/products': ['products'], '/products/categories': ['products'],
         '/visits': ['gold_cast', 'gold_cast_jewellery', 'gold_cash', 'jewellery_order', 'ready_made_sales'],
         '/gold-cash/receive': ['gold_cash'], '/gold-cash/payment': ['gold_cash'], '/gold-cast': ['gold_cast'], '/gold-cast-jewellery': ['gold_cast_jewellery'],
         '/jewellery-order': ['jewellery_order'], '/jewellery-receive': ['jewellery_receive'],
@@ -688,7 +702,12 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
         >
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img className="gv-header-brand-icon" src="/brand/icon-192.webp" alt="" width={192} height={192} />
-          <span className="gv-header-brand-name">{profile.company?.software_name || 'GoldVault'}</span>
+          <span className="gv-brand-text">
+            <span className="gv-header-brand-name">{profile.company?.software_name || 'GoldVault'}</span>
+            {!profile.company?.software_name && (
+              <span className="gv-tagline">Every gram. Every rupee. Accounted.</span>
+            )}
+          </span>
         </span>
         <span className="gv-header-sep" aria-hidden="true">·</span>
         <h1 className="gv-page-name" title={pageName}>{pageName}</h1>
@@ -723,7 +742,12 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
             <span className="gv-nav-drawer-brand">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img className="gv-nav-brand-icon" src="/brand/icon-192.webp" alt="" width={192} height={192} />
-              <span className="gv-brand">{profile.company?.software_name || 'GoldVault'}</span>
+              <span className="gv-brand-text">
+                <span className="gv-brand">{profile.company?.software_name || 'GoldVault'}</span>
+                {!profile.company?.software_name && (
+                  <span className="gv-tagline">Every gram. Every rupee. Accounted.</span>
+                )}
+              </span>
             </span>
             <button
               ref={drawerCloseRef}

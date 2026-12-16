@@ -17,6 +17,7 @@ import { NumericInput } from '@/components/numeric-input';
 import { SearchSelect } from '@/components/search-select';
 import { numericFieldErrors } from '@/lib/numeric';
 import { VaultWheel } from '@/components/vault-wheel';
+import { formEnterChain } from '@/components/use-page-shortcuts';
 
 // SaaS Admin portal — Branches (owner plan, 11 Dec 2026): the single
 // home for adding/editing/deleting/suspending a branch against a
@@ -48,6 +49,9 @@ interface AdminBranch {
   createdAt: string;
   deletedAt: string | null;
   deleteReason: string | null;
+  address?: string | null;
+  phone?: string | null;
+  email?: string | null;
   companyId: string;
   companyName: string;
   companyDefaultPlanId: string | null;
@@ -125,6 +129,9 @@ export default function AdminBranchesPage() {
   // Create form.
   const [createCompanyId, setCreateCompanyId] = useState('');
   const [createName, setCreateName] = useState('');
+  const [createAddress, setCreateAddress] = useState('');
+  const [createPhone, setCreatePhone] = useState('');
+  const [createEmail, setCreateEmail] = useState('');
   const [createPlanId, setCreatePlanId] = useState('');
   const [createPlanInvalid, setCreatePlanInvalid] = useState(false);
   const [actionPlanInvalid, setActionPlanInvalid] = useState(false);
@@ -139,6 +146,9 @@ export default function AdminBranchesPage() {
   const [editName, setEditName] = useState('');
   const [editCode, setEditCode] = useState('');
   const [editActive, setEditActive] = useState(true);
+  const [editAddress, setEditAddress] = useState('');
+  const [editPhone, setEditPhone] = useState('');
+  const [editEmail, setEditEmail] = useState('');
 
   // Rule 14 action pop-ups.
   const [action, setAction] = useState<{ kind: BranchActionKind; branch: AdminBranch | null } | null>(null);
@@ -220,7 +230,7 @@ export default function AdminBranchesPage() {
     : summaryFilter === 'suspendedExpired' ? !!b.subscription && ['suspended', 'expired'].includes(b.subscription.status)
     : !b.subscription?.planId);
   const pager = useRecordPager(filteredBranches, (b) => [
-    b.name, b.code, b.companyName, b.subscription?.planName ?? 'No plan',
+    b.name, b.code, b.address ?? '', b.phone ?? '', b.email ?? '', b.companyName, b.subscription?.planName ?? 'No plan',
     b.subscription?.status ?? 'none', b.isActive ? 'Active' : 'Inactive',
     b.isOpened ? 'Opened' : 'Not opened', b.deleteReason ?? '',
   ].join(' '));
@@ -329,6 +339,9 @@ export default function AdminBranchesPage() {
         body: JSON.stringify({
           name: createName.trim(),
           code: createCode.code.trim(),
+          address: createAddress.trim() || null,
+          phone: createPhone.trim() || null,
+          email: createEmail.trim() || null,
           planId: createPlanId || undefined,
         }),
       });
@@ -340,6 +353,7 @@ export default function AdminBranchesPage() {
           : `Branch ${res.name} (${res.code}) added without a plan.`,
       );
       setCreateName('');
+      setCreateAddress(''); setCreatePhone(''); setCreateEmail('');
       createCode.resetCode();
       await load();
     } catch (err: any) {
@@ -355,6 +369,9 @@ export default function AdminBranchesPage() {
     setEditName(branch.name);
     setEditCode(branch.code);
     setEditActive(branch.isActive);
+    setEditAddress(branch.address ?? '');
+    setEditPhone(branch.phone ?? '');
+    setEditEmail(branch.email ?? '');
     setError('');
     setTab('create');
   }
@@ -372,7 +389,12 @@ export default function AdminBranchesPage() {
     try {
       await api(`/admin/branches/${editing.id}`, {
         method: 'PATCH',
-        body: JSON.stringify({ name: editName.trim(), code: editCode.trim(), isActive: editActive }),
+        body: JSON.stringify({
+          name: editName.trim(), code: editCode.trim(), isActive: editActive,
+          address: editAddress.trim() || null,
+          phone: editPhone.trim() || null,
+          email: editEmail.trim() || null,
+        }),
       });
       setNotice(`Branch ${editName.trim()} (${editCode.trim()}) saved.`);
       setEditing(null);
@@ -456,7 +478,7 @@ export default function AdminBranchesPage() {
 
       {tab === 'create' && !editing && (
         <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
-          <form onSubmit={createBranch}>
+          <form onSubmit={createBranch} onKeyDown={formEnterChain} data-enter-chain>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0.85rem 1rem' }}>
               <CompanyPicker label="Company" value={createCompanyId} options={companies} onChange={setCreateCompanyId} />
               <div className="gv-field" style={{ marginBottom: 0 }}>
@@ -482,6 +504,18 @@ export default function AdminBranchesPage() {
                   onInvalidChange={setCreatePlanInvalid}
                 />
               </div>
+              <div className="gv-field" style={{ marginBottom: 0 }}>
+                <label>Address</label>
+                <input value={createAddress} onChange={(e) => setCreateAddress(e.target.value)} placeholder="e.g. Main Bazaar, Gujrat" />
+              </div>
+              <div className="gv-field" style={{ marginBottom: 0 }}>
+                <label>Phone</label>
+                <input type="tel" value={createPhone} onChange={(e) => setCreatePhone(e.target.value)} placeholder="e.g. 0300 1234567" />
+              </div>
+              <div className="gv-field" style={{ marginBottom: 0 }}>
+                <label>Email</label>
+                <input type="email" value={createEmail} onChange={(e) => setCreateEmail(e.target.value)} placeholder="e.g. branch@example.com" />
+              </div>
             </div>
             {createCompanyId && (
               <p style={{ margin: '0.85rem 0 0' }}>
@@ -499,7 +533,7 @@ export default function AdminBranchesPage() {
 
       {tab === 'create' && editing && (
         <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
-          <form onSubmit={saveEdit}>
+          <form onSubmit={saveEdit} onKeyDown={formEnterChain} data-enter-chain>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0.85rem 1rem' }}>
               <div className="gv-field" style={{ marginBottom: 0 }}>
                 <label>Company</label>
@@ -522,6 +556,18 @@ export default function AdminBranchesPage() {
                   <StatusSwitch checked={editActive} ariaLabel={`${editing.name} active`} onToggle={() => setEditActive((v) => !v)} />
                   <span className="gv-muted">{editing.isOpened ? 'Opened' : 'Not opened'}</span>
                 </span>
+              </div>
+              <div className="gv-field" style={{ marginBottom: 0 }}>
+                <label>Address</label>
+                <input value={editAddress} onChange={(e) => setEditAddress(e.target.value)} placeholder="e.g. Main Bazaar, Gujrat" />
+              </div>
+              <div className="gv-field" style={{ marginBottom: 0 }}>
+                <label>Phone</label>
+                <input type="tel" value={editPhone} onChange={(e) => setEditPhone(e.target.value)} placeholder="e.g. 0300 1234567" />
+              </div>
+              <div className="gv-field" style={{ marginBottom: 0 }}>
+                <label>Email</label>
+                <input type="email" value={editEmail} onChange={(e) => setEditEmail(e.target.value)} placeholder="e.g. branch@example.com" />
               </div>
             </div>
             <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.85rem' }}>
@@ -589,6 +635,9 @@ export default function AdminBranchesPage() {
                   ].filter(Boolean).join(' · ') || undefined}
                   columns={[
                     { header: 'Branch', value: (b) => `${b.name} (${b.code})`, width: 30 },
+                    { header: 'Address', value: (b) => b.address ?? null, width: 36 },
+                    { header: 'Phone', value: (b) => b.phone ?? null, width: 18 },
+                    { header: 'Email', value: (b) => b.email ?? null, width: 26 },
                     { header: 'Company', value: (b) => b.companyName, width: 28 },
                     { header: 'Plan', value: (b) => (b.subscription ? `${b.subscription.planName ?? 'Plan'}${b.subscription.price !== null ? ` (Rs ${b.subscription.price}${b.subscription.durationMonths ? ` / ${b.subscription.durationMonths} month(s)` : ''})` : ''}` : 'No plan'), width: 30 },
                     { header: 'Status', value: (b) => (b.deletedAt ? 'Deleted' : `${b.subscription?.status ?? 'none'} · ${b.isActive ? 'Active' : 'Inactive'} · ${b.isOpened ? 'Opened' : 'Not opened'}`), width: 30 },
@@ -613,6 +662,8 @@ export default function AdminBranchesPage() {
                             <strong>{b.name}</strong>
                             <br />
                             <span className="gv-muted">{b.code}</span>
+                            {b.address && <><br /><span className="gv-muted">{b.address}</span></>}
+                            {(b.phone || b.email) && <><br /><span className="gv-muted">{[b.phone, b.email].filter(Boolean).join(' · ')}</span></>}
                           </td>
                           <td>{b.companyName}</td>
                           <td>
@@ -673,6 +724,9 @@ export default function AdminBranchesPage() {
                         <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
                           <span><span className="gv-muted">Branch: </span>{detailsBranch.name} ({detailsBranch.code}){detailsBranch.isFirstBranch ? ' · first branch' : ''}</span>
                           <span><span className="gv-muted">Company: </span>{detailsBranch.companyName}</span>
+                          {detailsBranch.address && <span><span className="gv-muted">Address: </span>{detailsBranch.address}</span>}
+                          {detailsBranch.phone && <span><span className="gv-muted">Phone: </span>{detailsBranch.phone}</span>}
+                          {detailsBranch.email && <span><span className="gv-muted">Email: </span>{detailsBranch.email}</span>}
                           <span><span className="gv-muted">Status: </span>{detailsBranch.isActive ? 'Active' : 'Inactive'} · {detailsBranch.isOpened ? 'Opened' : 'Not opened'}</span>
                           <span><span className="gv-muted">Counters: </span>{detailsBranch.counterCount}</span>
                           <span><span className="gv-muted">Staff: </span>{detailsBranch.staffCount}</span>

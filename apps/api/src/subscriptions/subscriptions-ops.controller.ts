@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
-import { IsBoolean, IsDateString, IsInt, IsOptional, IsString, Min, MinLength } from 'class-validator';
+import { IsBoolean, IsDateString, IsInt, IsOptional, IsString, MaxLength, Min, MinLength } from 'class-validator';
 import { SubscriptionsOpsService } from './subscriptions-ops.service';
 import { BranchPlanService } from './branch-plan.service';
 import { CurrentUser } from '../auth/decorators';
@@ -23,11 +23,18 @@ class UpdateBranchDto {
   @IsOptional() @IsString() @MinLength(1) name?: string;
   @IsOptional() @IsString() @MinLength(1) code?: string;
   @IsOptional() @IsBoolean() isActive?: boolean;
+  // Contact fields (0060) for the print/export header; null/blank clears.
+  @IsOptional() @IsString() @MaxLength(500) address?: string | null;
+  @IsOptional() @IsString() @MaxLength(40) phone?: string | null;
+  @IsOptional() @IsString() @MaxLength(254) email?: string | null;
 }
 class CreateBranchDto {
   @IsString() @MinLength(1) name: string;
   @IsString() @MinLength(1) code: string;
   @IsOptional() @IsString() planId?: string;
+  @IsOptional() @IsString() @MaxLength(500) address?: string | null;
+  @IsOptional() @IsString() @MaxLength(40) phone?: string | null;
+  @IsOptional() @IsString() @MaxLength(254) email?: string | null;
 }
 
 @Controller()

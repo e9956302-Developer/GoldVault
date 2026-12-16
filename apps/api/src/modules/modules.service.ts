@@ -8,7 +8,9 @@ import { ALWAYS_GRANTED_PAGE_KEYS, allPagesForModules, pagesForModule } from './
 import { NotificationsService, NotificationRow } from '../notifications/notifications.service';
 import { snapshotModules, snapshotPages } from '../subscriptions/branch-plan-terms';
 import { hasRight, isOwner } from '../auth/rights';
+import { seedStandardPartyTypes } from '../parties/party-types.service';
 import { deriveBranchStatus, daysRemaining, graceEndFor, BranchSubRow } from '../subscriptions/subscription-status';
+import { contactUpdates } from '../common/contact-fields';
 
 /**
  * The ONE module registry (spec sections 9/16, build rule 7).
@@ -170,9 +172,16 @@ export class ModulesService {
     dto: {
       name: string; code?: string; branchName: string; branchCode: string; adminName: string; adminEmail: string; adminPassword: string;
       planId?: string; startDate?: string;
+      address?: string | null; phone?: string | null; email?: string | null; website?: string | null;
+      branchAddress?: string | null; branchPhone?: string | null; branchEmail?: string | null;
     },
   ) {
     this.requirePlatform(user);
+    const companyContacts = contactUpdates(dto, ['address', 'phone', 'email', 'website']);
+    const branchContacts = contactUpdates(
+      { address: dto.branchAddress, phone: dto.branchPhone, email: dto.branchEmail },
+      ['address', 'phone', 'email'],
+    );
     // Login is global by email (auth_find_employee): one live account per
     // email across the whole platform. Without this check, two companies
     // could register the same admin email and sign-in would land on an
@@ -189,11 +198,17 @@ export class ModulesService {
     const passwordHash = await this.auth.hashPassword(dto.adminPassword);
     let noteRows: NotificationRow[] = [];
     const result = await this.db.withTransaction(async (client) => {
-      const comp = await client.query('INSERT INTO companies (name, code) VALUES ($1, $2) RETURNING id', [dto.name, dto.code?.trim() || null]);
+      const comp = await client.query(
+        'INSERT INTO companies (name, code, address, phone, email, website) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id',
+        [dto.name, dto.code?.trim() || null,
+         companyContacts.address ?? null, companyContacts.phone ?? null,
+         companyContacts.email ?? null, companyContacts.website ?? null],
+      );
       const companyId: string = comp.rows[0].id;
       const br = await client.query(
-        'INSERT INTO branches (company_id, name, code) VALUES ($1,$2,$3) RETURNING id',
-        [companyId, dto.branchName, dto.branchCode],
+        'INSERT INTO branches (company_id, name, code, address, phone, email) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id',
+        [companyId, dto.branchName, dto.branchCode,
+         branchContacts.address ?? null, branchContacts.phone ?? null, branchContacts.email ?? null],
       );
       const branchId: string = br.rows[0].id;
       const emp = await client.query(
@@ -223,6 +238,10 @@ export class ModulesService {
           [copy.rows[0].id, tpl.id],
         );
       }
+      // Party Types (owner, 16 Dec 2026): every new company starts
+      // with the four standard system types (migration 0059 seeds
+      // existing companies).
+      await seedStandardPartyTypes(client, companyId);
       // REQ-138: every new branch starts with the sample print templates.
       const seeded = await seedBranchSampleTemplates(client, companyId, branchId);
       if (seeded > 0) {
@@ -565,12 +584,50 @@ export class ModulesService {
     });
   }
 
+  /** Company Admin sets the company's own contact line (0060) shown in
+   *  the print/export header when a branch has none of its own. Blank
+   *  clears to NULL; field-by-field audit like every other edit. */
+  async setCompanyContact(
+    user: AuthedUser,
+    dto: { address?: string | null; phone?: string | null; email?: string | null; website?: string | null },
+  ) {
+    const contacts = contactUpdates(dto, ['address', 'phone', 'email', 'website']);
+    return this.db.withTenant(user.companyId, async (client) => {
+      if (!(await this.hasRight(client, user, 'company_admin.manage'))) {
+        throw new ForbiddenException('Only a company admin can change the company contact details.');
+      }
+      const cur = await client.query(
+        'SELECT address, phone, email, website FROM companies WHERE id = $1', [user.companyId]);
+      if (!cur.rows[0]) throw new NotFoundException('Company not found');
+      const before = cur.rows[0];
+      const after = {
+        address: contacts.address !== undefined ? contacts.address : before.address ?? null,
+        phone: contacts.phone !== undefined ? contacts.phone : before.phone ?? null,
+        email: contacts.email !== undefined ? contacts.email : before.email ?? null,
+        website: contacts.website !== undefined ? contacts.website : before.website ?? null,
+      };
+      const fields = Object.keys(contacts);
+      if (fields.length > 0) {
+        const sets = fields.map((f, i) => `${f} = $${i + 2}`).join(', ');
+        await client.query(`UPDATE companies SET ${sets} WHERE id = $1`,
+          [user.companyId, ...fields.map((f) => (after as any)[f])]);
+        await this.audit.logDiff(
+          client,
+          { companyId: user.companyId, employeeId: user.employeeId, entityTable: 'companies', entityId: user.companyId },
+          before, after, fields,
+        );
+      }
+      return { ok: true, company: after, changed: fields };
+    });
+  }
+
   /** Company profile for the web app shell: company + branch names and the
    *  caller's current device (for the first-login labelling prompt, spec 11.2). */
   async myCompanyProfile(user: AuthedUser) {
     return this.db.withTenant(user.companyId, async (client) => {
       const comp = await client.query(
         `SELECT c.id, c.name, c.status, c.code, c.software_name, c.tagline, c.receipt_footer, c.theme_key,
+                c.address, c.phone, c.email, c.website,
                 c.cnic_threshold, c.sales_discount_limit_percent, c.workshop_wastage_method, c.workshop_wastage_rate,
                 -- Company logo (owner, 15 Dec 2026): only a live logo
                 -- attachment of THIS company counts; anything else is unset.
@@ -583,9 +640,18 @@ export class ModulesService {
         [user.companyId],
       );
       const branches = await client.query(
-        'SELECT id, name, code, is_opened FROM branches WHERE company_id = $1 AND deleted_at IS NULL ORDER BY code',
+        'SELECT id, name, code, address, phone, email, is_opened FROM branches WHERE company_id = $1 AND deleted_at IS NULL ORDER BY code',
         [user.companyId],
       );
+      // Who is generating exports/prints (professional header/footer,
+      // owner 16 Dec 2026): the caller's own employee row, tenant-scoped.
+      const me = await client.query(
+        'SELECT full_name, designation FROM employees WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL',
+        [user.employeeId, user.companyId],
+      );
+      const generatedBy = me.rows[0]
+        ? { name: me.rows[0].full_name ?? null, designation: me.rows[0].designation ?? null }
+        : null;
       let device: any = null;
       if (user.deviceId) {
         const dev = await client.query('SELECT id, label FROM devices WHERE id = $1', [user.deviceId]);
@@ -650,7 +716,7 @@ export class ModulesService {
           }
         : null;
       return {
-        company, branches: branches.rows, device, canSetTheme,
+        company, branches: branches.rows, device, canSetTheme, generatedBy,
         homeBranch, defaultPlan: def.rows[0] ?? null, subscriptionAlert,
       };
     });

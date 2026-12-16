@@ -554,30 +554,6 @@ export default function HrPage() {
     } finally { setBusy(false); }
   }
 
-  function exportSalaryCsv() {
-    const head = 'Employee,Branch,Role,Current salary (Rs),Effective since,Last increment (Rs),Last increment (%)';
-    const lines = salOverviewFiltered.map((r) => [
-      r.fullName, r.branchName, r.roleName,
-      r.currentSalary === null ? '' : r.currentSalary.toFixed(0),
-      r.effectiveFrom ? String(r.effectiveFrom).slice(0, 10) : '',
-      r.lastIncrementRs === null ? '' : r.lastIncrementRs.toFixed(0),
-      r.lastIncrementPct === null ? '' : r.lastIncrementPct.toFixed(2),
-    ].map((c) => `"${String(c).replace(/"/g, '""')}"`).join(','));
-    const blob = new Blob([[head, ...lines].join('\n')], { type: 'text/csv' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url; a.download = `salary-list-${today()}.csv`; a.click();
-    URL.revokeObjectURL(url);
-  }
-  function printSalaryList() {
-    const esc = (v: string) => v.replace(/&/g, '&amp;').replace(/</g, '&lt;');
-    const rows = salOverviewFiltered.map((r) => `<tr><td>${esc(r.fullName)}</td><td>${esc(r.branchName)}</td><td>${esc(r.roleName)}</td><td style="text-align:right">${r.currentSalary === null ? 'Not set' : fmtRs(r.currentSalary)}</td><td>${r.effectiveFrom ? fmtDate(r.effectiveFrom) : '—'}</td></tr>`).join('');
-    const w = window.open('', '_blank');
-    if (!w) { fail('Allow pop-ups to print the salary list.'); return; }
-    w.document.write(`<html><head><title>Salary list</title><style>body{font-family:sans-serif}table{border-collapse:collapse;width:100%}th,td{border:1px solid #999;padding:6px;text-align:left}</style></head><body><h2>Salary list — ${fmtDate(today())}</h2><table><thead><tr><th>Employee</th><th>Branch</th><th>Role</th><th>Current salary (Rs)</th><th>Effective since</th></tr></thead><tbody>${rows}</tbody></table><p>Total monthly salary: Rs ${fmtRs(salTotals.total)}</p></body></html>`);
-    w.document.close(); w.focus(); w.print();
-  }
-
   // ================= ATTENDANCE =================
   const [attBranchId, setAttBranchId] = useState('');
   const [attMonth, setAttMonth] = useState(thisMonth());
@@ -1387,8 +1363,6 @@ export default function HrPage() {
           <button type="button" className="gv-btn-secondary" disabled={salSelected.size === 0} onClick={() => { setBulkOpen((o) => !o); setActiveForm('salary'); }}>
             Bulk increment{salSelected.size > 0 ? ` (${salSelected.size} selected)` : ''}
           </button>
-          <button type="button" className="gv-btn-secondary" onClick={() => { if (salBranchInvalid) { fail('Select a branch from the list.'); return; } exportSalaryCsv(); }}>Export CSV</button>
-          <ActionButton action="print" pageKey="hr_payroll.salary_setup" onClick={() => { if (salBranchInvalid) { fail('Select a branch from the list.'); return; } printSalaryList(); }}>Print list</ActionButton>
         </div>
 
         {bulkOpen && (

@@ -142,10 +142,9 @@ export default function RegistersPage() {
     loadedFilters && (loadedFilters.register === 'old-gold' || loadedFilters.register === 'sales' || loadedFilters.register === 'expenses')
       ? `To: ${fmtDate(loadedFilters.to)}` : '',
     loadedFilters?.register === 'repairs' && loadedBranch
-      ? `Branch: ${loadedBranch.code ? `${loadedBranch.code} - ${loadedBranch.name}` : loadedBranch.name}` : '',
+      ? `Branch: ${loadedBranch.code ? `${loadedBranch.code} - ${loadedBranch.name}` : loadedBranch.name}`
+      : 'All branches',
     loadedFilters?.register === 'repairs' && status ? `Status: ${statusLabel(status)}` : '',
-    loadedFilters?.register === 'transfers' ? 'All branches' : '',
-    loadedFilters?.register === 'repairs' ? '' : '',
     query.trim() ? `Search: "${query.trim()}"` : '',
   ].filter(Boolean).join(' \u00b7 ') || undefined;
 

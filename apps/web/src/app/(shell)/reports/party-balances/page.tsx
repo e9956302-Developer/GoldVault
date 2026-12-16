@@ -68,6 +68,7 @@ export default function PartyBalancesPage() {
   ].join(' '));
 
   const criteria = [
+    'All branches',
     loadedRole ? `Role: ${{ customer: 'Customers', vendor: 'Vendors / Suppliers', refiner: 'Refiners', bullion_dealer: 'Bullion dealers' }[loadedRole] ?? loadedRole}` : '',
     filter === 'receivable' ? 'Receivable only' : filter === 'payable' ? 'Payable only' : '',
     pager.query.trim() ? `Search: "${pager.query.trim()}"` : '',

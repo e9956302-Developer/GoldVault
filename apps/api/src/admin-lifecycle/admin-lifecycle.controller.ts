@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Param, Patch, Post } from '@nestjs/common';
-import { IsBoolean, IsInt, IsOptional, IsString, Max, Min, MinLength } from 'class-validator';
+import { IsBoolean, IsInt, IsOptional, IsString, Max, MaxLength, Min, MinLength } from 'class-validator';
 import { AdminLifecycleService } from './admin-lifecycle.service';
 import { CurrentUser } from '../auth/decorators';
 import { AuthedUser } from '../auth/auth.types';
@@ -10,6 +10,11 @@ class UpdateCompanyDto {
   @IsOptional() @IsString() softwareName?: string | null;
   @IsOptional() @IsString() tagline?: string | null;
   @IsOptional() @IsString() receiptFooter?: string | null;
+  // Contact fields (0060) for the print/export header; null/blank clears.
+  @IsOptional() @IsString() @MaxLength(500) address?: string | null;
+  @IsOptional() @IsString() @MaxLength(40) phone?: string | null;
+  @IsOptional() @IsString() @MaxLength(254) email?: string | null;
+  @IsOptional() @IsString() @MaxLength(300) website?: string | null;
 }
 class SuspendDto {
   @IsString() @MinLength(3) reason: string;
