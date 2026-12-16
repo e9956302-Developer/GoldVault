@@ -6,6 +6,7 @@ import { PostingService } from '../posting/posting.service';
 import { dIsZero, dNeg, GOLD_SCALE } from '../posting/dec';
 import { AuthedUser } from '../auth/auth.types';
 import { hasRight, requireRight } from '../auth/rights';
+import { assertCounterSessionLive, assertReferencesLive, lineReferences, ref, refs } from '../posting/deleted-reference.guard';
 import { vDec, vDocDate, vNonNeg, vPositive } from '../common/validate';
 
 /**
@@ -32,6 +33,7 @@ export class TransfersService {
   // corrected document) is verified to belong to the caller's company
   // before it is stored or acted on.
   private async assertOwned(client: any, table: 'branches' | 'products', companyId: string, ids: string[], label: string) {
+    await assertReferencesLive(client, companyId, refs(table === 'branches' ? 'branch' : 'product', ids));
     const unique = [...new Set(ids.filter(Boolean))];
     if (unique.length === 0) throw new BadRequestException(`${label} is required`);
     const res = await client.query(
@@ -113,6 +115,10 @@ export class TransfersService {
       if (!doc) throw new NotFoundException('Document not found');
       if (doc.status !== 'draft' || doc.is_return) throw new BadRequestException('Only a draft transfer can be dispatched');
       const lines = await client.query('SELECT l.* FROM transfer_lines l JOIN transfer_documents d ON d.id = l.document_id AND d.company_id = $2 WHERE l.document_id = $1 ORDER BY l.id', [id, user.companyId]);
+      await assertReferencesLive(client, user.companyId, [
+        ref('branch', doc.from_branch_id), ref('branch', doc.to_branch_id),
+        ...refs('product', lines.rows.map((l: any) => l.product_id)),
+      ]);
       await this.assertBranches(client, user.companyId, [doc.from_branch_id, doc.to_branch_id]);
       await this.assertProducts(client, user.companyId, lines.rows.map((l: any) => l.product_id));
       const branchCode = await this.branchCode(client, user.companyId, doc.from_branch_id);
@@ -193,6 +199,10 @@ export class TransfersService {
         "SELECT id FROM transfer_documents WHERE original_document_id = $1 AND company_id = $2 AND is_return = true", [originalId, user.companyId]);
       if (existing.rows[0]) throw new BadRequestException('This transfer has already been returned');
       const lines = await client.query('SELECT l.* FROM transfer_lines l JOIN transfer_documents d ON d.id = l.document_id AND d.company_id = $2 WHERE l.document_id = $1 ORDER BY l.id', [originalId, user.companyId]);
+      await assertReferencesLive(client, user.companyId, [
+        ref('branch', orig.from_branch_id), ref('branch', orig.to_branch_id),
+        ...refs('product', lines.rows.map((l: any) => l.product_id)),
+      ]);
       await this.assertBranches(client, user.companyId, [orig.from_branch_id, orig.to_branch_id]);
       await this.assertProducts(client, user.companyId, lines.rows.map((l: any) => l.product_id));
       const branchCode = await this.branchCode(client, user.companyId, orig.to_branch_id);
@@ -333,6 +343,10 @@ export class TransfersService {
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await client.query('SELECT * FROM transfer_documents WHERE id = $1 AND company_id = $2 FOR UPDATE', [id, user.companyId]);
       if (!doc.rows[0] || !doc.rows[0].deleted_at) throw new NotFoundException('Deleted document not found');
+      await assertReferencesLive(client, user.companyId, [
+        ref('branch', doc.rows[0].from_branch_id), ref('branch', doc.rows[0].to_branch_id),
+        ...(await lineReferences(client, 'transfer_lines', id)),
+      ]);
       await client.query(
         'UPDATE transfer_documents SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND company_id = $2',
         [id, user.companyId]);
@@ -360,6 +374,8 @@ export class TransfersService {
   /** Session validation shared by create and draft edit: both sessions
    *  exist, are open, and belong to one branch. Returns that branch id. */
   private async counterTransferBranch(client: any, companyId: string, dto: any, requireOpen = true): Promise<string> {
+    await assertCounterSessionLive(client, companyId, dto.fromSessionId);
+    await assertCounterSessionLive(client, companyId, dto.toSessionId);
     // Both sessions must belong to the caller's company (and to a branch and
     // counter of that same company/branch) — a foreign session id is
     // indistinguishable from a missing one.
@@ -411,6 +427,9 @@ export class TransfersService {
       const sessionBranchId = await this.counterTransferBranch(client, user.companyId,
         { fromSessionId: doc.from_session_id, toSessionId: doc.to_session_id }, false);
       if (sessionBranchId !== doc.branch_id) throw new BadRequestException('Counter sessions do not belong to the document branch');
+      await assertReferencesLive(client, user.companyId, [ref('branch', doc.branch_id)]);
+      await assertCounterSessionLive(client, user.companyId, doc.from_session_id);
+      await assertCounterSessionLive(client, user.companyId, doc.to_session_id);
       const branchCode = await this.branchCode(client, user.companyId, doc.branch_id);
       const numbers = await this.numbering.allocate(client, {
         companyId: user.companyId, branchId: doc.branch_id, branchCode,
@@ -527,6 +546,9 @@ export class TransfersService {
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await client.query('SELECT * FROM counter_transfer_documents WHERE id = $1 AND company_id = $2 FOR UPDATE', [id, user.companyId]);
       if (!doc.rows[0] || !doc.rows[0].deleted_at) throw new NotFoundException('Deleted document not found');
+      await assertReferencesLive(client, user.companyId, [ref('branch', doc.rows[0].branch_id)]);
+      await assertCounterSessionLive(client, user.companyId, doc.rows[0].from_session_id);
+      await assertCounterSessionLive(client, user.companyId, doc.rows[0].to_session_id);
       await client.query(
         'UPDATE counter_transfer_documents SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND company_id = $2',
         [id, user.companyId]);

@@ -15,6 +15,7 @@ import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
 import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
 import { NumericInput } from '@/components/numeric-input';
+import { SearchSelect } from '@/components/search-select';
 import { numericFieldErrors } from '@/lib/numeric';
 import { usePartyBalance } from '@/components/use-party-balance';
 
@@ -108,6 +109,41 @@ interface CartLine {
 interface EntryState { productId: string; castWeight: string; wastePerTen: string; purityFactor: string }
 const EMPTY_ENTRY: EntryState = { productId: '', castWeight: '', wastePerTen: '', purityFactor: '' };
 
+// SearchSelect invalid-text tracking (owner, 16 Dec 2026): typed text that
+// was not selected from the list blocks saving. Keys are namespaced by
+// form area (form:/return:/...) so a stale flag from a closed dialog can
+// never block a different form; line pickers key by line key and are
+// checked against the current lines only.
+function usePickerInvalid() {
+  const [pickerInvalid, setPickerInvalid] = useState<Record<string, boolean>>({});
+  const markPickerInvalid = (key: string) => (invalid: boolean) =>
+    setPickerInvalid((prev) => (prev[key] === invalid ? prev : { ...prev, [key]: invalid }));
+  const pickerError = (prefix: string) =>
+    Object.entries(pickerInvalid).some(([k, v]) => v && k.startsWith(prefix));
+  const pickerErrorKeys = (keys: string[]) => keys.some((k) => pickerInvalid[k]);
+  return { markPickerInvalid, pickerError, pickerErrorKeys };
+}
+
+/** Enter on a closed, valid SearchSelect with no page Enter chain of its
+ *  own: move to the next field/button in DOM order (never submit). The
+ *  component itself stopPropagation()s Enter while its list is open or
+ *  the text is unselected, so this only fires for a settled value. */
+function pickerEnterNext(e: React.KeyboardEvent) {
+  if (e.key !== 'Enter') return;
+  e.preventDefault();
+  e.stopPropagation();
+  const wrap = e.currentTarget as HTMLElement;
+  const fields = Array.from(
+    document.body.querySelectorAll<HTMLElement>(
+      'input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])',
+    ),
+  ).filter((el) => el.tabIndex >= 0 && el.offsetParent !== null);
+  const cur = wrap.querySelector('input');
+  const idx = cur ? fields.indexOf(cur) : -1;
+  const next = fields[idx + 1];
+  if (next) { next.focus(); if (next instanceof HTMLInputElement) next.select(); }
+}
+
 const selectStyle: React.CSSProperties = { padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%', background: 'var(--gv-surface)' };
 
 function fmtDate(s: string | null | undefined): string {
@@ -162,6 +198,7 @@ function roundHalfEven(v: number, dp: number): number {
 interface LinePreview { waste: number; tot: number; net: number; impurity: number }
 
 export default function GoldCastPage() {
+  const { markPickerInvalid, pickerError, pickerErrorKeys } = usePickerInvalid();
   const [me, setMe] = useState<MeInfo | null>(null);
   const [parties, setParties] = useState<PartyOpt[]>([]);
   const [products, setProducts] = useState<ProductOpt[]>([]);
@@ -209,10 +246,10 @@ export default function GoldCastPage() {
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteReason, setDeleteReason] = useState('');
 
-  const partyRef = useRef<HTMLSelectElement>(null);
+  const partyRef = useRef<HTMLInputElement>(null);
   const dateRef = useRef<HTMLInputElement>(null);
   const rateRef = useRef<HTMLInputElement>(null);
-  const productRef = useRef<HTMLSelectElement>(null);
+  const productRef = useRef<HTMLInputElement>(null);
   const castRef = useRef<HTMLInputElement>(null);
   const wasteRef = useRef<HTMLInputElement>(null);
   const purityRef = useRef<HTMLInputElement>(null);
@@ -433,6 +470,7 @@ export default function GoldCastPage() {
   }
 
   function addToCart(): boolean {
+    if (pickerErrorKeys(['form:product'])) { fail('Product: select the product from the list.'); productRef.current?.focus(); return false; }
     const prod = entry.productId ? productById.get(entry.productId) : undefined;
     if (!prod) { fail('Product: choose a product for the cast line.'); productRef.current?.focus(); return false; }
     const cast = parseNum(entry.castWeight);
@@ -509,6 +547,7 @@ export default function GoldCastPage() {
 
   function validateForSave(focus = true): Record<string, unknown> | null {
     { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return null; } }
+    if (pickerError('form:')) { fail('A search field has typed text that is not selected from the list. Select it from the list, or clear it, before saving.'); return null; }
     const bad = (msg: string, el?: HTMLElement | null) => {
       fail(msg);
       if (focus && el) el.focus();
@@ -648,6 +687,7 @@ export default function GoldCastPage() {
 
   async function doReturn() {
     if (!returnFor) return;
+    if (returnSessions.length > 0 && pickerError('return:')) { fail('A search field has typed text that is not selected from the list. Select it from the list, or clear it, before saving.'); return; }
     if (!returnDate) { fail('Choose the return date.'); return; }
     setBusy(true); fail(''); setNotice('');
     try {
@@ -791,15 +831,17 @@ export default function GoldCastPage() {
             <div className="gv-gc-hrow">
               <div className="gv-field">
                 <label>Party</label>
-                <select ref={partyRef} data-autofocus value={fPartyId} onChange={(e) => setFPartyId(e.target.value)}
-                  onKeyDown={enterTo(dateRef)} style={selectStyle}>
-                  <option value="">Select party…</option>
-                  {parties.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}{p.mobile ? ` — ${p.mobile}` : ''}
-                    </option>
-                  ))}
-                </select>
+                <div ref={(el) => { partyRef.current = el?.querySelector('input') ?? null; }} onKeyDown={enterTo(dateRef)}>
+                  <SearchSelect
+                    ariaLabel="Party"
+                    placeholder="Select party…"
+                    emptyText="No party found"
+                    value={fPartyId}
+                    options={parties.map((p) => ({ id: p.id, label: p.mobile ? `${p.name} - ${p.mobile}` : p.name, searchText: `${p.name} ${p.mobile ?? ''}` }))}
+                    onChange={(id) => setFPartyId(id)}
+                    onInvalidChange={markPickerInvalid('form:party')}
+                  />
+                </div>
                 {selectedParty && partyBalance && (
                   <div className="gv-gc-prevline">
                     Previous — Gold: <span style={{ color: balanceColor(Number(partyBalance.gold_balance)), fontWeight: 600 }}>{fmtGold(partyBalance.gold_balance)} g</span>
@@ -861,13 +903,17 @@ export default function GoldCastPage() {
               }}>
               <div className="gv-field gv-gc-f-prod">
                 <label>Product</label>
-                <select ref={productRef} data-hotkey="search" value={entry.productId} onChange={(e) => chooseEntryProduct(e.target.value)}
-                  onKeyDown={enterTo(castRef)} style={selectStyle}>
-                  <option value="">Select product…</option>
-                  {products.map((pr) => (
-                    <option key={pr.id} value={pr.id}>{pr.name}{pr.sku ? ` — ${pr.sku}` : ''}</option>
-                  ))}
-                </select>
+                <div ref={(el) => { productRef.current = el?.querySelector('input') ?? null; }} onKeyDown={enterTo(castRef)}>
+                  <SearchSelect
+                    ariaLabel="Product"
+                    placeholder="Select product…"
+                    emptyText="No product found"
+                    value={entry.productId}
+                    options={products.map((pr) => ({ id: pr.id, label: pr.sku ? `${pr.sku} - ${pr.name}` : pr.name, searchText: `${pr.sku ?? ''} ${pr.name}` }))}
+                    onChange={(id) => chooseEntryProduct(id)}
+                    onInvalidChange={markPickerInvalid('form:product')}
+                  />
+                </div>
               </div>
               <div className="gv-field gv-gc-f-narrow">
                 <label>Cast weight (g)</label>
@@ -999,12 +1045,17 @@ export default function GoldCastPage() {
               {effectiveSessions.length > 0 ? (
                 <div className="gv-field" style={{ marginBottom: 0 }}>
                   <label>Counter session</label>
-                  <select value={fSessionId} onChange={(e) => setFSessionId(e.target.value)} style={selectStyle}>
-                    <option value="">No counter movement</option>
-                    {effectiveSessions.map((c) => (
-                      <option key={c.open_session_id!} value={c.open_session_id!}>{c.name} — open since {c.opened_at ? fmtDate(c.opened_at) : ''}</option>
-                    ))}
-                  </select>
+                  <div onKeyDown={pickerEnterNext}>
+                    <SearchSelect
+                      ariaLabel="Counter session"
+                      placeholder="No counter movement"
+                      emptyText="No counter found"
+                      value={fSessionId}
+                      options={effectiveSessions.map((c) => ({ id: c.open_session_id!, label: `${c.name} — open since ${c.opened_at ? fmtDate(c.opened_at) : ''}`, searchText: c.name }))}
+                      onChange={(id) => setFSessionId(id)}
+                      onInvalidChange={markPickerInvalid('form:session')}
+                    />
+                  </div>
                 </div>
               ) : (
                 <p className="gv-gc-warnline" style={{ marginBottom: 0 }}>
@@ -1260,12 +1311,17 @@ export default function GoldCastPage() {
               <div className="gv-field">
                 <label>Counter session (reverses the physical settlement)</label>
                 {returnSessions.length > 0 ? (
-                  <select value={returnSessionId} onChange={(e) => setReturnSessionId(e.target.value)} style={selectStyle}>
-                    <option value="">No counter movement</option>
-                    {returnSessions.map((c) => (
-                      <option key={c.open_session_id!} value={c.open_session_id!}>{c.name} — open since {c.opened_at ? fmtDate(c.opened_at) : ''}</option>
-                    ))}
-                  </select>
+                  <div onKeyDown={pickerEnterNext}>
+                    <SearchSelect
+                      ariaLabel="Counter session"
+                      placeholder="No counter movement"
+                      emptyText="No counter found"
+                      value={returnSessionId}
+                      options={returnSessions.map((c) => ({ id: c.open_session_id!, label: `${c.name} — open since ${c.opened_at ? fmtDate(c.opened_at) : ''}`, searchText: c.name }))}
+                      onChange={(id) => setReturnSessionId(id)}
+                      onInvalidChange={markPickerInvalid('return:session')}
+                    />
+                  </div>
                 ) : (
                   <>
                     <select value="" disabled style={selectStyle}><option value="">No open session</option></select>

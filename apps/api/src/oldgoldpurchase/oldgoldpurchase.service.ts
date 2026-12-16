@@ -7,6 +7,7 @@ import { computeOpLine, opDeltas, OpLineComputed } from '../posting/old-gold-pur
 import { dNeg, GOLD_SCALE, MONEY_SCALE } from '../posting/dec';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
+import { assertCounterSessionLive, assertReferencesLive, lineReferences, ref, refs } from '../posting/deleted-reference.guard';
 import { vCnic, vDec, vDocDate, vMobile, vNonNeg, vPct, vPositive, vPurity96 } from '../common/validate';
 
 /**
@@ -42,17 +43,20 @@ export class OldGoldPurchaseService {
   // (or read back off a stored document) must belong to the caller's company,
   // company-admin style. Local helpers — no shared files.
   private async assertBranchOwned(client: any, companyId: string, branchId: string) {
+    await assertReferencesLive(client, companyId, [ref('branch', branchId)]);
     const res = await client.query('SELECT id FROM branches WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [branchId, companyId]);
     if (!res.rows[0]) throw new BadRequestException('Branch does not belong to this company');
   }
 
   private async assertPartyOwned(client: any, companyId: string, partyId: string) {
+    await assertReferencesLive(client, companyId, [ref('party', partyId)]);
     const res = await client.query('SELECT id FROM parties WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [partyId, companyId]);
     if (!res.rows[0]) throw new BadRequestException('Party does not belong to this company');
   }
 
   private async assertCounterSessionOwned(client: any, companyId: string, sessionId?: string | null) {
     if (!sessionId) return;
+    await assertCounterSessionLive(client, companyId, sessionId);
     const res = await client.query('SELECT id FROM counter_sessions WHERE id = $1 AND company_id = $2', [sessionId, companyId]);
     if (!res.rows[0]) throw new BadRequestException('Counter session does not belong to this company');
   }
@@ -177,6 +181,8 @@ export class OldGoldPurchaseService {
       if (!doc) throw new NotFoundException('Document not found');
       if (doc.status !== 'draft') throw new BadRequestException('Only a draft can be posted');
       if (doc.is_return) throw new BadRequestException('Return documents are posted through the return action');
+      await assertReferencesLive(client, user.companyId, [ref('branch', doc.branch_id), ref('party', doc.party_id)]);
+      await assertCounterSessionLive(client, user.companyId, doc.counter_session_id);
       await this.assertPartyOwned(client, user.companyId, doc.party_id);
       await this.assertCounterSessionOwned(client, user.companyId, doc.counter_session_id);
       const lineRes = await client.query(
@@ -234,6 +240,8 @@ export class OldGoldPurchaseService {
       const existing = await client.query(
         "SELECT id FROM old_gold_purchase_documents WHERE original_document_id = $1 AND company_id = $2 AND is_return = true AND status = 'posted'", [originalId, user.companyId]);
       if (existing.rows[0]) throw new BadRequestException('This document has already been returned');
+      await assertReferencesLive(client, user.companyId, [ref('branch', orig.branch_id), ref('party', orig.party_id)]);
+      await assertCounterSessionLive(client, user.companyId, dto.counterSessionId);
       await this.assertPartyOwned(client, user.companyId, orig.party_id);
       await this.assertCounterSessionOwned(client, user.companyId, dto.counterSessionId);
       const scrapId = await this.scrapProductId(client, user.companyId);
@@ -416,6 +424,7 @@ export class OldGoldPurchaseService {
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await client.query('SELECT * FROM old_gold_purchase_documents WHERE id = $1 AND company_id = $2 FOR UPDATE', [id, user.companyId]);
       if (!doc.rows[0] || !doc.rows[0].deleted_at) throw new NotFoundException('Deleted document not found');
+      await assertReferencesLive(client, user.companyId, [ref('branch', doc.rows[0].branch_id), ref('party', doc.rows[0].party_id)]);
       await client.query(
         'UPDATE old_gold_purchase_documents SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND company_id = $2',
         [id, user.companyId]);

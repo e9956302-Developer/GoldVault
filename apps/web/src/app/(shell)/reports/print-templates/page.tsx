@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, apiRaw } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { SummaryStrip } from '@/components/summary-strip';
+import { SearchSelect } from '@/components/search-select';
 import {
   type TemplateRow, VOUCHER_TYPES, voucherLabel,
   selectStyle, badgeStyle, filterGrid, fmtDate,
@@ -51,6 +52,10 @@ export default function PrintTemplatesPage() {
   const [vType, setVType] = useState('gold_cash');
   const [vId, setVId] = useState('');
   const [vBusy, setVBusy] = useState('');
+  const [filterInvalid, setFilterInvalid] = useState(false);
+  const [branchFilterInvalid, setBranchFilterInvalid] = useState(false);
+  const [formBranchInvalid, setFormBranchInvalid] = useState(false);
+  const [vTypeInvalid, setVTypeInvalid] = useState(false);
 
   const load = useCallback(async (docType: string, branchId = '') => {
     setBusy(true);
@@ -115,6 +120,7 @@ export default function PrintTemplatesPage() {
 
   async function saveTemplate() {
     if (!form) return;
+    if (formBranchInvalid) { fail(new Error('Select a branch from the list.')); return; }
     setSaving(true);
     try {
       await api('/print/templates', {
@@ -138,6 +144,7 @@ export default function PrintTemplatesPage() {
   }
 
   async function openVoucher(format: 'html' | 'pdf') {
+    if (vTypeInvalid) { fail(new Error('Select a document type from the list.')); return; }
     if (!vId.trim()) { fail(new Error('Enter the document id to print.')); return; }
     setVBusy(format);
     try {
@@ -168,7 +175,7 @@ export default function PrintTemplatesPage() {
   useReportShortcuts({
     hasSearch: (templates?.length ?? 0) > 0 || (showDeleted && (deletedTemplates?.length ?? 0) > 0),
     onSave: form ? () => { void saveTemplate(); } : undefined,
-    saveEnabled: !!form && !saving && !!form.name.trim() && !!form.htmlBody.trim(),
+    saveEnabled: !!form && !saving && !formBranchInvalid && !!form.name.trim() && !!form.htmlBody.trim(),
   });
 
   return (
@@ -190,22 +197,32 @@ export default function PrintTemplatesPage() {
         <div data-enter-chain style={{ ...filterGrid, marginBottom: '0.75rem' }}>
           <div className="gv-field">
             <label>Document type</label>
-            <select value={filter} onChange={(e) => { setFilter(e.target.value); void load(e.target.value, branchFilter); }} style={selectStyle}>
-              <option value="">All types</option>
-              {VOUCHER_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
-            </select>
+            <SearchSelect
+              ariaLabel="Document type"
+              placeholder="All types"
+              emptyText="No document type found"
+              value={filter}
+              options={VOUCHER_TYPES.map((t) => ({ id: t.value, label: t.label, searchText: t.label }))}
+              onChange={(id) => { setFilter(id); void load(id, branchFilter); }}
+              onInvalidChange={setFilterInvalid}
+            />
           </div>
           <div className="gv-field">
             <label>Branch</label>
-            <select value={branchFilter} onChange={(e) => { setBranchFilter(e.target.value); void load(filter, e.target.value); }} style={selectStyle}>
-              <option value="">All scopes</option>
-              {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-            </select>
+            <SearchSelect
+              ariaLabel="Branch"
+              placeholder="All scopes"
+              emptyText="No branch found"
+              value={branchFilter}
+              options={branches.map((b) => ({ id: b.id, label: b.code ? `${b.code} - ${b.name}` : b.name, searchText: `${b.code ?? ''} ${b.name}` }))}
+              onChange={(id) => { setBranchFilter(id); void load(filter, id); }}
+              onInvalidChange={setBranchFilterInvalid}
+            />
           </div>
           <div>
             <button
               type="button" className="gv-btn" style={{ width: 'auto' }}
-              onClick={() => setForm({ id: null, docType: filter || 'gold_cash', name: '', paperSize: 'A4', isActive: true, css: '', htmlBody: '', branchId: branchFilter })}
+              onClick={() => { if (filterInvalid) { fail(new Error('Select a document type from the list.')); return; } if (branchFilterInvalid) { fail(new Error('Select a branch from the list.')); return; } setForm({ id: null, docType: filter || 'gold_cash', name: '', paperSize: 'A4', isActive: true, css: '', htmlBody: '', branchId: branchFilter }); }}
             >
               New company template
             </button>
@@ -313,9 +330,9 @@ export default function PrintTemplatesPage() {
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(13rem, 100%), 1fr))', gap: '0 1rem' }}>
               <div className="gv-field">
                 <label>Document type</label>
-                <select value={form.docType} disabled={!!form.id} onChange={(e) => setForm({ ...form, docType: e.target.value })} style={selectStyle}>
-                  {VOUCHER_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
-                </select>
+                <SearchSelect ariaLabel="Document type" emptyText="No document type found" disabled={!!form.id} allowClear={false}
+                  value={form.docType} options={VOUCHER_TYPES.map((t) => ({ id: t.value, label: t.label, searchText: t.label }))}
+                  onChange={(id) => setForm({ ...form, docType: id })} />
               </div>
               <div className="gv-field">
                 <label>Name</label>
@@ -323,10 +340,15 @@ export default function PrintTemplatesPage() {
               </div>
               <div className="gv-field">
                 <label>Scope</label>
-                <select value={form.branchId} onChange={(e) => setForm({ ...form, branchId: e.target.value })} style={selectStyle}>
-                  <option value="">Company-wide</option>
-                  {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-                </select>
+                <SearchSelect
+                  ariaLabel="Scope"
+                  placeholder="Company-wide"
+                  emptyText="No branch found"
+                  value={form.branchId}
+                  options={branches.map((b) => ({ id: b.id, label: b.code ? `${b.code} - ${b.name}` : b.name, searchText: `${b.code ?? ''} ${b.name}` }))}
+                  onChange={(id) => setForm({ ...form, branchId: id })}
+                  onInvalidChange={setFormBranchInvalid}
+                />
               </div>
               <div className="gv-field">
                 <label>Paper size</label>
@@ -355,7 +377,7 @@ export default function PrintTemplatesPage() {
               Placeholders: {'{{company_name}}'}, {'{{doc_no}}'}, {'{{party_name}}'}, {'{{#each lines}}…{{/each}}'}
             </p>
             <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-              <button type="button" className="gv-btn" style={{ width: 'auto' }} disabled={saving || !form.name.trim() || !form.htmlBody.trim()} onClick={() => void saveTemplate()}>
+              <button type="button" className="gv-btn" style={{ width: 'auto' }} disabled={saving || formBranchInvalid || !form.name.trim() || !form.htmlBody.trim()} onClick={() => void saveTemplate()}>
                 {saving ? 'Saving…' : form.id ? 'Save changes' : 'Create template'}
               </button>
               <button type="button" className="gv-btn-secondary" onClick={() => setForm(null)}>Cancel</button>
@@ -370,9 +392,14 @@ export default function PrintTemplatesPage() {
           <div data-enter-chain style={{ ...filterGrid, marginBottom: '0.25rem' }}>
             <div className="gv-field">
               <label>Document type</label>
-              <select value={vType} onChange={(e) => setVType(e.target.value)} style={selectStyle}>
-                {VOUCHER_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
-              </select>
+              <SearchSelect
+                ariaLabel="Document type"
+                emptyText="No document type found"
+                value={vType}
+                options={VOUCHER_TYPES.map((t) => ({ id: t.value, label: t.label, searchText: t.label }))}
+                onChange={setVType}
+                onInvalidChange={setVTypeInvalid}
+              />
             </div>
             <div className="gv-field">
               <label>Document id</label>

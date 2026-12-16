@@ -29,6 +29,8 @@ function fakeDb() {
   const run = async (sql: string, params: any[] = []) => {
     const flat = sql.replace(/\s+/g, ' ');
     calls.push({ sql: flat, params });
+    // Deleted-reference guard queries: branches in this fake are live.
+    if (flat.includes('AS name FROM') && flat.includes('deleted_at IS NOT NULL')) return { rows: [], rowCount: 0 };
     if (flat.includes('FROM branches WHERE company_id')) {
       const [companyId, ids] = params as [string, string[]];
       const owned = new Set(OWNED[companyId] ?? []);

@@ -7,6 +7,7 @@ import { computeSaleLine, saleTotals, SaleLineComputed } from '../posting/ready-
 import { dAdd, dDiv, dIsNegative, dMul, dNeg, dSub, MONEY_SCALE } from '../posting/dec';
 import { AuthedUser } from '../auth/auth.types';
 import { hasRight, requireRight } from '../auth/rights';
+import { assertCounterSessionLive, assertReferencesLive, lineReferences, ref, refs } from '../posting/deleted-reference.guard';
 import { vDec, vDocDate, vNonNeg, vPositive, vPurity96 } from '../common/validate';
 
 /**
@@ -36,24 +37,28 @@ export class ReadyMadeSalesService {
   // Every read/write below is scoped to user.companyId, and every foreign
   // key taken from the caller is asserted to belong to that company.
   private async assertBranchOwned(client: any, companyId: string, branchId: string): Promise<string> {
+    await assertReferencesLive(client, companyId, [ref('branch', branchId)]);
     const res = await client.query(
       'SELECT code FROM branches WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [branchId, companyId]);
     if (!res.rows[0]) throw new BadRequestException('Branch not found');
     return res.rows[0].code;
   }
   private async assertProductOwned(client: any, companyId: string, productId: string) {
+    await assertReferencesLive(client, companyId, [ref('product', productId)]);
     const res = await client.query(
       'SELECT id FROM products WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [productId, companyId]);
     if (!res.rows[0]) throw new BadRequestException('Product not found');
   }
   private async assertPartyOwned(client: any, companyId: string, partyId?: string | null) {
     if (!partyId) return;
+    await assertReferencesLive(client, companyId, [ref('party', partyId)]);
     const res = await client.query(
       'SELECT id FROM parties WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [partyId, companyId]);
     if (!res.rows[0]) throw new BadRequestException('Customer not found');
   }
   private async assertCounterSessionOwned(client: any, companyId: string, sessionId?: string | null, branchId?: string) {
     if (!sessionId) return;
+    await assertCounterSessionLive(client, companyId, sessionId);
     const res = await client.query(
       'SELECT id FROM counter_sessions WHERE id = $1 AND company_id = $2 AND ($3::uuid IS NULL OR branch_id = $3)',
       [sessionId, companyId, branchId ?? null]);
@@ -143,6 +148,7 @@ export class ReadyMadeSalesService {
       const item = res.rows[0];
       if (!item || !item.deleted_at) throw new NotFoundException('Deleted stock item not found');
       if (item.status === 'sold') throw new BadRequestException('A sold item cannot be restored — its stock was settled by the sale');
+      await assertReferencesLive(client, user.companyId, [ref('branch', item.branch_id), ref('product', item.product_id)]);
       await client.query('UPDATE stock_items SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND company_id = $2', [id, user.companyId]);
       await this.posting.applyStockDelta(client, user.companyId, item.branch_id, item.product_id, '1', item.gross_weight);
       await this.audit.log(client, { ...this.ctx(user, 'stock_items'), branchId: item.branch_id, entityId: id, action: 'restore', newValue: `tag ${item.tag_no}` });
@@ -166,6 +172,7 @@ export class ReadyMadeSalesService {
    *  each line is priced off its tagged stock item by the sale formula. */
   private async computeLines(client: any, companyId: string, branchId: string, rawLines: any[], goldRate: string): Promise<SaleLineComputed[]> {
     if (!rawLines || rawLines.length === 0) throw new BadRequestException('A sale needs at least one tag');
+    await assertReferencesLive(client, companyId, refs('tag', rawLines.map((l: any) => l.stockItemId)));
     const computed: SaleLineComputed[] = [];
     for (const line of rawLines) {
       const item = await client.query('SELECT * FROM stock_items WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [line.stockItemId, companyId]);
@@ -265,6 +272,11 @@ export class ReadyMadeSalesService {
       if (!doc.party_id && dAmount !== '0.00') {
         throw new BadRequestException('A walk-in sale must be paid in full — pick a customer to record a shortfall');
       }
+      await assertReferencesLive(client, user.companyId, [
+        ref('branch', doc.branch_id), ref('party', doc.party_id),
+        ...(await lineReferences(client, 'sales_lines', id, 'tag', 'stock_item_id')),
+      ]);
+      await assertCounterSessionLive(client, user.companyId, doc.counter_session_id);
       const branchCode = await this.assertBranchOwned(client, user.companyId, doc.branch_id);
       const numbers = await this.numbering.allocate(client, {
         companyId: user.companyId, branchId: doc.branch_id, branchCode,
@@ -312,6 +324,11 @@ export class ReadyMadeSalesService {
         "SELECT id FROM sales_documents WHERE original_document_id = $1 AND company_id = $2 AND is_return = true AND status = 'posted'", [originalId, user.companyId]);
       if (existing.rows[0]) throw new BadRequestException('This document has already been returned');
       const dAmount = dNeg(orig.posted_amount_delta, MONEY_SCALE);
+      await assertReferencesLive(client, user.companyId, [
+        ref('branch', orig.branch_id), ref('party', orig.party_id),
+        ...(await lineReferences(client, 'sales_lines', originalId, 'tag', 'stock_item_id')),
+      ]);
+      await assertCounterSessionLive(client, user.companyId, dto.counterSessionId);
       await this.assertCounterSessionOwned(client, user.companyId, dto.counterSessionId, orig.branch_id);
       const branchCode = await this.assertBranchOwned(client, user.companyId, orig.branch_id);
       const numbers = await this.numbering.allocate(client, {
@@ -460,6 +477,10 @@ export class ReadyMadeSalesService {
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await client.query('SELECT * FROM sales_documents WHERE id = $1 AND company_id = $2 FOR UPDATE', [id, user.companyId]);
       if (!doc.rows[0] || !doc.rows[0].deleted_at) throw new NotFoundException('Deleted document not found');
+      await assertReferencesLive(client, user.companyId, [
+        ...[ref('branch', doc.rows[0].branch_id), ref('party', doc.rows[0].party_id)],
+        ...(await lineReferences(client, 'sales_lines', id, 'tag', 'stock_item_id')),
+      ]);
       await client.query(
         'UPDATE sales_documents SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND company_id = $2',
         [id, user.companyId]);

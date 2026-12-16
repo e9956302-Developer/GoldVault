@@ -14,6 +14,7 @@ import {
   ListEmpty, ListLoading, ShowDeletedToggle, ToneBadge,
 } from '@/components/record-actions';
 import { NumericInput } from '@/components/numeric-input';
+import { SearchSelect } from '@/components/search-select';
 import { numericFieldErrors } from '@/lib/numeric';
 
 // Repair Jobs (spec section 9.7) + Return (section 5A) — RP / RPR.
@@ -64,6 +65,41 @@ interface RepairDetail extends RepairRow {
   original: { id: string; company_doc_no: string | null; branch_serial_no: string | null; doc_date: string; status: string } | null;
 }
 
+// SearchSelect invalid-text tracking (owner, 16 Dec 2026): typed text that
+// was not selected from the list blocks saving. Keys are namespaced by
+// form area (form:/return:/...) so a stale flag from a closed dialog can
+// never block a different form; line pickers key by line key and are
+// checked against the current lines only.
+function usePickerInvalid() {
+  const [pickerInvalid, setPickerInvalid] = useState<Record<string, boolean>>({});
+  const markPickerInvalid = (key: string) => (invalid: boolean) =>
+    setPickerInvalid((prev) => (prev[key] === invalid ? prev : { ...prev, [key]: invalid }));
+  const pickerError = (prefix: string) =>
+    Object.entries(pickerInvalid).some(([k, v]) => v && k.startsWith(prefix));
+  const pickerErrorKeys = (keys: string[]) => keys.some((k) => pickerInvalid[k]);
+  return { markPickerInvalid, pickerError, pickerErrorKeys };
+}
+
+/** Enter on a closed, valid SearchSelect with no page Enter chain of its
+ *  own: move to the next field/button in DOM order (never submit). The
+ *  component itself stopPropagation()s Enter while its list is open or
+ *  the text is unselected, so this only fires for a settled value. */
+function pickerEnterNext(e: React.KeyboardEvent) {
+  if (e.key !== 'Enter') return;
+  e.preventDefault();
+  e.stopPropagation();
+  const wrap = e.currentTarget as HTMLElement;
+  const fields = Array.from(
+    document.body.querySelectorAll<HTMLElement>(
+      'input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])',
+    ),
+  ).filter((el) => el.tabIndex >= 0 && el.offsetParent !== null);
+  const cur = wrap.querySelector('input');
+  const idx = cur ? fields.indexOf(cur) : -1;
+  const next = fields[idx + 1];
+  if (next) { next.focus(); if (next instanceof HTMLInputElement) next.select(); }
+}
+
 const selectStyle: React.CSSProperties = { padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%', background: 'var(--gv-surface)' };
 
 function fmtDate(s: string | null | undefined): string {
@@ -96,6 +132,7 @@ const STATUS_LABEL: Record<string, string> = {
 };
 
 export default function RepairsPage() {
+  const { markPickerInvalid, pickerError, pickerErrorKeys } = usePickerInvalid();
   const [branches, setBranches] = useState<Branch[]>([]);
   const [parties, setParties] = useState<PartyOpt[]>([]);
   const [counters, setCounters] = useState<CounterRow[]>([]);
@@ -122,7 +159,7 @@ export default function RepairsPage() {
   const [fPhotoFile, setFPhotoFile] = useState<File | null>(null);
   const [photoKey, setPhotoKey] = useState(0);
   const [fNarration, setFNarration] = useState('');
-  const branchRef = useRef<HTMLSelectElement>(null);
+  const branchRef = useRef<HTMLInputElement>(null);
 
   // view / action state
   const [view, setView] = useState<RepairDetail | null>(null);
@@ -205,6 +242,7 @@ export default function RepairsPage() {
 
   function validateIntake(): Record<string, unknown> | null {
     { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return null; } }
+    if (pickerError('form:')) { fail('A search field has typed text that is not selected from the list. Select it from the list, or clear it, before saving.'); return null; }
     if (!fBranchId) { fail('Choose the branch.'); return null; }
     if (!fPartyId) { fail('Choose the customer — a repair job is always booked against a customer record.'); return null; }
     if (!fDate) { fail('Choose the intake date.'); return null; }
@@ -285,6 +323,7 @@ export default function RepairsPage() {
   function validateDeliver(): {
     final: number; paid: number | null; weight: number } | null {
     { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return null; } }
+    if (deliverSessions.length > 0 && pickerError('deliver:')) { fail('A search field has typed text that is not selected from the list. Select it from the list, or clear it, before saving.'); return null; }
     const final = parseNum(dFinalCharges); const paid = parseNum(dPaidAmount); const weight = parseNum(dDeliveryWeight);
     if (final === null || Number.isNaN(final)) { fail('Enter the final charges.'); return null; }
     if (paid !== null && Number.isNaN(paid)) { fail('The amount paid must be a number.'); return null; }
@@ -333,6 +372,7 @@ export default function RepairsPage() {
 
   function validateReturn(): boolean {
     { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return false; } }
+    if (returnSessions.length > 0 && pickerError('return:')) { fail('A search field has typed text that is not selected from the list. Select it from the list, or clear it, before saving.'); return false; }
     if (!returnDate) { fail('Choose the return date.'); return false; }
     if (returnDate > today()) { fail('The return date cannot be in the future.'); return false; }
     return true;
@@ -454,21 +494,29 @@ export default function RepairsPage() {
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field">
               <label>Branch</label>
-              <select ref={branchRef} value={fBranchId} onChange={(e) => setFBranchId(e.target.value)} style={selectStyle}>
-                <option value="">Select branch…</option>
-                {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
-              </select>
+              <div ref={(el) => { branchRef.current = el?.querySelector('input') ?? null; }}>
+                <SearchSelect
+                  ariaLabel="Branch"
+                  placeholder="Select branch…"
+                  emptyText="No branch found"
+                  value={fBranchId}
+                  options={branches.map((b) => ({ id: b.id, label: b.code ? `${b.code} - ${b.name}` : b.name, searchText: `${b.code ?? ''} ${b.name}` }))}
+                  onChange={(id) => setFBranchId(id)}
+                  onInvalidChange={markPickerInvalid('form:branch')}
+                />
+              </div>
             </div>
             <div className="gv-field">
               <label>Customer</label>
-              <select value={fPartyId} onChange={(e) => setFPartyId(e.target.value)} style={selectStyle}>
-                <option value="">Select customer…</option>
-                {parties.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}{p.mobile ? ` — ${p.mobile}` : ''}
-                  </option>
-                ))}
-              </select>
+              <SearchSelect
+                ariaLabel="Customer"
+                placeholder="Select customer…"
+                emptyText="No customer found"
+                value={fPartyId}
+                options={parties.map((p) => ({ id: p.id, label: p.mobile ? `${p.name} - ${p.mobile}` : p.name, searchText: `${p.name} ${p.mobile ?? ''}` }))}
+                onChange={(id) => setFPartyId(id)}
+                onInvalidChange={markPickerInvalid('form:party')}
+              />
               <span className="gv-muted" style={{ fontSize: '0.85rem' }}>A repair needs a customer record — add a new customer as a party first.</span>
             </div>
             <div className="gv-field">
@@ -738,12 +786,17 @@ export default function RepairsPage() {
             <div className="gv-field">
               <label>Counter session (for the amount paid now)</label>
               {deliverSessions.length > 0 ? (
-                <select value={dSessionId} onChange={(e) => setDSessionId(e.target.value)} style={selectStyle}>
-                  <option value="">Select counter…</option>
-                  {deliverSessions.map((c) => (
-                    <option key={c.open_session_id!} value={c.open_session_id!}>{c.name} — open since {c.opened_at ? fmtDate(c.opened_at) : ''}</option>
-                  ))}
-                </select>
+                <div onKeyDown={pickerEnterNext}>
+                  <SearchSelect
+                    ariaLabel="Counter session"
+                    placeholder="Select counter…"
+                    emptyText="No counter found"
+                    value={dSessionId}
+                    options={deliverSessions.map((c) => ({ id: c.open_session_id!, label: `${c.name} — open since ${c.opened_at ? fmtDate(c.opened_at) : ''}`, searchText: c.name }))}
+                    onChange={(id) => setDSessionId(id)}
+                    onInvalidChange={markPickerInvalid('deliver:session')}
+                  />
+                </div>
               ) : (
                 <>
                   <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
@@ -787,12 +840,17 @@ export default function RepairsPage() {
               <div className="gv-field">
                 <label>Counter session (reverses the delivery payment)</label>
                 {returnSessions.length > 0 ? (
-                  <select value={returnSessionId} onChange={(e) => setReturnSessionId(e.target.value)} style={selectStyle}>
-                    <option value="">Select counter…</option>
-                    {returnSessions.map((c) => (
-                      <option key={c.open_session_id!} value={c.open_session_id!}>{c.name} — open since {c.opened_at ? fmtDate(c.opened_at) : ''}</option>
-                    ))}
-                  </select>
+                <div onKeyDown={pickerEnterNext}>
+                  <SearchSelect
+                    ariaLabel="Counter session"
+                    placeholder="Select counter…"
+                    emptyText="No counter found"
+                    value={returnSessionId}
+                    options={returnSessions.map((c) => ({ id: c.open_session_id!, label: `${c.name} — open since ${c.opened_at ? fmtDate(c.opened_at) : ''}`, searchText: c.name }))}
+                    onChange={(id) => setReturnSessionId(id)}
+                    onInvalidChange={markPickerInvalid('return:session')}
+                  />
+                </div>
                 ) : (
                   <>
                     <select value="" disabled style={selectStyle}><option value="">No open session</option></select>

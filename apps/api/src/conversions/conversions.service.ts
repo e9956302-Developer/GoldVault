@@ -8,6 +8,7 @@ import { dAdd, dIsZero, dNeg, GOLD_SCALE, MONEY_SCALE } from '../posting/dec';
 import { vDocDate, vInt, vNonNeg, vPositive } from '../common/validate';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
+import { assertReferencesLive, lineReferences, ref, refs } from '../posting/deleted-reference.guard';
 
 /**
  * Gold Conversion (CV) + Stock Conversion (SC), spec section 5, with their
@@ -31,6 +32,8 @@ export class ConversionsService {
   // and every client-supplied FK is verified to belong to the caller's
   // company before it is stored or acted on.
   private async assertOwned(client: any, table: 'branches' | 'parties' | 'products', companyId: string, ids: string[], label: string) {
+    const kind = table === 'branches' ? 'branch' : table === 'parties' ? 'party' : 'product';
+    await assertReferencesLive(client, companyId, refs(kind, ids));
     const unique = [...new Set(ids.filter(Boolean))];
     if (unique.length === 0) throw new BadRequestException(`${label} is required`);
     const res = await client.query(
@@ -96,6 +99,7 @@ export class ConversionsService {
       if (!doc) throw new NotFoundException('Document not found');
       if (doc.status !== 'draft') throw new BadRequestException('Only a draft can be posted');
       if (doc.is_return) throw new BadRequestException('Return documents are posted through the return action');
+      await assertReferencesLive(client, user.companyId, [ref('branch', doc.branch_id), ref('party', doc.party_id)]);
       await this.assertParty(client, user.companyId, doc.party_id);
       const before = await client.query(
         'SELECT gold_balance, amount_balance FROM party_balances WHERE party_id = $1 AND company_id = $2', [doc.party_id, user.companyId]);
@@ -133,6 +137,7 @@ export class ConversionsService {
       const orig = origRes.rows[0];
       if (!orig) throw new NotFoundException('Original document not found');
       if (orig.status !== 'posted' || orig.is_return) throw new BadRequestException('Only a posted document can be returned');
+      await assertReferencesLive(client, user.companyId, [ref('branch', orig.branch_id), ref('party', orig.party_id)]);
       await this.assertParty(client, user.companyId, orig.party_id);
       const existing = await client.query(
         "SELECT id FROM conversion_documents WHERE original_document_id = $1 AND company_id = $2 AND is_return = true AND status = 'posted'", [originalId, user.companyId]);
@@ -256,6 +261,9 @@ export class ConversionsService {
       if (doc.status !== 'draft') throw new BadRequestException('Only a draft can be posted');
       if (doc.is_return) throw new BadRequestException('Return documents are posted through the return action');
       const { outLines, inLines, movements } = await this.loadScMovements(client, user.companyId, doc);
+      await assertReferencesLive(client, user.companyId, [
+        ref('branch', doc.branch_id), ...refs('product', [...outLines, ...inLines].map((l) => l.productId)),
+      ]);
       await this.assertProducts(client, user.companyId, [...outLines, ...inLines].map((l) => l.productId));
       const branchCode = await this.branchCode(client, user.companyId, doc.branch_id);
       const numbers = await this.numbering.allocate(client, {
@@ -288,6 +296,9 @@ export class ConversionsService {
         "SELECT id FROM stock_conversion_documents WHERE original_document_id = $1 AND company_id = $2 AND is_return = true AND status = 'posted'", [originalId, user.companyId]);
       if (existing.rows[0]) throw new BadRequestException('This document has already been returned');
       const { outLines, inLines, movements } = await this.loadScMovements(client, user.companyId, orig);
+      await assertReferencesLive(client, user.companyId, [
+        ref('branch', orig.branch_id), ...refs('product', [...outLines, ...inLines].map((l) => l.productId)),
+      ]);
       await this.assertProducts(client, user.companyId, [...outLines, ...inLines].map((l) => l.productId));
       const branchCode = await this.branchCode(client, user.companyId, orig.branch_id);
       const numbers = await this.numbering.allocate(client, {
@@ -382,6 +393,14 @@ export class ConversionsService {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(`SELECT * FROM ${table} WHERE id = $1 AND company_id = $2 FOR UPDATE`, [id, user.companyId]);
       if (!res.rows[0] || !res.rows[0].deleted_at) throw new NotFoundException('Deleted document not found');
+      await assertReferencesLive(client, user.companyId, [
+        ref('branch', res.rows[0].branch_id), ref('party', res.rows[0].party_id),
+        ref('product', res.rows[0].target_product_id),
+        ...(table === 'stock_conversion_documents'
+          ? [...(await lineReferences(client, 'stock_conversion_lines', id)),
+             ...(await lineReferences(client, 'stock_conversion_in_lines', id))]
+          : []),
+      ]);
       await client.query(
         `UPDATE ${table} SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND company_id = $2`,
         [id, user.companyId],

@@ -4,6 +4,7 @@ import { AuditService } from '../audit/audit.service';
 import { AuthService } from '../auth/auth.service';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight, moduleForRight, computeEffectiveRights, expandPermissionStatus } from '../auth/rights';
+import { assertReferencesLive, refs } from '../posting/deleted-reference.guard';
 import { NotificationsService, NotificationRow } from '../notifications/notifications.service';
 import { deriveBranchStatus, BranchSubRow } from '../subscriptions/subscription-status';
 
@@ -115,6 +116,7 @@ export class CompanyAdminService {
 
   private async assertBranchesOwned(client: any, companyId: string, branchIds: string[]) {
     if (branchIds.length === 0) return;
+    await assertReferencesLive(client, companyId, refs('branch', branchIds));
     const res = await client.query(
       'SELECT id FROM branches WHERE company_id = $1 AND deleted_at IS NULL AND id = ANY($2::uuid[])',
       [companyId, branchIds],

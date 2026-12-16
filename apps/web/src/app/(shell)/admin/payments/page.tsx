@@ -10,6 +10,7 @@ import {
 } from '@/components/record-actions';
 import { SummaryStrip } from '@/components/summary-strip';
 import { NumericInput } from '@/components/numeric-input';
+import { SearchSelect } from '@/components/search-select';
 import { numericFieldErrors } from '@/lib/numeric';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
@@ -67,6 +68,7 @@ interface PaymentsSummary {
 interface CompanyRow {
   id: string;
   name: string;
+  code?: string | null;
   status: string;
 }
 
@@ -159,6 +161,8 @@ export default function AdminPaymentsPage() {
   const [recReference, setRecReference] = useState('');
   const [recPaidOn, setRecPaidOn] = useState(today());
   const [recording, setRecording] = useState(false);
+  const [recCompanyInvalid, setRecCompanyInvalid] = useState(false);
+  const [recInvoiceInvalid, setRecInvoiceInvalid] = useState(false);
 
   // Ledger filters
   const [fCompanyId, setFCompanyId] = useState('');
@@ -344,6 +348,8 @@ export default function AdminPaymentsPage() {
     e.preventDefault();
     setError('');
     setNotice('');
+    if (recCompanyInvalid || !recCompanyId) { setError('Select a company from the list.'); return; }
+    if (recInvoiceInvalid || !recInvoiceId) { setError('Select an invoice from the list.'); return; }
     const amount = Number(recAmount);
     if (!Number.isFinite(amount) || amount <= 0) {
       setError('Payment amount must be greater than zero.');
@@ -607,23 +613,31 @@ export default function AdminPaymentsPage() {
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field">
               <label>Company</label>
-              <select value={recCompanyId} onChange={(e) => setRecCompanyId(e.target.value)} style={controlStyle} required>
-                <option value="">Select a company…</option>
-                {companies.map((c) => (
-                  <option key={c.id} value={c.id}>{c.name}</option>
-                ))}
-              </select>
+              <SearchSelect
+                ariaLabel="Company"
+                placeholder="Select a company…"
+                emptyText="No company found"
+                value={recCompanyId}
+                options={companies.map((c) => ({ id: c.id, label: c.code ? `${c.code} - ${c.name}` : c.name, searchText: `${c.code ?? ''} ${c.name}` }))}
+                onChange={setRecCompanyId}
+                onInvalidChange={setRecCompanyInvalid}
+              />
             </div>
             <div className="gv-field">
               <label>Invoice</label>
-              <select value={recInvoiceId} onChange={(e) => pickRecordInvoice(e.target.value)} style={controlStyle} required disabled={!recCompanyId}>
-                <option value="">{recCompanyId ? (recInvoices.length ? 'Select an invoice…' : 'No unpaid invoices') : 'Select a company first'}</option>
-                {recInvoices.map((inv) => (
-                  <option key={inv.id} value={inv.id}>
-                    {inv.invoice_no}{inv.branch_name ? ` — ${inv.branch_name}` : ''} — {inv.plan_name} — outstanding {fmtMoney(inv.outstanding)}
-                  </option>
-                ))}
-              </select>
+              <SearchSelect
+                ariaLabel="Invoice" disabled={!recCompanyId}
+                placeholder={recCompanyId ? (recInvoices.length ? 'Select an invoice…' : 'No unpaid invoices') : 'Select a company first'}
+                emptyText={recCompanyId ? 'No invoice found' : 'Select a company first'}
+                value={recInvoiceId}
+                options={recInvoices.map((inv) => ({
+                  id: inv.id,
+                  label: `${inv.invoice_no}${inv.branch_name ? ` — ${inv.branch_code ? `${inv.branch_code} - ` : ''}${inv.branch_name}` : ''} — ${inv.plan_name} — outstanding ${fmtMoney(inv.outstanding)}`,
+                  searchText: `${inv.invoice_no} ${inv.branch_code ?? ''} ${inv.branch_name ?? ''} ${inv.plan_name} ${inv.outstanding}`,
+                }))}
+                onChange={pickRecordInvoice}
+                onInvalidChange={setRecInvoiceInvalid}
+              />
             </div>
             <div className="gv-field">
               <label>Amount (Rs)</label>
@@ -646,7 +660,7 @@ export default function AdminPaymentsPage() {
               <input required type="date" value={recPaidOn} onChange={(e) => setRecPaidOn(e.target.value)} />
             </div>
           </div>
-          <button className="gv-btn" type="submit" disabled={recording || !recInvoiceId} style={{ width: 'auto' }}>
+          <button className="gv-btn" type="submit" disabled={recording || !recInvoiceId || recCompanyInvalid || recInvoiceInvalid} style={{ width: 'auto' }}>
             {recording ? 'Recording…' : 'Record verified payment'}
           </button>
         </form>
@@ -659,12 +673,14 @@ export default function AdminPaymentsPage() {
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(11rem, 100%), 1fr))', gap: '0 1rem', marginBottom: '0.75rem' }}>
         <div className="gv-field">
           <label>Company</label>
-          <select value={fCompanyId} onChange={(e) => setFCompanyId(e.target.value)} style={controlStyle}>
-            <option value="">All companies</option>
-            {companies.map((c) => (
-              <option key={c.id} value={c.id}>{c.name}</option>
-            ))}
-          </select>
+          <SearchSelect
+            ariaLabel="Company"
+            placeholder="All companies"
+            emptyText="No company found"
+            value={fCompanyId}
+            options={companies.map((c) => ({ id: c.id, label: c.code ? `${c.code} - ${c.name}` : c.name, searchText: `${c.code ?? ''} ${c.name}` }))}
+            onChange={setFCompanyId}
+          />
         </div>
         <div className="gv-field">
           <label>Status</label>

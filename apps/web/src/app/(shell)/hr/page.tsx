@@ -14,6 +14,7 @@ import {
   ShowDeletedToggle, ToneBadge,
 } from '@/components/record-actions';
 import { NumericInput } from '@/components/numeric-input';
+import { SearchSelect } from '@/components/search-select';
 import { numericFieldErrors } from '@/lib/numeric';
 
 // HR & Payroll (spec sections 6.1-6.5). Employee accounts themselves are
@@ -135,6 +136,12 @@ function parseOthers(raw: OtherDeduction[] | string | null | undefined): OtherDe
   } catch { return []; }
 }
 
+// SearchSelect options (owner, 16 Dec 2026): Code - Name where a code
+// exists, otherwise Name; search matches code and name.
+const branchOption = (b: Branch) => ({ id: b.id, label: b.code ? `${b.code} - ${b.name}` : b.name, searchText: `${b.code ?? ''} ${b.name}` });
+const staffOption = (s: StaffOpt) => ({ id: s.id, label: s.employee_code ? `${s.employee_code} - ${s.full_name}` : s.full_name, searchText: `${s.employee_code ?? ''} ${s.full_name}` });
+const sessionOption = (c: CounterRow) => ({ id: c.open_session_id!, label: `${c.name} — open since ${c.opened_at ? fmtDate(c.opened_at) : ''}`, searchText: c.name });
+
 const ATT_STATUSES = [
   { value: 'present', label: 'Present' },
   { value: 'absent', label: 'Absent' },
@@ -155,20 +162,33 @@ export default function HrPage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
+  const [salBranchInvalid, setSalBranchInvalid] = useState(false);
+  const [salEmpInvalid, setSalEmpInvalid] = useState(false);
+  const [attBranchInvalid, setAttBranchInvalid] = useState(false);
+  const [attEmpInvalid, setAttEmpInvalid] = useState(false);
+  const [advBranchInvalid, setAdvBranchInvalid] = useState(false);
+  const [advEmpInvalid, setAdvEmpInvalid] = useState(false);
+  const [advSessionInvalid, setAdvSessionInvalid] = useState(false);
+  const [bonusBranchInvalid, setBonusBranchInvalid] = useState(false);
+  const [bonusEmpInvalid, setBonusEmpInvalid] = useState(false);
+  const [bonusSessionInvalid, setBonusSessionInvalid] = useState(false);
+  const [payBranchInvalid, setPayBranchInvalid] = useState(false);
+  const [paySessionInvalid, setPaySessionInvalid] = useState(false);
 
   // REQ-139: this page has several independent entry forms (one per
   // section tab pair), so F2/F8 bind to the form the user last opened or
   // focused (see the usePageShortcuts call below for the exact rules).
   type HrForm = 'salary' | 'attendance' | 'advance' | 'bonus';
   const [activeForm, setActiveForm] = useState<HrForm>('attendance');
-  const salEmpRef = useRef<HTMLSelectElement>(null);
-  const attEmpRef = useRef<HTMLSelectElement>(null);
-  const advBranchRef = useRef<HTMLSelectElement>(null);
-  const advEmpRef = useRef<HTMLSelectElement>(null);
-  const bonusBranchRef = useRef<HTMLSelectElement>(null);
+  const salEmpRef = useRef<HTMLDivElement>(null);
+  const attEmpRef = useRef<HTMLDivElement>(null);
+  const advBranchRef = useRef<HTMLDivElement>(null);
+  const advEmpRef = useRef<HTMLDivElement>(null);
+  const bonusBranchRef = useRef<HTMLDivElement>(null);
   const bonusDateRef = useRef<HTMLInputElement>(null);
   const salAmountRef = useRef<HTMLInputElement>(null);
-  const payBranchRef = useRef<HTMLSelectElement>(null);
+  const payBranchRef = useRef<HTMLDivElement>(null);
+  const focusPicker = (ref: React.RefObject<HTMLDivElement | null>) => ref.current?.querySelector('input')?.focus();
 
   const fail = useCallback((msg: string) => { setNotice(''); setError(msg); }, []);
   const notify = useCallback((msg: string) => { setError(''); setNotice(msg); }, []);
@@ -205,17 +225,20 @@ export default function HrPage() {
     return scoped.length > 0 ? scoped : activeStaff;
   }, [activeStaff]);
 
-  function sessionPicker(branchId: string, value: string, onChange: (v: string) => void, help: string) {
+  function sessionPicker(branchId: string, value: string, onChange: (v: string) => void, help: string, onInvalidChange: (invalid: boolean) => void) {
     const sessions = openSessionsFor(branchId);
     return (
       <>
         {sessions.length > 0 ? (
-          <select value={value} onChange={(e) => onChange(e.target.value)} style={selectStyle}>
-            <option value="">No counter movement</option>
-            {sessions.map((c) => (
-              <option key={c.open_session_id!} value={c.open_session_id!}>{c.name} — open since {c.opened_at ? fmtDate(c.opened_at) : ''}</option>
-            ))}
-          </select>
+          <SearchSelect
+            ariaLabel="Counter session"
+            placeholder="No counter movement"
+            emptyText="No counter session found"
+            value={value}
+            options={sessions.map(sessionOption)}
+            onChange={onChange}
+            onInvalidChange={onInvalidChange}
+          />
         ) : (
           <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
         )}
@@ -399,6 +422,7 @@ export default function HrPage() {
     e?.preventDefault();
     { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return; } }
     e?.preventDefault();
+    if (salEmpInvalid) { fail('Select an employee from the list.'); return; }
     if (!salEmployeeId) { fail('Choose the employee.'); return; }
     const amt = parseNum(salAmount);
     if (amt === null || Number.isNaN(amt)) { fail('Enter the monthly salary (Rs).'); return; }
@@ -586,7 +610,9 @@ export default function HrPage() {
 
   async function saveAttEntry(e?: React.FormEvent) {
     e?.preventDefault();
+    if (attBranchInvalid) { fail('Select a branch from the list.'); return; }
     if (!attBranchId) { fail('Choose the branch.'); return; }
+    if (attEmpInvalid) { fail('Select an employee from the list.'); return; }
     if (!attEmpId) { fail('Choose the employee.'); return; }
     if (!attDate) { fail('Choose the date.'); return; }
     if (attDate > today()) { fail('The attendance date cannot be in the future.'); return; }
@@ -609,6 +635,7 @@ export default function HrPage() {
   }
 
   async function doImport() {
+    if (attBranchInvalid) { fail('Select a branch from the list.'); return; }
     if (!attBranchId) { fail('Choose the branch first.'); return; }
     const rows: Record<string, string>[] = [];
     const lines = importText.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length > 0);
@@ -635,6 +662,7 @@ export default function HrPage() {
   }
 
   async function setLock(locked: boolean) {
+    if (attBranchInvalid) { fail('Select a branch from the list.'); return; }
     if (!attBranchId || !attMonth) { fail('Choose the branch and month.'); return; }
     setBusy(true); fail(''); setNotice('');
     try {
@@ -696,8 +724,11 @@ export default function HrPage() {
     e?.preventDefault();
     { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return; } }
     e?.preventDefault();
+    if (!advEditingId && advBranchInvalid) { fail('Select a branch from the list.'); return; }
     if (!advEditingId && !advBranchId) { fail('Choose the branch.'); return; }
+    if (advEmpInvalid) { fail('Select an employee from the list.'); return; }
     if (!advEmpId) { fail('Choose the employee.'); return; }
+    if (advSessionInvalid) { fail('Select a counter session from the list.'); return; }
     const amt = parseNum(advAmount);
     if (amt === null || Number.isNaN(amt) || amt <= 0) { fail('Enter the advance amount (Rs).'); return; }
     if (!advDate) { fail('Choose the date.'); return; }
@@ -799,8 +830,11 @@ export default function HrPage() {
     e?.preventDefault();
     { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return; } }
     e?.preventDefault();
+    if (!bonusEditingId && bonusBranchInvalid) { fail('Select a branch from the list.'); return; }
     if (!bonusEditingId && !bonusBranchId) { fail('Choose the branch.'); return; }
+    if (!bonusEditingId && bonusEmpInvalid) { fail('Select an employee from the list.'); return; }
     if (!bonusEditingId && !bonusEmpId) { fail('Choose the employee.'); return; }
+    if (bonusMode === 'immediate' && bonusSessionInvalid) { fail('Select a counter session from the list.'); return; }
     const amt = parseNum(bonusAmount);
     if (amt === null || Number.isNaN(amt) || amt <= 0) { fail('Enter the bonus amount (Rs).'); return; }
     if (!bonusDate) { fail('Choose the bonus date.'); return; }
@@ -904,6 +938,7 @@ export default function HrPage() {
   }, [fail]);
 
   async function doPrepare() {
+    if (payBranchInvalid) { fail('Select a branch from the list.'); return; }
     if (!payBranchId) { fail('Choose the branch.'); return; }
     if (!payMonth) { fail('Choose the month.'); return; }
     setBusy(true); fail(''); setNotice('');
@@ -974,6 +1009,7 @@ export default function HrPage() {
   async function doFinalise() {
     if (!payDetail) return;
     if (!paySessionId) { fail('Choose the counter session the salaries are paid from.'); return; }
+    if (paySessionInvalid) { fail('Select a counter session from the list.'); return; }
     setBusy(true); fail(''); setNotice('');
     try {
       const r = await api<any>(`/payroll/${payDetail.id}/finalise`, { method: 'POST', body: JSON.stringify({ counterSessionId: paySessionId }) });
@@ -1057,10 +1093,10 @@ export default function HrPage() {
     } : undefined,
     saveEnabled: !busy,
     onF8: boundForm ? () => {
-      if (boundForm === 'salary') salEmpRef.current?.focus();
-      else if (boundForm === 'advance') (advBranchRef.current ?? advEmpRef.current)?.focus();
-      else if (boundForm === 'bonus') (bonusBranchRef.current ?? bonusDateRef.current)?.focus();
-      else attEmpRef.current?.focus();
+      if (boundForm === 'salary') focusPicker(salEmpRef);
+      else if (boundForm === 'advance') focusPicker(advBranchRef.current ? advBranchRef : advEmpRef);
+      else if (boundForm === 'bonus') { if (bonusBranchRef.current) focusPicker(bonusBranchRef); else bonusDateRef.current?.focus(); }
+      else focusPicker(attEmpRef);
     } : undefined,
   });
 
@@ -1114,35 +1150,35 @@ export default function HrPage() {
     hrExistingSections.push({
       key: 'salary', label: 'New salary entry',
       open: () => { setActiveForm('salary'); if (salEmployeeId) setSalTab('create'); },
-      focus: () => (salEmployeeId ? salAmountRef.current : salEmpRef.current)?.focus(),
+      focus: () => { if (salEmployeeId) salAmountRef.current?.focus(); else focusPicker(salEmpRef); },
     });
   }
   if (isOwner === false && sectionVisible(pages, 'hr_payroll.attendance') && attTab === 'existing') {
     hrExistingSections.push({
       key: 'attendance', label: 'New attendance entry',
       open: () => { setAttTab('create'); setActiveForm('attendance'); },
-      focus: () => attEmpRef.current?.focus(),
+      focus: () => focusPicker(attEmpRef),
     });
   }
   if (isOwner === false && sectionVisible(pages, 'hr_payroll.advances') && advTab === 'existing') {
     hrExistingSections.push({
       key: 'advance', label: 'New salary advance',
       open: () => { setAdvTab('create'); setActiveForm('advance'); },
-      focus: () => (advBranchRef.current ?? advEmpRef.current)?.focus(),
+      focus: () => focusPicker(advBranchRef.current ? advBranchRef : advEmpRef),
     });
   }
   if (isOwner === false && sectionVisible(pages, 'hr_payroll.bonuses') && bonusTab === 'existing') {
     hrExistingSections.push({
       key: 'bonus', label: 'New bonus',
       open: () => { setBonusTab('create'); setActiveForm('bonus'); },
-      focus: () => (bonusBranchRef.current ?? bonusDateRef.current)?.focus(),
+      focus: () => { if (bonusBranchRef.current) focusPicker(bonusBranchRef); else bonusDateRef.current?.focus(); },
     });
   }
   if (isOwner === false && sectionVisible(pages, 'hr_payroll.payroll') && payTab === 'existing') {
     hrExistingSections.push({
       key: 'payroll', label: 'New payroll',
       open: () => setPayTab('create'),
-      focus: () => payBranchRef.current?.focus(),
+      focus: () => focusPicker(payBranchRef),
     });
   }
   const hrNewTarget = hrExistingSections.find((s) => s.key === activeForm) ?? hrExistingSections[0] ?? null;
@@ -1327,10 +1363,15 @@ export default function HrPage() {
         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'end', flexWrap: 'wrap', marginBottom: '1rem' }}>
           <div className="gv-field" style={{ minWidth: 'min(14rem, 100%)', marginBottom: 0 }}>
             <label>Branch</label>
-            <select value={salBranchFilter} onChange={(e) => setSalBranchFilter(e.target.value)} style={selectStyle} aria-label="Filter by branch">
-              <option value="">All branches</option>
-              {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
-            </select>
+            <SearchSelect
+              ariaLabel="Filter by branch"
+              placeholder="All branches"
+              emptyText="No branch found"
+              value={salBranchFilter}
+              options={branches.map(branchOption)}
+              onChange={setSalBranchFilter}
+              onInvalidChange={setSalBranchInvalid}
+            />
           </div>
           <div className="gv-field" style={{ minWidth: 'min(12rem, 100%)', marginBottom: 0 }}>
             <label>Sort</label>
@@ -1343,8 +1384,8 @@ export default function HrPage() {
           <button type="button" className="gv-btn-secondary" disabled={salSelected.size === 0} onClick={() => { setBulkOpen((o) => !o); setActiveForm('salary'); }}>
             Bulk increment{salSelected.size > 0 ? ` (${salSelected.size} selected)` : ''}
           </button>
-          <button type="button" className="gv-btn-secondary" onClick={exportSalaryCsv}>Export CSV</button>
-          <ActionButton action="print" pageKey="hr_payroll.salary_setup" onClick={printSalaryList}>Print list</ActionButton>
+          <button type="button" className="gv-btn-secondary" onClick={() => { if (salBranchInvalid) { fail('Select a branch from the list.'); return; } exportSalaryCsv(); }}>Export CSV</button>
+          <ActionButton action="print" pageKey="hr_payroll.salary_setup" onClick={() => { if (salBranchInvalid) { fail('Select a branch from the list.'); return; } printSalaryList(); }}>Print list</ActionButton>
         </div>
 
         {bulkOpen && (
@@ -1463,10 +1504,17 @@ export default function HrPage() {
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem', marginTop: '1.25rem' }}>
           <div className="gv-field">
             <label>Employee</label>
-            <select ref={salEmpRef} value={salEmployeeId} onFocus={() => setActiveForm('salary')} onChange={(e) => { setActiveForm('salary'); setSalEmployeeId(e.target.value); setSalDetailsId(null); setSalEditingId(null); setSalShowDeleted(false); }} style={selectStyle}>
-              <option value="">Select employee…</option>
-              {activeStaff.map((s) => <option key={s.id} value={s.id}>{s.full_name}</option>)}
-            </select>
+            <div ref={salEmpRef} onFocus={() => setActiveForm('salary')}>
+              <SearchSelect
+                ariaLabel="Employee"
+                placeholder="Select employee…"
+                emptyText="No employee found"
+                value={salEmployeeId}
+                options={activeStaff.map(staffOption)}
+                onChange={(id) => { setActiveForm('salary'); setSalEmployeeId(id); setSalDetailsId(null); setSalEditingId(null); setSalShowDeleted(false); }}
+                onInvalidChange={setSalEmpInvalid}
+              />
+            </div>
             {salEmployeeId && (
               <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
                 Current salary: {currentSalary ? <>Rs {fmtRs(currentSalary.monthly_salary)} since {fmtDate(currentSalary.effective_from)}</> : 'not set'}
@@ -1652,10 +1700,15 @@ export default function HrPage() {
       <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'end', flexWrap: 'wrap', marginBottom: '1rem' }}>
         <div className="gv-field" style={{ minWidth: 'min(16rem, 100%)' }}>
           <label>Branch</label>
-          <select value={attBranchId} onChange={(e) => setAttBranchId(e.target.value)} style={selectStyle}>
-            <option value="">Select branch…</option>
-            {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
-          </select>
+          <SearchSelect
+            ariaLabel="Branch"
+            placeholder="Select branch…"
+            emptyText="No branch found"
+            value={attBranchId}
+            options={branches.map(branchOption)}
+            onChange={setAttBranchId}
+            onInvalidChange={setAttBranchInvalid}
+          />
         </div>
         <div className="gv-field" style={{ minWidth: 'min(12rem, 100%)' }}>
           <label>Month</label>
@@ -1754,10 +1807,17 @@ export default function HrPage() {
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
           <div className="gv-field">
             <label>Employee</label>
-            <select ref={attEmpRef} value={attEmpId} onChange={(e) => setAttEmpId(e.target.value)} style={selectStyle}>
-              <option value="">Select employee…</option>
-              {attEmployees.map((s) => <option key={s.id} value={s.id}>{s.full_name}</option>)}
-            </select>
+            <div ref={attEmpRef}>
+              <SearchSelect
+                ariaLabel="Employee"
+                placeholder="Select employee…"
+                emptyText="No employee found"
+                value={attEmpId}
+                options={attEmployees.map(staffOption)}
+                onChange={setAttEmpId}
+                onInvalidChange={setAttEmpInvalid}
+              />
+            </div>
           </div>
           <div className="gv-field">
             <label>Date</label>
@@ -1848,10 +1908,17 @@ export default function HrPage() {
             {!advEditingId && (
               <div className="gv-field">
                 <label>Branch</label>
-                <select ref={advBranchRef} value={advBranchId} onChange={(e) => { setAdvBranchId(e.target.value); setAdvSessionId(''); }} style={selectStyle}>
-                  <option value="">Select branch…</option>
-                  {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
-                </select>
+                <div ref={advBranchRef}>
+                  <SearchSelect
+                    ariaLabel="Branch"
+                    placeholder="Select branch…"
+                    emptyText="No branch found"
+                    value={advBranchId}
+                    options={branches.map(branchOption)}
+                    onChange={(id) => { setAdvBranchId(id); setAdvSessionId(''); setAdvSessionInvalid(false); }}
+                    onInvalidChange={setAdvBranchInvalid}
+                  />
+                </div>
               </div>
             )}
             {advEditingId && (
@@ -1862,10 +1929,17 @@ export default function HrPage() {
             )}
             <div className="gv-field">
               <label>Employee</label>
-              <select ref={advEmpRef} value={advEmpId} onChange={(e) => setAdvEmpId(e.target.value)} style={selectStyle}>
-                <option value="">Select employee…</option>
-                {staffForBranch(advBranchId).map((s) => <option key={s.id} value={s.id}>{s.full_name}</option>)}
-              </select>
+              <div ref={advEmpRef}>
+                <SearchSelect
+                  ariaLabel="Employee"
+                  placeholder="Select employee…"
+                  emptyText="No employee found"
+                  value={advEmpId}
+                  options={staffForBranch(advBranchId).map(staffOption)}
+                  onChange={setAdvEmpId}
+                  onInvalidChange={setAdvEmpInvalid}
+                />
+              </div>
             </div>
             <div className="gv-field">
               <label>Date</label>
@@ -1877,7 +1951,7 @@ export default function HrPage() {
             </div>
             <div className="gv-field">
               <label>Paid from counter session</label>
-              {sessionPicker(advBranchId, advSessionId, setAdvSessionId, 'Without a session the advance posts with no counter movement.')}
+              {sessionPicker(advBranchId, advSessionId, setAdvSessionId, 'Without a session the advance posts with no counter movement.', setAdvSessionInvalid)}
             </div>
             <div className="gv-field">
               <label>Reason</label>
@@ -2028,17 +2102,29 @@ export default function HrPage() {
               <>
                 <div className="gv-field">
                   <label>Branch</label>
-                  <select ref={bonusBranchRef} value={bonusBranchId} onChange={(e) => { setBonusBranchId(e.target.value); setBonusSessionId(''); }} style={selectStyle}>
-                    <option value="">Select branch…</option>
-                    {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
-                  </select>
+                  <div ref={bonusBranchRef}>
+                    <SearchSelect
+                      ariaLabel="Branch"
+                      placeholder="Select branch…"
+                      emptyText="No branch found"
+                      value={bonusBranchId}
+                      options={branches.map(branchOption)}
+                      onChange={(id) => { setBonusBranchId(id); setBonusSessionId(''); setBonusSessionInvalid(false); }}
+                      onInvalidChange={setBonusBranchInvalid}
+                    />
+                  </div>
                 </div>
                 <div className="gv-field">
                   <label>Employee</label>
-                  <select value={bonusEmpId} onChange={(e) => setBonusEmpId(e.target.value)} style={selectStyle}>
-                    <option value="">Select employee…</option>
-                    {staffForBranch(bonusBranchId).map((s) => <option key={s.id} value={s.id}>{s.full_name}</option>)}
-                  </select>
+                  <SearchSelect
+                    ariaLabel="Employee"
+                    placeholder="Select employee…"
+                    emptyText="No employee found"
+                    value={bonusEmpId}
+                    options={staffForBranch(bonusBranchId).map(staffOption)}
+                    onChange={setBonusEmpId}
+                    onInvalidChange={setBonusEmpInvalid}
+                  />
                 </div>
               </>
             )}
@@ -2070,7 +2156,7 @@ export default function HrPage() {
             {bonusMode === 'immediate' && (
               <div className="gv-field">
                 <label>Pay from counter session</label>
-                {sessionPicker(bonusBranchId, bonusSessionId, setBonusSessionId, 'Choosing a session pays the bonus immediately and locks it.')}
+                {sessionPicker(bonusBranchId, bonusSessionId, setBonusSessionId, 'Choosing a session pays the bonus immediately and locks it.', setBonusSessionInvalid)}
               </div>
             )}
           </div>
@@ -2180,10 +2266,17 @@ export default function HrPage() {
       <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'end', flexWrap: 'wrap', marginBottom: '1rem' }}>
         <div className="gv-field" style={{ minWidth: 'min(16rem, 100%)' }}>
           <label>Branch</label>
-          <select ref={payBranchRef} value={payBranchId} onChange={(e) => setPayBranchId(e.target.value)} style={selectStyle}>
-            <option value="">Select branch…</option>
-            {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
-          </select>
+          <div ref={payBranchRef}>
+            <SearchSelect
+              ariaLabel="Branch"
+              placeholder="Select branch…"
+              emptyText="No branch found"
+              value={payBranchId}
+              options={branches.map(branchOption)}
+              onChange={setPayBranchId}
+              onInvalidChange={setPayBranchInvalid}
+            />
+          </div>
         </div>
         <div className="gv-field" style={{ minWidth: 'min(12rem, 100%)' }}>
           <label>Month</label>
@@ -2395,12 +2488,15 @@ export default function HrPage() {
                   <div className="gv-field">
                     <label>Pay from counter session</label>
                     {paySessions.length > 0 ? (
-                      <select value={paySessionId} onChange={(e) => setPaySessionId(e.target.value)} style={selectStyle}>
-                        <option value="">Select counter…</option>
-                        {paySessions.map((c) => (
-                          <option key={c.open_session_id!} value={c.open_session_id!}>{c.name} — open since {c.opened_at ? fmtDate(c.opened_at) : ''}</option>
-                        ))}
-                      </select>
+                      <SearchSelect
+                        ariaLabel="Counter session"
+                        placeholder="Select counter…"
+                        emptyText="No counter session found"
+                        value={paySessionId}
+                        options={paySessions.map(sessionOption)}
+                        onChange={setPaySessionId}
+                        onInvalidChange={setPaySessionInvalid}
+                      />
                     ) : (
                       <>
                         <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
@@ -2412,6 +2508,7 @@ export default function HrPage() {
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
                   <button {...(!finaliseConfirm ? { 'data-hotkey': 'post' } : {})} className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={() => {
                     if (!paySessionId) { fail('Choose the counter session the salaries are paid from.'); return; }
+                    if (paySessionInvalid) { fail('Select a counter session from the list.'); return; }
                     setFinaliseConfirm(true);
                   }}>{busy ? 'Finalising…' : 'Confirm finalise'}</button>
                 </div>

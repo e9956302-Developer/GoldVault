@@ -40,6 +40,10 @@ function makeWorld() {
   });
   const query = async (sqlRaw: string, params: any[] = []) => {
     const sql = sqlRaw.replace(/\s+/g, ' ');
+    // Deleted-reference guard queries: masters in these fakes are live.
+    if (sql.includes('AS name FROM') && sql.includes('deleted_at IS NOT NULL')) return { rows: [], rowCount: 0 };
+    if (sql.includes('AS ref_id FROM')) return { rows: [], rowCount: 0 };
+    if (sql.startsWith('SELECT c.id FROM counter_sessions s JOIN cash_counters')) return { rows: [], rowCount: 0 };
     if (/^SELECT id FROM (branches|parties|counter_sessions)/.test(sql)) {
       return { rows: [{ id: params[0] }], rowCount: 1 };
     }

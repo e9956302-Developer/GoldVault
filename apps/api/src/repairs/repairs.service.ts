@@ -7,6 +7,7 @@ import { repairDeltas } from '../posting/repair.formula';
 import { dNeg, MONEY_SCALE } from '../posting/dec';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
+import { assertCounterSessionLive, assertReferencesLive, ref, refs } from '../posting/deleted-reference.guard';
 import { vDocDate, vNonNeg } from '../common/validate';
 import { NotificationsService, NotificationRow } from '../notifications/notifications.service';
 
@@ -45,6 +46,7 @@ export class RepairsService {
   // id is indistinguishable from a missing one.
 
   private async assertBranchOwned(client: any, user: AuthedUser, branchId: string | null | undefined) {
+    await assertReferencesLive(client, user.companyId, [ref('branch', branchId)]);
     const res = await client.query(
       'SELECT code FROM branches WHERE id::text = $1 AND company_id = $2 AND deleted_at IS NULL',
       [branchId ?? null, user.companyId]);
@@ -53,6 +55,7 @@ export class RepairsService {
   }
 
   private async assertPartyOwned(client: any, user: AuthedUser, partyId: string) {
+    await assertReferencesLive(client, user.companyId, [ref('party', partyId)]);
     const res = await client.query(
       'SELECT id FROM parties WHERE id::text = $1 AND company_id = $2 AND deleted_at IS NULL',
       [partyId ?? null, user.companyId]);
@@ -60,6 +63,7 @@ export class RepairsService {
   }
 
   private async assertCounterSessionOwned(client: any, user: AuthedUser, sessionId?: string | null) {
+    await assertCounterSessionLive(client, user.companyId, sessionId);
     if (!sessionId) return;
     const res = await client.query(
       'SELECT id FROM counter_sessions WHERE id::text = $1 AND company_id = $2',
@@ -170,6 +174,8 @@ export class RepairsService {
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await this.loadJob(client, user, id);
       if (doc.status !== 'ready') throw new BadRequestException('Only a ready job can be delivered');
+      await assertReferencesLive(client, user.companyId, [ref('branch', doc.branch_id), ref('party', doc.party_id)]);
+      await assertCounterSessionLive(client, user.companyId, dto.counterSessionId);
       await this.assertCounterSessionOwned(client, user, dto.counterSessionId);
       const deltas = repairDeltas(dto.finalCharges, dto.paidAmount ?? '0', doc.gross_weight_intake, dto.deliveryWeight);
       await this.posting.applyPartyDelta(client, user.companyId, doc.party_id, '0', deltas.dAmount, { entityTable: 'repair_documents', entityId: id, documentNo: doc.company_doc_no, docDate: doc.doc_date });
@@ -199,6 +205,8 @@ export class RepairsService {
     vDocDate(dto.docDate, 'Date');
     return this.db.withTenant(user.companyId, async (client) => {
       const orig = await this.loadJob(client, user, originalId, 'Original document not found');
+      await assertReferencesLive(client, user.companyId, [ref('branch', orig.branch_id), ref('party', orig.party_id)]);
+      await assertCounterSessionLive(client, user.companyId, dto.counterSessionId);
       await this.assertCounterSessionOwned(client, user, dto.counterSessionId);
       if (orig.is_return || orig.status === 'cancelled') throw new BadRequestException('This job cannot be returned');
       const existing = await client.query(

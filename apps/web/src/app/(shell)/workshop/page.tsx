@@ -15,6 +15,7 @@ import {
 } from '@/components/record-actions';
 import { useCompanyPages, sectionVisible } from '@/components/use-company-pages';
 import { NumericInput } from '@/components/numeric-input';
+import { SearchSelect } from '@/components/search-select';
 import { numericFieldErrors } from '@/lib/numeric';
 
 // Jewellery Workshop (spec section 7) — job cards (WJ) and returns (WR).
@@ -101,6 +102,41 @@ interface RetLine { key: number; productId: string; kind: string; qty: string; w
 interface SettleState { amount: string; waive: string; chargeGold: string; chargeCashWeight: string; goldRate: string; reason: string }
 const EMPTY_SETTLE: SettleState = { amount: '', waive: '', chargeGold: '', chargeCashWeight: '', goldRate: '', reason: '' };
 
+// SearchSelect invalid-text tracking (owner, 16 Dec 2026): typed text that
+// was not selected from the list blocks saving. Keys are namespaced by
+// form area (form:/return:/...) so a stale flag from a closed dialog can
+// never block a different form; line pickers key by line key and are
+// checked against the current lines only.
+function usePickerInvalid() {
+  const [pickerInvalid, setPickerInvalid] = useState<Record<string, boolean>>({});
+  const markPickerInvalid = (key: string) => (invalid: boolean) =>
+    setPickerInvalid((prev) => (prev[key] === invalid ? prev : { ...prev, [key]: invalid }));
+  const pickerError = (prefix: string) =>
+    Object.entries(pickerInvalid).some(([k, v]) => v && k.startsWith(prefix));
+  const pickerErrorKeys = (keys: string[]) => keys.some((k) => pickerInvalid[k]);
+  return { markPickerInvalid, pickerError, pickerErrorKeys };
+}
+
+/** Enter on a closed, valid SearchSelect with no page Enter chain of its
+ *  own: move to the next field/button in DOM order (never submit). The
+ *  component itself stopPropagation()s Enter while its list is open or
+ *  the text is unselected, so this only fires for a settled value. */
+function pickerEnterNext(e: React.KeyboardEvent) {
+  if (e.key !== 'Enter') return;
+  e.preventDefault();
+  e.stopPropagation();
+  const wrap = e.currentTarget as HTMLElement;
+  const fields = Array.from(
+    document.body.querySelectorAll<HTMLElement>(
+      'input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])',
+    ),
+  ).filter((el) => el.tabIndex >= 0 && el.offsetParent !== null);
+  const cur = wrap.querySelector('input');
+  const idx = cur ? fields.indexOf(cur) : -1;
+  const next = fields[idx + 1];
+  if (next) { next.focus(); if (next instanceof HTMLInputElement) next.select(); }
+}
+
 const selectStyle: React.CSSProperties = { padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%', background: 'var(--gv-surface)' };
 const inputStyle: React.CSSProperties = { padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%', background: 'var(--gv-surface)' };
 
@@ -139,6 +175,7 @@ const newIssueLine = (): EditLine => ({ key: ++lineKey, productId: '', purity: '
 const newRetLine = (): RetLine => ({ key: ++lineKey, productId: '', kind: 'finished', qty: '', weight: '' });
 
 export default function WorkshopPage() {
+  const { markPickerInvalid, pickerError, pickerErrorKeys } = usePickerInvalid();
   const pages = useCompanyPages();
   const [branches, setBranches] = useState<Branch[]>([]);
   const [parties, setParties] = useState<PartyOpt[]>([]);
@@ -164,7 +201,7 @@ export default function WorkshopPage() {
   const [fOrderRef, setFOrderRef] = useState('');
   const [fNarration, setFNarration] = useState('');
   const [lines, setLines] = useState<EditLine[]>([newIssueLine()]);
-  const branchRef = useRef<HTMLSelectElement>(null);
+  const branchRef = useRef<HTMLInputElement>(null);
   const karigarTypeRef = useRef<HTMLSelectElement>(null);
   const jobFormRef = useRef<HTMLFormElement>(null);
   const [view, setView] = useState<JobDetail | null>(null);
@@ -381,6 +418,7 @@ export default function WorkshopPage() {
 
   function validateForm(): Record<string, unknown> | null {
     { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return null; } }
+    if (pickerErrorKeys([...(!editingId ? ['form:branch'] : []), 'form:karigar', ...lines.map((l) => `form:line-${l.key}`)])) { fail('A search field has typed text that is not selected from the list. Select it from the list, or clear it, before saving.'); return null; }
     if (!editingId && !fBranchId) { fail('Choose the branch.'); return null; }
     if (!fKarigarId) { fail(fKarigarType === 'employee' ? 'Choose the karigar (employee).' : 'Choose the karigar (outside worker / party).'); return null; }
     if (!fDate) { fail('Choose the issue date.'); return null; }
@@ -448,6 +486,7 @@ export default function WorkshopPage() {
   async function doReturn() {
     { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return; } }
     if (!returnFor) return;
+    if (pickerErrorKeys(retLines.map((l) => `return:line-${l.key}`))) { fail('A search field has typed text that is not selected from the list. Select it from the list, or clear it, before saving.'); return; }
     if (!retDate) { fail('Choose the return date.'); return; }
     if (retDate > today()) { fail('The return date cannot be in the future.'); return; }
     const complete = retLines.filter((l) => l.productId);
@@ -594,7 +633,7 @@ export default function WorkshopPage() {
     e.stopPropagation();
     setLines((ls) => [...ls, newIssueLine()]);
     requestAnimationFrame(() => {
-      const els = jobFormRef.current?.querySelectorAll<HTMLElement>('[data-issue-product]');
+      const els = jobFormRef.current?.querySelectorAll<HTMLElement>('[data-issue-product] input');
       els?.[els.length - 1]?.focus();
     });
   }
@@ -684,10 +723,17 @@ export default function WorkshopPage() {
             {!editingId && (
               <div className="gv-field">
                 <label>Branch</label>
-                <select ref={branchRef} value={fBranchId} onChange={(e) => setFBranchId(e.target.value)} style={selectStyle}>
-                  <option value="">Select branch…</option>
-                  {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
-                </select>
+                <div ref={(el) => { branchRef.current = el?.querySelector('input') ?? null; }}>
+                  <SearchSelect
+                    ariaLabel="Branch"
+                    placeholder="Select branch…"
+                    emptyText="No branch found"
+                    value={fBranchId}
+                    options={branches.map((b) => ({ id: b.id, label: b.code ? `${b.code} - ${b.name}` : b.name, searchText: `${b.code ?? ''} ${b.name}` }))}
+                    onChange={(id) => setFBranchId(id)}
+                    onInvalidChange={markPickerInvalid('form:branch')}
+                  />
+                </div>
               </div>
             )}
             {editingId && (
@@ -709,15 +755,25 @@ export default function WorkshopPage() {
             <div className="gv-field">
               <label>Karigar</label>
               {fKarigarType === 'employee' ? (
-                <select value={fKarigarId} onChange={(e) => setFKarigarId(e.target.value)} style={selectStyle}>
-                  <option value="">Select employee…</option>
-                  {staff.filter((s) => s.is_active).map((s) => <option key={s.id} value={s.id}>{s.full_name}</option>)}
-                </select>
+                <SearchSelect
+                  ariaLabel="Karigar"
+                  placeholder="Select employee…"
+                  emptyText="No employee found"
+                  value={fKarigarId}
+                  options={staff.filter((s) => s.is_active).map((s) => ({ id: s.id, label: s.full_name, searchText: s.full_name }))}
+                  onChange={(id) => setFKarigarId(id)}
+                  onInvalidChange={markPickerInvalid('form:karigar')}
+                />
               ) : (
-                <select value={fKarigarId} onChange={(e) => setFKarigarId(e.target.value)} style={selectStyle}>
-                  <option value="">Select party…</option>
-                  {parties.map((p) => <option key={p.id} value={p.id}>{p.name}{p.mobile ? ` — ${p.mobile}` : ''}</option>)}
-                </select>
+                <SearchSelect
+                  ariaLabel="Karigar"
+                  placeholder="Select party…"
+                  emptyText="No party found"
+                  value={fKarigarId}
+                  options={parties.map((p) => ({ id: p.id, label: p.mobile ? `${p.name} - ${p.mobile}` : p.name, searchText: `${p.name} ${p.mobile ?? ''}` }))}
+                  onChange={(id) => setFKarigarId(id)}
+                  onInvalidChange={markPickerInvalid('form:karigar')}
+                />
               )}
             </div>
             <div className="gv-field">
@@ -751,10 +807,17 @@ export default function WorkshopPage() {
                 {lines.map((l, i) => (
                   <tr key={l.key}>
                     <td>
-                      <select data-issue-product value={l.productId} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, productId: e.target.value } : x))} style={selectStyle}>
-                        <option value="">Select product…</option>
-                        {products.map((p) => <option key={p.id} value={p.id}>{p.name}{p.sku ? ` (${p.sku})` : ''}</option>)}
-                      </select>
+                      <div className="gv-field" style={{ marginBottom: 0 }} data-issue-product>
+                        <SearchSelect
+                          ariaLabel="Product"
+                          placeholder="Select product…"
+                          emptyText="No product found"
+                          value={l.productId}
+                          options={products.map((p) => ({ id: p.id, label: p.sku ? `${p.sku} - ${p.name}` : p.name, searchText: `${p.sku ?? ''} ${p.name}` }))}
+                          onChange={(id) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, productId: id } : x))}
+                          onInvalidChange={markPickerInvalid(`form:line-${l.key}`)}
+                        />
+                      </div>
                     </td>
                     <td><NumericInput kind="purity96" label="Purity (of 96)" value={l.purity} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, purity: e.target.value } : x))} style={inputStyle} placeholder="96" /></td>
                     <td><NumericInput kind="qty" label="Quantity" value={l.qty} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, qty: e.target.value } : x))} style={inputStyle} placeholder="0.00" /></td>
@@ -1057,10 +1120,17 @@ export default function WorkshopPage() {
                 {retLines.map((l, i) => (
                   <tr key={l.key}>
                     <td>
-                      <select value={l.productId} onChange={(e) => setRetLines((ls) => ls.map((x, j) => j === i ? { ...x, productId: e.target.value } : x))} style={selectStyle}>
-                        <option value="">Select product…</option>
-                        {products.map((p) => <option key={p.id} value={p.id}>{p.name}{p.sku ? ` (${p.sku})` : ''}</option>)}
-                      </select>
+                      <div className="gv-field" style={{ marginBottom: 0 }} onKeyDown={pickerEnterNext}>
+                        <SearchSelect
+                          ariaLabel="Returned product"
+                          placeholder="Select product…"
+                          emptyText="No product found"
+                          value={l.productId}
+                          options={products.map((p) => ({ id: p.id, label: p.sku ? `${p.sku} - ${p.name}` : p.name, searchText: `${p.sku ?? ''} ${p.name}` }))}
+                          onChange={(id) => setRetLines((ls) => ls.map((x, j) => j === i ? { ...x, productId: id } : x))}
+                          onInvalidChange={markPickerInvalid(`return:line-${l.key}`)}
+                        />
+                      </div>
                     </td>
                     <td>
                       <select value={l.kind} onChange={(e) => setRetLines((ls) => ls.map((x, j) => j === i ? { ...x, kind: e.target.value } : x))} style={selectStyle}>

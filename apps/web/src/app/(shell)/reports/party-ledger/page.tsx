@@ -3,8 +3,9 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { SummaryStrip } from '@/components/summary-strip';
+import { SearchSelect } from '@/components/search-select';
 import {
-  type PartyOpt, type LedgerResult, selectStyle, filterGrid,
+  type PartyOpt, type LedgerResult, filterGrid,
   fmtDate, fmtGold, fmtRs, fmtPair, today, monthStart,
   useReportMessages, ReportMessages, useReportGrant, ReportGate, useReportShortcuts,
 } from '../shared';
@@ -20,6 +21,7 @@ export default function PartyLedgerPage() {
   const { error, notice, fail, note } = useReportMessages();
   const [parties, setParties] = useState<PartyOpt[]>([]);
   const [partyId, setPartyId] = useState('');
+  const [partyInvalid, setPartyInvalid] = useState(false);
   const [from, setFrom] = useState(monthStart());
   const [to, setTo] = useState(today());
   const [ledger, setLedger] = useState<LedgerResult | null>(null);
@@ -76,10 +78,15 @@ export default function PartyLedgerPage() {
         <div data-enter-chain style={{ ...filterGrid, marginBottom: '0.75rem' }}>
           <div className="gv-field">
             <label>Party</label>
-            <select value={partyId} onChange={(e) => setPartyId(e.target.value)} style={selectStyle}>
-              <option value="">Choose a party…</option>
-              {parties.map((p) => <option key={p.id} value={p.id}>{p.name}{p.mobile ? ` — ${p.mobile}` : ''}</option>)}
-            </select>
+            <SearchSelect
+              ariaLabel="Party"
+              placeholder="Choose a party…"
+              emptyText="No party found"
+              value={partyId}
+              options={parties.map((p) => ({ id: p.id, label: p.mobile ? `${p.name} - ${p.mobile}` : p.name, searchText: `${p.name} ${p.mobile ?? ''}` }))}
+              onChange={setPartyId}
+              onInvalidChange={setPartyInvalid}
+            />
           </div>
           <div className="gv-field">
             <label>From</label>
@@ -90,7 +97,7 @@ export default function PartyLedgerPage() {
             <input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
           </div>
           <div>
-            <button type="button" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={() => void load(partyId, from, to)}>
+            <button type="button" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={() => { if (partyInvalid) { fail(new Error('Select a party from the list.')); return; } void load(partyId, from, to); }}>
               {busy ? 'Loading…' : 'Show ledger'}
             </button>
           </div>

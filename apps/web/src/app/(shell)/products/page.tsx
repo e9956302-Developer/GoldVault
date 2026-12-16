@@ -13,6 +13,7 @@ import {
   InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle,
 } from '@/components/record-actions';
 import { NumericInput } from '@/components/numeric-input';
+import { SearchSelect } from '@/components/search-select';
 import { numericFieldErrors } from '@/lib/numeric';
 
 interface Product {
@@ -38,7 +39,8 @@ interface Product {
   stock_weight: string;
 }
 interface ProductSummary { products: number; categories: number; stock_qty: string | number; stock_weight: string | number; tagged_in_stock: number }
-interface Category { id: string; name: string; product_count: number; delete_reason?: string | null }
+interface Category { id: string; name: string; code?: string | null; product_count: number; delete_reason?: string | null }
+const categoryLabel = (c: { code?: string | null; name: string }) => (c.code ? `${c.code} - ${c.name}` : c.name);
 
 const EMPTY = { name: '', sku: '', waste: '', impurity: '', div_factor: '', mul_factor: '', per_gram_lab: '', labour_jeweller: '', is_scrap: false, category_id: '' };
 const skuOf = (p: { sku?: string | null; sku_no?: number | string | null }) => p.sku ?? (p.sku_no != null ? String(p.sku_no) : null);
@@ -77,6 +79,7 @@ export default function ProductsPage() {
   const [busy, setBusy] = useState(false);
   const [prodDetailsId, setProdDetailsId] = useState<string | null>(null);
   const [prodTab, setProdTab] = useState<RecordTabKey>('existing');
+  const [categoryInvalid, setCategoryInvalid] = useState(false);
   const nameRef = useRef<HTMLInputElement | null>(null);
 
   const loadCategories = useCallback(async () => {
@@ -107,7 +110,7 @@ export default function ProductsPage() {
   useEffect(() => { loadCategories(); }, [loadCategories]);
 
   const pager = useRecordPager(rows ?? [], (p) => [
-    p.name, skuOf(p) ?? '', p.category_name ?? '',
+    p.name, skuOf(p) ?? '', p.category_name ?? '', categories.find((c) => c.id === p.category_id)?.code ?? '',
     p.waste ?? '', p.impurity ?? '', p.per_gram_lab ?? '',
     p.stock_qty, p.stock_weight, p.is_scrap ? 'scrap' : '',
   ].join(' '));
@@ -143,6 +146,7 @@ export default function ProductsPage() {
     { const numErrs = numericFieldErrors(); if (numErrs.length) { setError(numErrs.join(' ')); return; } }
     e.preventDefault();
     if (!form.name.trim()) { setError('Name is required.'); return; }
+    if (categoryInvalid) { setError('Select a category from the list.'); return; }
     setBusy(true); setError(''); setNotice('');
     try {
       const wasEditing = Boolean(editingId);
@@ -309,10 +313,15 @@ export default function ProductsPage() {
             <div className="gv-field"><label>SKU</label><input disabled aria-readonly="true" value={editingId ? (form.sku || '—') : 'Auto'} /></div>
             <div className="gv-field">
               <label>Category</label>
-              <select value={form.category_id} onChange={(e) => set('category_id', e.target.value)} style={selectStyle}>
-                <option value="">No category</option>
-                {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </select>
+              <SearchSelect
+                ariaLabel="Category"
+                placeholder="No category"
+                emptyText="No category found"
+                value={form.category_id}
+                options={categories.map((c) => ({ id: c.id, label: categoryLabel(c), searchText: `${c.code ?? ''} ${c.name}` }))}
+                onChange={(id) => set('category_id', id)}
+                onInvalidChange={setCategoryInvalid}
+              />
             </div>
             <div className="gv-field"><label>Wastage (per 10 g)</label><NumericInput kind="waste" label="Wastage (per 10 g)" value={form.waste} onChange={(e) => set('waste', e.target.value)} /></div>
             <div className="gv-field"><label>Purity factor (of 96)</label><NumericInput kind="purity96" label="Purity factor (of 96)" value={form.impurity} onChange={(e) => set('impurity', e.target.value)} /></div>
@@ -341,7 +350,7 @@ export default function ProductsPage() {
           <label>Filter by category</label>
           <select value={catFilter} onChange={(e) => setCatFilter(e.target.value)} style={selectStyle}>
             <option value="">All categories</option>
-            {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            {categories.map((c) => <option key={c.id} value={c.id}>{categoryLabel(c)}</option>)}
           </select>
         </div>
         <span style={{ flex: 1 }} />
@@ -373,7 +382,7 @@ export default function ProductsPage() {
               <tr>
                 <td>
                   <strong>{p.name}{p.is_scrap ? ' (scrap)' : ''}</strong>
-                  <div className="gv-muted">{[skuOf(p) ? `SKU ${skuOf(p)}` : null, p.category_name].filter(Boolean).join(' · ') || '—'}</div>
+                  <div className="gv-muted">{[skuOf(p) ? `SKU ${skuOf(p)}` : null, p.category_name ? categoryLabel({ code: categories.find((c) => c.id === p.category_id)?.code, name: p.category_name }) : null].filter(Boolean).join(' · ') || '—'}</div>
                   {showDeleted && <div><DeletedBadge /></div>}
                 </td>
                 <td className="gv-num">{num(p.impurity, 4)}</td>
@@ -425,7 +434,7 @@ export default function ProductsPage() {
           <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
             <span><span className="gv-muted">Product: </span>{detailsProd.name}{detailsProd.is_scrap ? ' (scrap)' : ''}</span>
             <span><span className="gv-muted">SKU: </span>{skuOf(detailsProd) ?? '—'}</span>
-            <span><span className="gv-muted">Category: </span>{detailsProd.category_name ?? '—'}</span>
+            <span><span className="gv-muted">Category: </span>{detailsProd.category_name ? categoryLabel({ code: categories.find((c) => c.id === detailsProd.category_id)?.code, name: detailsProd.category_name }) : '—'}</span>
             <span><span className="gv-muted">Wastage /10g: </span>{num(detailsProd.waste, 4)}</span>
             <span><span className="gv-muted">Purity factor: </span>{num(detailsProd.impurity, 4)}</span>
             <span><span className="gv-muted">Div factor: </span>{num(detailsProd.div_factor, 4)}</span>

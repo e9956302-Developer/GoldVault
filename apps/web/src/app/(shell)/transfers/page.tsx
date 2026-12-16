@@ -14,6 +14,7 @@ import {
   ShowDeletedToggle, ToneBadge,
 } from '@/components/record-actions';
 import { NumericInput } from '@/components/numeric-input';
+import { SearchSelect } from '@/components/search-select';
 import { numericFieldErrors } from '@/lib/numeric';
 
 // Transfers (spec sections 9.3 + 9.5). Two entities on one page, each
@@ -69,6 +70,41 @@ interface CTRow {
 
 interface EditLine { key: number; productId: string; qty: string; weight: string }
 
+// SearchSelect invalid-text tracking (owner, 16 Dec 2026): typed text that
+// was not selected from the list blocks saving. Keys are namespaced by
+// form area (form:/return:/...) so a stale flag from a closed dialog can
+// never block a different form; line pickers key by line key and are
+// checked against the current lines only.
+function usePickerInvalid() {
+  const [pickerInvalid, setPickerInvalid] = useState<Record<string, boolean>>({});
+  const markPickerInvalid = (key: string) => (invalid: boolean) =>
+    setPickerInvalid((prev) => (prev[key] === invalid ? prev : { ...prev, [key]: invalid }));
+  const pickerError = (prefix: string) =>
+    Object.entries(pickerInvalid).some(([k, v]) => v && k.startsWith(prefix));
+  const pickerErrorKeys = (keys: string[]) => keys.some((k) => pickerInvalid[k]);
+  return { markPickerInvalid, pickerError, pickerErrorKeys };
+}
+
+/** Enter on a closed, valid SearchSelect with no page Enter chain of its
+ *  own: move to the next field/button in DOM order (never submit). The
+ *  component itself stopPropagation()s Enter while its list is open or
+ *  the text is unselected, so this only fires for a settled value. */
+function pickerEnterNext(e: React.KeyboardEvent) {
+  if (e.key !== 'Enter') return;
+  e.preventDefault();
+  e.stopPropagation();
+  const wrap = e.currentTarget as HTMLElement;
+  const fields = Array.from(
+    document.body.querySelectorAll<HTMLElement>(
+      'input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])',
+    ),
+  ).filter((el) => el.tabIndex >= 0 && el.offsetParent !== null);
+  const cur = wrap.querySelector('input');
+  const idx = cur ? fields.indexOf(cur) : -1;
+  const next = fields[idx + 1];
+  if (next) { next.focus(); if (next instanceof HTMLInputElement) next.select(); }
+}
+
 const selectStyle: React.CSSProperties = { padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%', background: 'var(--gv-surface)' };
 const inputStyle: React.CSSProperties = { padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%', background: 'var(--gv-surface)' };
 
@@ -101,6 +137,7 @@ let lineKey = 0;
 const newLine = (): EditLine => ({ key: ++lineKey, productId: '', qty: '', weight: '' });
 
 export default function TransfersPage() {
+  const { markPickerInvalid, pickerError, pickerErrorKeys } = usePickerInvalid();
   const [branches, setBranches] = useState<Branch[]>([]);
   const [products, setProducts] = useState<ProductOpt[]>([]);
   const [counters, setCounters] = useState<CounterRow[]>([]);
@@ -288,6 +325,7 @@ export default function TransfersPage() {
 
   function validateForm(): Record<string, unknown> | null {
     { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return null; } }
+    if (pickerErrorKeys(['form:fromBranch', 'form:toBranch', ...lines.map((l) => `form:line-${l.key}`)])) { fail('A search field has typed text that is not selected from the list. Select it from the list, or clear it, before saving.'); return null; }
     if (!fFromBranchId || !fToBranchId) { fail('Choose the source and destination branches.'); return null; }
     if (fFromBranchId === fToBranchId) { fail('Source and destination branches must differ.'); return null; }
     if (!fDate) { fail('Choose the document date.'); return null; }
@@ -439,6 +477,7 @@ export default function TransfersPage() {
 
   function validateCtForm(): Record<string, unknown> | null {
     { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return null; } }
+    if (pickerErrorKeys(['ct:branch', ...(ctSessions.length > 0 ? ['ct:from', 'ct:to'] : [])])) { fail('A search field has typed text that is not selected from the list. Select it from the list, or clear it, before saving.'); return null; }
     if (!ctBranchId) { fail('Choose the branch.'); return null; }
     if (!ctFromSessionId || !ctToSessionId) { fail('Choose both counters — each needs an open session.'); return null; }
     if (ctFromSessionId === ctToSessionId) { fail('Source and destination counters must differ.'); return null; }
@@ -705,17 +744,31 @@ export default function TransfersPage() {
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field">
               <label>From branch</label>
-              <select ref={(el) => { fromBranchRef.current = el; }} value={fFromBranchId} onChange={(e) => setFFromBranchId(e.target.value)} onKeyDown={enterTo(toBranchRef)} style={selectStyle}>
-                <option value="">Select branch…</option>
-                {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
-              </select>
+              <div ref={(el) => { fromBranchRef.current = el?.querySelector('input') ?? null; }} onKeyDown={enterTo(toBranchRef)}>
+                <SearchSelect
+                  ariaLabel="Branch"
+                  placeholder="Select branch…"
+                  emptyText="No branch found"
+                  value={fFromBranchId}
+                  options={branches.map((b) => ({ id: b.id, label: b.code ? `${b.code} - ${b.name}` : b.name, searchText: `${b.code ?? ''} ${b.name}` }))}
+                  onChange={(id) => setFFromBranchId(id)}
+                  onInvalidChange={markPickerInvalid('form:fromBranch')}
+                />
+              </div>
             </div>
             <div className="gv-field">
               <label>To branch</label>
-              <select ref={(el) => { toBranchRef.current = el; }} value={fToBranchId} onChange={(e) => setFToBranchId(e.target.value)} onKeyDown={enterTo(trDateRef)} style={selectStyle}>
-                <option value="">Select branch…</option>
-                {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
-              </select>
+              <div ref={(el) => { toBranchRef.current = el?.querySelector('input') ?? null; }} onKeyDown={enterTo(trDateRef)}>
+                <SearchSelect
+                  ariaLabel="Branch"
+                  placeholder="Select branch…"
+                  emptyText="No branch found"
+                  value={fToBranchId}
+                  options={branches.map((b) => ({ id: b.id, label: b.code ? `${b.code} - ${b.name}` : b.name, searchText: `${b.code ?? ''} ${b.name}` }))}
+                  onChange={(id) => setFToBranchId(id)}
+                  onInvalidChange={markPickerInvalid('form:toBranch')}
+                />
+              </div>
             </div>
             <div className="gv-field">
               <label>Date</label>
@@ -736,10 +789,17 @@ export default function TransfersPage() {
                 {lines.map((l, i) => (
                   <tr key={l.key}>
                     <td>
-                      <select ref={rowRef(i, 'product')} value={l.productId} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, productId: e.target.value } : x))} onKeyDown={enterToRow(i, 'qty')} style={selectStyle}>
-                        <option value="">Select product…</option>
-                        {products.map((p) => <option key={p.id} value={p.id}>{p.name}{p.sku ? ` (${p.sku})` : ''}</option>)}
-                      </select>
+                      <div className="gv-field" style={{ marginBottom: 0 }} ref={(el) => rowRef(i, 'product')(el?.querySelector('input') ?? null)} onKeyDown={enterToRow(i, 'qty')}>
+                        <SearchSelect
+                          ariaLabel="Product"
+                          placeholder="Select product…"
+                          emptyText="No product found"
+                          value={l.productId}
+                          options={products.map((p) => ({ id: p.id, label: p.sku ? `${p.sku} - ${p.name}` : p.name, searchText: `${p.sku ?? ''} ${p.name}` }))}
+                          onChange={(id) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, productId: id } : x))}
+                          onInvalidChange={markPickerInvalid(`form:line-${l.key}`)}
+                        />
+                      </div>
                     </td>
                     <td><NumericInput kind="qty" label="Quantity" ref={rowRef(i, 'qty')} value={l.qty} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, qty: e.target.value } : x))} onKeyDown={enterToRow(i, 'weight')} style={inputStyle} placeholder="0.00" /></td>
                     <td><NumericInput kind="weight" label="Weight (g)" ref={rowRef(i, 'weight')} value={l.weight} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, weight: e.target.value } : x))} onKeyDown={(e) => { if (e.key !== 'Enter') return; e.preventDefault(); if (i < lines.length - 1) focusRow(i + 1, 'product'); else addLineAndFocus(); }} style={inputStyle} placeholder="0.000" /></td>
@@ -1062,10 +1122,17 @@ export default function TransfersPage() {
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field">
               <label>Branch</label>
-              <select ref={(el) => { ctBranchRef.current = el; }} value={ctBranchId} onChange={(e) => { setCtBranchId(e.target.value); setCtFromSessionId(''); setCtToSessionId(''); }} onKeyDown={enterTo(ctDateRef)} style={selectStyle}>
-                <option value="">Select branch…</option>
-                {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
-              </select>
+              <div ref={(el) => { ctBranchRef.current = el?.querySelector('input') ?? null; }} onKeyDown={enterTo(ctDateRef)}>
+                <SearchSelect
+                  ariaLabel="Branch"
+                  placeholder="Select branch…"
+                  emptyText="No branch found"
+                  value={ctBranchId}
+                  options={branches.map((b) => ({ id: b.id, label: b.code ? `${b.code} - ${b.name}` : b.name, searchText: `${b.code ?? ''} ${b.name}` }))}
+                  onChange={(id) => { setCtBranchId(id); setCtFromSessionId(''); setCtToSessionId(''); }}
+                  onInvalidChange={markPickerInvalid('ct:branch')}
+                />
+              </div>
             </div>
             <div className="gv-field">
               <label>Date</label>
@@ -1074,12 +1141,17 @@ export default function TransfersPage() {
             <div className="gv-field">
               <label>From counter (open session)</label>
               {ctSessions.length > 0 ? (
-                <select ref={(el) => { ctFromRef.current = el; }} value={ctFromSessionId} onChange={(e) => setCtFromSessionId(e.target.value)} onKeyDown={enterTo(ctToRef)} style={selectStyle}>
-                  <option value="">Select counter…</option>
-                  {ctSessions.map((c) => (
-                    <option key={c.open_session_id!} value={c.open_session_id!}>{c.name} — open since {c.opened_at ? fmtDate(c.opened_at) : ''}</option>
-                  ))}
-                </select>
+                <div ref={(el) => { ctFromRef.current = el?.querySelector('input') ?? null; }} onKeyDown={enterTo(ctToRef)}>
+                  <SearchSelect
+                    ariaLabel="From counter"
+                    placeholder="Select counter…"
+                    emptyText="No counter found"
+                    value={ctFromSessionId}
+                    options={ctSessions.map((c) => ({ id: c.open_session_id!, label: `${c.name} — open since ${c.opened_at ? fmtDate(c.opened_at) : ''}`, searchText: c.name }))}
+                    onChange={(id) => setCtFromSessionId(id)}
+                    onInvalidChange={markPickerInvalid('ct:from')}
+                  />
+                </div>
               ) : (
                 <>
                   <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
@@ -1090,12 +1162,17 @@ export default function TransfersPage() {
             <div className="gv-field">
               <label>To counter (open session)</label>
               {ctSessions.length > 0 ? (
-                <select ref={(el) => { ctToRef.current = el; }} value={ctToSessionId} onChange={(e) => setCtToSessionId(e.target.value)} onKeyDown={enterTo(ctGoldRef)} style={selectStyle}>
-                  <option value="">Select counter…</option>
-                  {ctSessions.map((c) => (
-                    <option key={c.open_session_id!} value={c.open_session_id!}>{c.name} — open since {c.opened_at ? fmtDate(c.opened_at) : ''}</option>
-                  ))}
-                </select>
+                <div ref={(el) => { ctToRef.current = el?.querySelector('input') ?? null; }} onKeyDown={enterTo(ctGoldRef)}>
+                  <SearchSelect
+                    ariaLabel="To counter"
+                    placeholder="Select counter…"
+                    emptyText="No counter found"
+                    value={ctToSessionId}
+                    options={ctSessions.map((c) => ({ id: c.open_session_id!, label: `${c.name} — open since ${c.opened_at ? fmtDate(c.opened_at) : ''}`, searchText: c.name }))}
+                    onChange={(id) => setCtToSessionId(id)}
+                    onInvalidChange={markPickerInvalid('ct:to')}
+                  />
+                </div>
               ) : (
                 <>
                   <select value="" disabled style={selectStyle}><option value="">No open session</option></select>

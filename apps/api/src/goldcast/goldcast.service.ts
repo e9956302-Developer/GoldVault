@@ -8,6 +8,7 @@ import { dAdd, dDiv, dNeg, dRound, dSub, GOLD_SCALE, MONEY_SCALE } from '../post
 import { vDocDate, vNonNeg, vPositive } from '../common/validate';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
+import { assertCounterSessionLive, assertReferencesLive, lineReferences, ref, refs } from '../posting/deleted-reference.guard';
 
 /**
  * Gold Cast (spec section 4) + Gold Cast Return (section 5A).
@@ -51,6 +52,9 @@ export class GoldCastService {
    *  (party / counter session; the branch comes from the account) must
    *  belong to the caller's company before they are stored. */
   private async assertOwned(client: any, companyId: string, table: 'branches' | 'parties' | 'counter_sessions', id: string, label: string) {
+    if (table === 'branches') await assertReferencesLive(client, companyId, [ref('branch', id)]);
+    if (table === 'parties') await assertReferencesLive(client, companyId, [ref('party', id)]);
+    if (table === 'counter_sessions') await assertCounterSessionLive(client, companyId, id);
     const res = await client.query(`SELECT id FROM ${table} WHERE id = $1 AND company_id = $2`, [id, companyId]);
     if (!res.rows[0]) throw new BadRequestException(`${label} not found: ${id}`);
   }
@@ -116,6 +120,7 @@ export class GoldCastService {
   /** Create-time line computation + insert (shared by create and draft edit):
    *  computed values always come from computeGoldCastLine, never the client. */
   private async insertLines(client: any, companyId: string, docId: string, lines: any[], goldRate: string) {
+    await assertReferencesLive(client, companyId, refs('product', lines.map((l: any) => l.productId)));
     for (const line of lines) {
       const prod = await client.query('SELECT waste, impurity FROM products WHERE id = $1 AND company_id = $2', [line.productId, companyId]);
       if (!prod.rows[0]) throw new BadRequestException(`Product not found: ${line.productId}`);
@@ -168,6 +173,11 @@ export class GoldCastService {
 
       const lines = await this.loadLines(client, user.companyId, id, doc.gold_rate);
       if (lines.length === 0) throw new BadRequestException('Document has no lines');
+      await assertReferencesLive(client, user.companyId, [
+        ref('branch', doc.branch_id), ref('party', doc.party_id),
+        ...refs('product', lines.map((l) => l.productId)),
+      ]);
+      await assertCounterSessionLive(client, user.companyId, doc.counter_session_id);
       const deltas = goldCastDeltas(lines, { receiveGold: doc.receive_gold });
       const branch = await client.query('SELECT code FROM branches WHERE id = $1 AND company_id = $2', [doc.branch_id, user.companyId]);
       const numbers = await this.numbering.allocate(client, {
@@ -223,6 +233,11 @@ export class GoldCastService {
 
       const dGold = dNeg(orig.posted_gold_delta, GOLD_SCALE);
       const dAmount = dNeg(orig.posted_amount_delta, MONEY_SCALE);
+      await assertReferencesLive(client, user.companyId, [
+        ref('branch', orig.branch_id), ref('party', orig.party_id),
+        ...(await lineReferences(client, 'gold_cast_lines', originalId)),
+      ]);
+      await assertCounterSessionLive(client, user.companyId, dto.counterSessionId);
       if (dto.counterSessionId) await this.assertOwned(client, user.companyId, 'counter_sessions', dto.counterSessionId, 'Counter session');
       const branch = await client.query('SELECT code FROM branches WHERE id = $1 AND company_id = $2', [orig.branch_id, user.companyId]);
       const numbers = await this.numbering.allocate(client, {
@@ -398,6 +413,10 @@ export class GoldCastService {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query('SELECT * FROM gold_cast_documents WHERE id = $1 AND company_id = $2 FOR UPDATE', [id, user.companyId]);
       if (!res.rows[0] || !res.rows[0].deleted_at) throw new NotFoundException('Deleted document not found');
+      await assertReferencesLive(client, user.companyId, [
+        ...[ref('branch', res.rows[0].branch_id), ref('party', res.rows[0].party_id)],
+        ...(await lineReferences(client, 'gold_cast_lines', id, 'product', 'product_id')),
+      ]);
       await client.query(
         'UPDATE gold_cast_documents SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND company_id = $2',
         [id, user.companyId],

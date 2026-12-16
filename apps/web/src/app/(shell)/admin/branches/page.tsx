@@ -13,6 +13,7 @@ import { useSuggestedCode } from '@/components/suggested-code';
 import { CompanyPicker, type CompanyOption } from '@/components/company-picker';
 import { SummaryStrip } from '@/components/summary-strip';
 import { NumericInput } from '@/components/numeric-input';
+import { SearchSelect } from '@/components/search-select';
 import { numericFieldErrors } from '@/lib/numeric';
 
 // SaaS Admin portal — Branches (owner plan, 11 Dec 2026): the single
@@ -123,6 +124,8 @@ export default function AdminBranchesPage() {
   const [createCompanyId, setCreateCompanyId] = useState('');
   const [createName, setCreateName] = useState('');
   const [createPlanId, setCreatePlanId] = useState('');
+  const [createPlanInvalid, setCreatePlanInvalid] = useState(false);
+  const [actionPlanInvalid, setActionPlanInvalid] = useState(false);
   const createTakenCodes = useMemo(
     () => (branches ?? []).filter((b) => b.companyId === createCompanyId).map((b) => b.code),
     [branches, createCompanyId],
@@ -261,6 +264,7 @@ export default function AdminBranchesPage() {
 
   async function doAction() {
     if (!action) return;
+    if (actionPlanInvalid && (action.kind === 'assign' || action.kind === 'renew' || action.kind === 'assignAll')) { setError('Select a plan from the list.'); return; }
     const { kind, branch } = action;
     setBusy(true);
     setError('');
@@ -309,6 +313,7 @@ export default function AdminBranchesPage() {
     e.preventDefault();
     { const numErrs = numericFieldErrors(); if (numErrs.length) { setError(numErrs.join(' ')); return; } }
     e.preventDefault();
+    if (createPlanInvalid) { setError('Select a plan from the list.'); return; }
     if (!createCompanyId) { setError('Select a company.'); return; }
     if (!createName.trim()) { setError('Branch name is required.'); return; }
     if (!createCode.code.trim()) { setError('Branch code is required.'); return; }
@@ -465,12 +470,15 @@ export default function AdminBranchesPage() {
               </div>
               <div className="gv-field" style={{ marginBottom: 0 }}>
                 <label>Plan</label>
-                <select value={createPlanId} onChange={(e) => setCreatePlanId(e.target.value)} aria-label="Plan">
-                  {!createDefaultPlanId && <option value="">No plan</option>}
-                  {plans.map((p) => (
-                    <option key={p.id} value={p.id}>{p.name} — {p.duration_months} month(s), Rs {Number(p.price).toLocaleString()} per branch</option>
-                  ))}
-                </select>
+                <SearchSelect
+                  ariaLabel="Plan"
+                  placeholder={createDefaultPlanId ? 'Select a plan' : 'No plan'}
+                  emptyText="No plan found"
+                  value={createPlanId}
+                  options={plans.map((p) => ({ id: p.id, label: `${p.name} — ${p.duration_months} month(s), Rs ${Number(p.price).toLocaleString()} per branch`, searchText: `${p.name} ${p.duration_months} months ${p.price}` }))}
+                  onChange={setCreatePlanId}
+                  onInvalidChange={setCreatePlanInvalid}
+                />
               </div>
             </div>
             {createCompanyId && (
@@ -480,7 +488,7 @@ export default function AdminBranchesPage() {
                   : <>No plan — the branch is created without a subscription.</>}
               </p>
             )}
-            <button className="gv-btn" type="submit" disabled={busy || !createCompanyId || createCode.codeTaken} style={{ width: 'auto', marginTop: '0.85rem' }}>
+            <button className="gv-btn" type="submit" disabled={busy || !createCompanyId || createCode.codeTaken || createPlanInvalid} style={{ width: 'auto', marginTop: '0.85rem' }}>
               {busy ? 'Creating…' : 'Create branch'}
             </button>
           </form>
@@ -716,21 +724,20 @@ export default function AdminBranchesPage() {
             <>
               <div className="gv-field">
                 <label>Plan</label>
-                <select
+                <SearchSelect
+                  ariaLabel="Plan"
+                  placeholder="Select a plan"
+                  emptyText="No plan found"
                   value={actionPlanId}
-                  aria-label="Plan"
-                  onChange={(e) => {
-                    setActionPlanId(e.target.value);
+                  options={plans.map((pl) => ({ id: pl.id, label: `${pl.name} — ${pl.duration_months} month(s), Rs ${Number(pl.price).toLocaleString()} per branch`, searchText: `${pl.name} ${pl.duration_months} months ${pl.price}` }))}
+                  onChange={(id) => {
+                    setActionPlanId(id);
                     if ((action.kind === 'assign' || action.kind === 'renew') && action.branch) {
-                      void loadPreview(action.branch, e.target.value, action.kind);
+                      void loadPreview(action.branch, id, action.kind);
                     }
                   }}
-                >
-                  <option value="">Select a plan</option>
-                  {plans.map((pl) => (
-                    <option key={pl.id} value={pl.id}>{pl.name} — {pl.duration_months} month(s), Rs {Number(pl.price).toLocaleString()} per branch</option>
-                  ))}
-                </select>
+                  onInvalidChange={setActionPlanInvalid}
+                />
               </div>
               {action.kind === 'assignAll' && filterCompany && (() => {
                 const sel = plans.find((pl) => pl.id === actionPlanId);
@@ -789,7 +796,7 @@ export default function AdminBranchesPage() {
             <ActionButton
               action={action.kind === 'assignAll' ? 'assignAll' : action.kind === 'assign' ? (action.branch?.subscription ? 'changePlan' : 'assignPlan') : action.kind === 'renew' ? 'renew' : action.kind === 'extend' ? 'extend' : action.kind === 'suspend' ? 'suspend' : 'cancelSubscription'}
               disabled={busy
-                || ((action.kind === 'assign' || action.kind === 'renew' || action.kind === 'assignAll') && (!actionPlanId || previewBusy))
+                || ((action.kind === 'assign' || action.kind === 'renew' || action.kind === 'assignAll') && (!actionPlanId || actionPlanInvalid || previewBusy))
                 || ((action.kind === 'extend' || action.kind === 'suspend' || action.kind === 'cancel') && reason.trim().length < 3)
                 || (action.kind === 'extend' && (!Number.isInteger(Number(extendMonths)) || Number(extendMonths) < 1 || Number(extendMonths) > 24))}
               onClick={() => void doAction()}

@@ -22,6 +22,10 @@ function fakeDb(route: (sql: string, params: any[]) => any[] = () => []) {
   const calls: { sql: string; params: any[] }[] = [];
   const run = async (sql: string, params: any[] = []) => {
     const flat = sql.replace(/\s+/g, ' ');
+    // Deleted-reference guard queries: masters in these fakes are live.
+    if (flat.includes('AS name FROM') && flat.includes('deleted_at IS NOT NULL')) return { rows: [], rowCount: 0 };
+    if (flat.includes('AS ref_id FROM')) return { rows: [], rowCount: 0 };
+    if (flat.startsWith('SELECT c.id FROM counter_sessions s JOIN cash_counters')) return { rows: [], rowCount: 0 };
     calls.push({ sql: flat, params });
     return { rows: route(flat, params), rowCount: 0 };
   };

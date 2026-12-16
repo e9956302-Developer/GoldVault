@@ -7,6 +7,7 @@ import { issuePure, jobLoss, sumStrings } from '../posting/melting.formula';
 import { dNeg, GOLD_SCALE, MONEY_SCALE } from '../posting/dec';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
+import { assertCounterSessionLive, assertReferencesLive, lineReferences, ref, refs } from '../posting/deleted-reference.guard';
 import { vDec, vDocDate, vNonNeg, vPositive, vPurity96 } from '../common/validate';
 
 /**
@@ -43,6 +44,7 @@ export class MeltingService {
   // indistinguishable from a missing one.
 
   private async assertBranchOwned(client: any, user: AuthedUser, branchId: string | null | undefined) {
+    await assertReferencesLive(client, user.companyId, [ref('branch', branchId)]);
     const res = await client.query(
       'SELECT code FROM branches WHERE id::text = $1 AND company_id = $2 AND deleted_at IS NULL',
       [branchId ?? null, user.companyId]);
@@ -51,6 +53,7 @@ export class MeltingService {
   }
 
   private async assertPartyOwned(client: any, user: AuthedUser, partyId: string) {
+    await assertReferencesLive(client, user.companyId, [ref('party', partyId)]);
     const res = await client.query(
       'SELECT id FROM parties WHERE id::text = $1 AND company_id = $2 AND deleted_at IS NULL',
       [partyId ?? null, user.companyId]);
@@ -58,6 +61,7 @@ export class MeltingService {
   }
 
   private async assertProductsOwned(client: any, user: AuthedUser, productIds: (string | null | undefined)[]) {
+    await assertReferencesLive(client, user.companyId, refs('product', productIds));
     const ids = [...new Set(productIds.filter(Boolean) as string[])];
     if (ids.length === 0) return;
     const res = await client.query(
@@ -143,6 +147,10 @@ export class MeltingService {
       const doc = await this.loadJob(client, user, id, 'Document not found');
       if (doc.status !== 'draft' || doc.is_return) throw new BadRequestException('Only a draft job can be issued');
       const lines = { rows: await this.issueLines(client, user, id) };
+      await assertReferencesLive(client, user.companyId, [
+        ref('branch', doc.branch_id), ref('party', doc.party_id), ref('product', doc.return_product_id),
+        ...refs('product', lines.rows.map((l: any) => l.product_id)),
+      ]);
       const branchCode = await this.assertBranchOwned(client, user, doc.branch_id);
       const numbers = await this.numbering.allocate(client, {
         companyId: user.companyId, branchId: doc.branch_id, branchCode,
@@ -185,6 +193,9 @@ export class MeltingService {
       if (doc.status !== 'open' && doc.status !== 'partially_received') throw new BadRequestException('Receipts can only be added to an open job');
       const productId = dto.productId ?? doc.return_product_id;
       if (!productId) throw new BadRequestException('Say which pure-gold product the receipt enters stock as');
+      await assertReferencesLive(client, user.companyId, [
+        ref('branch', doc.branch_id), ref('party', doc.party_id), ref('product', productId),
+      ]);
       await this.assertProductsOwned(client, user, [productId]);
       const branchCode = await this.assertBranchOwned(client, user, doc.branch_id);
       const numbers = await this.numbering.allocate(client, {
@@ -268,6 +279,10 @@ export class MeltingService {
         "SELECT id FROM melting_documents WHERE original_document_id = $1 AND company_id = $2 AND is_return = true", [originalId, user.companyId]);
       if (existing.rows[0]) throw new BadRequestException('This job has already been returned');
       const lines = { rows: await this.issueLines(client, user, originalId) };
+      await assertReferencesLive(client, user.companyId, [
+        ref('branch', orig.branch_id), ref('party', orig.party_id), ref('product', orig.return_product_id),
+        ...refs('product', lines.rows.map((l: any) => l.product_id)),
+      ]);
       const branchCode = await this.assertBranchOwned(client, user, orig.branch_id);
       const numbers = await this.numbering.allocate(client, {
         companyId: user.companyId, branchId: orig.branch_id, branchCode,
@@ -411,6 +426,10 @@ export class MeltingService {
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await client.query('SELECT * FROM melting_documents WHERE id = $1 AND company_id = $2 FOR UPDATE', [id, user.companyId]);
       if (!doc.rows[0] || !doc.rows[0].deleted_at) throw new NotFoundException('Deleted document not found');
+      await assertReferencesLive(client, user.companyId, [
+        ...[ref('branch', doc.rows[0].branch_id), ref('party', doc.rows[0].party_id), ref('product', doc.rows[0].return_product_id)],
+        ...(await lineReferences(client, 'melting_issue_lines', id, 'product', 'product_id')),
+      ]);
       await client.query(
         'UPDATE melting_documents SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND company_id = $2 AND deleted_at IS NOT NULL',
         [id, user.companyId]);

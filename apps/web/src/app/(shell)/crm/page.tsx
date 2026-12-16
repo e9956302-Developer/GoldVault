@@ -13,6 +13,7 @@ import {
   ListEmpty, ListLoading, ToneBadge,
 } from '@/components/record-actions';
 import { NumericInput } from '@/components/numeric-input';
+import { SearchSelect } from '@/components/search-select';
 import { numericFieldErrors } from '@/lib/numeric';
 
 // CRM — Reminders & Messages (spec 9.9). Everything is generated from data
@@ -132,6 +133,7 @@ export default function CrmPage() {
   // Owner summary
   const [branches, setBranches] = useState<Branch[]>([]);
   const [sumBranch, setSumBranch] = useState('');
+  const [sumBranchInvalid, setSumBranchInvalid] = useState(false);
   const [sumDate, setSumDate] = useState(today());
   const [summary, setSummary] = useState<any | null>(null);
   const [sumBusy, setSumBusy] = useState(false);
@@ -238,6 +240,7 @@ export default function CrmPage() {
   }
 
   async function loadSummary() {
+    if (sumBranchInvalid) { setError('Select a branch from the list.'); return; }
     if (!sumBranch) { setError('Choose a branch first.'); return; }
     setSumBusy(true); setError(''); setSumSent(null);
     try {
@@ -246,6 +249,7 @@ export default function CrmPage() {
   }
 
   async function sendSummary() {
+    if (sumBranchInvalid) { setError('Select a branch from the list.'); return; }
     if (!summary) return;
     setSumBusy(true); setError('');
     try {
@@ -701,16 +705,21 @@ export default function CrmPage() {
         <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'end', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
           <div className="gv-field" style={{ marginBottom: 0, flex: '1 1 14rem', maxWidth: '20rem' }}>
             <label>Branch</label>
-            <select style={selectStyle} value={sumBranch} onChange={(e) => setSumBranch(e.target.value)}>
-              {branches.length === 0 && <option value="">No branches found</option>}
-              {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
-            </select>
+            <SearchSelect
+              ariaLabel="Branch"
+              placeholder={branches.length === 0 ? 'No branches found' : 'Select a branch'}
+              emptyText="No branch found"
+              value={sumBranch}
+              options={branches.map((b) => ({ id: b.id, label: `${b.code} - ${b.name}`, searchText: `${b.code} ${b.name}` }))}
+              onChange={setSumBranch}
+              onInvalidChange={setSumBranchInvalid}
+            />
           </div>
           <div className="gv-field" style={{ marginBottom: 0, width: '12rem' }}>
             <label>Date</label>
             <input type="date" value={sumDate} onChange={(e) => setSumDate(e.target.value)} />
           </div>
-          <button className="gv-btn-secondary" disabled={sumBusy} onClick={loadSummary}>{sumBusy ? 'Loading…' : 'Show summary'}</button>
+          <button className="gv-btn-secondary" disabled={sumBusy || sumBranchInvalid} onClick={loadSummary}>{sumBusy ? 'Loading…' : 'Show summary'}</button>
         </div>
         {summary && (
           <>
@@ -740,7 +749,7 @@ export default function CrmPage() {
                   {CHANNELS.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
                 </select>
               </div>
-              <button className="gv-btn-secondary" disabled={sumBusy || !sumRecipient} onClick={() => setPendingConfirm({
+              <button className="gv-btn-secondary" disabled={sumBusy || !sumRecipient || sumBranchInvalid} onClick={() => setPendingConfirm({
                 title: 'Queue this summary message?',
                 impact: `Owner daily summary for ${branches.find((b) => b.id === sumBranch)?.name ?? 'the chosen branch'}, ${fmtDate(sumDate)}, to ${sumRecipient} by ${channelLabel(sumChannel)} — sales ${summary?.sales?.n ?? 0} bills · Rs ${fmtRs(summary?.sales?.amount)}, cash in hand Rs ${fmtRs(summary?.cashInHand?.cash)}, gold in hand ${Number(summary?.cashInHand?.gold ?? 0).toFixed(3)} g.`,
                 confirmLabel: 'Queue summary message',

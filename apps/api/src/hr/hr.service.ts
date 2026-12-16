@@ -7,6 +7,7 @@ import { summarizeAttendance, AttendanceStatus } from '../posting/hr.formula';
 import { dAdd, dDiv, dMul, dNeg, dRound, dSub, MONEY_SCALE } from '../posting/dec';
 import { AuthedUser } from '../auth/auth.types';
 import { isManagementOnlyAccount, requireRight } from '../auth/rights';
+import { assertCounterSessionLive, assertReferencesLive, lineReferences, ref, refs } from '../posting/deleted-reference.guard';
 import { planFlagEnabled } from '../subscriptions/plan-flags';
 import { vDocDate, vPositive } from '../common/validate';
 
@@ -41,6 +42,7 @@ export class HrService {
   // Tenant isolation: RLS is ENABLEd, not FORCEd, and the API connects as
   // table owner, so only these explicit company_id predicates isolate.
   private async assertBranch(client: any, user: AuthedUser, branchId: string) {
+    await assertReferencesLive(client, user.companyId, [ref('branch', branchId)]);
     const res = await client.query(
       'SELECT id FROM branches WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL',
       [branchId, user.companyId]);
@@ -48,6 +50,7 @@ export class HrService {
   }
 
   private async assertEmployee(client: any, user: AuthedUser, employeeId: string) {
+    await assertReferencesLive(client, user.companyId, [ref('employee', employeeId)]);
     const res = await client.query(
       'SELECT id, branch_id FROM employees WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL',
       [employeeId, user.companyId]);
@@ -57,6 +60,7 @@ export class HrService {
 
   private async assertCounterSession(client: any, user: AuthedUser, sessionId?: string | null) {
     if (!sessionId) return;
+    await assertCounterSessionLive(client, user.companyId, sessionId);
     const res = await client.query(
       'SELECT id FROM counter_sessions WHERE id = $1 AND company_id = $2',
       [sessionId, user.companyId]);
@@ -345,6 +349,7 @@ export class HrService {
     return this.db.withTenant(user.companyId, async (client) => {
       const entry = await this.loadSalaryEntry(client, user, id, true);
       if (!entry.deleted_at) throw new NotFoundException('Deleted salary entry not found');
+      await assertReferencesLive(client, user.companyId, [ref('branch', entry.branch_id), ref('employee', entry.employee_id)]);
       const conflict = await this.assertSalaryDateAllowed(
         client, user, entry.employee_id, this.isoDay(entry.effective_from), confirmPaidMonth);
       await client.query(
@@ -627,6 +632,8 @@ export class HrService {
       const doc = docRes.rows[0];
       if (!doc) throw new NotFoundException('Document not found');
       if (doc.status !== 'draft') throw new BadRequestException('Only a draft can be posted');
+      await assertReferencesLive(client, user.companyId, [ref('branch', doc.branch_id), ref('employee', doc.employee_id)]);
+      await assertCounterSessionLive(client, user.companyId, doc.counter_session_id);
       const branch = await client.query('SELECT code FROM branches WHERE id = $1 AND company_id = $2', [doc.branch_id, user.companyId]);
       if (!branch.rows[0]) throw new NotFoundException('Branch not found');
       await this.assertCounterSession(client, user, doc.counter_session_id);
@@ -754,6 +761,7 @@ export class HrService {
       const doc = await client.query(
         'SELECT * FROM advance_documents WHERE id = $1 AND company_id = $2 FOR UPDATE', [id, user.companyId]);
       if (!doc.rows[0] || !doc.rows[0].deleted_at) throw new NotFoundException('Deleted document not found');
+      await assertReferencesLive(client, user.companyId, [ref('branch', doc.rows[0].branch_id), ref('employee', doc.rows[0].employee_id)]);
       await client.query(
         'UPDATE advance_documents SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND company_id = $2',
         [id, user.companyId]);
@@ -898,6 +906,7 @@ export class HrService {
       const res = await client.query(
         'SELECT * FROM bonus_entries WHERE id = $1 AND company_id = $2 FOR UPDATE', [id, user.companyId]);
       if (!res.rows[0] || !res.rows[0].deleted_at) throw new NotFoundException('Deleted bonus not found');
+      await assertReferencesLive(client, user.companyId, [ref('branch', res.rows[0].branch_id), ref('employee', res.rows[0].employee_id)]);
       await client.query(
         'UPDATE bonus_entries SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND company_id = $2',
         [id, user.companyId]);

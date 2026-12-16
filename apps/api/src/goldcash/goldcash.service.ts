@@ -8,6 +8,7 @@ import { dAdd, dIsZero, dNeg, GOLD_SCALE, MONEY_SCALE } from '../posting/dec';
 import { vDocDate, vNonNeg } from '../common/validate';
 import { AuthedUser } from '../auth/auth.types';
 import { hasRight, requireRight } from '../auth/rights';
+import { assertCounterSessionLive, assertReferencesLive, ref } from '../posting/deleted-reference.guard';
 
 const PREFIX = { receive: 'GR', payment: 'GP' } as const;
 const RETURN_PREFIX = { receive: 'GRR', payment: 'GPR' } as const;
@@ -84,6 +85,8 @@ export class GoldCashService {
     this.requireKind(user, dto.kind, 'add');
     this.validateWrite(dto);
     return this.db.withTenant(user.companyId, async (client) => {
+      await assertReferencesLive(client, user.companyId, [ref('branch', dto.branchId), ref('party', dto.partyId)]);
+      await assertCounterSessionLive(client, user.companyId, dto.counterSessionId);
       await this.assertOwned(client, user.companyId, 'branches', dto.branchId, 'Branch');
       await this.assertOwned(client, user.companyId, 'parties', dto.partyId, 'Party');
       if (dto.counterSessionId) await this.assertOwned(client, user.companyId, 'counter_sessions', dto.counterSessionId, 'Counter session');
@@ -112,6 +115,8 @@ export class GoldCashService {
       if (doc.status !== 'draft') throw new BadRequestException('Only a draft can be posted');
       if (doc.is_return) throw new BadRequestException('Return documents are posted through the return action');
 
+      await assertReferencesLive(client, user.companyId, [ref('branch', doc.branch_id), ref('party', doc.party_id)]);
+      await assertCounterSessionLive(client, user.companyId, doc.counter_session_id);
       const branch = await client.query('SELECT code FROM branches WHERE id = $1 AND company_id = $2', [doc.branch_id, user.companyId]);
       const balance = await this.posting.partyBalanceForUpdate(client, user.companyId, doc.party_id);
       const deltas = goldCashDeltas(doc.kind, {
@@ -167,6 +172,8 @@ export class GoldCashService {
 
       const dGold = dNeg(orig.posted_gold_delta, GOLD_SCALE);
       const dAmount = dNeg(orig.posted_amount_delta, MONEY_SCALE);
+      await assertReferencesLive(client, user.companyId, [ref('branch', orig.branch_id), ref('party', orig.party_id)]);
+      await assertCounterSessionLive(client, user.companyId, dto.counterSessionId);
       if (dto.counterSessionId) await this.assertOwned(client, user.companyId, 'counter_sessions', dto.counterSessionId, 'Counter session');
       const branch = await client.query('SELECT code FROM branches WHERE id = $1 AND company_id = $2', [orig.branch_id, user.companyId]);
       const numbers = await this.numbering.allocate(client, {
@@ -266,6 +273,8 @@ export class GoldCashService {
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await this.loadDraft(client, user.companyId, id);
       this.requireKind(user, doc.kind, 'edit');
+      await assertReferencesLive(client, user.companyId, [ref('branch', doc.branch_id), ref('party', dto.partyId)]);
+      await assertCounterSessionLive(client, user.companyId, dto.counterSessionId);
       await this.assertOwned(client, user.companyId, 'parties', dto.partyId, 'Party');
       if (dto.counterSessionId) await this.assertOwned(client, user.companyId, 'counter_sessions', dto.counterSessionId, 'Counter session');
       await client.query(
@@ -302,6 +311,7 @@ export class GoldCashService {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query('SELECT * FROM gold_cash_documents WHERE id = $1 AND company_id = $2 FOR UPDATE', [id, user.companyId]);
       if (!res.rows[0] || !res.rows[0].deleted_at) throw new NotFoundException('Deleted document not found');
+      await assertReferencesLive(client, user.companyId, [ref('branch', res.rows[0].branch_id), ref('party', res.rows[0].party_id)]);
       this.requireKind(user, res.rows[0].kind, 'restore');
       await client.query(
         'UPDATE gold_cash_documents SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND company_id = $2',

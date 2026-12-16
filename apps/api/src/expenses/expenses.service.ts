@@ -7,6 +7,7 @@ import { dAdd, dIsZero, dMul, dNeg, dRound, GOLD_SCALE, MONEY_SCALE } from '../p
 import { vDocDate, vNonNeg, vPositive, vText } from '../common/validate';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
+import { assertCounterSessionLive, assertReferencesLive, ref, refs } from '../posting/deleted-reference.guard';
 
 /**
  * Expenses + Gold Expense (spec section 5). Expenses are shop costs: they
@@ -39,6 +40,7 @@ export class ExpensesService {
   // Every read/write below is scoped to user.companyId, and every foreign
   // key taken from the caller is asserted to belong to that company.
   private async assertBranchOwned(client: any, companyId: string, branchId: string): Promise<string> {
+    await assertReferencesLive(client, companyId, [ref('branch', branchId)]);
     const res = await client.query(
       'SELECT code FROM branches WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [branchId, companyId]);
     if (!res.rows[0]) throw new BadRequestException('Branch not found');
@@ -46,12 +48,14 @@ export class ExpensesService {
   }
   private async assertExpenseTypeOwned(client: any, companyId: string, expenseTypeId?: string | null) {
     if (!expenseTypeId) return;
+    await assertReferencesLive(client, companyId, [ref('expenseType', expenseTypeId)]);
     const res = await client.query(
       'SELECT id FROM expense_types WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [expenseTypeId, companyId]);
     if (!res.rows[0]) throw new BadRequestException('Expense type not found');
   }
   private async assertCounterSessionOwned(client: any, companyId: string, sessionId?: string | null, branchId?: string) {
     if (!sessionId) return;
+    await assertCounterSessionLive(client, companyId, sessionId);
     const res = await client.query(
       'SELECT id FROM counter_sessions WHERE id = $1 AND company_id = $2 AND ($3::uuid IS NULL OR branch_id = $3)',
       [sessionId, companyId, branchId ?? null]);
@@ -205,6 +209,8 @@ export class ExpensesService {
       if (!doc) throw new NotFoundException('Document not found');
       if (doc.status !== 'draft') throw new BadRequestException('Only a draft can be posted');
       if (doc.is_return) throw new BadRequestException('Return documents are posted through the return action');
+      await assertReferencesLive(client, user.companyId, [ref('branch', doc.branch_id), ref('expenseType', doc.expense_type_id)]);
+      await assertCounterSessionLive(client, user.companyId, doc.counter_session_id);
       const branchCode = await this.assertBranchOwned(client, user.companyId, doc.branch_id);
       const numbers = await this.numbering.allocate(client, {
         companyId: user.companyId, branchId: doc.branch_id, branchCode,
@@ -240,6 +246,8 @@ export class ExpensesService {
       const existing = await client.query(
         `SELECT id FROM ${table} WHERE original_document_id = $1 AND company_id = $2 AND is_return = true AND status = 'posted'`, [originalId, user.companyId]);
       if (existing.rows[0]) throw new BadRequestException('This document has already been returned');
+      await assertReferencesLive(client, user.companyId, [ref('branch', orig.branch_id), ref('expenseType', orig.expense_type_id)]);
+      await assertCounterSessionLive(client, user.companyId, dto.counterSessionId);
       await this.assertCounterSessionOwned(client, user.companyId, dto.counterSessionId, orig.branch_id);
       const branchCode = await this.assertBranchOwned(client, user.companyId, orig.branch_id);
       const numbers = await this.numbering.allocate(client, {
@@ -364,6 +372,7 @@ export class ExpensesService {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(`SELECT * FROM ${table} WHERE id = $1 AND company_id = $2 FOR UPDATE`, [id, user.companyId]);
       if (!res.rows[0] || !res.rows[0].deleted_at) throw new NotFoundException('Deleted document not found');
+      await assertReferencesLive(client, user.companyId, [ref('branch', res.rows[0].branch_id), ref('expenseType', res.rows[0].expense_type_id)]);
       await client.query(
         `UPDATE ${table} SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND company_id = $2`,
         [id, user.companyId],

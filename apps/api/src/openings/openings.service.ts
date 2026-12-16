@@ -7,6 +7,7 @@ import { PostingService } from '../posting/posting.service';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
 import { vDec, vDocDate, vNonNeg } from '../common/validate';
+import { assertReferencesLive, lineReferences, ref, refs } from '../posting/deleted-reference.guard';
 
 export interface BalanceLine { partyId: string; gold: string; amount: string }
 export interface StockLine { productId: string; qty: string; weight: string }
@@ -98,6 +99,9 @@ export class OpeningsService {
     requireRight(user, 'openings.manage');
     this.validateBalanceLines(dto);
     return this.db.withTenant(user.companyId, async (client) => {
+      await assertReferencesLive(client, user.companyId, [
+        ref('branch', dto.branchId), ...refs('party', dto.lines.map((l) => l.partyId)),
+      ]);
       const branch = await this.branch(client, user.companyId, dto.branchId);
       await this.assertOwned(client, user.companyId, 'parties', dto.lines.map((l) => l.partyId), 'Party');
       this.checkAdjustmentRules(branch, !!dto.isAdjustment, dto.adjustmentReason);
@@ -133,16 +137,20 @@ export class OpeningsService {
            JOIN opening_balance_documents d ON d.id = l.document_id AND d.company_id = $2
           WHERE l.document_id = $1`, [id, user.companyId]);
       if (lineCount.rows[0].n === 0) throw new BadRequestException('A document with no lines cannot be posted');
-      const branch = await this.branch(client, user.companyId, doc.branch_id);
-      const year = new Date(doc.as_of_date).getFullYear();
-      const numbers = await this.numbering.allocate(client, {
-        companyId: user.companyId, branchId: doc.branch_id, branchCode: branch.code, docType: 'OB', year,
-      });
       const lines = await client.query(
         `SELECT l.party_id, l.gold, l.amount FROM opening_balance_lines l
            JOIN opening_balance_documents d ON d.id = l.document_id AND d.company_id = $2
           WHERE l.document_id = $1`, [id, user.companyId]);
       await this.assertOwned(client, user.companyId, 'parties', lines.rows.map((l: any) => l.party_id), 'Party', false);
+      // Deleted-reference guard: branch + every line party, named together.
+      await assertReferencesLive(client, user.companyId, [
+        ref('branch', doc.branch_id), ...refs('party', lines.rows.map((l: any) => l.party_id)),
+      ]);
+      const branch = await this.branch(client, user.companyId, doc.branch_id);
+      const year = new Date(doc.as_of_date).getFullYear();
+      const numbers = await this.numbering.allocate(client, {
+        companyId: user.companyId, branchId: doc.branch_id, branchCode: branch.code, docType: 'OB', year,
+      });
       for (const line of lines.rows) {
         await this.posting.applyPartyDelta(client, user.companyId, line.party_id, line.gold, line.amount, { entityTable: 'opening_balance_documents', entityId: id, documentNo: numbers.companyDocNo, docDate: doc.as_of_date });
       }
@@ -212,6 +220,9 @@ export class OpeningsService {
     requireRight(user, 'openings.manage');
     this.validateStockLines(dto);
     return this.db.withTenant(user.companyId, async (client) => {
+      await assertReferencesLive(client, user.companyId, [
+        ref('branch', dto.branchId), ...refs('product', dto.lines.map((l) => l.productId)),
+      ]);
       const branch = await this.branch(client, user.companyId, dto.branchId);
       await this.assertOwned(client, user.companyId, 'products', dto.lines.map((l) => l.productId), 'Product');
       this.checkAdjustmentRules(branch, !!dto.isAdjustment, dto.adjustmentReason);
@@ -247,16 +258,19 @@ export class OpeningsService {
            JOIN opening_stock_documents d ON d.id = l.document_id AND d.company_id = $2
           WHERE l.document_id = $1`, [id, user.companyId]);
       if (lineCount.rows[0].n === 0) throw new BadRequestException('A document with no lines cannot be posted');
-      const branch = await this.branch(client, user.companyId, doc.branch_id);
-      const year = new Date(doc.as_of_date).getFullYear();
-      const numbers = await this.numbering.allocate(client, {
-        companyId: user.companyId, branchId: doc.branch_id, branchCode: branch.code, docType: 'OS', year,
-      });
       const lines = await client.query(
         `SELECT l.product_id, l.qty, l.weight FROM opening_stock_lines l
            JOIN opening_stock_documents d ON d.id = l.document_id AND d.company_id = $2
           WHERE l.document_id = $1`, [id, user.companyId]);
       await this.assertOwned(client, user.companyId, 'products', lines.rows.map((l: any) => l.product_id), 'Product', false);
+      await assertReferencesLive(client, user.companyId, [
+        ref('branch', doc.branch_id), ...refs('product', lines.rows.map((l: any) => l.product_id)),
+      ]);
+      const branch = await this.branch(client, user.companyId, doc.branch_id);
+      const year = new Date(doc.as_of_date).getFullYear();
+      const numbers = await this.numbering.allocate(client, {
+        companyId: user.companyId, branchId: doc.branch_id, branchCode: branch.code, docType: 'OS', year,
+      });
       for (const line of lines.rows) {
         await this.posting.applyStockDelta(client, user.companyId, doc.branch_id, line.product_id, line.qty, line.weight);
       }
@@ -477,6 +491,13 @@ export class OpeningsService {
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await client.query(`SELECT * FROM ${table} WHERE id = $1 AND company_id = $2 FOR UPDATE`, [id, user.companyId]);
       if (!doc.rows[0] || !doc.rows[0].deleted_at) throw new NotFoundException('Deleted opening document not found');
+      await assertReferencesLive(client, user.companyId, [
+        ref('branch', doc.rows[0].branch_id),
+        ...(await lineReferences(client,
+          table === 'opening_balance_documents' ? 'opening_balance_lines' : 'opening_stock_lines',
+          id, table === 'opening_balance_documents' ? 'party' : 'product',
+          table === 'opening_balance_documents' ? 'party_id' : 'product_id')),
+      ]);
       await client.query(
         `UPDATE ${table} SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND company_id = $2`,
         [id, user.companyId],

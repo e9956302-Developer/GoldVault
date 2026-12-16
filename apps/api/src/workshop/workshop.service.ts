@@ -7,6 +7,7 @@ import { expectedLoss, excessLoss } from '../posting/workshop.formula';
 import { dAdd, dNeg, GOLD_SCALE } from '../posting/dec';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
+import { assertCounterSessionLive, assertReferencesLive, lineReferences, ref, refs } from '../posting/deleted-reference.guard';
 import { vDocDate, vNonNeg, vPositive, vPurity96 } from '../common/validate';
 import { NotificationsService, NotificationRow } from '../notifications/notifications.service';
 
@@ -64,6 +65,10 @@ export class WorkshopService {
   ) {
     const wanted = [...new Set(ids.filter((x): x is string => !!x))];
     if (wanted.length === 0) return;
+    // Deleted-reference guard applies even on live=false re-checks:
+    // owner ruling supersedes the old "do not strand the draft" rule.
+    const kind = table === 'branches' ? 'branch' : table === 'employees' ? 'employee' : table === 'parties' ? 'party' : 'product';
+    await assertReferencesLive(client, companyId, refs(kind, wanted));
     const res = await client.query(
       `SELECT id FROM ${table} WHERE company_id = $1 ${live ? 'AND deleted_at IS NULL ' : ''}AND id = ANY($2::uuid[])`,
       [companyId, wanted]);
@@ -236,6 +241,10 @@ export class WorkshopService {
         `SELECT l.* FROM workshop_issue_lines l
            JOIN workshop_documents d ON d.id = l.document_id AND d.company_id = $2
           WHERE l.document_id = $1 ORDER BY l.id`, [id, user.companyId]);
+      await assertReferencesLive(client, user.companyId, [
+        ref('branch', doc.branch_id), ref('employee', doc.karigar_employee_id), ref('party', doc.karigar_party_id),
+        ...refs('product', lines.rows.map((l: any) => l.product_id)),
+      ]);
       await this.assertKarigarOwned(client, user.companyId, doc.karigar_employee_id, doc.karigar_party_id, false);
       await this.assertOwned(client, user.companyId, 'products', lines.rows.map((l: any) => l.product_id), 'Product', false);
       const branchCode = await this.branchCode(client, user.companyId, doc.branch_id);
@@ -301,6 +310,10 @@ export class WorkshopService {
       if (doc.status !== 'open' && doc.status !== 'partially_returned') {
         throw new BadRequestException('Returns can only be added to an open job');
       }
+      await assertReferencesLive(client, user.companyId, [
+        ref('branch', doc.branch_id), ref('employee', doc.karigar_employee_id), ref('party', doc.karigar_party_id),
+        ...refs('product', (dto.lines ?? []).map((l: any) => l.productId)),
+      ]);
       await this.assertKarigarOwned(client, user.companyId, doc.karigar_employee_id, doc.karigar_party_id, false);
       await this.assertOwned(client, user.companyId, 'products', (dto.lines ?? []).map((l: any) => l.productId), 'Product');
       const before = await this.jobFigures(client, user.companyId, doc);
@@ -533,6 +546,10 @@ export class WorkshopService {
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await client.query('SELECT * FROM workshop_documents WHERE id = $1 AND company_id = $2 FOR UPDATE', [id, user.companyId]);
       if (!doc.rows[0] || !doc.rows[0].deleted_at) throw new NotFoundException('Deleted document not found');
+      await assertReferencesLive(client, user.companyId, [
+        ...[ref('branch', doc.rows[0].branch_id), ref('employee', doc.rows[0].karigar_employee_id), ref('party', doc.rows[0].karigar_party_id)],
+        ...(await lineReferences(client, 'workshop_issue_lines', id, 'product', 'product_id')),
+      ]);
       await client.query(
         'UPDATE workshop_documents SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND company_id = $2',
         [id, user.companyId]);

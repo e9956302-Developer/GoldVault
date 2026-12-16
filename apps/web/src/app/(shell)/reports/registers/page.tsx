@@ -3,10 +3,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { SummaryStrip, type SummaryItem } from '@/components/summary-strip';
+import { SearchSelect } from '@/components/search-select';
 import {
   type ExpenseResult, selectStyle, badgeStyle, filterGrid,
   fmtDate, fmtGold, fmtGold4, fmtRs, fmtQty, today, monthStart, docNo, statusLabel,
-  useBranches, BranchOptions,
+  useBranches,
   useReportMessages, ReportMessages, useReportGrant, ReportGate, useReportShortcuts,
 } from '../shared';
 
@@ -40,6 +41,7 @@ export default function RegistersPage() {
   const [rows, setRows] = useState<any[] | null>(null);
   const [expenses, setExpenses] = useState<ExpenseResult | null>(null);
   const [busy, setBusy] = useState(false);
+  const [branchInvalid, setBranchInvalid] = useState(false);
   const autoLoaded = useRef(false);
 
   const load = useCallback(async () => {
@@ -157,9 +159,15 @@ export default function RegistersPage() {
             <>
               <div className="gv-field">
                 <label>Branch</label>
-                <select value={branchId} onChange={(e) => setBranchId(e.target.value)} style={selectStyle}>
-                  <BranchOptions branches={branches} includeAll />
-                </select>
+                <SearchSelect
+                  ariaLabel="Branch"
+                  placeholder="All branches"
+                  emptyText="No branch found"
+                  value={branchId}
+                  options={branches.map((b) => ({ id: b.id, label: b.code ? `${b.code} - ${b.name}` : b.name, searchText: `${b.code ?? ''} ${b.name}` }))}
+                  onChange={setBranchId}
+                  onInvalidChange={setBranchInvalid}
+                />
               </div>
               <div className="gv-field">
                 <label>Status</label>
@@ -171,7 +179,7 @@ export default function RegistersPage() {
             </>
           )}
           <div>
-            <button type="button" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={() => void load()}>
+            <button type="button" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={() => { if (branchInvalid) { fail(new Error('Select a branch from the list.')); return; } void load(); }}>
               {busy ? 'Loading…' : 'Show register'}
             </button>
           </div>

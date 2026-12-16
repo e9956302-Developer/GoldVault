@@ -5,6 +5,7 @@ import { AuthedUser } from '../auth/auth.types';
 import { canUsePicker, hasRight, isManagementOnlyAccount, requireRight } from '../auth/rights';
 import { vNonNeg, vText } from '../common/validate';
 import { NotificationsService, NotificationRow } from '../notifications/notifications.service';
+import { assertCounterSessionLive, assertReferencesLive, ref } from '../posting/deleted-reference.guard';
 
 /**
  * Cash counters (spec section 8). Sessions open with a counted opening and
@@ -113,6 +114,7 @@ export class CountersService {
     requireRight(user, 'counters.manage');
     vText(dto.name, 'Counter name', { required: true, max: 80 });
     return this.db.withTenant(user.companyId, async (client) => {
+      await assertReferencesLive(client, user.companyId, [ref('branch', dto.branchId)]);
       const branch = await client.query(
         'SELECT id FROM branches WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL',
         [dto.branchId, user.companyId],
@@ -161,6 +163,7 @@ export class CountersService {
   async assign(user: AuthedUser, counterId: string, employeeId: string) {
     requireRight(user, 'counters.manage');
     return this.db.withTenant(user.companyId, async (client) => {
+      await assertReferencesLive(client, user.companyId, [ref('counter', counterId), ref('employee', employeeId)]);
       const counter = await client.query(
         'SELECT id FROM cash_counters WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL',
         [counterId, user.companyId],
@@ -223,6 +226,7 @@ export class CountersService {
     dto.openingCash = vNonNeg(dto.openingCash, 'Opening cash');
     let noteRows: NotificationRow[] = [];
     const result = await this.db.withTenant(user.companyId, async (client) => {
+      await assertReferencesLive(client, user.companyId, [ref('counter', counterId)]);
       const access = await client.query(
         `SELECT c.branch_id, c.name AS counter_name, b.name AS branch_name FROM cash_counters c
           JOIN branches b ON b.id = c.branch_id AND b.company_id = c.company_id
@@ -231,6 +235,7 @@ export class CountersService {
         [counterId, user.employeeId, hasRight(user, '*'), user.companyId],
       );
       if (!access.rows[0]) throw new NotFoundException('Counter not found or not assigned to you');
+      await assertReferencesLive(client, user.companyId, [ref('branch', access.rows[0].branch_id)]);
       try {
         const res = await client.query(
           `INSERT INTO counter_sessions (counter_id, company_id, branch_id, opened_by, opening_gold, opening_cash)

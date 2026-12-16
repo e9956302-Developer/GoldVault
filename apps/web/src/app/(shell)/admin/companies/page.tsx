@@ -12,6 +12,7 @@ import {
 import { useSuggestedCode } from '@/components/suggested-code';
 import { SummaryStrip } from '@/components/summary-strip';
 import { NumericInput } from '@/components/numeric-input';
+import { SearchSelect } from '@/components/search-select';
 import { numericFieldErrors } from '@/lib/numeric';
 
 interface Company {
@@ -115,6 +116,7 @@ export default function AdminCompaniesPage() {
   const [form, setForm] = useState({ name: '', branchName: '', adminName: '', adminEmail: '', adminPassword: '', planId: '' });
   const [creating, setCreating] = useState(false);
   const [plans, setPlans] = useState<{ id: string; name: string; duration_months: number; price: string; is_active: boolean }[]>([]);
+  const [planInvalid, setPlanInvalid] = useState(false);
   // Suggested codes (owner, 11 Dec 2026): company code from the company
   // name, first branch code from the branch name — pre-filled, editable,
   // and never overwritten once the user types their own.
@@ -216,6 +218,7 @@ export default function AdminCompaniesPage() {
     if (!branchCode.code.trim()) { setError('Branch code is required.'); return; }
     if (!form.adminName.trim()) { setError('Admin name is required.'); return; }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.adminEmail.trim())) { setError('Admin email must be a valid email address.'); return; }
+    if (planInvalid) { setError('Select a plan from the list.'); return; }
     if (!form.planId) { setError('Select a plan for the first branch and company default — module and page access is granted through the plan.'); return; }
     setCreating(true);
     setError('');
@@ -591,12 +594,15 @@ export default function AdminCompaniesPage() {
             </div>
             <div className="gv-field">
               <label>Plan for first branch &amp; company default</label>
-              <select required value={form.planId} onChange={(e) => set('planId', e.target.value)}>
-                <option value="">Select a plan</option>
-                {plans.map((p) => (
-                  <option key={p.id} value={p.id}>{p.name} — {p.duration_months} month(s), Rs {Number(p.price).toLocaleString()}</option>
-                ))}
-              </select>
+              <SearchSelect
+                ariaLabel="Plan for first branch and company default"
+                placeholder="Select a plan"
+                emptyText="No plan found"
+                value={form.planId}
+                options={plans.map((p) => ({ id: p.id, label: `${p.name} — ${p.duration_months} month(s), Rs ${Number(p.price).toLocaleString()}`, searchText: `${p.name} ${p.duration_months} months ${p.price}` }))}
+                onChange={(id) => set('planId', id)}
+                onInvalidChange={setPlanInvalid}
+              />
               {(() => { const sel = plans.find((p) => p.id === form.planId); return sel?.name === 'Basic — Option 1'
                 ? <p className="gv-muted" style={{ margin: '0.35rem 0 0' }}>For bullion &amp; casting counters — Gold Cast and Gold/Cash, without Jewellery Orders.</p>
                 : sel?.name === 'Basic — Option 2'

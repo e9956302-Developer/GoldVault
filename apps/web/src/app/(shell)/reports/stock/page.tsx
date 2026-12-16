@@ -3,9 +3,10 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { SummaryStrip } from '@/components/summary-strip';
+import { SearchSelect } from '@/components/search-select';
 import {
-  type StockResult, selectStyle, filterGrid, fmtGold, fmtQty,
-  useBranches, BranchOptions,
+  type StockResult, filterGrid, fmtGold, fmtQty,
+  useBranches,
   useReportMessages, ReportMessages, useReportGrant, ReportGate, useReportShortcuts,
 } from '../shared';
 
@@ -21,6 +22,7 @@ export default function StockReportPage() {
   const { branches, branchId, setBranchId } = useBranches(fail);
   const [stock, setStock] = useState<StockResult | null>(null);
   const [busy, setBusy] = useState(false);
+  const [branchInvalid, setBranchInvalid] = useState(false);
   const autoLoaded = useRef(false);
 
   const load = useCallback(async (id: string) => {
@@ -66,12 +68,18 @@ export default function StockReportPage() {
         <div data-enter-chain style={{ ...filterGrid, marginBottom: '0.75rem' }}>
           <div className="gv-field">
             <label>Branch</label>
-            <select value={branchId} onChange={(e) => setBranchId(e.target.value)} style={selectStyle}>
-              <BranchOptions branches={branches} />
-            </select>
+            <SearchSelect
+              ariaLabel="Branch"
+              placeholder="Choose a branch…"
+              emptyText="No branch found"
+              value={branchId}
+              options={branches.map((b) => ({ id: b.id, label: b.code ? `${b.code} - ${b.name}` : b.name, searchText: `${b.code ?? ''} ${b.name}` }))}
+              onChange={setBranchId}
+              onInvalidChange={setBranchInvalid}
+            />
           </div>
           <div>
-            <button type="button" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={() => void load(branchId)}>
+            <button type="button" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={() => { if (branchInvalid) { fail(new Error('Select a branch from the list.')); return; } void load(branchId); }}>
               {busy ? 'Loading…' : 'Show stock'}
             </button>
           </div>

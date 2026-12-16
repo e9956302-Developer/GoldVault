@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { PoolClient } from 'pg';
 import { ensureVisitForPosting } from '../visits/visit-posting';
+import { assertReferencesLive, ref } from './deleted-reference.guard';
 
 /**
  * THE central posting service (build rule 1, spec section 15 rule 1).
@@ -18,6 +19,10 @@ export class PostingService {
   private async assertPartyOwned(client: PoolClient, companyId: string, partyId: string) {
     const res = await client.query('SELECT 1 FROM parties WHERE id = $1 AND company_id = $2', [partyId, companyId]);
     if (!res.rows[0]) throw new Error('Party does not belong to this company');
+    // Deleted-reference guard (owner, 16 Dec 2026): central backstop —
+    // no balance effect may land on a soft-deleted party, whichever
+    // module forgot its pre-post check. Named refusal, tx rolls back.
+    await assertReferencesLive(client, companyId, [ref('party', partyId)]);
   }
 
   private async assertBranchProductOwned(client: PoolClient, companyId: string, branchId: string, productId: string) {
@@ -28,6 +33,7 @@ export class PostingService {
     );
     if (!res.rows[0]?.branch_ok) throw new Error('Branch does not belong to this company');
     if (!res.rows[0]?.product_ok) throw new Error('Product does not belong to this company');
+    await assertReferencesLive(client, companyId, [ref('branch', branchId), ref('product', productId)]);
   }
 
   /** Lock and read a party's balance (creates the zero row on first use). */
@@ -101,10 +107,13 @@ export class PostingService {
     // service is the one path every module shares, so the rule lives here —
     // a closed (pending verification) or verified session refuses centrally.
     const session = await client.query(
-      'SELECT closed_at FROM counter_sessions WHERE id = $1 AND company_id = $2',
+      'SELECT closed_at, counter_id, branch_id FROM counter_sessions WHERE id = $1 AND company_id = $2',
       [args.sessionId, args.companyId],
     );
     if (!session.rows[0]) throw new Error('Counter session not found for movement');
+    await assertReferencesLive(client, args.companyId, [
+      ref('counter', session.rows[0].counter_id), ref('branch', session.rows[0].branch_id),
+    ]);
     if (session.rows[0].closed_at) {
       throw new Error('Counter session is closed — movements can only be posted to an open session');
     }
@@ -137,6 +146,9 @@ export async function applyKarigarDeltaImpl(
     const res = await client.query('SELECT 1 FROM parties WHERE id = $1 AND company_id = $2', [args.partyId, args.companyId]);
     if (!res.rows[0]) throw new Error('Party does not belong to this company');
   }
+  await assertReferencesLive(client, args.companyId, [
+    ref('employee', args.employeeId), ref('party', args.partyId),
+  ]);
   await client.query(
     `INSERT INTO karigar_balances (company_id, employee_id, party_id, gold_balance)
      VALUES ($1,$2,$3,$4)

@@ -8,6 +8,7 @@ import { computePayLine } from '../posting/payroll.formula';
 import { dNeg, MONEY_SCALE } from '../posting/dec';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
+import { assertCounterSessionLive, assertReferencesLive, lineReferences, ref, refs } from '../posting/deleted-reference.guard';
 import { vNonNeg } from '../common/validate';
 import { NotificationsService, NotificationRow } from '../notifications/notifications.service';
 
@@ -41,6 +42,7 @@ export class PayrollService {
   // Tenant isolation: RLS is ENABLEd, not FORCEd, and the API connects as
   // table owner, so only these explicit company_id predicates isolate.
   private async assertBranch(client: any, user: AuthedUser, branchId: string) {
+    await assertReferencesLive(client, user.companyId, [ref('branch', branchId)]);
     const res = await client.query(
       'SELECT id FROM branches WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL',
       [branchId, user.companyId]);
@@ -49,6 +51,7 @@ export class PayrollService {
 
   private async assertCounterSession(client: any, user: AuthedUser, sessionId?: string | null) {
     if (!sessionId) return;
+    await assertCounterSessionLive(client, user.companyId, sessionId);
     const res = await client.query(
       'SELECT id FROM counter_sessions WHERE id = $1 AND company_id = $2',
       [sessionId, user.companyId]);
@@ -200,6 +203,11 @@ export class PayrollService {
     const result = await this.db.withTenant(user.companyId, async (client) => {
       const doc = await this.loadPayroll(client, user, id, true);
       if (doc.status !== 'draft') throw new BadRequestException('Only a draft payroll can be finalised');
+      await assertReferencesLive(client, user.companyId, [
+        ref('branch', doc.branch_id),
+        ...(await lineReferences(client, 'payroll_lines', id, 'employee', 'employee_id', 'payroll_id')),
+      ]);
+      await assertCounterSessionLive(client, user.companyId, dto.counterSessionId);
       await this.assertCounterSession(client, user, dto.counterSessionId);
       const negative = await client.query(`SELECT COUNT(*) AS n FROM payroll_lines l JOIN payroll_documents d ON d.id = l.payroll_id AND d.company_id = $2 WHERE l.payroll_id = $1 AND l.net_pay < 0`, [id, user.companyId]);
       if (Number(negative.rows[0].n) > 0) throw new BadRequestException('Some employees have a negative net pay — adjust their deductions first');
@@ -350,6 +358,10 @@ export class PayrollService {
         'SELECT * FROM payroll_documents WHERE id = $1 AND company_id = $2 FOR UPDATE', [id, user.companyId]);
       const doc = docRes.rows[0];
       if (!doc || !doc.deleted_at) throw new NotFoundException('Deleted payroll not found');
+      await assertReferencesLive(client, user.companyId, [
+        ref('branch', doc.branch_id),
+        ...(await lineReferences(client, 'payroll_lines', id, 'employee', 'employee_id', 'payroll_id')),
+      ]);
       await client.query(
         'UPDATE payroll_documents SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND company_id = $2',
         [id, user.companyId]);

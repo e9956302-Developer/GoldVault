@@ -8,6 +8,7 @@ import { dAdd, dNeg, GOLD_SCALE, MONEY_SCALE } from '../posting/dec';
 import { vDocDate, vInt, vNonNeg, vPositive } from '../common/validate';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
+import { assertCounterSessionLive, assertReferencesLive, lineReferences, ref, refs } from '../posting/deleted-reference.guard';
 
 /**
  * Gold Cast Jewellery (spec section 4) + Return (section 5A).
@@ -67,6 +68,7 @@ export class GoldCastJewelleryService {
   }
 
   private async assertProductsOwned(client: any, companyId: string, productIds: string[]) {
+    await assertReferencesLive(client, companyId, refs('product', productIds));
     const unique = [...new Set(productIds)];
     if (unique.length === 0) return;
     const res = await client.query(
@@ -79,6 +81,8 @@ export class GoldCastJewelleryService {
   }
 
   private async assertHeaderFks(client: any, user: AuthedUser, branchId: string, partyId: string, counterSessionId?: string | null) {
+    await assertReferencesLive(client, user.companyId, [ref('branch', branchId), ref('party', partyId)]);
+    await assertCounterSessionLive(client, user.companyId, counterSessionId);
     await this.assertBranchOwned(client, user.companyId, branchId);
     await this.assertPartyOwned(client, user.companyId, partyId);
     await this.assertCounterSessionOwned(client, user.companyId, counterSessionId);
@@ -407,6 +411,10 @@ export class GoldCastJewelleryService {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query('SELECT * FROM gold_cast_jewellery_documents WHERE id = $1 AND company_id = $2 FOR UPDATE', [id, user.companyId]);
       if (!res.rows[0] || !res.rows[0].deleted_at) throw new NotFoundException('Deleted document not found');
+      await assertReferencesLive(client, user.companyId, [
+        ...[ref('branch', res.rows[0].branch_id), ref('party', res.rows[0].party_id)],
+        ...(await lineReferences(client, 'gold_cast_jewellery_lines', id, 'product', 'product_id')),
+      ]);
       await client.query(
         'UPDATE gold_cast_jewellery_documents SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND company_id = $2',
         [id, user.companyId],

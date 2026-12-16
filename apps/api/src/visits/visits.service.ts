@@ -9,6 +9,7 @@ import { hasRight, isManagementOnlyAccount, requireRight } from '../auth/rights'
 import { VISIT_FAMILIES, isVisitFamily } from './visits';
 import { loadVisitEntries, loadVisitTotalsMap } from './visit-entries';
 import { autoCloseStaleVisits, insertVisit } from './visit-posting';
+import { assertCounterSessionLive, assertReferencesLive, ref } from '../posting/deleted-reference.guard';
 
 /**
  * Customer Visits (owner, 16 Dec 2026 — plan
@@ -205,6 +206,10 @@ export class VisitsService {
     const branchId = dto.branchId ?? user.branchId;
     if (!branchId) throw new BadRequestException('Choose a branch first');
     return this.db.withTenant(user.companyId, async (client) => {
+      await assertReferencesLive(client, user.companyId, [
+        ref('party', dto.partyId), ref('branch', branchId), ref('counter', dto.counterId),
+      ]);
+      await assertCounterSessionLive(client, user.companyId, dto.counterSessionId);
       await autoCloseStaleVisits(client, user.companyId, dto.partyId, branchId);
       let counterId = dto.counterId ?? null;
       if (dto.counterSessionId) {

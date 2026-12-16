@@ -12,6 +12,7 @@ import {
   InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle,
   StatusSwitch, ToneBadge,
 } from '@/components/record-actions';
+import { SearchSelect } from '@/components/search-select';
 
 interface StaffBranch { id: string; name: string; is_primary?: boolean }
 interface StaffRole { id: string; name: string }
@@ -80,6 +81,8 @@ export default function CompanyStaffPage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
+  const [createHomeBranchInvalid, setCreateHomeBranchInvalid] = useState(false);
+  const [editHomeBranchInvalid, setEditHomeBranchInvalid] = useState(false);
   const createNameRef = useRef<HTMLInputElement | null>(null);
   const editNameRef = useRef<HTMLInputElement | null>(null);
 
@@ -116,6 +119,7 @@ export default function CompanyStaffPage() {
 
   async function create(e: React.FormEvent) {
     e.preventDefault();
+    if (createHomeBranchInvalid) { setError('Select a home branch from the list.'); return; }
     if (!form.name.trim()) { setError('Full name is required.'); return; }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.loginEmail.trim())) { setError('Login email must be a valid email address.'); return; }
     setBusy(true); setError(''); setNotice('');
@@ -164,6 +168,7 @@ export default function CompanyStaffPage() {
   async function saveEdit(e: React.FormEvent) {
     e.preventDefault();
     if (!editing) return;
+    if (editHomeBranchInvalid) { setError('Select a home branch from the list.'); return; }
     if (!editing.full_name.trim()) { setError('Full name is required.'); return; }
     setBusy(true); setError(''); setNotice('');
     try {
@@ -355,10 +360,15 @@ export default function CompanyStaffPage() {
               <div className="gv-field"><label>Full name</label><input ref={editNameRef} required value={editing.full_name} onChange={(e) => setEditing({ ...editing, full_name: e.target.value })} /></div>
               <div className="gv-field">
                 <label>Home branch</label>
-                <select value={editing.home_branch_id ?? ''} onChange={(e) => setEditing({ ...editing, home_branch_id: e.target.value || null })} style={{ padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%' }}>
-                  <option value="">—</option>
-                  {branches.map((b) => <option key={b.id} value={b.id}>{b.name} [{b.code}]</option>)}
-                </select>
+                <SearchSelect
+                  ariaLabel="Home branch"
+                  placeholder="No home branch"
+                  emptyText="No branch found"
+                  value={editing.home_branch_id ?? ''}
+                  options={branches.map((b) => ({ id: b.id, label: `${b.code} - ${b.name}`, searchText: `${b.code} ${b.name}` }))}
+                  onChange={(id) => setEditing({ ...editing, home_branch_id: id || null })}
+                  onInvalidChange={setEditHomeBranchInvalid}
+                />
               </div>
             </div>
             <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer', marginBottom: '0.75rem' }}>
@@ -430,10 +440,15 @@ export default function CompanyStaffPage() {
               <div className="gv-field"><label>Password (min 8 characters)</label><input required type="password" value={form.password} onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))} /></div>
               <div className="gv-field">
                 <label>Home branch</label>
-                <select value={form.homeBranchId} onChange={(e) => setForm((f) => ({ ...f, homeBranchId: e.target.value }))} style={{ padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%' }}>
-                  <option value="">First assigned branch</option>
-                  {branches.map((b) => <option key={b.id} value={b.id}>{b.name} [{b.code}]</option>)}
-                </select>
+                <SearchSelect
+                  ariaLabel="Home branch"
+                  placeholder="First assigned branch"
+                  emptyText="No branch found"
+                  value={form.homeBranchId}
+                  options={branches.map((b) => ({ id: b.id, label: `${b.code} - ${b.name}`, searchText: `${b.code} ${b.name}` }))}
+                  onChange={(id) => setForm((f) => ({ ...f, homeBranchId: id }))}
+                  onInvalidChange={setCreateHomeBranchInvalid}
+                />
               </div>
             </div>
             <p style={{ margin: '0 0 0.4rem' }}><strong>Roles</strong></p>

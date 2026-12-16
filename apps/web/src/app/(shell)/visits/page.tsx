@@ -18,6 +18,7 @@ import {
 import { printHref } from '@/components/print-button';
 import { useMyRights, hasActionRight } from '@/components/permission-matrix';
 import { focusField } from '@/components/use-page-shortcuts';
+import { SearchSelect } from '@/components/search-select';
 import { useRecordTabShortcuts } from '@/components/shortcut-keys';
 import {
   type Visit, type VisitEntry, fmtGold, fmtRs, setActiveVisit, getActiveVisit,
@@ -60,7 +61,43 @@ const fmtDateTime = (v?: string | null) =>
 const fmtTime = (v?: string | null) =>
   v ? new Date(v).toLocaleTimeString('en-PK', { hour: '2-digit', minute: '2-digit' }) : '—';
 
+// SearchSelect invalid-text tracking (owner, 16 Dec 2026): typed text that
+// was not selected from the list blocks saving. Keys are namespaced by
+// form area (form:/return:/...) so a stale flag from a closed dialog can
+// never block a different form; line pickers key by line key and are
+// checked against the current lines only.
+function usePickerInvalid() {
+  const [pickerInvalid, setPickerInvalid] = useState<Record<string, boolean>>({});
+  const markPickerInvalid = (key: string) => (invalid: boolean) =>
+    setPickerInvalid((prev) => (prev[key] === invalid ? prev : { ...prev, [key]: invalid }));
+  const pickerError = (prefix: string) =>
+    Object.entries(pickerInvalid).some(([k, v]) => v && k.startsWith(prefix));
+  const pickerErrorKeys = (keys: string[]) => keys.some((k) => pickerInvalid[k]);
+  return { markPickerInvalid, pickerError, pickerErrorKeys };
+}
+
+/** Enter on a closed, valid SearchSelect with no page Enter chain of its
+ *  own: move to the next field/button in DOM order (never submit). The
+ *  component itself stopPropagation()s Enter while its list is open or
+ *  the text is unselected, so this only fires for a settled value. */
+function pickerEnterNext(e: React.KeyboardEvent) {
+  if (e.key !== 'Enter') return;
+  e.preventDefault();
+  e.stopPropagation();
+  const wrap = e.currentTarget as HTMLElement;
+  const fields = Array.from(
+    document.body.querySelectorAll<HTMLElement>(
+      'input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])',
+    ),
+  ).filter((el) => el.tabIndex >= 0 && el.offsetParent !== null);
+  const cur = wrap.querySelector('input');
+  const idx = cur ? fields.indexOf(cur) : -1;
+  const next = fields[idx + 1];
+  if (next) { next.focus(); if (next instanceof HTMLInputElement) next.select(); }
+}
+
 export default function VisitsPage() {
+  const { markPickerInvalid, pickerError, pickerErrorKeys } = usePickerInvalid();
   const rights = useMyRights();
   const isOwner = !!rights?.includes('*');
   const can = (action: string) => !isOwner && hasActionRight(rights, 'visits', action);
@@ -77,7 +114,7 @@ export default function VisitsPage() {
   const [fBranchId, setFBranchId] = useState('');
   const [fNote, setFNote] = useState('');
   const [editing, setEditing] = useState<Visit | null>(null);
-  const partyRef = useRef<HTMLSelectElement>(null);
+  const partyRef = useRef<HTMLInputElement>(null);
   // Existing filters
   const [fDate, setFDate] = useState(today());
   const [fStatus, setFStatus] = useState('');
@@ -130,6 +167,7 @@ export default function VisitsPage() {
   ].join(' '));
 
   async function startVisit() {
+    if (!editing && pickerError('form:')) { setError('A search field has typed text that is not selected from the list. Select it from the list, or clear it, before saving.'); return; }
     if (!fPartyId) { setError('Party: choose the party.'); partyRef.current?.focus(); return; }
     setBusy(true);
     try {
@@ -262,20 +300,33 @@ export default function VisitsPage() {
           <div data-enter-chain style={{ display: 'grid', gap: '0.8rem' }}>
             <div className="gv-field">
               <label>Party</label>
-              <select ref={partyRef} data-autofocus value={fPartyId} disabled={!!editing}
-                onChange={(e) => setFPartyId(e.target.value)}>
-                <option value="">Select party…</option>
-                {parties.map((p) => (
-                  <option key={p.id} value={p.id}>{p.name}{p.mobile ? ` — ${p.mobile}` : ''}</option>
-                ))}
-              </select>
+              <div ref={(el) => { partyRef.current = el?.querySelector('input') ?? null; }} onKeyDown={pickerEnterNext}>
+                  <SearchSelect
+                    disabled={!!editing}
+                    ariaLabel="Party"
+                    placeholder="Select party…"
+                    emptyText="No party found"
+                    value={fPartyId}
+                    options={parties.map((p) => ({ id: p.id, label: p.mobile ? `${p.name} - ${p.mobile}` : p.name, searchText: `${p.name} ${p.mobile ?? ''}` }))}
+                    onChange={(id) => setFPartyId(id)}
+                    onInvalidChange={markPickerInvalid('form:party')}
+                  />
+              </div>
             </div>
             <div className="gv-field">
               <label>Branch</label>
-              <select value={fBranchId} disabled={!!editing} onChange={(e) => setFBranchId(e.target.value)}>
-                <option value="">My branch</option>
-                {branches.map((b) => <option key={b.id} value={b.id}>{b.name}{b.code ? ` [${b.code}]` : ''}</option>)}
-              </select>
+              <div onKeyDown={pickerEnterNext}>
+                  <SearchSelect
+                    disabled={!!editing}
+                    ariaLabel="Branch"
+                    placeholder="My branch"
+                    emptyText="No branch found"
+                    value={fBranchId}
+                    options={branches.map((b) => ({ id: b.id, label: b.code ? `${b.code} - ${b.name}` : b.name, searchText: `${b.code ?? ''} ${b.name}` }))}
+                    onChange={(id) => setFBranchId(id)}
+                    onInvalidChange={markPickerInvalid('form:branch')}
+                  />
+              </div>
             </div>
             <div className="gv-field">
               <label>Note</label>
@@ -326,17 +377,31 @@ export default function VisitsPage() {
               </div>
               <div className="gv-field">
                 <label>Party</label>
-                <select value={fPartyFilter} onChange={(e) => setFPartyFilter(e.target.value)}>
-                  <option value="">All parties</option>
-                  {parties.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-                </select>
+                <div onKeyDown={pickerEnterNext}>
+                  <SearchSelect
+                    ariaLabel="Party filter"
+                    placeholder="All parties"
+                    emptyText="No party found"
+                    value={fPartyFilter}
+                    options={parties.map((p) => ({ id: p.id, label: p.mobile ? `${p.name} - ${p.mobile}` : p.name, searchText: `${p.name} ${p.mobile ?? ''}` }))}
+                    onChange={(id) => setFPartyFilter(id)}
+                    onInvalidChange={markPickerInvalid('filter:party')}
+                  />
+                </div>
               </div>
               <div className="gv-field">
                 <label>Branch</label>
-                <select value={fBranchFilter} onChange={(e) => setFBranchFilter(e.target.value)}>
-                  <option value="">All branches</option>
-                  {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-                </select>
+              <div onKeyDown={pickerEnterNext}>
+                  <SearchSelect
+                    ariaLabel="Branch filter"
+                    placeholder="All branches"
+                    emptyText="No branch found"
+                    value={fBranchFilter}
+                    options={branches.map((b) => ({ id: b.id, label: b.code ? `${b.code} - ${b.name}` : b.name, searchText: `${b.code ?? ''} ${b.name}` }))}
+                    onChange={(id) => setFBranchFilter(id)}
+                    onInvalidChange={markPickerInvalid('filter:branch')}
+                  />
+                </div>
               </div>
               <ShowDeletedToggle showDeleted={showDeleted} onToggle={() => setShowDeleted(!showDeleted)} noun="visits" />
             </div>

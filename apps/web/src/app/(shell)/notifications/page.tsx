@@ -18,6 +18,7 @@ import {
 } from '@/components/record-actions';
 import { toneColor, toneWord, type NotificationItem } from '@/components/notification-bell';
 import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
+import { SearchSelect } from '@/components/search-select';
 
 interface NotificationType { type_key: string; label: string }
 
@@ -152,12 +153,16 @@ export default function NotificationsPage() {
           </label>
           <label>
             Type{' '}
-            <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} aria-label="Filter by type">
-              <option value="">All types</option>
-              {types.map((t) => (
-                <option key={t.type_key} value={t.type_key}>{t.label}</option>
-              ))}
-            </select>
+            <span style={{ display: 'inline-block', verticalAlign: 'middle', width: 'min(14rem, 70vw)' }}>
+              <SearchSelect
+                ariaLabel="Filter by type"
+                placeholder="All types"
+                emptyText="No type found"
+                value={typeFilter}
+                options={types.map((t) => ({ id: t.type_key, label: t.label, searchText: `${t.type_key.replace(/_/g, ' ')} ${t.label}` }))}
+                onChange={setTypeFilter}
+              />
+            </span>
           </label>
           {!showDeleted && (
             <button type="button" className="gv-btn-secondary" onClick={() => void markAllRead()} disabled={busy}>

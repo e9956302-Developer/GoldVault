@@ -5,6 +5,7 @@ import { AuthedUser } from '../auth/auth.types';
 import { canUsePicker, hasRight, isManagementOnlyAccount, requireRight } from '../auth/rights';
 import { vAmount, vFactor, vText } from '../common/validate';
 import { allocateProductSku } from './product-sku';
+import { assertReferencesLive, ref } from '../posting/deleted-reference.guard';
 import {
   STANDARD_CATEGORY_CODES, categoryFamilyLetters, isReplaceableStandardCode,
   oldSuggestedCategoryCode, suggestCategoryCode,
@@ -123,6 +124,7 @@ export class ProductsService {
 
   private async categoryName(client: any, companyId: string, categoryId: string | null | undefined): Promise<string | null> {
     if (!categoryId) return null;
+    await assertReferencesLive(client, companyId, [ref('category', categoryId)]);
     const res = await client.query(
       'SELECT name FROM product_categories WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL',
       [categoryId, companyId],

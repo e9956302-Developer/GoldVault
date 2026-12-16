@@ -11,6 +11,7 @@ import {
   InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle, ToneBadge,
 } from '@/components/record-actions';
 import { NumericInput } from '@/components/numeric-input';
+import { SearchSelect } from '@/components/search-select';
 import { numericFieldErrors } from '@/lib/numeric';
 
 // Openings (spec 9.11, Gate 0): load a branch's starting position — party
@@ -45,6 +46,41 @@ interface BalanceLine { id?: string; party_id: string; party_name?: string; gold
 interface StockLine { id?: string; product_id: string; product_name?: string; product_sku?: string | null; qty: string; weight: string }
 interface BalanceDetail extends DocRow { adjustment_reason?: string | null; lines: BalanceLine[]; totals: { gold: string; amount: string } }
 interface StockDetail extends DocRow { adjustment_reason?: string | null; lines: StockLine[]; totals: { qty: string; weight: string } }
+
+// SearchSelect invalid-text tracking (owner, 16 Dec 2026): typed text that
+// was not selected from the list blocks saving. Keys are namespaced by
+// form area (form:/return:/...) so a stale flag from a closed dialog can
+// never block a different form; line pickers key by line key and are
+// checked against the current lines only.
+function usePickerInvalid() {
+  const [pickerInvalid, setPickerInvalid] = useState<Record<string, boolean>>({});
+  const markPickerInvalid = (key: string) => (invalid: boolean) =>
+    setPickerInvalid((prev) => (prev[key] === invalid ? prev : { ...prev, [key]: invalid }));
+  const pickerError = (prefix: string) =>
+    Object.entries(pickerInvalid).some(([k, v]) => v && k.startsWith(prefix));
+  const pickerErrorKeys = (keys: string[]) => keys.some((k) => pickerInvalid[k]);
+  return { markPickerInvalid, pickerError, pickerErrorKeys };
+}
+
+/** Enter on a closed, valid SearchSelect with no page Enter chain of its
+ *  own: move to the next field/button in DOM order (never submit). The
+ *  component itself stopPropagation()s Enter while its list is open or
+ *  the text is unselected, so this only fires for a settled value. */
+function pickerEnterNext(e: React.KeyboardEvent) {
+  if (e.key !== 'Enter') return;
+  e.preventDefault();
+  e.stopPropagation();
+  const wrap = e.currentTarget as HTMLElement;
+  const fields = Array.from(
+    document.body.querySelectorAll<HTMLElement>(
+      'input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])',
+    ),
+  ).filter((el) => el.tabIndex >= 0 && el.offsetParent !== null);
+  const cur = wrap.querySelector('input');
+  const idx = cur ? fields.indexOf(cur) : -1;
+  const next = fields[idx + 1];
+  if (next) { next.focus(); if (next instanceof HTMLInputElement) next.select(); }
+}
 
 const selectStyle: React.CSSProperties = { padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%', background: 'var(--gv-surface)' };
 const cellInputStyle: React.CSSProperties = { padding: '0.45rem 0.6rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%', fontSize: '0.95rem' };
@@ -82,6 +118,8 @@ function parseNum(v: string): number | null {
 
 interface SectionShared {
   branch: Branch;
+  /** Typed-but-unselected text in the page branch picker blocks saving. */
+  branchPickerInvalid: boolean;
   busy: boolean;
   setBusy: (b: boolean) => void;
   notify: (msg: string) => void;
@@ -100,6 +138,7 @@ interface SectionShared {
 }
 
 export default function OpeningsPage() {
+  const [branchInvalid, setBranchInvalid] = useState(false);
   const [branches, setBranches] = useState<Branch[] | null>(null);
   const [branchId, setBranchId] = useState('');
   const [allBal, setAllBal] = useState<DocRow[]>([]);
@@ -113,7 +152,7 @@ export default function OpeningsPage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
-  const branchSelectRef = useRef<HTMLSelectElement | null>(null);
+  const branchSelectRef = useRef<HTMLInputElement | null>(null);
   const [openForms, setOpenForms] = useState(0);
   // Owner shortcut scheme: Opening Balances and Opening Stock stack on
   // this page, so F2-new is single-target — it fires only while BOTH
@@ -194,7 +233,7 @@ export default function OpeningsPage() {
   const hasPostedStock = stockDocs.some((d) => d.status === 'posted');
   const opened = hasPostedBal && hasPostedStock;
 
-  const shared: SectionShared | null = branch ? { branch, busy, setBusy, notify, fail, reload, onFormOpenChange: reportFormOpen } : null;
+  const shared: SectionShared | null = branch ? { branch, branchPickerInvalid: branchInvalid, busy, setBusy, notify, fail, reload, onFormOpenChange: reportFormOpen } : null;
 
   return (
     <div>
@@ -208,11 +247,18 @@ export default function OpeningsPage() {
         <>
           <div className="gv-field" style={{ maxWidth: '28rem' }}>
             <label>Branch</label>
-            <select ref={branchSelectRef} value={branchId} onChange={(e) => { setBranchId(e.target.value); setBalDeleted(null); setStockDeleted(null); setNotice(''); setError(''); }} style={selectStyle}>
-              {branches!.map((b) => (
-                <option key={b.id} value={b.id}>{b.name} ({b.code}) — {b.is_opened ? 'Opened' : 'Not opened'}</option>
-              ))}
-            </select>
+            <div ref={(el) => { branchSelectRef.current = el?.querySelector('input') ?? null; }} onKeyDown={pickerEnterNext}>
+              <SearchSelect
+                ariaLabel="Branch"
+                placeholder="Select branch…"
+                emptyText="No branch found"
+                allowClear={false}
+                value={branchId}
+                options={branches!.map((b) => ({ id: b.id, label: `${b.code} - ${b.name}${b.is_opened ? ' — Opened' : ' — Not opened'}`, searchText: `${b.code ?? ''} ${b.name}` }))}
+                onChange={(id) => { setBranchId(id); setBalDeleted(null); setStockDeleted(null); setNotice(''); setError(''); }}
+                onInvalidChange={setBranchInvalid}
+              />
+            </div>
           </div>
 
           <div className="gv-card" style={{ padding: '1rem 1.25rem', marginBottom: '1.25rem', borderLeft: '0.25rem solid var(--gv-accent)' }}>
@@ -309,6 +355,7 @@ function BalanceSection(props: SectionShared & {
   parties: PartyOpt[];
 }) {
   const { branch, docs, busy, setBusy } = props;
+  const { markPickerInvalid, pickerErrorKeys } = usePickerInvalid();
   const keyRef = useRef(0);
   const dateRef = useRef<HTMLInputElement | null>(null);
   const nextKey = () => ++keyRef.current;
@@ -396,6 +443,7 @@ function BalanceSection(props: SectionShared & {
 
   function validate(): {
     partyId: string; gold: string; amount: string }[] | null {
+    if (props.branchPickerInvalid || pickerErrorKeys(lines.map((l) => `form:${l.key}`))) { props.fail('A search field has typed text that is not selected from the list. Select it from the list, or clear it, before saving.'); return null; }
     if (!asOfDate) { props.fail('Choose the as-of date.'); return null; }
     if (asOfDate > today()) { props.fail('The as-of date cannot be in the future.'); return null; }
     if (effectiveAdjustment && adjustmentReason.trim().length < 3) {
@@ -680,10 +728,17 @@ function BalanceSection(props: SectionShared & {
                       return (
                         <tr key={l.key}>
                           <td style={{ minWidth: '14rem' }}>
-                            <select value={l.partyId} onChange={(e) => setLines((ls) => ls.map((x) => x.key === l.key ? { ...x, partyId: e.target.value } : x))} style={selectStyle}>
-                              <option value="">Select party…</option>
-                              {props.parties.map((pt) => <option key={pt.id} value={pt.id}>{pt.name}{pt.mobile ? ` — ${pt.mobile}` : ''}</option>)}
-                            </select>
+                            <div className="gv-field" style={{ marginBottom: 0 }}>
+                              <SearchSelect
+                                ariaLabel="Party"
+                                placeholder="Select party…"
+                                emptyText="No party found"
+                                value={l.partyId}
+                                options={props.parties.map((pt) => ({ id: pt.id, label: pt.mobile ? `${pt.name} - ${pt.mobile}` : pt.name, searchText: `${pt.name} ${pt.mobile ?? ''}` }))}
+                                onChange={(id) => setLines((ls) => ls.map((x) => x.key === l.key ? { ...x, partyId: id } : x))}
+                                onInvalidChange={markPickerInvalid(`form:${l.key}`)}
+                              />
+                            </div>
                             {isDup && <div className="gv-error" style={{ margin: '0.25rem 0 0' }}>Same party twice — the lines will be added together.</div>}
                             {isZero && <div className="gv-error" style={{ margin: '0.25rem 0 0' }}>Both values are zero — remove this line or confirm it below.</div>}
                           </td>
@@ -870,6 +925,7 @@ function StockSection(props: SectionShared & {
   products: ProductOpt[];
 }) {
   const { branch, docs, busy, setBusy } = props;
+  const { markPickerInvalid, pickerErrorKeys } = usePickerInvalid();
   const keyRef = useRef(0);
   const dateRef = useRef<HTMLInputElement | null>(null);
   const nextKey = () => ++keyRef.current;
@@ -957,6 +1013,7 @@ function StockSection(props: SectionShared & {
 
   function validate(): {
     productId: string; qty: string; weight: string }[] | null {
+    if (props.branchPickerInvalid || pickerErrorKeys(lines.map((l) => `form:${l.key}`))) { props.fail('A search field has typed text that is not selected from the list. Select it from the list, or clear it, before saving.'); return null; }
     if (!asOfDate) { props.fail('Choose the as-of date.'); return null; }
     if (asOfDate > today()) { props.fail('The as-of date cannot be in the future.'); return null; }
     if (effectiveAdjustment && adjustmentReason.trim().length < 3) {
@@ -1243,10 +1300,17 @@ function StockSection(props: SectionShared & {
                       return (
                         <tr key={l.key}>
                           <td style={{ minWidth: '14rem' }}>
-                            <select value={l.productId} onChange={(e) => setLines((ls) => ls.map((x) => x.key === l.key ? { ...x, productId: e.target.value } : x))} style={selectStyle}>
-                              <option value="">Select product…</option>
-                              {props.products.map((pr) => <option key={pr.id} value={pr.id}>{pr.name}{pr.sku ? ` — ${pr.sku}` : ''}</option>)}
-                            </select>
+                            <div className="gv-field" style={{ marginBottom: 0 }}>
+                              <SearchSelect
+                                ariaLabel="Product"
+                                placeholder="Select product…"
+                                emptyText="No product found"
+                                value={l.productId}
+                                options={props.products.map((pr) => ({ id: pr.id, label: pr.sku ? `${pr.sku} - ${pr.name}` : pr.name, searchText: `${pr.sku ?? ''} ${pr.name}` }))}
+                                onChange={(id) => setLines((ls) => ls.map((x) => x.key === l.key ? { ...x, productId: id } : x))}
+                                onInvalidChange={markPickerInvalid(`form:${l.key}`)}
+                              />
+                            </div>
                             {isDup && <div className="gv-error" style={{ margin: '0.25rem 0 0' }}>Same product twice — the lines will be added together.</div>}
                             {isZero && <div className="gv-error" style={{ margin: '0.25rem 0 0' }}>Both values are zero — remove this line or confirm it below.</div>}
                           </td>

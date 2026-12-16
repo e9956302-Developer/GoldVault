@@ -14,6 +14,7 @@ import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { SummaryStrip } from '@/components/summary-strip';
 import { PrintButton } from '@/components/print-button';
 import { NumericInput } from '@/components/numeric-input';
+import { SearchSelect } from '@/components/search-select';
 import { numericFieldErrors } from '@/lib/numeric';
 
 // Expenses (EXP / EXPR) and Gold Expenses (GE / GER) — spec section 5.
@@ -60,6 +61,41 @@ const KIND_LABEL: Record<Kind, string> = { cash: 'Cash expense (EXP)', gold: 'Go
 const RETURN_LABEL: Record<Kind, string> = { cash: 'EXPR', gold: 'GER' };
 const PREFIX: Record<Kind, string> = { cash: 'EXP', gold: 'GE' };
 
+// SearchSelect invalid-text tracking (owner, 16 Dec 2026): typed text that
+// was not selected from the list blocks saving. Keys are namespaced by
+// form area (form:/return:/...) so a stale flag from a closed dialog can
+// never block a different form; line pickers key by line key and are
+// checked against the current lines only.
+function usePickerInvalid() {
+  const [pickerInvalid, setPickerInvalid] = useState<Record<string, boolean>>({});
+  const markPickerInvalid = (key: string) => (invalid: boolean) =>
+    setPickerInvalid((prev) => (prev[key] === invalid ? prev : { ...prev, [key]: invalid }));
+  const pickerError = (prefix: string) =>
+    Object.entries(pickerInvalid).some(([k, v]) => v && k.startsWith(prefix));
+  const pickerErrorKeys = (keys: string[]) => keys.some((k) => pickerInvalid[k]);
+  return { markPickerInvalid, pickerError, pickerErrorKeys };
+}
+
+/** Enter on a closed, valid SearchSelect with no page Enter chain of its
+ *  own: move to the next field/button in DOM order (never submit). The
+ *  component itself stopPropagation()s Enter while its list is open or
+ *  the text is unselected, so this only fires for a settled value. */
+function pickerEnterNext(e: React.KeyboardEvent) {
+  if (e.key !== 'Enter') return;
+  e.preventDefault();
+  e.stopPropagation();
+  const wrap = e.currentTarget as HTMLElement;
+  const fields = Array.from(
+    document.body.querySelectorAll<HTMLElement>(
+      'input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])',
+    ),
+  ).filter((el) => el.tabIndex >= 0 && el.offsetParent !== null);
+  const cur = wrap.querySelector('input');
+  const idx = cur ? fields.indexOf(cur) : -1;
+  const next = fields[idx + 1];
+  if (next) { next.focus(); if (next instanceof HTMLInputElement) next.select(); }
+}
+
 const selectStyle: React.CSSProperties = { padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%', background: 'var(--gv-surface)' };
 
 function fmtDate(s: string | null | undefined): string {
@@ -87,6 +123,7 @@ function round2(v: number): number {
 }
 
 export default function ExpensesPage() {
+  const { markPickerInvalid, pickerError, pickerErrorKeys } = usePickerInvalid();
   const [kind, setKind] = useState<Kind>('cash');
   const [tab, setTab] = useState<RecordTabKey>('create');
   const [branches, setBranches] = useState<Branch[]>([]);
@@ -288,6 +325,7 @@ export default function ExpensesPage() {
 
   function validateForm(): Record<string, unknown> | null {
     { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return null; } }
+    if (pickerErrorKeys([...(!editingId ? ['form:branch'] : []), 'form:type', ...(effectiveSessions.length > 0 ? ['form:session'] : [])])) { fail('A search field has typed text that is not selected from the list. Select it from the list, or clear it, before saving.'); return null; }
     if (!editingId && !fBranchId) { fail('Choose the branch.'); return null; }
     if (!fDate) { fail('Choose the document date.'); return null; }
     if (fDate > today()) { fail('The document date cannot be in the future.'); return null; }
@@ -364,6 +402,7 @@ export default function ExpensesPage() {
 
   async function doReturn() {
     if (!returnFor) return;
+    if (returnSessions.length > 0 && pickerError('return:')) { fail('A search field has typed text that is not selected from the list. Select it from the list, or clear it, before saving.'); return; }
     if (!returnDate) { fail('Choose the return date.'); return; }
     setBusy(true); fail(''); setNotice('');
     try {
@@ -529,10 +568,10 @@ export default function ExpensesPage() {
 
   // ---------- keyboard scheme (REQ-139, shared hook + strip) ----------
   const formRef = useRef<HTMLFormElement>(null);
-  const branchRef = useRef<HTMLSelectElement>(null);
+  const branchRef = useRef<HTMLInputElement>(null);
   const dateRef = useRef<HTMLInputElement>(null);
-  const typeRef = useRef<HTMLSelectElement>(null);
-  const sessionRef = useRef<HTMLSelectElement>(null);
+  const typeRef = useRef<HTMLInputElement>(null);
+  const sessionRef = useRef<HTMLInputElement>(null);
   const amountRef = useRef<HTMLInputElement>(null);
   const goldWeightRef = useRef<HTMLInputElement>(null);
   const goldRateRef = useRef<HTMLInputElement>(null);
@@ -596,11 +635,17 @@ export default function ExpensesPage() {
             {!editingId && (
               <div className="gv-field">
                 <label>Branch</label>
-                <select ref={branchRef} value={fBranchId} onChange={(e) => { setFBranchId(e.target.value); setFSessionId(''); }} style={selectStyle}
-                  onKeyDown={enterTo(dateRef)}>
-                  <option value="">Select branch…</option>
-                  {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
-                </select>
+                <div ref={(el) => { branchRef.current = el?.querySelector('input') ?? null; }} onKeyDown={enterTo(dateRef)}>
+                  <SearchSelect
+                    ariaLabel="Branch"
+                    placeholder="Select branch…"
+                    emptyText="No branch found"
+                    value={fBranchId}
+                    options={branches.map((b) => ({ id: b.id, label: b.code ? `${b.code} - ${b.name}` : b.name, searchText: `${b.code ?? ''} ${b.name}` }))}
+                    onChange={(id) => { setFBranchId(id); setFSessionId(''); }}
+                    onInvalidChange={markPickerInvalid('form:branch')}
+                  />
+                </div>
               </div>
             )}
             {editingId && (
@@ -616,22 +661,32 @@ export default function ExpensesPage() {
             </div>
             <div className="gv-field">
               <label>Expense type</label>
-              <select ref={typeRef} value={fTypeId} onChange={(e) => setFTypeId(e.target.value)} style={selectStyle}
-                onKeyDown={enterTo(effectiveSessions.length > 0 ? sessionRef : kind === 'cash' ? amountRef : goldWeightRef)}>
-                <option value="">No type (uncategorised)</option>
-                {types.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-              </select>
+              <div ref={(el) => { typeRef.current = el?.querySelector('input') ?? null; }} onKeyDown={enterTo(effectiveSessions.length > 0 ? sessionRef : kind === 'cash' ? amountRef : goldWeightRef)}>
+                <SearchSelect
+                  ariaLabel="Expense type"
+                  placeholder="No type (uncategorised)"
+                  emptyText="No expense type found"
+                  value={fTypeId}
+                  options={types.map((t) => ({ id: t.id, label: t.name, searchText: t.name }))}
+                  onChange={(id) => setFTypeId(id)}
+                  onInvalidChange={markPickerInvalid('form:type')}
+                />
+              </div>
             </div>
             <div className="gv-field">
               <label>Paid from — counter session</label>
               {effectiveSessions.length > 0 ? (
-                <select ref={sessionRef} value={fSessionId} onChange={(e) => setFSessionId(e.target.value)} style={selectStyle}
-                  onKeyDown={enterTo(kind === 'cash' ? amountRef : goldWeightRef)}>
-                  <option value="">No counter movement</option>
-                  {effectiveSessions.map((c) => (
-                    <option key={c.open_session_id!} value={c.open_session_id!}>{c.name} — open since {c.opened_at ? fmtDate(c.opened_at) : ''}</option>
-                  ))}
-                </select>
+                <div ref={(el) => { sessionRef.current = el?.querySelector('input') ?? null; }} onKeyDown={enterTo(kind === 'cash' ? amountRef : goldWeightRef)}>
+                  <SearchSelect
+                    ariaLabel="Counter session"
+                    placeholder="No counter movement"
+                    emptyText="No counter found"
+                    value={fSessionId}
+                    options={effectiveSessions.map((c) => ({ id: c.open_session_id!, label: `${c.name} — open since ${c.opened_at ? fmtDate(c.opened_at) : ''}`, searchText: c.name }))}
+                    onChange={(id) => setFSessionId(id)}
+                    onInvalidChange={markPickerInvalid('form:session')}
+                  />
+                </div>
               ) : (
                 <>
                   <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
@@ -810,12 +865,17 @@ export default function ExpensesPage() {
             <div className="gv-field">
               <label>Refund into — counter session</label>
               {returnSessions.length > 0 ? (
-                <select value={returnSessionId} onChange={(e) => setReturnSessionId(e.target.value)} style={selectStyle}>
-                  <option value="">No counter movement</option>
-                  {returnSessions.map((c) => (
-                    <option key={c.open_session_id!} value={c.open_session_id!}>{c.name} — open since {c.opened_at ? fmtDate(c.opened_at) : ''}</option>
-                  ))}
-                </select>
+                <div onKeyDown={pickerEnterNext}>
+                  <SearchSelect
+                    ariaLabel="Counter session"
+                    placeholder="No counter movement"
+                    emptyText="No counter found"
+                    value={returnSessionId}
+                    options={returnSessions.map((c) => ({ id: c.open_session_id!, label: `${c.name} — open since ${c.opened_at ? fmtDate(c.opened_at) : ''}`, searchText: c.name }))}
+                    onChange={(id) => setReturnSessionId(id)}
+                    onInvalidChange={markPickerInvalid('return:session')}
+                  />
+                </div>
               ) : (
                 <>
                   <select value="" disabled style={selectStyle}><option value="">No open session</option></select>

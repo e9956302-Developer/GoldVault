@@ -60,6 +60,10 @@ function makeWorld() {
 
   const query = async (sqlRaw: string, params: any[] = []) => {
     const sql = sqlRaw.replace(/\s+/g, ' ');
+    // Deleted-reference guard queries: masters in these fakes are live.
+    if (sql.includes('AS name FROM') && sql.includes('deleted_at IS NOT NULL')) return { rows: [], rowCount: 0 };
+    if (sql.includes('AS ref_id FROM')) return { rows: [], rowCount: 0 };
+    if (sql.startsWith('SELECT c.id FROM counter_sessions s JOIN cash_counters')) return { rows: [], rowCount: 0 };
     let m: RegExpMatchArray | null;
 
     if ((m = sql.match(/^SELECT id FROM (branches|parties|counter_sessions) WHERE id = \$1/))) {

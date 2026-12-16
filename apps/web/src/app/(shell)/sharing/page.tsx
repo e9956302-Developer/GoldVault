@@ -11,6 +11,7 @@ import {
   ActionButton, ActionStack, ConfirmAction, DetailsDialog,
   ListEmpty, ListLoading, ToneBadge,
 } from '@/components/record-actions';
+import { SearchSelect } from '@/components/search-select';
 
 // Design Library — product picture sharing (spec 9.10). A design card is a
 // product plus its photos and design details (wastage, impurity, labour) —
@@ -22,11 +23,6 @@ import {
 // independent copy in your own catalogue, with the source kept on record.
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
-const selectStyle: React.CSSProperties = {
-  padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)',
-  fontSize: '1rem', width: '100%', background: 'var(--gv-surface)',
-};
-
 interface Settings { share_within_company: boolean; share_cross_company: boolean; share_watermark: boolean }
 interface Card {
   id: string; company_id: string; name: string; category: string | null;
@@ -90,6 +86,7 @@ export default function SharingPage() {
   // Flag form
   const [products, setProducts] = useState<Product[]>([]);
   const [flagProduct, setFlagProduct] = useState('');
+  const [flagProductInvalid, setFlagProductInvalid] = useState(false);
   const [flagCategory, setFlagCategory] = useState('');
   const [flagWithin, setFlagWithin] = useState(true);
   const [flagCross, setFlagCross] = useState(false);
@@ -153,6 +150,7 @@ export default function SharingPage() {
   }
 
   async function applyFlag(shared: boolean) {
+    if (flagProductInvalid) { setError('Select a product from the list.'); return; }
     if (!flagProduct) { setError('Choose a product first.'); return; }
     if (!flagWithin && !flagCross) { setError('Tick at least one sharing scope.'); return; }
     setFlagBusy(true); setError(''); setNotice('');
@@ -175,6 +173,7 @@ export default function SharingPage() {
   }
 
   function confirmApplyFlag(shared: boolean) {
+    if (flagProductInvalid) { setError('Select a product from the list.'); return; }
     if (!flagProduct) { setError('Choose a product first.'); return; }
     if (!flagWithin && !flagCross) { setError('Tick at least one sharing scope.'); return; }
     const productName = products.find((p) => p.id === flagProduct)?.name ?? 'This design';
@@ -394,10 +393,15 @@ export default function SharingPage() {
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(15rem, 100%), 1fr))', gap: '0 1rem' }}>
           <div className="gv-field">
             <label>Product</label>
-            <select style={selectStyle} value={flagProduct} onChange={(e) => setFlagProduct(e.target.value)}>
-              <option value="">Choose a product…</option>
-              {products.map((p) => <option key={p.id} value={p.id}>{p.name}{p.sku ? ` (${p.sku})` : ''}</option>)}
-            </select>
+            <SearchSelect
+              ariaLabel="Product"
+              placeholder="Choose a product…"
+              emptyText="No product found"
+              value={flagProduct}
+              options={products.map((p) => ({ id: p.id, label: p.sku ? `${p.sku} - ${p.name}` : p.name, searchText: `${p.sku ?? ''} ${p.name}` }))}
+              onChange={setFlagProduct}
+              onInvalidChange={setFlagProductInvalid}
+            />
           </div>
           <div className="gv-field">
             <label>Library category (optional)</label>
@@ -433,10 +437,14 @@ export default function SharingPage() {
         <span style={{ flex: 1 }} />
         <div className="gv-field" style={{ marginBottom: 0, width: '14rem' }}>
           <label>Category</label>
-          <select style={selectStyle} value={categoryFilter} onChange={(e) => setCategoryFilter(e.target.value)}>
-            <option value="">All categories</option>
-            {categories.map((c) => <option key={c} value={c}>{c}</option>)}
-          </select>
+          <SearchSelect
+            ariaLabel="Category"
+            placeholder="All categories"
+            emptyText="No category found"
+            value={categoryFilter}
+            options={categories.map((c) => ({ id: c, label: c, searchText: c }))}
+            onChange={setCategoryFilter}
+          />
         </div>
       </div>
 

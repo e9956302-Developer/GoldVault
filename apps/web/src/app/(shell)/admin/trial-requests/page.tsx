@@ -8,6 +8,7 @@ import {
   ActionButton, ConfirmAction, DeletedBadge, DetailsDialog,
   InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle, ToneBadge,
 } from '@/components/record-actions';
+import { SearchSelect } from '@/components/search-select';
 
 // Trial requests queue (REQ-128): landing-page requests worked by the SaaS
 // admin and converted into trial companies. Existing panel follows the
@@ -73,6 +74,7 @@ export default function TrialRequestsPage() {
   const [deleteReason, setDeleteReason] = useState('');
   const [deleting, setDeleting] = useState(false);
   const [planId, setPlanId] = useState('');
+  const [planInvalid, setPlanInvalid] = useState(false);
   const [branchName, setBranchName] = useState('Main Branch');
   const [branchCode, setBranchCode] = useState('');
   const [adminPassword, setAdminPassword] = useState('');
@@ -171,6 +173,7 @@ export default function TrialRequestsPage() {
   }
 
   async function convert(r: TrialRequest) {
+    if (planInvalid) { setError('Select a plan from the list'); return; }
     if (!planId) { setError('Choose the plan the trial runs on first'); return; }
     if (adminPassword.length < 8) { setError('Set an Owner password of at least 8 characters — you will share it with the customer'); return; }
     setBusy(true); setError(''); setNotice('');
@@ -361,7 +364,7 @@ export default function TrialRequestsPage() {
           badge={statusBadge(expansionRow)}
           onClose={() => setExpansion(null)}
           actions={(
-            <ActionButton action="convert" disabled={busy} onClick={() => void convert(expansionRow)}>
+            <ActionButton action="convert" disabled={busy || planInvalid} onClick={() => void convert(expansionRow)}>
               {busy ? 'Creating…' : 'Create trial company'}
             </ActionButton>
           )}
@@ -369,13 +372,15 @@ export default function TrialRequestsPage() {
           <div style={{ display: 'grid', gap: '0.6rem', maxWidth: '34rem' }}>
             <label>
               Plan (its trial days set the trial length)
-              <select value={planId} onChange={(e) => setPlanId(e.target.value)} style={input}>
-                {plans.map((plan) => (
-                  <option key={plan.id} value={plan.id}>
-                    {plan.name} — {plan.duration_months} month{plan.duration_months === 1 ? '' : 's'}, {plan.trial_days}-day trial
-                  </option>
-                ))}
-              </select>
+              <SearchSelect
+                ariaLabel="Plan"
+                placeholder="Select a plan"
+                emptyText="No plan found"
+                value={planId}
+                options={plans.map((plan) => ({ id: plan.id, label: `${plan.name} — ${plan.duration_months} month${plan.duration_months === 1 ? '' : 's'}, ${plan.trial_days}-day trial`, searchText: `${plan.name} ${plan.duration_months} months ${plan.trial_days} day trial` }))}
+                onChange={setPlanId}
+                onInvalidChange={setPlanInvalid}
+              />
             </label>
             <label>
               First branch name

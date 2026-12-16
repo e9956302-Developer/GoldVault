@@ -14,6 +14,7 @@ import {
   ShowDeletedToggle, ToneBadge,
 } from '@/components/record-actions';
 import { NumericInput } from '@/components/numeric-input';
+import { SearchSelect } from '@/components/search-select';
 import { numericFieldErrors } from '@/lib/numeric';
 
 // Melting & Refining (spec section 9.6) + Return (section 5A) — ML / MLR.
@@ -76,6 +77,41 @@ interface JobDetail extends JobRow {
 
 interface EditLine { key: number; productId: string; qty: string; grossWeight: string; purity: string }
 
+// SearchSelect invalid-text tracking (owner, 16 Dec 2026): typed text that
+// was not selected from the list blocks saving. Keys are namespaced by
+// form area (form:/return:/...) so a stale flag from a closed dialog can
+// never block a different form; line pickers key by line key and are
+// checked against the current lines only.
+function usePickerInvalid() {
+  const [pickerInvalid, setPickerInvalid] = useState<Record<string, boolean>>({});
+  const markPickerInvalid = (key: string) => (invalid: boolean) =>
+    setPickerInvalid((prev) => (prev[key] === invalid ? prev : { ...prev, [key]: invalid }));
+  const pickerError = (prefix: string) =>
+    Object.entries(pickerInvalid).some(([k, v]) => v && k.startsWith(prefix));
+  const pickerErrorKeys = (keys: string[]) => keys.some((k) => pickerInvalid[k]);
+  return { markPickerInvalid, pickerError, pickerErrorKeys };
+}
+
+/** Enter on a closed, valid SearchSelect with no page Enter chain of its
+ *  own: move to the next field/button in DOM order (never submit). The
+ *  component itself stopPropagation()s Enter while its list is open or
+ *  the text is unselected, so this only fires for a settled value. */
+function pickerEnterNext(e: React.KeyboardEvent) {
+  if (e.key !== 'Enter') return;
+  e.preventDefault();
+  e.stopPropagation();
+  const wrap = e.currentTarget as HTMLElement;
+  const fields = Array.from(
+    document.body.querySelectorAll<HTMLElement>(
+      'input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])',
+    ),
+  ).filter((el) => el.tabIndex >= 0 && el.offsetParent !== null);
+  const cur = wrap.querySelector('input');
+  const idx = cur ? fields.indexOf(cur) : -1;
+  const next = fields[idx + 1];
+  if (next) { next.focus(); if (next instanceof HTMLInputElement) next.select(); }
+}
+
 const selectStyle: React.CSSProperties = { padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%', background: 'var(--gv-surface)' };
 const inputStyle: React.CSSProperties = { padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%', background: 'var(--gv-surface)' };
 
@@ -128,6 +164,7 @@ let lineKey = 0;
 const newLine = (): EditLine => ({ key: ++lineKey, productId: '', qty: '', grossWeight: '', purity: '' });
 
 export default function MeltingPage() {
+  const { markPickerInvalid, pickerError, pickerErrorKeys } = usePickerInvalid();
   const [branches, setBranches] = useState<Branch[]>([]);
   const [parties, setParties] = useState<PartyOpt[]>([]);
   const [products, setProducts] = useState<ProductOpt[]>([]);
@@ -280,6 +317,7 @@ export default function MeltingPage() {
 
   function validateForm(): Record<string, unknown> | null {
     { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return null; } }
+    if (pickerErrorKeys([...(!editingId ? ['form:branch'] : []), 'form:refiner', 'form:returnProduct', ...lines.map((l) => `form:line-${l.key}`)])) { fail('A search field has typed text that is not selected from the list. Select it from the list, or clear it, before saving.'); return null; }
     if (!editingId && !fBranchId) { fail('Choose the branch.'); return null; }
     if (!fPartyId) { fail('Choose the refiner.'); return null; }
     if (!fDate) { fail('Choose the issue date.'); return null; }
@@ -347,6 +385,7 @@ export default function MeltingPage() {
   async function doReceipt(e: React.FormEvent) {
     e.preventDefault();
     if (!view) return;
+    if (pickerError('receipt:')) { fail('A search field has typed text that is not selected from the list. Select it from the list, or clear it, before saving.'); return; }
     const pure = parseNum(rPureWeight);
     if (!rDate) { fail('Choose the receipt date.'); return; }
     if (rDate > today()) { fail('The receipt date cannot be in the future.'); return; }
@@ -579,10 +618,17 @@ export default function MeltingPage() {
             {!editingId ? (
               <div className="gv-field">
                 <label>Branch</label>
-                <select ref={(el) => { branchRef.current = el; }} value={fBranchId} onChange={(e) => setFBranchId(e.target.value)} onKeyDown={enterTo(refinerRef)} style={selectStyle}>
-                  <option value="">Select branch…</option>
-                  {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
-                </select>
+                <div ref={(el) => { branchRef.current = el?.querySelector('input') ?? null; }} onKeyDown={enterTo(refinerRef)}>
+                  <SearchSelect
+                    ariaLabel="Branch"
+                    placeholder="Select branch…"
+                    emptyText="No branch found"
+                    value={fBranchId}
+                    options={branches.map((b) => ({ id: b.id, label: b.code ? `${b.code} - ${b.name}` : b.name, searchText: `${b.code ?? ''} ${b.name}` }))}
+                    onChange={(id) => setFBranchId(id)}
+                    onInvalidChange={markPickerInvalid('form:branch')}
+                  />
+                </div>
               </div>
             ) : (
               <div className="gv-field">
@@ -592,14 +638,17 @@ export default function MeltingPage() {
             )}
             <div className="gv-field">
               <label>Refiner (party)</label>
-              <select ref={(el) => { refinerRef.current = el; }} value={fPartyId} onChange={(e) => setFPartyId(e.target.value)} onKeyDown={enterTo(dateRef)} style={selectStyle}>
-                <option value="">Select refiner…</option>
-                {parties.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}{p.mobile ? ` — ${p.mobile}` : ''}
-                  </option>
-                ))}
-              </select>
+              <div ref={(el) => { refinerRef.current = el?.querySelector('input') ?? null; }} onKeyDown={enterTo(dateRef)}>
+                <SearchSelect
+                  ariaLabel="Refiner"
+                  placeholder="Select refiner…"
+                  emptyText="No refiner found"
+                  value={fPartyId}
+                  options={parties.map((p) => ({ id: p.id, label: p.mobile ? `${p.name} - ${p.mobile}` : p.name, searchText: `${p.name} ${p.mobile ?? ''}` }))}
+                  onChange={(id) => setFPartyId(id)}
+                  onInvalidChange={markPickerInvalid('form:refiner')}
+                />
+              </div>
             </div>
             <div className="gv-field">
               <label>Issue date</label>
@@ -611,10 +660,17 @@ export default function MeltingPage() {
             </div>
             <div className="gv-field">
               <label>Refined gold comes back as (default receipt product)</label>
-              <select ref={(el) => { returnProductRef.current = el; }} value={fReturnProductId} onChange={(e) => setFReturnProductId(e.target.value)} onKeyDown={enterTo(chargeRef)} style={selectStyle}>
-                <option value="">Decide at receipt time</option>
-                {products.map((p) => <option key={p.id} value={p.id}>{p.name}{p.sku ? ` (${p.sku})` : ''}</option>)}
-              </select>
+              <div ref={(el) => { returnProductRef.current = el?.querySelector('input') ?? null; }} onKeyDown={enterTo(chargeRef)}>
+                <SearchSelect
+                  ariaLabel="Refined gold comes back as"
+                  placeholder="Decide at receipt time"
+                  emptyText="No product found"
+                  value={fReturnProductId}
+                  options={products.map((p) => ({ id: p.id, label: p.sku ? `${p.sku} - ${p.name}` : p.name, searchText: `${p.sku ?? ''} ${p.name}` }))}
+                  onChange={(id) => setFReturnProductId(id)}
+                  onInvalidChange={markPickerInvalid('form:returnProduct')}
+                />
+              </div>
             </div>
             <div className="gv-field">
               <label>Charge basis (as agreed with the refiner)</label>
@@ -635,10 +691,17 @@ export default function MeltingPage() {
                 {lines.map((l, i) => (
                   <tr key={l.key}>
                     <td>
-                      <select ref={rowRef(i, 'product')} value={l.productId} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, productId: e.target.value } : x))} onKeyDown={enterToRow(i, 'qty')} style={selectStyle}>
-                        <option value="">Select product…</option>
-                        {products.map((p) => <option key={p.id} value={p.id}>{p.name}{p.sku ? ` (${p.sku})` : ''}</option>)}
-                      </select>
+                      <div className="gv-field" style={{ marginBottom: 0 }} ref={(el) => rowRef(i, 'product')(el?.querySelector('input') ?? null)} onKeyDown={enterToRow(i, 'qty')}>
+                        <SearchSelect
+                          ariaLabel="Product"
+                          placeholder="Select product…"
+                          emptyText="No product found"
+                          value={l.productId}
+                          options={products.map((p) => ({ id: p.id, label: p.sku ? `${p.sku} - ${p.name}` : p.name, searchText: `${p.sku ?? ''} ${p.name}` }))}
+                          onChange={(id) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, productId: id } : x))}
+                          onInvalidChange={markPickerInvalid(`form:line-${l.key}`)}
+                        />
+                      </div>
                     </td>
                     <td><NumericInput kind="qty" label="Quantity" ref={rowRef(i, 'qty')} value={l.qty} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, qty: e.target.value } : x))} onKeyDown={enterToRow(i, 'gross')} style={inputStyle} placeholder="0.00" /></td>
                     <td><NumericInput kind="weight" label="Gross weight (g)" ref={rowRef(i, 'gross')} value={l.grossWeight} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, grossWeight: e.target.value } : x))} onKeyDown={enterToRow(i, 'purity')} style={inputStyle} placeholder="0.000" /></td>
@@ -697,10 +760,17 @@ export default function MeltingPage() {
         <span style={{ flex: 1 }} />
         {!showDeleted && (
           <>
-            <select value={branchFilter} onChange={(e) => setBranchFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }} aria-label="Branch filter">
-              <option value="">All branches</option>
-              {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
-            </select>
+            <div className="gv-field" style={{ flex: '0 1 14rem', marginBottom: 0 }} onKeyDown={pickerEnterNext}>
+              <SearchSelect
+                ariaLabel="Branch filter"
+                placeholder="All branches"
+                emptyText="No branch found"
+                value={branchFilter}
+                options={branches.map((b) => ({ id: b.id, label: b.code ? `${b.code} - ${b.name}` : b.name, searchText: `${b.code ?? ''} ${b.name}` }))}
+                onChange={(id) => setBranchFilter(id)}
+                onInvalidChange={markPickerInvalid('filter:branch')}
+              />
+            </div>
             <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }} aria-label="Status filter">
               <option value="">All statuses</option>
               <option value="draft">Draft</option>
@@ -905,10 +975,17 @@ export default function MeltingPage() {
                 </div>
                 <div className="gv-field">
                   <label>Received as (product)</label>
-                  <select value={rProductId} onChange={(e) => setRProductId(e.target.value)} style={selectStyle}>
-                    <option value="">Select product…</option>
-                    {products.map((p) => <option key={p.id} value={p.id}>{p.name}{p.sku ? ` (${p.sku})` : ''}</option>)}
-                  </select>
+                  <div onKeyDown={pickerEnterNext}>
+                    <SearchSelect
+                      ariaLabel="Received as"
+                      placeholder="Select product…"
+                      emptyText="No product found"
+                      value={rProductId}
+                      options={products.map((p) => ({ id: p.id, label: p.sku ? `${p.sku} - ${p.name}` : p.name, searchText: `${p.sku ?? ''} ${p.name}` }))}
+                      onChange={(id) => setRProductId(id)}
+                      onInvalidChange={markPickerInvalid('receipt:product')}
+                    />
+                  </div>
                 </div>
                 <div className="gv-field">
                   <label>Pure weight received (g)</label>

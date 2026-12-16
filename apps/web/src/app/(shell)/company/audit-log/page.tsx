@@ -2,6 +2,7 @@
 import { ShortcutGuide } from '../page-shortcuts';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
+import { SearchSelect } from '@/components/search-select';
 
 // Company Audit Log (three-part structure Part 2; REQ-140): the company's
 // deletion/editing logs — every create/edit/delete/restore recorded by the
@@ -15,7 +16,7 @@ interface AuditRow {
   field_name: string | null; old_value: string | null; new_value: string | null;
   reason: string | null; ip_address: string | null;
 }
-interface Branch { id: string; name: string }
+interface Branch { id: string; name: string; code?: string | null }
 interface Staff { id: string; full_name: string }
 
 const ENTITY_TABLES = [
@@ -29,7 +30,6 @@ const ENTITY_TABLES = [
 const ACTIONS = ['create', 'edit', 'delete', 'restore', 'post', 'return', 'reset_password', 'reset_totp', 'restore_sample', 'login', 'finalise'];
 
 const inputStyle: React.CSSProperties = { width: '100%' };
-const selectStyle: React.CSSProperties = { width: '100%' };
 
 function fmtWhen(iso: string) {
   const d = new Date(iso);
@@ -103,31 +103,47 @@ export default function AuditLogPage() {
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(11rem, 100%), 1fr))', gap: '0 1rem' }}>
           <div className="gv-field">
             <label>Branch</label>
-            <select value={branchId} onChange={(e) => setBranchId(e.target.value)} style={selectStyle}>
-              <option value="">All branches</option>
-              {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-            </select>
+            <SearchSelect
+              ariaLabel="Branch"
+              placeholder="All branches"
+              emptyText="No branch found"
+              value={branchId}
+              options={branches.map((b) => ({ id: b.id, label: b.code ? `${b.code} - ${b.name}` : b.name, searchText: `${b.code ?? ''} ${b.name}` }))}
+              onChange={setBranchId}
+            />
           </div>
           <div className="gv-field">
             <label>Employee</label>
-            <select value={employeeId} onChange={(e) => setEmployeeId(e.target.value)} style={selectStyle}>
-              <option value="">All employees</option>
-              {staff.map((e) => <option key={e.id} value={e.id}>{e.full_name}</option>)}
-            </select>
+            <SearchSelect
+              ariaLabel="Employee"
+              placeholder="All employees"
+              emptyText="No employee found"
+              value={employeeId}
+              options={staff.map((e) => ({ id: e.id, label: e.full_name, searchText: e.full_name }))}
+              onChange={setEmployeeId}
+            />
           </div>
           <div className="gv-field">
             <label>Record type</label>
-            <select value={entityTable} onChange={(e) => setEntityTable(e.target.value)} style={selectStyle}>
-              <option value="">All types</option>
-              {ENTITY_TABLES.map((t) => <option key={t} value={t}>{t}</option>)}
-            </select>
+            <SearchSelect
+              ariaLabel="Record type"
+              placeholder="All types"
+              emptyText="No record type found"
+              value={entityTable}
+              options={ENTITY_TABLES.map((t) => ({ id: t, label: t, searchText: t.replace(/_/g, ' ') }))}
+              onChange={setEntityTable}
+            />
           </div>
           <div className="gv-field">
             <label>Action</label>
-            <select value={action} onChange={(e) => setAction(e.target.value)} style={selectStyle}>
-              <option value="">All actions</option>
-              {ACTIONS.map((a) => <option key={a} value={a}>{a}</option>)}
-            </select>
+            <SearchSelect
+              ariaLabel="Action"
+              placeholder="All actions"
+              emptyText="No action found"
+              value={action}
+              options={ACTIONS.map((a) => ({ id: a, label: a, searchText: a.replace(/_/g, ' ') }))}
+              onChange={setAction}
+            />
           </div>
           <div className="gv-field">
             <label>From</label>

@@ -60,6 +60,10 @@ function fakeDb() {
   const byId = (id: string) => DOCS.find((d) => d.id === id);
   const run = async (sql: string, params: any[] = []) => {
     const flat = sql.replace(/\s+/g, ' ');
+    // Deleted-reference guard queries: masters in these fakes are live.
+    if (flat.includes('AS name FROM') && flat.includes('deleted_at IS NOT NULL')) return { rows: [], rowCount: 0 };
+    if (flat.includes('AS ref_id FROM')) return { rows: [], rowCount: 0 };
+    if (flat.startsWith('SELECT c.id FROM counter_sessions s JOIN cash_counters')) return { rows: [], rowCount: 0 };
     calls.push({ sql: flat, params });
     if (flat.startsWith('INSERT INTO jewellery_order_documents')) return { rows: [{ id: 'new-doc' }], rowCount: 1 };
     if (flat.startsWith('INSERT INTO jewellery_order_lines')) return { rows: [], rowCount: 1 };
