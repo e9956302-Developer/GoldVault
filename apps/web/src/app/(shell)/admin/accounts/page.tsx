@@ -3,6 +3,7 @@ import { ShortcutGuide } from '../page-shortcuts';
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import { ListExportButtons } from '@/components/list-export-buttons';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { SummaryStrip } from '@/components/summary-strip';
 import {
@@ -233,7 +234,25 @@ export default function AdminAccountsPage() {
       )}
       {accounts && shownRows.length > 0 && (
         <>
-        <RecordPagerBar pager={pager} noun="SaaS Admin accounts" />
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem 0.75rem', alignItems: 'center' }}>
+          <div style={{ flex: '1 1 16rem', minWidth: 0 }}>
+            <RecordPagerBar pager={pager} noun="SaaS Admin accounts" />
+          </div>
+          <ListExportButtons
+            title={showDeleted ? 'Deleted SaaS Admin Accounts' : 'Existing SaaS Admin Accounts'}
+            rows={pager.filteredRows}
+            criteria={[
+              pager.query && `Search: "${pager.query}"`,
+              statusFilter !== 'all' && `Status: ${statusFilter === 'active' ? 'Active' : 'Inactive'}`,
+            ].filter(Boolean).join(' · ') || undefined}
+            columns={[
+              { header: 'SaaS Admin Account', value: (a) => `${a.full_name} (${a.login_email})`, width: 36 },
+              { header: 'Status', value: (a) => (a.deleted_at ? 'Deleted' : 'Active'), width: 14 },
+              { header: 'Authenticator', value: (a) => (a.totp_enrolled ? 'Enrolled' : 'Not enrolled'), width: 18 },
+              { header: 'Last sign-in', value: (a) => a.last_login_at ?? 'Never', kind: 'date', width: 16 },
+            ]}
+          />
+        </div>
         <div className="gv-table-wrap">
           <table className="gv-table" style={{ width: '100%' }}>
             <thead>

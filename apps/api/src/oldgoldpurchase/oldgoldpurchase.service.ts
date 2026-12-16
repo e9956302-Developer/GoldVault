@@ -309,7 +309,7 @@ export class OldGoldPurchaseService {
           WHERE ($3::boolean AND d.deleted_at IS NOT NULL OR NOT $3::boolean AND d.deleted_at IS NULL)
             AND ($1::uuid IS NULL OR d.branch_id = $1) AND ($2::text IS NULL OR d.status = $2)
             AND d.company_id = $4
-          ORDER BY d.created_at DESC LIMIT 100`,
+          ORDER BY d.created_at DESC LIMIT 10000`,
         [branchId, filter.status ?? null, !!filter.deleted, user.companyId]);
       return res.rows;
     });

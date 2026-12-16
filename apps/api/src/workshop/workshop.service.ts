@@ -448,7 +448,7 @@ export class WorkshopService {
           WHERE d.company_id = $3
             AND ($2::boolean AND d.deleted_at IS NOT NULL OR NOT $2::boolean AND d.deleted_at IS NULL)
             AND ($1::text IS NULL OR d.status = $1)
-          ORDER BY d.created_at DESC LIMIT 100`, [filter.status ?? null, !!filter.deleted, user.companyId]);
+          ORDER BY d.created_at DESC LIMIT 10000`, [filter.status ?? null, !!filter.deleted, user.companyId]);
       return res.rows;
     });
   }
@@ -579,7 +579,7 @@ export class WorkshopService {
         `SELECT l.*, d.company_doc_no AS job_no FROM workshop_loss_entries l
            JOIN workshop_documents d ON d.id = l.job_id AND d.company_id = l.company_id
           WHERE l.company_id = $2 AND ($1::uuid IS NULL OR l.branch_id = $1)
-          ORDER BY l.created_at DESC LIMIT 200`, [branchId ?? null, user.companyId]);
+          ORDER BY l.created_at DESC LIMIT 10000`, [branchId ?? null, user.companyId]);
       return res.rows;
     });
   }
@@ -590,7 +590,7 @@ export class WorkshopService {
         `SELECT c.*, e.full_name, d.company_doc_no AS job_no FROM workshop_charges c
            JOIN employees e ON e.id = c.employee_id AND e.company_id = c.company_id
            JOIN workshop_documents d ON d.id = c.job_id AND d.company_id = c.company_id
-          WHERE c.company_id = $1 AND c.status = 'pending' ORDER BY c.created_at DESC LIMIT 100`, [user.companyId]);
+          WHERE c.company_id = $1 AND c.status = 'pending' ORDER BY c.created_at DESC LIMIT 10000`, [user.companyId]);
       return res.rows;
     });
   }

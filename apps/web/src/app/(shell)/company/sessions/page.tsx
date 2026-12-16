@@ -9,6 +9,7 @@ import {
   ActionButton, ConfirmAction, DetailsDialog,
   ListEmpty, ListLoading, ToneBadge,
 } from '@/components/record-actions';
+import { ListExportButtons } from '@/components/list-export-buttons';
 
 // Sessions screen (SB5b): every live sign-in for YOUR account, with the
 // device, IP and activity the audit design calls for. Revoking another
@@ -82,6 +83,9 @@ export default function SessionsPage() {
   }
 
   const detailsSession = detailsId ? (rows ?? []).find((r) => r.id === detailsId) ?? null : null;
+  const exportCriteria = pager.query.trim() === 'This device' ? 'Status: This device'
+    : pager.query.trim() === 'Other device' ? 'Status: Other device'
+    : pager.query.trim() ? `Search: "${pager.query.trim()}"` : undefined;
 
   return (
     <div>
@@ -105,7 +109,22 @@ export default function SessionsPage() {
       {rows !== null && rows.length === 0 && <ListEmpty>No active sessions.</ListEmpty>}
       {rows !== null && rows.length > 0 && (
         <>
-        <RecordPagerBar pager={pager} noun="sessions" />
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0 0.75rem', alignItems: 'center' }}>
+          <div style={{ flex: '1 1 16rem', minWidth: 0 }}>
+            <RecordPagerBar pager={pager} noun="sessions" />
+          </div>
+          <ListExportButtons
+            title="Active Sessions"
+            rows={pager.filteredRows}
+            criteria={exportCriteria}
+            columns={[
+              { header: 'Session', value: (r) => `${r.device_label ?? 'Unnamed device'}${r.ip_address ? ` (${r.ip_address})` : ''}`, width: 32 },
+              { header: 'Status', value: (r) => (r.current ? 'This device' : 'Other device'), width: 16 },
+              { header: 'Signed in', value: (r) => r.created_at, kind: 'date', width: 14 },
+              { header: 'Last active', value: (r) => r.last_seen_at, kind: 'date', width: 14 },
+            ]}
+          />
+        </div>
         <div className="gv-table-wrap">
         <table className="gv-table" style={{ width: '100%' }}>
           <thead>

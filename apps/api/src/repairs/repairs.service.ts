@@ -218,7 +218,7 @@ export class RepairsService {
         docType: 'RPR', year: new Date(dto.docDate).getFullYear(),
       });
       const wasDelivered = orig.status === 'delivered';
-      const dAmount = wasDelivered ? dNeg(orig.posted_amount_delta, MONEY_SCALE) : '0.00';
+      const dAmount = wasDelivered ? dNeg(orig.posted_amount_delta, MONEY_SCALE) : '0';
       const ret = await client.query(
         `INSERT INTO repair_documents (company_id, branch_id, party_id, company_doc_no, branch_serial_no, doc_date,
                                        item_description, intake_photo_ref, gross_weight_intake, problem,
@@ -262,7 +262,7 @@ export class RepairsService {
           WHERE d.company_id = $3
             AND ($2::boolean AND d.deleted_at IS NOT NULL OR NOT $2::boolean AND d.deleted_at IS NULL)
             AND ($1::text IS NULL OR d.status = $1)
-          ORDER BY d.created_at DESC LIMIT 100`, [status ?? null, deleted, user.companyId]);
+          ORDER BY d.created_at DESC LIMIT 10000`, [status ?? null, deleted, user.companyId]);
       return res.rows;
     });
   }

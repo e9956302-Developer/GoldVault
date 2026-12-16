@@ -112,7 +112,7 @@ export class CrmService {
       const res = await client.query(
         `SELECT * FROM message_log
           WHERE company_id = $2 AND ($1::uuid IS NULL OR party_id = $1)
-          ORDER BY created_at DESC LIMIT 100`, [partyId ?? null, user.companyId]);
+          ORDER BY created_at DESC LIMIT 10000`, [partyId ?? null, user.companyId]);
       return res.rows;
     });
   }

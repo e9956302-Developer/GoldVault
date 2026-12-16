@@ -163,7 +163,7 @@ export class AdminOverviewService {
    *  login_logs written by AuthService, readable by SaaS Admin only. */
   async listLoginLogs(user: AuthedUser, q: { email?: string; success?: string; from?: string; to?: string; limit?: number }) {
     if (!user.isPlatform) throw new ForbiddenException('SaaS admin only');
-    const limit = Math.min(Math.max(q.limit ?? 200, 1), 500);
+    const limit = Math.min(Math.max(q.limit ?? 200, 1), 10000);
     return this.db.platformQuery(
       `SELECT l.id, l.created_at, l.email_attempted, l.success, l.reason, l.ip_address, l.user_agent,
               c.name AS company_name, e.full_name AS employee_name
@@ -270,7 +270,7 @@ export class AdminOverviewService {
          LEFT JOIN employees d ON d.id = t.deleted_by
         WHERE t.deleted_at IS NOT NULL${companyFilter}
         ORDER BY t.deleted_at DESC
-        LIMIT 200`,
+        LIMIT 10000`,
       params,
     );
     return { entity, records: rows };

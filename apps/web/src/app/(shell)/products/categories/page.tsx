@@ -4,6 +4,7 @@ import { api } from '@/lib/api';
 import { focusField, formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
 import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import { ListExportButtons } from '@/components/list-export-buttons';
 import { useCompanyPages, sectionVisible } from '@/components/use-company-pages';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { SummaryStrip } from '@/components/summary-strip';
@@ -397,7 +398,22 @@ export default function ProductCategoriesPage() {
         )}
         {shown !== null && shown.length > 0 && (
           <>
-            <RecordPagerBar pager={pager} noun="categories" />
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+              <div style={{ flex: '1 1 20rem', minWidth: 0 }}>
+                <RecordPagerBar pager={pager} noun="categories" />
+              </div>
+              <ListExportButtons
+                title={showDeleted ? 'Deleted categories' : 'Existing categories'}
+                pageKey="products.categories"
+                rows={pager.filteredRows}
+                criteria={[pager.query.trim() ? `Search: "${pager.query.trim()}"` : '', showDeleted ? 'Deleted records' : ''].filter(Boolean).join(' · ') || undefined}
+                columns={[
+                  { header: 'Code', value: (c) => displayCode(c), width: 14 },
+                  { header: 'Category', value: (c) => `${c.name}${showDeleted ? ' (deleted)' : ''}`, width: 32 },
+                  { header: 'Products', value: (c) => c.product_count, kind: 'count', total: true },
+                ]}
+              />
+            </div>
             {/* 4 columns only: action buttons in a single row when
                 they fit, 2-per-row when narrow (owner, 16 Dec 2026). */}
             <div className="gv-table-wrap gv-actions-single-row">

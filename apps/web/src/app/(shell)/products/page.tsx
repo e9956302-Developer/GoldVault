@@ -5,6 +5,7 @@ import { AttachmentsSection } from '@/components/attachments';
 import { focusField, formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
 import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import { ListExportButtons } from '@/components/list-export-buttons';
 import { useCompanyPages, sectionVisible } from '@/components/use-company-pages';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { SummaryStrip } from '@/components/summary-strip';
@@ -93,7 +94,7 @@ export default function ProductsPage() {
 
   const load = useCallback(async (cat: string, del = false) => {
     try {
-      const qs = new URLSearchParams({ limit: '500' });
+      const qs = new URLSearchParams({ limit: '10000' });
       if (cat) qs.set('categoryId', cat);
       if (del) qs.set('deleted', '1');
       const data = await api<Product[]>(`/products?${qs.toString()}`);
@@ -382,7 +383,31 @@ export default function ProductsPage() {
       {rows && rows.length === 0 && <ListEmpty>{showDeleted ? 'No deleted products.' : 'No products found.'}</ListEmpty>}
       {rows && rows.length > 0 && (
         <>
+<div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+        <div style={{ flex: '1 1 20rem', minWidth: 0 }}>
         <RecordPagerBar pager={pager} noun="products" />
+        </div>
+        <ListExportButtons
+          title={showDeleted ? 'Deleted products' : 'Existing products'}
+          pageKey="products.products"
+          rows={pager.filteredRows}
+          criteria={[
+            pager.query.trim() ? `Search: "${pager.query.trim()}"` : '',
+            catFilter ? `Category: ${categoryLabel(categories.find((c) => c.id === catFilter) ?? { name: catFilter })}` : '',
+            showDeleted ? 'Deleted records' : '',
+          ].filter(Boolean).join(' · ') || undefined}
+          columns={[
+            { header: 'Product', value: (p) => `${p.name}${p.is_scrap ? ' (scrap)' : ''}${showDeleted ? ' (deleted)' : ''}`, width: 32 },
+            { header: 'SKU', value: (p) => skuOf(p), width: 16 },
+            { header: 'Category', value: (p) => (p.category_name ? categoryLabel({ code: categories.find((c) => c.id === p.category_id)?.code, name: p.category_name }) : null), width: 24 },
+            { header: 'Impurity', value: (p) => (p.impurity == null ? null : Number(p.impurity)), kind: 'decimal' },
+            { header: 'Waste /10g', value: (p) => (p.waste == null ? null : Number(p.waste)), kind: 'decimal' },
+            { header: 'Labour /g (Rs)', value: (p) => (p.per_gram_lab == null ? null : Number(p.per_gram_lab)), kind: 'money' },
+            { header: 'Stock qty', value: (p) => Number(p.stock_qty), kind: 'decimal', total: true },
+            { header: 'Stock weight (g)', value: (p) => Number(p.stock_weight), kind: 'gold', total: true },
+          ]}
+        />
+        </div>
         <div className="gv-table-wrap">
         <table className="gv-table" style={{ width: '100%' }}>
           <thead><tr><th>Product</th><th className="gv-num">Impurity</th><th className="gv-num">Waste /10g</th><th className="gv-num">Labour /g</th><th className="gv-num">Stock</th><th>Action</th></tr></thead>

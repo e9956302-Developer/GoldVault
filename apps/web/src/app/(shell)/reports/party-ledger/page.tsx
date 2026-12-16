@@ -9,6 +9,7 @@ import {
   fmtDate, fmtGold, fmtRs, fmtPair, today, monthStart,
   useReportMessages, ReportMessages, useReportGrant, ReportGate, useReportShortcuts,
 } from '../shared';
+import { ListExportButtons } from '@/components/list-export-buttons';
 import { VaultWheel } from '@/components/vault-wheel';
 
 // Party Ledger report page (split from /reports, 15 Dec 2026).
@@ -59,6 +60,13 @@ export default function PartyLedgerPage() {
   const pager = useRecordPager(entries, (e) => [
     e.document_no ?? '', e.visit_no ?? '', e.entity_table, fmtDate(e.doc_date), e.d_gold, e.d_amount,
   ].join(' '));
+
+  const criteria = [
+    ledger ? `Party: ${ledger.party.name}` : '',
+    ledger ? `From: ${fmtDate(ledger.from)}` : '',
+    ledger ? `To: ${fmtDate(ledger.to)}` : '',
+    pager.query.trim() ? `Search: "${pager.query.trim()}"` : '',
+  ].filter(Boolean).join(' \u00b7 ') || undefined;
 
   useReportShortcuts({ hasSearch: entries.length > 0 });
 
@@ -113,6 +121,23 @@ export default function PartyLedgerPage() {
             {entries.length === 0 && <p className="gv-muted">No movements in this period.</p>}
             {entries.length > 0 && (
               <>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', justifyContent: 'flex-end', marginBottom: '0.5rem' }}>
+                  <ListExportButtons
+                    title="Party Ledger"
+                    pageKey="reports.party_ledger"
+                    rows={pager.filteredRows}
+                    criteria={criteria}
+                    columns={[
+                      { header: 'Date', value: (e) => e.doc_date, kind: 'date' },
+                      { header: 'Document', value: (e) => `${e.document_no ?? '\u2014'} (${e.entity_table.replace(/_documents$/, '').replace(/_/g, ' ')})` },
+                      { header: 'Visit', value: (e) => e.visit_no ?? null },
+                      { header: 'Gold \u0394 (g)', value: (e) => e.d_gold, kind: 'gold', total: true },
+                      { header: 'Amount \u0394 (Rs)', value: (e) => e.d_amount, kind: 'money', total: true },
+                      { header: 'Balance gold (g)', value: (e) => e.running_gold, kind: 'gold' },
+                      { header: 'Balance cash (Rs)', value: (e) => e.running_amount, kind: 'money' },
+                    ]}
+                  />
+                </div>
                 <RecordPagerBar pager={pager} noun="entries" />
                 <div className="gv-table-wrap">
                   <table className="gv-table" style={{ width: '100%' }}>

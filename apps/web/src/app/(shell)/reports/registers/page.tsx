@@ -10,6 +10,7 @@ import {
   useBranches,
   useReportMessages, ReportMessages, useReportGrant, ReportGate, useReportShortcuts,
 } from '../shared';
+import { ListExportButtons } from '@/components/list-export-buttons';
 import { VaultWheel } from '@/components/vault-wheel';
 
 // Registers report page (split from /reports, 15 Dec 2026). Same six
@@ -29,6 +30,7 @@ const REGISTERS: { value: RegisterKey; label: string }[] = [
 const REPAIR_STATUSES = ['received', 'in_workshop', 'ready', 'delivered', 'cancelled'];
 
 const sum = (rows: any[], field: string) => rows.reduce((a, r) => a + Number(r[field] ?? 0), 0);
+const docValue = (r: any) => `${docNo(r)}${r.is_return ? ' (return)' : ''}${r.branch_serial_no ? ` / ${r.branch_serial_no}` : ''}`;
 
 export default function RegistersPage() {
   const { ready, granted } = useReportGrant('reports.registers');
@@ -43,6 +45,7 @@ export default function RegistersPage() {
   const [expenses, setExpenses] = useState<ExpenseResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [branchInvalid, setBranchInvalid] = useState(false);
+  const [loadedFilters, setLoadedFilters] = useState<{ register: RegisterKey; from: string; to: string; branchId: string } | null>(null);
   const autoLoaded = useRef(false);
 
   const load = useCallback(async () => {
@@ -55,6 +58,7 @@ export default function RegistersPage() {
       else if (register === 'melting') setRows(await api<any[]>('/reports/melting'));
       else if (register === 'repairs') setRows(await api<any[]>(`/reports/repairs${branchId ? `?branchId=${branchId}` : ''}`));
       else if (register === 'expenses') setExpenses(await api<ExpenseResult>(`/reports/expenses?from=${from}&to=${to}`));
+      setLoadedFilters({ register, from, to, branchId });
     } catch (err: any) { fail(err); }
     finally { setBusy(false); }
   }, [register, from, to, branchId, fail]);
@@ -130,6 +134,21 @@ export default function RegistersPage() {
     (register !== 'expenses' && register !== 'repairs' && (rows?.length ?? 0) > 0) ||
     (register === 'repairs' && (repairRows?.length ?? 0) > 0) ||
     (register === 'expenses' && ((expenses?.summary.length ?? 0) > 0 || (expenses?.detail.length ?? 0) > 0));
+  const loadedBranch = branches.find((b) => b.id === loadedFilters?.branchId);
+  const criteriaFor = (query: string) => [
+    `Register: ${REGISTERS.find((r) => r.value === (loadedFilters?.register ?? register))?.label ?? register}`,
+    loadedFilters && (loadedFilters.register === 'old-gold' || loadedFilters.register === 'sales' || loadedFilters.register === 'expenses')
+      ? `From: ${fmtDate(loadedFilters.from)}` : '',
+    loadedFilters && (loadedFilters.register === 'old-gold' || loadedFilters.register === 'sales' || loadedFilters.register === 'expenses')
+      ? `To: ${fmtDate(loadedFilters.to)}` : '',
+    loadedFilters?.register === 'repairs' && loadedBranch
+      ? `Branch: ${loadedBranch.code ? `${loadedBranch.code} - ${loadedBranch.name}` : loadedBranch.name}` : '',
+    loadedFilters?.register === 'repairs' && status ? `Status: ${statusLabel(status)}` : '',
+    loadedFilters?.register === 'transfers' ? 'All branches' : '',
+    loadedFilters?.register === 'repairs' ? '' : '',
+    query.trim() ? `Search: "${query.trim()}"` : '',
+  ].filter(Boolean).join(' \u00b7 ') || undefined;
+
   useReportShortcuts({ hasSearch });
 
   return (
@@ -185,14 +204,31 @@ export default function RegistersPage() {
             </button>
           </div>
         </div>
-        {register === 'transfers' && <p className="gv-muted">Latest 200 transfers, all branches.</p>}
+        {register === 'transfers' && <p className="gv-muted">All branches.</p>}
         {register === 'melting' && <p className="gv-muted">Loss = issued pure − returned pure − gold charges.</p>}
-        {register === 'repairs' && <p className="gv-muted">Latest 200 repair jobs.</p>}
+        {register === 'repairs' && <p className="gv-muted"></p>}
 
         {rows && rows.length === 0 && <p className="gv-muted">No rows for these filters.</p>}
 
         {register === 'old-gold' && rows && rows.length > 0 && (
           <>
+<div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', justifyContent: 'flex-end', marginBottom: '0.5rem' }}>
+              <ListExportButtons
+                title="Registers — Old Gold Purchases"
+                pageKey="reports.registers"
+                rows={pager.filteredRows}
+                criteria={criteriaFor(pager.query)}
+                columns={[
+                  { header: 'Date', value: (r: any) => r.doc_date, kind: 'date' },
+                  { header: 'Doc no.', value: (r: any) => docValue(r) },
+                  { header: 'Seller', value: (r: any) => r.seller_name ?? null },
+                  { header: 'Status', value: (r: any) => statusLabel(r.status) },
+                  { header: 'Pure weight (g)', value: (r: any) => r.total_pure, kind: 'gold', total: true },
+                  { header: 'Total (Rs)', value: (r: any) => r.total_amount, kind: 'money', total: true },
+                  { header: 'Paid (Rs)', value: (r: any) => r.paid_amount, kind: 'money', total: true },
+                ]}
+              />
+            </div>
             <RecordPagerBar pager={pager} noun="rows" />
             <div className="gv-table-wrap">
               <table className="gv-table" style={{ width: '100%' }}>
@@ -217,6 +253,24 @@ export default function RegistersPage() {
 
         {register === 'sales' && rows && rows.length > 0 && (
           <>
+<div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', justifyContent: 'flex-end', marginBottom: '0.5rem' }}>
+              <ListExportButtons
+                title="Registers — Sales"
+                pageKey="reports.registers"
+                rows={pager.filteredRows}
+                criteria={criteriaFor(pager.query)}
+                columns={[
+                  { header: 'Date', value: (r: any) => r.doc_date, kind: 'date' },
+                  { header: 'Doc no.', value: (r: any) => docValue(r) },
+                  { header: 'Customer', value: (r: any) => r.customer_name ?? 'Walk-in' },
+                  { header: 'Status', value: (r: any) => statusLabel(r.status) },
+                  { header: 'Total (Rs)', value: (r: any) => r.total_amount, kind: 'money', total: true },
+                  { header: 'Discount (Rs)', value: (r: any) => r.discount_total, kind: 'money', total: true },
+                  { header: 'Received (Rs)', value: (r: any) => r.received_amount, kind: 'money', total: true },
+                  { header: 'Balance (Rs)', value: (r: any) => Number(r.total_amount) - Number(r.received_amount), kind: 'money', total: true },
+                ]}
+              />
+            </div>
             <RecordPagerBar pager={pager} noun="rows" />
             <div className="gv-table-wrap">
               <table className="gv-table" style={{ width: '100%' }}>
@@ -242,6 +296,27 @@ export default function RegistersPage() {
 
         {register === 'transfers' && rows && rows.length > 0 && (
           <>
+<div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', justifyContent: 'flex-end', marginBottom: '0.5rem' }}>
+              <ListExportButtons
+                title="Registers — Inter-Branch Transfers"
+                pageKey="reports.registers"
+                rows={pager.filteredRows}
+                criteria={criteriaFor(pager.query)}
+                columns={[
+                  { header: 'Date', value: (r: any) => r.doc_date, kind: 'date' },
+                  { header: 'Doc no.', value: (r: any) => `${docNo(r)}${r.is_return ? ' (return)' : ''}` },
+                  { header: 'From', value: (r: any) => r.from_branch_name },
+                  { header: 'To', value: (r: any) => r.to_branch_name },
+                  { header: 'Status', value: (r: any) => statusLabel(r.status) },
+                  { header: 'Sent qty', value: (r: any) => r.sent_qty, kind: 'decimal', total: true },
+                  { header: 'Sent wt (g)', value: (r: any) => r.sent_weight, kind: 'gold', total: true },
+                  { header: 'Received qty', value: (r: any) => (r.received_qty !== null && r.status === 'received' ? r.received_qty : null), kind: 'decimal', total: true },
+                  { header: 'Received wt (g)', value: (r: any) => (r.received_weight !== null && r.status === 'received' ? r.received_weight : null), kind: 'gold', total: true },
+                  { header: 'Shortage qty', value: (r: any) => r.shortage_qty ?? null, kind: 'decimal', total: true },
+                  { header: 'Shortage wt (g)', value: (r: any) => r.shortage_weight ?? null, kind: 'gold', total: true },
+                ]}
+              />
+            </div>
             <RecordPagerBar pager={pager} noun="rows" />
             <div className="gv-table-wrap">
               <table className="gv-table" style={{ width: '100%' }}>
@@ -270,6 +345,23 @@ export default function RegistersPage() {
 
         {register === 'melting' && rows && rows.length > 0 && (
           <>
+<div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', justifyContent: 'flex-end', marginBottom: '0.5rem' }}>
+              <ListExportButtons
+                title="Registers — Melting & Refining (by refiner)"
+                pageKey="reports.registers"
+                rows={pager.filteredRows}
+                criteria={criteriaFor(pager.query)}
+                columns={[
+                  { header: 'Refiner', value: (r: any) => r.refiner_name },
+                  { header: 'Jobs', value: (r: any) => r.jobs, kind: 'count', total: true },
+                  { header: 'Issued pure (g)', value: (r: any) => r.issued_pure, kind: 'gold', total: true },
+                  { header: 'Returned pure (g)', value: (r: any) => r.returned_pure, kind: 'gold', total: true },
+                  { header: 'Charges gold (g)', value: (r: any) => r.charges_gold, kind: 'gold', total: true },
+                  { header: 'Charges cash (Rs)', value: (r: any) => r.charges_cash, kind: 'money', total: true },
+                  { header: 'Loss (g)', value: (r: any) => r.loss, kind: 'gold', total: true },
+                ]}
+              />
+            </div>
             <RecordPagerBar pager={pager} noun="rows" />
             <div className="gv-table-wrap">
               <table className="gv-table" style={{ width: '100%' }}>
@@ -294,6 +386,25 @@ export default function RegistersPage() {
 
         {register === 'repairs' && repairRows && repairRows.length > 0 && (
           <>
+<div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', justifyContent: 'flex-end', marginBottom: '0.5rem' }}>
+              <ListExportButtons
+                title="Registers — Repair Jobs"
+                pageKey="reports.registers"
+                rows={repairPager.filteredRows}
+                criteria={criteriaFor(repairPager.query)}
+                columns={[
+                  { header: 'Claim no.', value: (r: any) => docNo(r) },
+                  { header: 'Date', value: (r: any) => r.doc_date, kind: 'date' },
+                  { header: 'Customer', value: (r: any) => r.customer_name },
+                  { header: 'Item', value: (r: any) => `${r.item_description ?? ''}${r.is_overdue ? ' (Overdue)' : ''}` },
+                  { header: 'Status', value: (r: any) => statusLabel(r.status) },
+                  { header: 'Promised', value: (r: any) => r.promised_date ?? null, kind: 'date' },
+                  { header: 'Est. charges (Rs)', value: (r: any) => r.estimated_charges, kind: 'money', total: true },
+                  { header: 'Final charges (Rs)', value: (r: any) => r.final_charges ?? null, kind: 'money', total: true },
+                  { header: 'Paid (Rs)', value: (r: any) => r.paid_amount, kind: 'money', total: true },
+                ]}
+              />
+            </div>
             <RecordPagerBar pager={repairPager} noun="repair jobs" />
             <div className="gv-table-wrap">
               <table className="gv-table" style={{ width: '100%' }}>
@@ -326,6 +437,20 @@ export default function RegistersPage() {
             {expenses.summary.length > 0 && (
               <>
                 <h4 style={{ marginBottom: '0.25rem' }}>By type</h4>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', justifyContent: 'flex-end', marginBottom: '0.5rem' }}>
+                  <ListExportButtons
+                    title="Registers — Expenses by Type"
+                    pageKey="reports.registers"
+                    rows={expSummaryPager.filteredRows}
+                    criteria={criteriaFor(expSummaryPager.query)}
+                    columns={[
+                      { header: 'Expense type', value: (s) => s.expense_type_name },
+                      { header: 'Count', value: (s) => s.n, kind: 'count', total: true },
+                      { header: 'Total amount (Rs)', value: (s) => s.total_amount, kind: 'money', total: true },
+                      { header: 'Total gold (g)', value: (s) => s.total_gold, kind: 'gold', total: true },
+                    ]}
+                  />
+                </div>
                 <RecordPagerBar pager={expSummaryPager} noun="expense types" />
                 <div className="gv-table-wrap" style={{ marginBottom: '0.75rem' }}>
                   <table className="gv-table" style={{ width: '100%' }}>
@@ -348,6 +473,22 @@ export default function RegistersPage() {
             {expenses.detail.length > 0 && (
               <>
                 <h4 style={{ marginBottom: '0.25rem' }}>Detail</h4>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', justifyContent: 'flex-end', marginBottom: '0.5rem' }}>
+                  <ListExportButtons
+                    title="Registers — Expenses Detail"
+                    pageKey="reports.registers"
+                    rows={expDetailPager.filteredRows}
+                    criteria={criteriaFor(expDetailPager.query)}
+                    columns={[
+                      { header: 'Date', value: (r: any) => r.doc_date, kind: 'date' },
+                      { header: 'Doc no.', value: (r: any) => docNo(r) },
+                      { header: 'Type', value: (r: any) => r.expense_type_name ?? null },
+                      { header: 'Description', value: (r: any) => r.description ?? null },
+                      { header: 'Amount (Rs)', value: (r: any) => r.amount, kind: 'money', total: true },
+                      { header: 'Gold (g)', value: (r: any) => r.gold_weight, kind: 'gold', total: true },
+                    ]}
+                  />
+                </div>
                 <RecordPagerBar pager={expDetailPager} noun="expenses" />
                 <div className="gv-table-wrap">
                   <table className="gv-table" style={{ width: '100%' }}>

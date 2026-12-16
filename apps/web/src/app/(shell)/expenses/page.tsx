@@ -2,6 +2,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import { ListExportButtons } from '@/components/list-export-buttons';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
 import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
@@ -790,7 +791,41 @@ export default function ExpensesPage() {
         )}
         {shownDocs !== null && shownDocs.length > 0 && (
           <>
-            <RecordPagerBar pager={docsPager} noun="documents" />
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem 0.75rem', alignItems: 'center' }}>
+              <div style={{ flex: '1 1 16rem', minWidth: 0 }}>
+                <RecordPagerBar pager={docsPager} noun="documents" />
+              </div>
+              <ListExportButtons
+                title={showDeleted ? `Deleted ${KIND_LABEL[kind]} documents` : `Existing ${KIND_LABEL[kind]} documents`}
+                pageKey="expenses"
+                rows={docsPager.filteredRows}
+                criteria={[
+                  `Kind: ${KIND_LABEL[kind]}`,
+                  docsPager.query.trim() && `Search: "${docsPager.query.trim()}"`,
+                  !showDeleted && statusFilter && `Status: ${statusFilter === 'draft' ? 'Draft' : 'Posted'}`,
+                  showDeleted && 'Deleted records',
+                ].filter(Boolean).join(' · ') || undefined}
+                columns={[
+                  { header: 'Document', value: (d) => d.company_doc_no ?? 'Draft', width: 18 },
+                  { header: 'Branch Serial', value: (d) => d.branch_serial_no, width: 16 },
+                  { header: 'Date', value: (d) => d.doc_date, kind: 'date', width: 13 },
+                  { header: 'Category', value: (d) => d.expense_type_name, width: 24 },
+                  { header: 'Description', value: (d) => d.description, width: 30 },
+                  { header: 'Status', value: (d) => showDeleted ? 'Deleted' : d.is_return ? 'Return' : d.status === 'posted' ? 'Posted' : 'Draft', width: 13 },
+                  ...(kind === 'cash'
+                ? [
+                    { header: 'Amount (Rs)', value: (d: DocRow) => d.amount, kind: 'money' as const, total: true, width: 16 },
+                    { header: 'Gold (g)', value: (d: DocRow) => d.gold_weight, kind: 'gold' as const, total: true, width: 15 },
+                  ]
+                : [
+                    { header: 'Gold (g)', value: (d: DocRow) => d.gold_weight, kind: 'gold' as const, total: true, width: 15 },
+                    { header: 'Gold rate (Rs/g)', value: (d: DocRow) => d.gold_rate, kind: 'money' as const, width: 17 },
+                    { header: 'Equivalent (Rs)', value: (d: DocRow) => d.amount_equivalent, kind: 'money' as const, total: true, width: 17 },
+                  ]),
+                  { header: 'Paid from', value: (d) => sessionLabel(d.counter_session_id), width: 26 },
+                ]}
+              />
+            </div>
             <div className="gv-table-wrap">
               <table className="gv-table" style={{ width: '100%' }}>
                 <thead>
@@ -911,7 +946,24 @@ export default function ExpensesPage() {
         {shownTypes.length === 0 && <ListEmpty>{showDeletedTypes ? 'No deleted expense types.' : 'No expense types yet.'}</ListEmpty>}
         {shownTypes.length > 0 && (
           <>
-            <RecordPagerBar pager={typesPager} noun="types" />
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem 0.75rem', alignItems: 'center' }}>
+              <div style={{ flex: '1 1 16rem', minWidth: 0 }}>
+                <RecordPagerBar pager={typesPager} noun="types" />
+              </div>
+              <ListExportButtons
+                title={showDeletedTypes ? 'Deleted expense types' : 'Existing expense types'}
+                pageKey="expenses"
+                rows={typesPager.filteredRows}
+                criteria={[
+                  typesPager.query.trim() && `Search: "${typesPager.query.trim()}"`,
+                  showDeletedTypes && 'Deleted records',
+                ].filter(Boolean).join(' · ') || undefined}
+                columns={[
+                  { header: 'Type', value: (t) => t.name, width: 34 },
+                  { header: 'Status', value: () => showDeletedTypes ? 'Deleted' : 'Active', width: 13 },
+                ]}
+              />
+            </div>
             <div className="gv-table-wrap">
               <table className="gv-table" style={{ width: '100%', marginBottom: '0.75rem' }}>
                 <thead>

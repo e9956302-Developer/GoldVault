@@ -228,7 +228,7 @@ export class NotificationsService {
     user: AuthedUser,
     opts: { limit?: number; deleted?: boolean; unread?: boolean; type?: string; q?: string },
   ): Promise<NotificationRow[]> {
-    const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
+    const limit = Math.min(Math.max(opts.limit ?? 50, 1), 10000);
     return this.db.platformQuery(
       `SELECT * FROM notifications
         WHERE recipient_employee_id = $1

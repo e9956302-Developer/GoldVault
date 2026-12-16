@@ -126,7 +126,7 @@ export class VisitsService {
                                AND l.deleted_at IS NULL
                                AND e.document_no ILIKE '%' || $11 || '%'))
           ORDER BY v.visit_date DESC, v.opened_at DESC
-          LIMIT 500`,
+          LIMIT 10000`,
         [
           user.companyId, !!f.deleted, f.date ?? null, f.from ?? null, f.to ?? null,
           f.partyId ?? null, f.branchId ?? null, f.status ?? null,

@@ -3,6 +3,7 @@ import { ShortcutGuide } from '../page-shortcuts';
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import { ListExportButtons } from '@/components/list-export-buttons';
 import { SummaryStrip } from '@/components/summary-strip';
 import {
   ActionButton, ConfirmAction, DeletedBadge, DetailsDialog,
@@ -187,7 +188,26 @@ export default function DeletedRecordsPage() {
         <ListEmpty>No deleted records of this type.</ListEmpty>
       ) : (
         <>
-        <RecordPagerBar pager={pager} noun="deleted records" />
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem 0.75rem', alignItems: 'center' }}>
+          <div style={{ flex: '1 1 16rem', minWidth: 0 }}>
+            <RecordPagerBar pager={pager} noun="deleted records" />
+          </div>
+          <ListExportButtons
+            title={`Deleted Records — ${entityLabel}`}
+            rows={pager.filteredRows}
+            criteria={[
+              `Record type: ${entityLabel}`,
+              pager.query && `Search: "${pager.query}"`,
+            ].filter(Boolean).join(' · ') || undefined}
+            columns={[
+              { header: 'Record', value: (r) => r.display_name, width: 34 },
+              { header: 'Company', value: (r) => r.company_name, width: 28 },
+              { header: 'Deleted by', value: (r) => r.deleted_by_name, width: 24 },
+              { header: 'Deleted', value: (r) => r.deleted_at, kind: 'date', width: 16 },
+              { header: 'Reason', value: (r) => r.delete_reason, width: 40 },
+            ]}
+          />
+        </div>
         <div className="gv-table-wrap">
         <table className="gv-table" style={{ width: '100%' }}>
           <thead>

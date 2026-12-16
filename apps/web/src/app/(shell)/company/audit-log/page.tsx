@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { SearchSelect } from '@/components/search-select';
 import { WaitState } from '@/components/vault-wheel';
+import { ListExportButtons } from '@/components/list-export-buttons';
 
 // Company Audit Log (three-part structure Part 2; REQ-140): the company's
 // deletion/editing logs — every create/edit/delete/restore recorded by the
@@ -96,6 +97,38 @@ export default function AuditLogPage() {
 
   useEffect(() => { void load(0); }, [load]);
 
+  // Export/Print cover ALL entries matching the filters, not the
+  // visible server page: page through the API (500 per request).
+  const fetchAllRows = useCallback(async (): Promise<AuditRow[]> => {
+    const all: AuditRow[] = [];
+    for (let off = 0; ; off += 500) {
+      const qs = new URLSearchParams();
+      if (branchId) qs.set('branchId', branchId);
+      if (employeeId) qs.set('employeeId', employeeId);
+      if (entityTable) qs.set('entityTable', entityTable);
+      if (action) qs.set('action', action);
+      if (from) qs.set('from', from);
+      if (to) qs.set('to', to);
+      if (search.trim()) qs.set('search', search.trim());
+      qs.set('limit', '500');
+      qs.set('offset', String(off));
+      const res = await api<{ rows: AuditRow[]; total: number }>(`/company/audit-log?${qs.toString()}`);
+      all.push(...res.rows);
+      if (all.length >= res.total || res.rows.length === 0) break;
+    }
+    return all;
+  }, [branchId, employeeId, entityTable, action, from, to, search]);
+
+  const exportCriteria = [
+    branchId ? `Branch: ${branches.find((b) => b.id === branchId)?.name ?? branchId}` : '',
+    employeeId ? `Employee: ${staff.find((e) => e.id === employeeId)?.full_name ?? employeeId}` : '',
+    entityTable ? `Record type: ${entityTable}` : '',
+    action ? `Action: ${action}` : '',
+    from ? `From: ${from}` : '',
+    to ? `To: ${to}` : '',
+    search.trim() ? `Search: "${search.trim()}"` : '',
+  ].filter(Boolean).join(' \u00b7 ') || undefined;
+
   return (
     <div>
       <ShortcutGuide variant="list" />
@@ -157,7 +190,8 @@ export default function AuditLogPage() {
         </div>
       </div>
 
-      <div className="gv-pager">
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0 0.75rem', alignItems: 'center' }}>
+      <div className="gv-pager" style={{ flex: '1 1 16rem', minWidth: 0 }}>
         <input
           className="gv-pager-search"
           type="search"
@@ -182,6 +216,23 @@ export default function AuditLogPage() {
             {[10, 20, 50, 100].map((n) => <option key={n} value={n}>{n}</option>)}
           </select>
         </label>
+      </div>
+      <ListExportButtons
+        title="Audit Log"
+        rows={rows ?? []}
+        criteria={exportCriteria}
+        fetchRows={fetchAllRows}
+        columns={[
+          { header: 'When', value: (r) => r.created_at, kind: 'date', width: 14 },
+          { header: 'Who', value: (r) => r.employee_name, width: 18 },
+          { header: 'Branch', value: (r) => r.branch_name, width: 18 },
+          { header: 'Record', value: (r) => r.document_no ?? r.entity_table, width: 22 },
+          { header: 'Action', value: (r) => r.action, width: 14 },
+          { header: 'Field', value: (r) => r.field_name, width: 16 },
+          { header: 'Change', value: (r) => (r.field_name ? `${r.old_value ?? '\u2014'} \u2192 ${r.new_value ?? '\u2014'}` : r.new_value), width: 34 },
+          { header: 'Reason', value: (r) => r.reason, width: 24 },
+        ]}
+      />
       </div>
 
       {busy && <WaitState size="md" />}

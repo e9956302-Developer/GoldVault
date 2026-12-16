@@ -2,6 +2,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
+import { ListExportButtons } from '@/components/list-export-buttons';
 import { formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
 import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
@@ -898,7 +899,34 @@ export default function WorkshopPage() {
       )}
       {shownJobs !== null && shownJobs.length > 0 && (
         <>
-          <RecordPagerBar pager={jobsPager} noun="job cards" />
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem 0.75rem', alignItems: 'center' }}>
+            <div style={{ flex: '1 1 16rem', minWidth: 0 }}>
+              <RecordPagerBar pager={jobsPager} noun="job cards" />
+            </div>
+            <ListExportButtons
+              title={showDeleted ? 'Deleted job cards' : 'Existing job cards'}
+              pageKey="workshop.job_cards"
+              rows={jobsPager.filteredRows}
+              criteria={[
+                jobsPager.query.trim() && `Search: "${jobsPager.query.trim()}"`,
+                !showDeleted && statusFilter && `Status: ${JOB_STATUS[statusFilter] ?? statusFilter}`,
+                showDeleted && 'Deleted records',
+              ].filter(Boolean).join(' · ') || undefined}
+              columns={[
+                { header: 'Document', value: (d) => d.company_doc_no ?? 'Draft', width: 18 },
+                { header: 'Branch Serial', value: (d) => d.branch_serial_no, width: 16 },
+                { header: 'Date', value: (d) => d.doc_date, kind: 'date', width: 13 },
+                { header: 'Karigar', value: (d) => karigarName(d), width: 26 },
+                { header: 'Type', value: (d) => d.karigar_employee_id ? 'Employee' : 'Outside worker', width: 16 },
+                { header: 'Work description', value: (d) => d.work_description, width: 30 },
+                { header: 'Status', value: (d) => showDeleted ? 'Deleted' : `${JOB_STATUS[d.status] ?? d.status}${d.is_overdue ? ' · Overdue' : ''}`, width: 24 },
+                { header: 'Issued (g)', value: (d) => d.total_issued, kind: 'gold', total: true, width: 15 },
+                { header: 'Returned (g)', value: (d) => d.returned_total ?? null, kind: 'gold', total: true, width: 16 },
+                { header: 'Settled loss (g)', value: (d) => d.settled_total ?? null, kind: 'gold', total: true, width: 18 },
+                { header: 'Unaccounted (g)', value: (d) => d.status === 'draft' ? null : Number(d.total_issued) - Number(d.returned_total ?? 0) - Number(d.settled_total ?? 0), kind: 'gold', total: true, width: 18 },
+              ]}
+            />
+          </div>
           <div className="gv-table-wrap">
             <table className="gv-table" style={{ width: '100%' }}>
               <thead>
@@ -1246,7 +1274,24 @@ export default function WorkshopPage() {
       {balances !== null && balances.length === 0 && <p className="gv-muted">No karigar balances yet.</p>}
       {balances !== null && balances.length > 0 && (
         <>
-        <RecordPagerBar pager={balancesPager} noun="balances" />
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem 0.75rem', alignItems: 'center' }}>
+          <div style={{ flex: '1 1 16rem', minWidth: 0 }}>
+            <RecordPagerBar pager={balancesPager} noun="balances" />
+          </div>
+          <ListExportButtons
+            title={'Karigar Balances'}
+            pageKey="workshop.karigar_balances"
+            rows={balancesPager.filteredRows}
+            criteria={[
+              balancesPager.query.trim() && `Search: "${balancesPager.query.trim()}"`,
+            ].filter(Boolean).join(' · ') || undefined}
+            columns={[
+              { header: 'Karigar', value: (b) => b.employee_name ?? b.party_name ?? null, width: 28 },
+              { header: 'Type', value: (b) => b.employee_id ? 'Employee' : 'Outside worker', width: 16 },
+              { header: 'Gold with karigar (g)', value: (b) => b.gold_balance, kind: 'gold', total: true, width: 22 },
+            ]}
+          />
+        </div>
         <div style={{ overflowX: 'auto' }}>
           <div className="gv-table-wrap">
           <table className="gv-table">
@@ -1274,7 +1319,26 @@ export default function WorkshopPage() {
       {charges !== null && charges.length === 0 && <p className="gv-muted">No pending charges.</p>}
       {charges !== null && charges.length > 0 && (
         <>
-        <RecordPagerBar pager={chargesPager} noun="charges" />
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem 0.75rem', alignItems: 'center' }}>
+          <div style={{ flex: '1 1 16rem', minWidth: 0 }}>
+            <RecordPagerBar pager={chargesPager} noun="charges" />
+          </div>
+          <ListExportButtons
+            title={'Pending Workshop Charges'}
+            pageKey="workshop.charges"
+            rows={chargesPager.filteredRows}
+            criteria={[
+              chargesPager.query.trim() && `Search: "${chargesPager.query.trim()}"`,
+            ].filter(Boolean).join(' · ') || undefined}
+            columns={[
+              { header: 'Employee', value: (c) => c.full_name, width: 28 },
+              { header: 'Job', value: (c) => c.job_no, width: 18 },
+              { header: 'Charge (Rs)', value: (c) => c.amount, kind: 'money', total: true, width: 16 },
+              { header: 'At gold rate (Rs/g)', value: (c) => c.gold_rate, kind: 'money', width: 19 },
+              { header: 'Charged on', value: (c) => c.created_at, kind: 'date', width: 13 },
+            ]}
+          />
+        </div>
         <div style={{ overflowX: 'auto' }}>
           <div className="gv-table-wrap">
           <table className="gv-table">
@@ -1304,7 +1368,27 @@ export default function WorkshopPage() {
       {lossEntries !== null && lossEntries.length === 0 && <p className="gv-muted">No loss has been settled yet.</p>}
       {lossEntries !== null && lossEntries.length > 0 && (
         <>
-        <RecordPagerBar pager={lossPager} noun="loss entries" />
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem 0.75rem', alignItems: 'center' }}>
+          <div style={{ flex: '1 1 16rem', minWidth: 0 }}>
+            <RecordPagerBar pager={lossPager} noun="loss entries" />
+          </div>
+          <ListExportButtons
+            title={'Workshop Loss Entries'}
+            pageKey="workshop.loss_entries"
+            rows={lossPager.filteredRows}
+            criteria={[
+              lossPager.query.trim() && `Search: "${lossPager.query.trim()}"`,
+            ].filter(Boolean).join(' · ') || undefined}
+            columns={[
+              { header: 'Job', value: (l) => l.job_no, width: 18 },
+              { header: 'Purity /96', value: (l) => l.purity, kind: 'decimal', width: 13 },
+              { header: 'Loss (g)', value: (l) => l.loss_weight, kind: 'gold', total: true, width: 15 },
+              { header: 'Excess (g)', value: (l) => l.excess_loss, kind: 'gold', total: true, width: 15 },
+              { header: 'Decision', value: (l) => DECISION_LABEL[l.decision] ?? l.decision, width: 20 },
+              { header: 'Settled on', value: (l) => l.created_at, kind: 'date', width: 13 },
+            ]}
+          />
+        </div>
         <div style={{ overflowX: 'auto' }}>
           <div className="gv-table-wrap">
           <table className="gv-table">

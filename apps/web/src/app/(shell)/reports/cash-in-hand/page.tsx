@@ -9,6 +9,7 @@ import {
   useBranches,
   useReportMessages, ReportMessages, useReportGrant, ReportGate, useReportShortcuts,
 } from '../shared';
+import { ListExportButtons } from '@/components/list-export-buttons';
 import { VaultWheel } from '@/components/vault-wheel';
 
 // Cash in Hand report page (split from /reports, 15 Dec 2026).
@@ -45,6 +46,11 @@ export default function CashInHandPage() {
   );
 
   const pager = useRecordPager(counters, (c) => c.counter_name);
+  const loadedBranch = branches.find((b) => b.id === cash?.branchId);
+  const criteria = [
+    loadedBranch ? `Branch: ${loadedBranch.code ? `${loadedBranch.code} - ${loadedBranch.name}` : loadedBranch.name}` : '',
+    pager.query.trim() ? `Search: "${pager.query.trim()}"` : '',
+  ].filter(Boolean).join(' \u00b7 ') || undefined;
 
   useReportShortcuts({ hasSearch: counters.length > 0 });
 
@@ -86,6 +92,24 @@ export default function CashInHandPage() {
         {cash && counters.length === 0 && <p className="gv-muted">No counter session is open at this branch.</p>}
         {counters.length > 0 && (
           <>
+<div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', justifyContent: 'flex-end', marginBottom: '0.5rem' }}>
+              <ListExportButtons
+                title="Cash in Hand"
+                pageKey="reports.cash_in_hand"
+                rows={pager.filteredRows}
+                criteria={criteria}
+                columns={[
+                  { header: 'Counter', value: (c) => c.counter_name },
+                  { header: 'Opened', value: (c) => c.opened_at, kind: 'date' },
+                  { header: 'Opening gold (g)', value: (c) => c.opening_gold, kind: 'gold', total: true },
+                  { header: 'Opening cash (Rs)', value: (c) => c.opening_cash, kind: 'money', total: true },
+                  { header: 'Movements gold (g)', value: (c) => c.movements_gold, kind: 'gold', total: true },
+                  { header: 'Movements cash (Rs)', value: (c) => c.movements_cash, kind: 'money', total: true },
+                  { header: 'Expected gold (g)', value: (c) => c.expected_gold, kind: 'gold', total: true },
+                  { header: 'Expected cash (Rs)', value: (c) => c.expected_cash, kind: 'money', total: true },
+                ]}
+              />
+            </div>
             <RecordPagerBar pager={pager} noun="counters" />
             <div className="gv-table-wrap">
               <table className="gv-table" style={{ width: '100%' }}>

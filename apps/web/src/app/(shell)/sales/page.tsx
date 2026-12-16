@@ -3,6 +3,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { api } from '@/lib/api';
 import { adoptVisitFromQuery } from '@/components/visit-bar';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import { ListExportButtons } from '@/components/list-export-buttons';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { SummaryStrip } from '@/components/summary-strip';
 import { PrintButton } from '@/components/print-button';
@@ -877,7 +878,29 @@ export default function SalesPage() {
       )}
       {shownItems !== null && shownItems.length > 0 && (
         <>
-          <RecordPagerBar pager={itemsPager} noun="items" />
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem 0.75rem', alignItems: 'center' }}>
+            <div style={{ flex: '1 1 16rem', minWidth: 0 }}>
+              <RecordPagerBar pager={itemsPager} noun="items" />
+            </div>
+            <ListExportButtons
+              title={showDeletedItems ? 'Deleted tagged stock items' : 'Existing tagged stock items'}
+              pageKey="ready_made_sales.stock_items"
+              rows={itemsPager.filteredRows}
+              criteria={[
+                itemsPager.query.trim() && `Search: "${itemsPager.query.trim()}"`,
+                !showDeletedItems && itemStatusFilter && `Status: ${itemStatusFilter === 'sold' ? 'Sold' : 'In stock'}`,
+                showDeletedItems && 'Deleted records',
+              ].filter(Boolean).join(' · ') || undefined}
+              columns={[
+                { header: 'Tag', value: (i) => i.tag_no, width: 18 },
+                { header: 'Product', value: (i) => i.product_name, width: 28 },
+                { header: 'Branch', value: (i) => branchById.get(i.branch_id)?.name ?? null, width: 22 },
+                { header: 'Status', value: (i) => showDeletedItems ? 'Deleted' : i.status === 'sold' ? 'Sold' : 'In stock', width: 13 },
+                { header: 'Net (g)', value: (i) => i.net_weight, kind: 'gold', total: true, width: 15 },
+                { header: 'Labour (Rs)', value: (i) => i.labour, kind: 'money', total: true, width: 16 },
+              ]}
+            />
+          </div>
           <div className="gv-table-wrap">
             <table className="gv-table" style={{ width: '100%' }}>
               <thead>
@@ -1188,7 +1211,31 @@ export default function SalesPage() {
       )}
       {shownDocs !== null && shownDocs.length > 0 && (
         <>
-          <RecordPagerBar pager={docsPager} noun="documents" />
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem 0.75rem', alignItems: 'center' }}>
+            <div style={{ flex: '1 1 16rem', minWidth: 0 }}>
+              <RecordPagerBar pager={docsPager} noun="documents" />
+            </div>
+            <ListExportButtons
+              title={showDeleted ? 'Deleted sales' : 'Existing sales'}
+              pageKey="ready_made_sales.counter"
+              rows={docsPager.filteredRows}
+              criteria={[
+                docsPager.query.trim() && `Search: "${docsPager.query.trim()}"`,
+                !showDeleted && statusFilter && `Status: ${statusFilter === 'draft' ? 'Draft' : 'Posted'}`,
+                showDeleted && 'Deleted records',
+              ].filter(Boolean).join(' · ') || undefined}
+              columns={[
+                { header: 'Document', value: (d) => d.company_doc_no ?? 'Draft', width: 18 },
+                { header: 'Branch Serial', value: (d) => d.branch_serial_no, width: 16 },
+                { header: 'Date', value: (d) => d.doc_date, kind: 'date', width: 13 },
+                { header: 'Customer', value: (d) => customerLabel(d), width: 26 },
+                { header: 'Customer type', value: (d) => d.party_id ? null : 'Walk-in', width: 15 },
+                { header: 'Status', value: (d) => showDeleted ? 'Deleted' : d.is_return ? 'Return' : d.status === 'posted' ? 'Posted' : 'Draft', width: 13 },
+                { header: 'Total (Rs)', value: (d) => d.total_amount, kind: 'money', total: true, width: 16 },
+                { header: 'Received (Rs)', value: (d) => d.received_amount, kind: 'money', total: true, width: 17 },
+              ]}
+            />
+          </div>
           <div className="gv-table-wrap">
             <table className="gv-table" style={{ width: '100%' }}>
               <thead>

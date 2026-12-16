@@ -165,7 +165,7 @@ export class SubscriptionsOpsService {
          FROM notifications
         WHERE recipient_employee_id = $1 AND deleted_at IS NULL
           ${unreadOnly ? 'AND read_at IS NULL' : ''}
-        ORDER BY created_at DESC LIMIT 100`,
+        ORDER BY created_at DESC LIMIT 10000`,
       [user.employeeId],
     );
   }

@@ -322,7 +322,7 @@ export class JewelleryOrderService {
             AND ($1::text IS NULL OR d.status = $1)
             AND d.branch_id = $3
             AND d.company_id = $4
-          ORDER BY d.created_at DESC LIMIT 100`,
+          ORDER BY d.created_at DESC LIMIT 10000`,
         [filter.status ?? null, !!filter.deleted, branchId, user.companyId],
       );
       return res.rows;

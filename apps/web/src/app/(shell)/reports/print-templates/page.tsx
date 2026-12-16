@@ -10,6 +10,7 @@ import {
   useBranches,
   useReportMessages, ReportMessages, useReportGrant, ReportGate, useReportShortcuts,
 } from '../shared';
+import { ListExportButtons } from '@/components/list-export-buttons';
 import { VaultWheel, WaitState } from '@/components/vault-wheel';
 
 // Print Templates page (split from /reports, 15 Dec 2026; D1 own
@@ -173,6 +174,17 @@ export default function PrintTemplatesPage() {
     voucherLabel(t.doc_type), t.name, t.delete_reason ?? '',
   ].join(' '));
 
+  const filterBranch = branches.find((b) => b.id === branchFilter);
+  const criteria = [
+    filter ? `Document type: ${voucherLabel(filter)}` : '',
+    filterBranch ? `Branch: ${filterBranch.code ? `${filterBranch.code} - ${filterBranch.name}` : filterBranch.name}` : '',
+    pager.query.trim() ? `Search: "${pager.query.trim()}"` : '',
+  ].filter(Boolean).join(' \u00b7 ') || undefined;
+  const deletedCriteria = [
+    'Deleted templates',
+    delPager.query.trim() ? `Search: "${delPager.query.trim()}"` : '',
+  ].filter(Boolean).join(' \u00b7 ');
+
   useReportShortcuts({
     hasSearch: (templates?.length ?? 0) > 0 || (showDeleted && (deletedTemplates?.length ?? 0) > 0),
     onSave: form ? () => { void saveTemplate(); } : undefined,
@@ -234,6 +246,23 @@ export default function PrintTemplatesPage() {
         {templates && templates.length === 0 && <p className="gv-muted">No templates for this filter.</p>}
         {templates && templates.length > 0 && (
           <>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', justifyContent: 'flex-end', marginBottom: '0.5rem' }}>
+              <ListExportButtons
+                title="Print Templates"
+                pageKey="reports.print_templates"
+                rows={pager.filteredRows}
+                criteria={criteria}
+                columns={[
+                  { header: 'Document type', value: (t) => voucherLabel(t.doc_type) },
+                  { header: 'Name', value: (t) => t.name },
+                  { header: 'Owner', value: (t) => `${t.company_id === null ? 'Platform default' : 'Your company'}${t.company_id !== null && !t.created_by ? ' \u2014 Sample, seeded by system' : ''}` },
+                  { header: 'Branch', value: (t) => (t.branch_id ? (t.branch_name ?? 'Branch') : 'Company-wide') },
+                  { header: 'Paper', value: (t) => t.paper_size },
+                  { header: 'Active', value: (t) => (t.is_active ? 'Yes' : 'No') },
+                  { header: 'Updated', value: (t) => t.updated_at, kind: 'date' },
+                ]}
+              />
+            </div>
             <RecordPagerBar pager={pager} noun="templates" />
             <div className="gv-table-wrap" style={{ marginBottom: form ? '1rem' : 0 }}>
               <table className="gv-table" style={{ width: '100%' }}>
@@ -305,6 +334,19 @@ export default function PrintTemplatesPage() {
             ? <p className="gv-muted">No deleted templates.</p>
             : (
               <>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', justifyContent: 'flex-end', marginBottom: '0.5rem' }}>
+                  <ListExportButtons
+                    title="Deleted Print Templates"
+                    pageKey="reports.print_templates"
+                    rows={delPager.filteredRows}
+                    criteria={deletedCriteria}
+                    columns={[
+                      { header: 'Document type', value: (t) => voucherLabel(t.doc_type) },
+                      { header: 'Name', value: (t) => t.name },
+                      { header: 'Delete reason', value: (t) => t.delete_reason ?? null },
+                    ]}
+                  />
+                </div>
                 <RecordPagerBar pager={delPager} noun="deleted templates" />
                 <div className="gv-table-wrap" style={{ marginBottom: '1rem' }}>
                   <table className="gv-table" style={{ width: '100%' }}>

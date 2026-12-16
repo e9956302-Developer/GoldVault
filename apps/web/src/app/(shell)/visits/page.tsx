@@ -10,6 +10,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import { ListExportButtons } from '@/components/list-export-buttons';
 import { SummaryStrip } from '@/components/summary-strip';
 import {
   ActionButton, ActionStack, ConfirmAction, DetailsDialog,
@@ -410,7 +411,37 @@ export default function VisitsPage() {
               <ListEmpty>No visits for these filters.</ListEmpty>
             ) : (
               <>
-                <RecordPagerBar pager={pager} noun="visits" />
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem 0.75rem', alignItems: 'center' }}>
+                  <div style={{ flex: '1 1 16rem', minWidth: 0 }}>
+                    <RecordPagerBar pager={pager} noun="visits" />
+                  </div>
+                  <ListExportButtons
+                    title={showDeleted ? 'Deleted Visits' : 'Existing Visits'}
+                    pageKey="visits"
+                    rows={pager.filteredRows}
+                    criteria={[
+                      pager.query.trim() && `Search: "${pager.query.trim()}"`,
+                      fDate && `Date: ${fDate}`,
+                      fStatus && `Status: ${fStatus === 'open' ? 'Open' : 'Closed'}`,
+                      fPartyFilter && `Party: ${parties.find((p) => p.id === fPartyFilter)?.name ?? fPartyFilter}`,
+                      fBranchFilter && `Branch: ${branches.find((b) => b.id === fBranchFilter)?.name ?? fBranchFilter}`,
+                      showDeleted && 'Deleted records',
+                    ].filter(Boolean).join(' · ') || undefined}
+                    columns={[
+                      { header: 'Visit', value: (v) => v.visit_no, width: 18 },
+                      { header: 'Branch Serial', value: (v) => v.branch_serial_no ?? null, width: 16 },
+                      { header: 'Party', value: (v) => v.party_name, width: 26 },
+                      { header: 'Branch', value: (v) => v.branch_name ?? null, width: 22 },
+                      { header: 'Counter', value: (v) => v.counter_name ?? null, width: 20 },
+                      { header: 'Opened', value: (v) => v.opened_at, kind: 'date', width: 13 },
+                      { header: 'Shift', value: (v) => v.shift_label ?? null, width: 16 },
+                      { header: 'Status', value: (v) => v.deleted_at ? 'Deleted' : v.status === 'open' ? 'Open' : v.auto_closed ? 'Closed (auto)' : 'Closed', width: 16 },
+                      { header: 'Entries', value: (v) => v.entry_count, kind: 'count', total: true, width: 11 },
+                      { header: 'Net gold (g)', value: (v) => v.gold_net ?? null, kind: 'gold', total: true, width: 16 },
+                      { header: 'Net cash (Rs)', value: (v) => v.cash_net ?? null, kind: 'money', total: true, width: 17 },
+                    ]}
+                  />
+                </div>
                 <div className="gv-table-wrap">
                   <table className="gv-table" style={{ width: '100%' }}>
                     <thead>

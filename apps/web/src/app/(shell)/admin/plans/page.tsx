@@ -3,6 +3,7 @@ import { ShortcutGuide } from '../page-shortcuts';
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import { ListExportButtons } from '@/components/list-export-buttons';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { ModuleAccessSwitch, type ModuleSwitchState } from '@/components/module-access-switch';
 import {
@@ -726,7 +727,27 @@ export default function AdminPlansPage() {
 
       {plans && filteredPlans.length > 0 && (
         <>
-          <RecordPagerBar pager={pager} noun="plans" />
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem 0.75rem', alignItems: 'center' }}>
+            <div style={{ flex: '1 1 16rem', minWidth: 0 }}>
+              <RecordPagerBar pager={pager} noun="plans" />
+            </div>
+            <ListExportButtons
+              title={showDeleted ? 'Deleted Plans' : 'Existing Plans'}
+              rows={pager.filteredRows}
+              criteria={[
+                pager.query && `Search: "${pager.query}"`,
+                summaryFilter === 'active' && 'Status: Active',
+              ].filter(Boolean).join(' · ') || undefined}
+              columns={[
+                { header: 'Plan name', value: (plan) => `${plan.name} (${plan.duration_months} month(s), Rs ${Number(plan.price)})`, width: 36 },
+                { header: 'Status', value: (plan) => (plan.deleted_at ? 'Deleted' : plan.is_active ? 'Active' : 'Inactive'), width: 16 },
+                { header: 'Counters per branch', value: (plan) => plan.counter_limit ?? 'No limit', kind: 'count', width: 20 },
+                { header: 'Employees', value: (plan) => plan.employee_limit ?? 'No limit', kind: 'count', width: 16 },
+                { header: 'Modules', value: (plan) => `${fullyIncludedFor(plan)}/${registry.length}`, width: 14 },
+                { header: 'Active branches', value: (plan) => plan.active_branch_count ?? 0, kind: 'count', total: true, width: 18 },
+              ]}
+            />
+          </div>
           <div className="gv-table-wrap">
             <table className="gv-table" style={{ width: '100%' }}>
               <thead>

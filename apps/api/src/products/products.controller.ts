@@ -43,7 +43,7 @@ export class ProductsController {
     @Query('deleted') deleted = '',
     @Query('picker') picker = '',
   ) {
-    return this.products.list(user, search, Math.min(Number(limit) || 100, 200), Number(offset) || 0, categoryId, deleted === '1', picker === '1');
+    return this.products.list(user, search, Math.min(Number(limit) || 100, 10000), Number(offset) || 0, categoryId, deleted === '1', picker === '1');
   }
   @Get('summary')
   summary(@CurrentUser() user: AuthedUser) {

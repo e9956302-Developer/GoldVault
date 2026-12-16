@@ -7,6 +7,7 @@ import {
   type BalanceRow, selectStyle, filterGrid, fmtGold, fmtRs, fmtPair,
   useReportMessages, ReportMessages, useReportGrant, ReportGate, useReportShortcuts,
 } from '../shared';
+import { ListExportButtons } from '@/components/list-export-buttons';
 import { VaultWheel, WaitState } from '@/components/vault-wheel';
 
 // Party Balances report page (split from /reports, 15 Dec 2026).
@@ -23,10 +24,11 @@ export default function PartyBalancesPage() {
   const [balances, setBalances] = useState<BalanceRow[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [filter, setFilter] = useState<BalanceFilter>('all');
+  const [loadedRole, setLoadedRole] = useState('');
 
   const load = useCallback(async (r: string) => {
     setBusy(true);
-    try { setBalances(await api<BalanceRow[]>(`/reports/party-balances${r ? `?role=${r}` : ''}`)); }
+    try { setBalances(await api<BalanceRow[]>(`/reports/party-balances${r ? `?role=${r}` : ''}`)); setLoadedRole(r); }
     catch (err: any) { fail(err); }
     finally { setBusy(false); }
   }, [fail]);
@@ -64,6 +66,12 @@ export default function PartyBalancesPage() {
     [r.is_customer && 'Customer', r.is_vendor && 'Vendor', r.is_refiner && 'Refiner', r.is_bullion_dealer && 'Bullion dealer'].filter(Boolean).join(' '),
     r.gold_balance, r.amount_balance,
   ].join(' '));
+
+  const criteria = [
+    loadedRole ? `Role: ${{ customer: 'Customers', vendor: 'Vendors / Suppliers', refiner: 'Refiners', bullion_dealer: 'Bullion dealers' }[loadedRole] ?? loadedRole}` : '',
+    filter === 'receivable' ? 'Receivable only' : filter === 'payable' ? 'Payable only' : '',
+    pager.query.trim() ? `Search: "${pager.query.trim()}"` : '',
+  ].filter(Boolean).join(' \u00b7 ') || undefined;
 
   useReportShortcuts({ hasSearch: shown.length > 0 });
 
@@ -121,6 +129,21 @@ export default function PartyBalancesPage() {
         {balances && balances.length > 0 && shown.length === 0 && <p className="gv-muted">No parties match this filter.</p>}
         {shown.length > 0 && (
           <>
+<div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', justifyContent: 'flex-end', marginBottom: '0.5rem' }}>
+              <ListExportButtons
+                title="Party Balances"
+                pageKey="reports.party_balances"
+                rows={pager.filteredRows}
+                criteria={criteria}
+                columns={[
+                  { header: 'Party', value: (r) => r.name },
+                  { header: 'Roles', value: (r) => [r.is_customer && 'Customer', r.is_vendor && 'Vendor', r.is_refiner && 'Refiner', r.is_bullion_dealer && 'Bullion dealer'].filter(Boolean).join(', ') || null },
+                  { header: 'Mobile', value: (r) => r.mobile },
+                  { header: 'Gold (g)', value: (r) => r.gold_balance, kind: 'gold', total: true },
+                  { header: 'Cash (Rs)', value: (r) => r.amount_balance, kind: 'money', total: true },
+                ]}
+              />
+            </div>
             <RecordPagerBar pager={pager} noun="parties" />
             <div className="gv-table-wrap">
               <table className="gv-table" style={{ width: '100%' }}>

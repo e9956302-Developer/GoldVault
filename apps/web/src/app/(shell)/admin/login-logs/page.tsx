@@ -3,6 +3,7 @@ import { ShortcutGuide } from '../page-shortcuts';
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import { ListExportButtons } from '@/components/list-export-buttons';
 import { SummaryStrip } from '@/components/summary-strip';
 import {
   ActionButton, DetailsDialog, ListEmpty, ListLoading, ToneBadge,
@@ -79,7 +80,7 @@ export default function LoginLogsPage() {
       .then((s) => { setAgg(s); setAggSettled(true); setSummaryError(false); })
       .catch(() => {
         setAggSettled(true);
-        api<LoginLog[]>('/admin/login-logs?limit=500')
+        api<LoginLog[]>('/admin/login-logs?limit=10000')
           .then((logs) => { setSummary(logs); setSummaryError(false); })
           .catch(() => setSummaryError(true));
       });
@@ -156,7 +157,28 @@ export default function LoginLogsPage() {
       {rows && rows.length === 0 && <ListEmpty>No login attempts match these filters.</ListEmpty>}
       {rows && rows.length > 0 && (
         <>
-        <RecordPagerBar pager={pager} noun="login attempts" />
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem 0.75rem', alignItems: 'center' }}>
+          <div style={{ flex: '1 1 16rem', minWidth: 0 }}>
+            <RecordPagerBar pager={pager} noun="login attempts" />
+          </div>
+          <ListExportButtons
+            title="Login Logs"
+            rows={pager.filteredRows}
+            criteria={[
+              pager.query && `Search: "${pager.query}"`,
+              email.trim() && `Email contains: "${email.trim()}"`,
+              outcome && `Outcome: ${outcome === 'true' ? 'Successful' : 'Failed'}`,
+              from && `From: ${from}`,
+              to && `To: ${to}`,
+            ].filter(Boolean).join(' · ') || undefined}
+            columns={[
+              { header: 'Sign-in', value: (r) => `${r.employee_name ? `${r.employee_name} (${r.email_attempted})` : r.email_attempted} · ${r.ip_address ?? 'No IP recorded'}`, width: 44 },
+              { header: 'Result', value: (r) => (r.success ? 'Signed in' : 'Failed'), width: 16 },
+              { header: 'Company', value: (r) => r.company_name, width: 28 },
+              { header: 'When', value: (r) => r.created_at, kind: 'date', width: 16 },
+            ]}
+          />
+        </div>
         <div className="gv-table-wrap">
           <table className="gv-table" style={{ width: '100%' }}>
             <thead><tr><th>Sign-in</th><th>Result</th><th>Company</th><th>When</th><th>Action</th></tr></thead>

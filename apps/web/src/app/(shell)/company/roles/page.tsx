@@ -11,6 +11,7 @@ import {
   InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle, ToneBadge,
 } from '@/components/record-actions';
 import { VaultWheel } from '@/components/vault-wheel';
+import { ListExportButtons } from '@/components/list-export-buttons';
 
 interface Role { id: string; name: string; rights: string[]; employee_count: number; deleted_at?: string | null; delete_reason?: string | null }
 type ModuleRow = MatrixModule;
@@ -182,6 +183,10 @@ export default function CompanyRolesPage() {
   }
 
   const detailsRole = detailsId ? (shownRoles ?? []).find((r) => r.id === detailsId) ?? null : null;
+  const exportCriteria = [
+    showDeleted ? 'Deleted roles' : '',
+    pager.query.trim() === 'no-rights' ? 'No rights' : pager.query.trim() ? `Search: "${pager.query.trim()}"` : '',
+  ].filter(Boolean).join(' \u00b7 ') || undefined;
 
   return (
     <div>
@@ -270,7 +275,21 @@ export default function CompanyRolesPage() {
           {shownRoles && shownRoles.length === 0 && <ListEmpty>{showDeleted ? 'No deleted roles.' : 'No roles yet.'}</ListEmpty>}
           {shownRoles && shownRoles.length > 0 && (
             <>
-            <RecordPagerBar pager={pager} noun="roles" />
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0 0.75rem', alignItems: 'center' }}>
+              <div style={{ flex: '1 1 16rem', minWidth: 0 }}>
+                <RecordPagerBar pager={pager} noun="roles" />
+              </div>
+              <ListExportButtons
+                title={showDeleted ? 'Deleted Roles' : 'Existing Roles'}
+                rows={pager.filteredRows}
+                criteria={exportCriteria}
+                columns={[
+                  { header: 'Role', value: (r) => `${r.name} \u2014 ${r.rights.includes('*') ? 'All rights (*)' : r.rights.length === 0 ? 'No rights' : `${r.rights.length} right${r.rights.length === 1 ? '' : 's'}`}`, width: 32 },
+                  { header: 'Holders', value: (r) => r.employee_count, kind: 'count', total: true, width: 12 },
+                  { header: 'Modules', value: (r) => (r.rights.includes('*') ? 'All' : `${modulesCovered(r)} of ${modules.filter((m) => m.granted_to_company).length}`), width: 14 },
+                ]}
+              />
+            </div>
             <div className="gv-table-wrap">
             <table className="gv-table" style={{ width: '100%' }}>
               <thead><tr><th>Role</th><th className="gv-num">Holders</th><th>Modules</th><th>Action</th></tr></thead>

@@ -9,6 +9,7 @@ import {
   useBranches,
   useReportMessages, ReportMessages, useReportGrant, ReportGate, useReportShortcuts,
 } from '../shared';
+import { ListExportButtons } from '@/components/list-export-buttons';
 import { VaultWheel } from '@/components/vault-wheel';
 
 // Daily Summary report page (split from /reports, 15 Dec 2026).
@@ -49,6 +50,12 @@ export default function DailySummaryPage() {
   const cashOut = families.reduce((a, f) => a + Math.min(0, Number(f.amount_delta ?? 0)), 0);
 
   const pager = useRecordPager(families, (f) => f.family);
+  const loadedBranch = branches.find((b) => b.id === daily?.branchId);
+  const criteria = [
+    loadedBranch ? `Branch: ${loadedBranch.code ? `${loadedBranch.code} - ${loadedBranch.name}` : loadedBranch.name}` : '',
+    daily ? `Date: ${fmtDate(daily.date)}` : '',
+    pager.query.trim() ? `Search: "${pager.query.trim()}"` : '',
+  ].filter(Boolean).join(' \u00b7 ') || undefined;
 
   useReportShortcuts({ hasSearch: families.length > 0 });
 
@@ -92,6 +99,20 @@ export default function DailySummaryPage() {
         {daily && families.length === 0 && <p className="gv-muted">Nothing was posted at this branch on {fmtDate(daily.date)}.</p>}
         {families.length > 0 && (
           <>
+<div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', justifyContent: 'flex-end', marginBottom: '0.5rem' }}>
+              <ListExportButtons
+                title="Daily Summary"
+                pageKey="reports.daily_summary"
+                rows={pager.filteredRows}
+                criteria={criteria}
+                columns={[
+                  { header: 'Family', value: (f) => f.family },
+                  { header: 'Documents', value: (f) => f.n, kind: 'count', total: true },
+                  { header: 'Gold \u0394 (g)', value: (f) => f.gold_delta ?? null, kind: 'gold', total: true },
+                  { header: 'Amount \u0394 (Rs)', value: (f) => f.amount_delta ?? null, kind: 'money', total: true },
+                ]}
+              />
+            </div>
             <RecordPagerBar pager={pager} noun="families" />
             <div className="gv-table-wrap">
               <table className="gv-table" style={{ width: '100%' }}>

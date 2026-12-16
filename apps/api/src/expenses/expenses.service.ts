@@ -184,7 +184,7 @@ export class ExpensesService {
            dto.amount ?? '0', dto.goldWeight ?? '0', dto.counterSessionId ?? null, user.employeeId],
         );
       } else {
-        const amountEquivalent = dRound(dMul(dto.goldWeight ?? '0', dto.goldRate ?? '0', 10), 2);
+        const amountEquivalent = dRound(dMul(dto.goldWeight ?? '0', dto.goldRate ?? '0', 10), 0);
         res = await client.query(
           `INSERT INTO gold_expense_documents (company_id, branch_id, expense_type_id, doc_date, description, gold_weight, gold_rate, amount_equivalent, counter_session_id, created_by)
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
@@ -334,7 +334,7 @@ export class ExpensesService {
         );
       } else {
         // amount_equivalent is recomputed with the create-time formula.
-        const amountEquivalent = dRound(dMul(dto.goldWeight ?? '0', dto.goldRate ?? '0', 10), 2);
+        const amountEquivalent = dRound(dMul(dto.goldWeight ?? '0', dto.goldRate ?? '0', 10), 0);
         await client.query(
           `UPDATE gold_expense_documents SET expense_type_id = $2, doc_date = $3, description = $4, gold_weight = $5,
                   gold_rate = $6, amount_equivalent = $7, counter_session_id = $8 WHERE id = $1 AND company_id = $9`,
@@ -411,7 +411,7 @@ export class ExpensesService {
           WHERE d.company_id = $3
             AND ($2::boolean AND d.deleted_at IS NOT NULL OR NOT $2::boolean AND d.deleted_at IS NULL)
             AND ($1::text IS NULL OR d.status = $1)
-          ORDER BY d.created_at DESC LIMIT 100`,
+          ORDER BY d.created_at DESC LIMIT 10000`,
         [filter.status ?? null, !!filter.deleted, user.companyId],
       );
       return res.rows;

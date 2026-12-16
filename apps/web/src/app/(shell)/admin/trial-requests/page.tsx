@@ -3,6 +3,7 @@ import { ShortcutGuide } from '../page-shortcuts';
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import { ListExportButtons } from '@/components/list-export-buttons';
 import { SummaryStrip } from '@/components/summary-strip';
 import {
   ActionButton, ConfirmAction, DeletedBadge, DetailsDialog,
@@ -286,7 +287,26 @@ export default function TrialRequestsPage() {
       )}
       {rows && rows.length > 0 && (
         <>
-        <RecordPagerBar pager={pager} noun="trial requests" />
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem 0.75rem', alignItems: 'center' }}>
+          <div style={{ flex: '1 1 16rem', minWidth: 0 }}>
+            <RecordPagerBar pager={pager} noun="trial requests" />
+          </div>
+          <ListExportButtons
+            title={showDeleted ? 'Deleted Trial Requests' : 'Trial Requests'}
+            rows={pager.filteredRows}
+            criteria={[
+              pager.query && `Search: "${pager.query}"`,
+              filter && `Status: ${STATUS_LABEL[filter] ?? filter}`,
+            ].filter(Boolean).join(' · ') || undefined}
+            columns={[
+              { header: 'Request', value: (r) => `${r.shop_name} — ${r.full_name} · ${r.phone}`, width: 42 },
+              { header: 'Status', value: (r) => (r.deleted_at ? 'Deleted' : STATUS_LABEL[r.status]), width: 16 },
+              { header: 'City', value: (r) => r.city, width: 20 },
+              { header: 'Branches', value: (r) => r.branches_wanted, kind: 'count', total: true, width: 14 },
+              { header: 'Date', value: (r) => r.created_at, kind: 'date', width: 16 },
+            ]}
+          />
+        </div>
         <div className="gv-table-wrap">
           <table className="gv-table" style={{ width: '100%' }}>
             <thead>

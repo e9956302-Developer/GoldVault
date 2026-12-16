@@ -66,7 +66,7 @@ export class GoldRatesService {
   async history(user: AuthedUser, q: { branchId?: string; from?: string; to?: string; limit?: number }) {
     requireRight(user, 'gold_rate.view');
     const branch = this.targetBranch(user, q.branchId);
-    const limit = Math.min(Math.max(Number(q.limit ?? 100) || 100, 1), 500);
+    const limit = Math.min(Math.max(Number(q.limit ?? 100) || 100, 1), 10000);
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT id, rate, effective_at, source, created_at, set_by_name,

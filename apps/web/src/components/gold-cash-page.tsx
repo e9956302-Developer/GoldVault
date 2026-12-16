@@ -3,6 +3,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { api } from '@/lib/api';
 import { adoptVisitFromQuery } from '@/components/visit-bar';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import { ListExportButtons } from '@/components/list-export-buttons';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
 import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
@@ -738,7 +739,32 @@ export function GoldCashPage({ kind }: { kind: GoldCashKind }) {
         )}
         {shownDocs !== null && shownDocs.length > 0 && (
           <>
-            <RecordPagerBar pager={docsPager} noun="documents" />
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem 0.75rem', alignItems: 'center' }}>
+              <div style={{ flex: '1 1 16rem', minWidth: 0 }}>
+                <RecordPagerBar pager={docsPager} noun="documents" />
+              </div>
+              <ListExportButtons
+                title={showDeleted ? `Deleted Gold/Cash ${kindPlural}` : `Existing Gold/Cash ${kindPlural}`}
+                pageKey={pageKey}
+                rows={docsPager.filteredRows}
+                criteria={[
+                  `Kind: Gold/Cash ${kindName}`,
+                  docsPager.query.trim() && `Search: "${docsPager.query.trim()}"`,
+                  !showDeleted && statusFilter && `Status: ${statusFilter === 'draft' ? 'Draft' : 'Posted'}`,
+                  showDeleted && 'Deleted records',
+                ].filter(Boolean).join(' · ') || undefined}
+                columns={[
+                  { header: 'Document', value: (d) => d.company_doc_no ?? 'Draft', width: 18 },
+                  { header: 'Branch Serial', value: (d) => d.branch_serial_no, width: 16 },
+                  { header: 'Date', value: (d) => d.doc_date, kind: 'date', width: 13 },
+                  { header: 'Conversion', value: (d) => d.conv_type === 2 ? 'Gold → Amount' : d.conv_type === 3 ? 'Amount → Gold' : null, width: 18 },
+                  { header: 'Party', value: (d) => d.party_name, width: 26 },
+                  { header: 'Status', value: (d) => showDeleted ? 'Deleted' : d.is_return ? 'Return' : d.status === 'posted' ? 'Posted' : 'Draft', width: 13 },
+                  { header: 'Gold (g)', value: (d) => legGoldTotal(d), kind: 'gold', total: true, width: 15 },
+                  { header: 'Cash (Rs)', value: (d) => legAmountTotal(d), kind: 'money', total: true, width: 16 },
+                ]}
+              />
+            </div>
             <div className="gv-table-wrap">
               <table className="gv-table" style={{ width: '100%' }}>
                 <thead>

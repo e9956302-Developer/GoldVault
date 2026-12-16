@@ -2,6 +2,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
+import { ListExportButtons } from '@/components/list-export-buttons';
 import { formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
 import { useExistingShortcuts } from '@/components/employee-shortcuts';
 import { ShortcutStrip, type StripKey } from '@/components/shortcut-strip';
@@ -1448,7 +1449,32 @@ export default function HrPage() {
         {salOverview !== null && salOverviewFiltered.length === 0 && <ListEmpty>No employees match.</ListEmpty>}
         {salOverview !== null && salOverviewFiltered.length > 0 && (
           <>
-          <RecordPagerBar pager={salOverviewPager} noun="employees" />
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+            <div style={{ flex: '1 1 20rem', minWidth: 0 }}>
+              <RecordPagerBar pager={salOverviewPager} noun="employees" />
+            </div>
+          <ListExportButtons
+            title="Salary list"
+            pageKey="hr_payroll.salary_setup"
+            rows={salOverviewPager.filteredRows}
+            criteria={[
+              salBranchFilter ? `Branch: ${branchName(salBranchFilter)}` : '',
+              salStatusFilter === 'set' ? 'Status: Set' : salStatusFilter === 'unset' ? 'Status: Not set' : '',
+              salSort === 'salaryDesc' ? 'Sort: Salary (high to low)' : salSort === 'salaryAsc' ? 'Sort: Salary (low to high)' : '',
+              salOverviewPager.query.trim() ? `Search: "${salOverviewPager.query.trim()}"` : '',
+            ].filter(Boolean).join(' · ') || undefined}
+            columns={[
+              { header: 'Employee', value: (r) => r.fullName, width: 28 },
+              { header: 'Branch', value: (r) => r.branchName, width: 24 },
+              { header: 'Role', value: (r) => r.roleName, width: 22 },
+              { header: 'Current salary (Rs)', value: (r) => r.currentSalary, kind: 'money', total: true },
+              { header: 'Effective since', value: (r) => r.effectiveFrom, kind: 'date' },
+              { header: 'Last increment (Rs)', value: (r) => r.lastIncrementRs, kind: 'money' },
+              { header: 'Last increment (%)', value: (r) => r.lastIncrementPct, kind: 'percent' },
+              { header: 'Status', value: (r) => (r.currentSalary === null ? 'Not set' : 'Set') },
+            ]}
+          />
+          </div>
           <div className="gv-table-wrap">
             <table className="gv-table" style={{ width: '100%' }}>
               <thead><tr>
@@ -1546,7 +1572,31 @@ export default function HrPage() {
             )}
             {salShownHistory !== null && salShownHistory.length > 0 && (
               <>
-              <RecordPagerBar pager={salPager} noun="entries" />
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+                <div style={{ flex: '1 1 20rem', minWidth: 0 }}>
+                  <RecordPagerBar pager={salPager} noun="entries" />
+                </div>
+              <ListExportButtons
+                title={salShowDeleted ? 'Deleted salary entries' : 'Existing salary entries'}
+                pageKey="hr_payroll.salary_setup"
+                rows={salPager.filteredRows}
+                criteria={[
+                  `Employee: ${staffById.get(salEmployeeId)?.full_name ?? salEmployeeId}`,
+                  salShowDeleted ? 'Deleted records' : '',
+                  salPager.query.trim() ? `Search: "${salPager.query.trim()}"` : '',
+                ].filter(Boolean).join(' · ')}
+                columns={[
+                  { header: 'Effective from', value: (r) => r.effective_from, kind: 'date' },
+                  { header: 'Recorded', value: (r) => r.created_at, kind: 'date' },
+                  { header: 'Status', value: (r) => (r.deleted_at ? 'Deleted' : currentSalary?.id === r.id ? 'Current' : 'Not current') },
+                  { header: 'Monthly salary (Rs)', value: (r) => Number(r.monthly_salary), kind: 'money' },
+                  { header: 'Note', value: (r) => r.note, width: 40 },
+                  ...(salShowDeleted
+                    ? [{ header: 'Delete reason', value: (r: SalaryRow) => r.delete_reason ?? null, width: 40 }]
+                    : []),
+                ]}
+              />
+              </div>
               <div className="gv-table-wrap">
                 <table className="gv-table" style={{ width: '100%' }}>
                   <thead><tr><th>Effective from</th><th>Status</th><th className="gv-num">Monthly salary (Rs)</th><th>Note</th><th>Action</th></tr></thead>
@@ -1739,7 +1789,30 @@ export default function HrPage() {
       {attSummary !== null && attSummary.length === 0 && <p className="gv-muted">No active employees in this branch yet.</p>}
       {attSummary !== null && attSummary.length > 0 && (
         <>
-        <RecordPagerBar pager={attSummaryPager} noun="employees" />
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+          <div style={{ flex: '1 1 20rem', minWidth: 0 }}>
+            <RecordPagerBar pager={attSummaryPager} noun="employees" />
+          </div>
+        <ListExportButtons
+          title="Attendance summary"
+          pageKey="hr_payroll.attendance"
+          rows={attSummaryPager.filteredRows}
+          criteria={[
+            attBranchId ? `Branch: ${branchName(attBranchId)}` : '',
+            attMonth ? `Month: ${monthLabel(attMonth)}` : '',
+            attSummaryPager.query.trim() ? `Search: "${attSummaryPager.query.trim()}"` : '',
+          ].filter(Boolean).join(' · ') || undefined}
+          columns={[
+            { header: 'Employee', value: (r) => r.fullName, width: 28 },
+            { header: 'Present', value: (r) => r.present, kind: 'count', total: true },
+            { header: 'Absent', value: (r) => r.absent, kind: 'count', total: true },
+            { header: 'Paid leave', value: (r) => r.leavePaid, kind: 'count', total: true },
+            { header: 'Unpaid leave', value: (r) => r.leaveUnpaid, kind: 'count', total: true },
+            { header: 'Half days', value: (r) => r.halfDays, kind: 'count', total: true },
+            { header: 'Payable days', value: (r) => Number(r.payableDays), kind: 'decimal', total: true },
+          ]}
+        />
+        </div>
         <div style={{ overflowX: 'auto' }}>
           <div className="gv-table-wrap">
           <table className="gv-table">
@@ -1772,7 +1845,30 @@ export default function HrPage() {
           ? <p className="gv-muted">No attendance entries recorded for this branch and month yet.</p>
           : (
             <>
-            <RecordPagerBar pager={attDailyPager} noun="entries" />
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+              <div style={{ flex: '1 1 20rem', minWidth: 0 }}>
+                <RecordPagerBar pager={attDailyPager} noun="entries" />
+              </div>
+            <ListExportButtons
+              title="Attendance entries"
+              pageKey="hr_payroll.attendance"
+              rows={attDailyPager.filteredRows}
+              criteria={[
+                attBranchId ? `Branch: ${branchName(attBranchId)}` : '',
+                attMonth ? `Month: ${monthLabel(attMonth)}` : '',
+                attDailyPager.query.trim() ? `Search: "${attDailyPager.query.trim()}"` : '',
+              ].filter(Boolean).join(' · ') || undefined}
+              columns={[
+                { header: 'Employee', value: (r) => r.full_name, width: 28 },
+                { header: 'Date', value: (r) => r.att_date, kind: 'date' },
+                { header: 'Status', value: (r) => ATT_STATUSES.find((st) => st.value === r.status)?.label ?? r.status },
+                { header: 'In', value: (r) => r.in_time },
+                { header: 'Out', value: (r) => r.out_time },
+                { header: 'Note', value: (r) => r.note, width: 40 },
+                { header: 'Source', value: (r) => r.source },
+              ]}
+            />
+            </div>
             <div style={{ overflowX: 'auto' }}>
               <div className="gv-table-wrap">
               <table className="gv-table">
@@ -1884,7 +1980,21 @@ export default function HrPage() {
       <SummaryStrip items={advSummaryItems} loading={advRows === null || outstanding === null || (advShowDeleted && advDeleted === null)} />
       {outstanding !== null && outstanding.length > 0 && (
         <>
-        <RecordPagerBar pager={outstandingPager} noun="employees" />
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+          <div style={{ flex: '1 1 20rem', minWidth: 0 }}>
+            <RecordPagerBar pager={outstandingPager} noun="employees" />
+          </div>
+        <ListExportButtons
+          title="Outstanding advances"
+          pageKey="hr_payroll.advances"
+          rows={outstandingPager.filteredRows}
+          criteria={outstandingPager.query.trim() ? `Search: "${outstandingPager.query.trim()}"` : undefined}
+          columns={[
+            { header: 'Employee', value: (r) => r.full_name, width: 28 },
+            { header: 'Outstanding advance (Rs)', value: (r) => Number(r.outstanding), kind: 'money', total: true },
+          ]}
+        />
+        </div>
         <div style={{ overflowX: 'auto', marginBottom: '1rem' }}>
           <div className="gv-table-wrap">
           <table className="gv-table">
@@ -1991,7 +2101,29 @@ export default function HrPage() {
       )}
       {advShown !== null && advShown.length > 0 && (
         <>
-          <RecordPagerBar pager={advPager} noun="advances" />
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+            <div style={{ flex: '1 1 20rem', minWidth: 0 }}>
+              <RecordPagerBar pager={advPager} noun="advances" />
+            </div>
+          <ListExportButtons
+            title={advShowDeleted ? 'Deleted salary advances' : 'Existing salary advances'}
+            pageKey="hr_payroll.advances"
+            rows={advPager.filteredRows}
+            criteria={[
+              advShowDeleted ? 'Deleted records' : advStatusFilter ? `Status: ${advStatusFilter === 'posted' ? 'Posted' : 'Draft'}` : '',
+              advPager.query.trim() ? `Search: "${advPager.query.trim()}"` : '',
+            ].filter(Boolean).join(' · ') || undefined}
+            columns={[
+              { header: 'Document', value: (d) => d.company_doc_no ?? 'Draft', width: 20 },
+              { header: 'Branch serial', value: (d) => d.branch_serial_no, width: 16 },
+              { header: 'Date', value: (d) => d.doc_date, kind: 'date' },
+              { header: 'Employee', value: (d) => d.employee_name, width: 28 },
+              { header: 'Reason', value: (d) => d.reason, width: 40 },
+              { header: 'Status', value: (d) => (advShowDeleted ? 'Deleted' : d.status === 'posted' ? 'Posted' : 'Draft') },
+              { header: 'Amount (Rs)', value: (d) => Number(d.amount), kind: 'money', total: true },
+            ]}
+          />
+          </div>
           <div className="gv-table-wrap">
             <table className="gv-table" style={{ width: '100%' }}>
               <thead><tr><th>Document</th><th>Employee</th><th>Status</th><th className="gv-num">Amount (Rs)</th><th>Action</th></tr></thead>
@@ -2187,7 +2319,28 @@ export default function HrPage() {
       )}
       {bonusShown !== null && bonusShown.length > 0 && (
         <>
-          <RecordPagerBar pager={bonusPager} noun="bonuses" />
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+            <div style={{ flex: '1 1 20rem', minWidth: 0 }}>
+              <RecordPagerBar pager={bonusPager} noun="bonuses" />
+            </div>
+          <ListExportButtons
+            title={bonusShowDeleted ? 'Deleted bonuses' : 'Existing bonuses'}
+            pageKey="hr_payroll.bonuses"
+            rows={bonusPager.filteredRows}
+            criteria={[
+              bonusShowDeleted ? 'Deleted records' : '',
+              bonusPager.query.trim() ? `Search: "${bonusPager.query.trim()}"` : '',
+            ].filter(Boolean).join(' · ') || undefined}
+            columns={[
+              { header: 'Employee', value: (d) => d.employee_name, width: 28 },
+              { header: 'Occasion', value: (d) => d.occasion, width: 28 },
+              { header: 'Date', value: (d) => d.bonus_date, kind: 'date' },
+              { header: 'Status', value: (d) => (bonusShowDeleted ? 'Deleted' : d.is_posted ? 'Paid / locked' : 'Unpaid') },
+              { header: 'Amount (Rs)', value: (d) => Number(d.amount), kind: 'money', total: true },
+              { header: 'Pay mode', value: (d) => (d.pay_mode === 'immediate' ? 'Immediate' : 'With salary') },
+            ]}
+          />
+          </div>
           <div className="gv-table-wrap">
             <table className="gv-table" style={{ width: '100%' }}>
               <thead><tr><th>Employee</th><th>Status</th><th className="gv-num">Amount (Rs)</th><th>Pay mode</th><th>Action</th></tr></thead>
@@ -2312,7 +2465,31 @@ export default function HrPage() {
       )}
       {payShown !== null && payShown.length > 0 && (
         <>
-          <RecordPagerBar pager={payPager} noun="payrolls" />
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+            <div style={{ flex: '1 1 20rem', minWidth: 0 }}>
+              <RecordPagerBar pager={payPager} noun="payrolls" />
+            </div>
+          <ListExportButtons
+            title={payShowDeleted ? 'Deleted payrolls' : 'Existing payrolls'}
+            pageKey="hr_payroll.payroll"
+            rows={payPager.filteredRows}
+            criteria={[
+              payShowDeleted ? 'Deleted records' : payStatusFilter ? `Status: ${payStatusFilter === 'finalised' ? 'Finalised' : 'Draft'}` : '',
+              payPager.query.trim() ? `Search: "${payPager.query.trim()}"` : '',
+            ].filter(Boolean).join(' · ') || undefined}
+            columns={[
+              { header: 'Month', value: (d) => monthLabel(d.month), width: 18 },
+              { header: 'Branch', value: (d) => d.branch_name, width: 24 },
+              { header: 'Document', value: (d) => d.company_doc_no, width: 20 },
+              { header: 'Branch serial', value: (d) => d.branch_serial_no, width: 16 },
+              { header: 'Status', value: (d) => (payShowDeleted ? 'Deleted' : d.status === 'finalised' ? 'Finalised' : 'Draft') },
+              { header: 'Gross (Rs)', value: (d) => Number(d.total_gross), kind: 'money', total: true },
+              { header: 'Bonuses (Rs)', value: (d) => Number(d.total_bonuses), kind: 'money', total: true },
+              { header: 'Deductions (Rs)', value: (d) => Number(d.total_deductions), kind: 'money', total: true },
+              { header: 'Net (Rs)', value: (d) => Number(d.total_net), kind: 'money', total: true },
+            ]}
+          />
+          </div>
           <div className="gv-table-wrap">
             <table className="gv-table" style={{ width: '100%' }}>
               <thead><tr><th>Month</th><th>Status</th><th className="gv-num">Gross (Rs)</th><th className="gv-num">Bonuses (Rs)</th><th className="gv-num">Deductions (Rs)</th><th className="gv-num">Net (Rs)</th><th>Action</th></tr></thead>

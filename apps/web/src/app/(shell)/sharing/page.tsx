@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, getToken } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import { ListExportButtons } from '@/components/list-export-buttons';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { SummaryStrip, type SummaryItem } from '@/components/summary-strip';
 import { EmployeeGuide, focusFirstField, useEnterNextField, useExistingShortcuts } from '@/components/employee-shortcuts';
@@ -457,7 +458,28 @@ export default function SharingPage() {
       )}
       {cards && ownCards.length > 0 && (
         <>
-          <RecordPagerBar pager={ownPager} noun="designs" />
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+            <div style={{ flex: '1 1 20rem', minWidth: 0 }}>
+              <RecordPagerBar pager={ownPager} noun="designs" />
+            </div>
+          <ListExportButtons
+            title="Your company's shared designs"
+            rows={ownPager.filteredRows}
+            criteria={[
+              categoryFilter ? `Category: ${categoryFilter}` : '',
+              ownPager.query.trim() ? `Search: "${ownPager.query.trim()}"` : '',
+            ].filter(Boolean).join(' · ') || undefined}
+            columns={[
+              { header: 'Design', value: (c) => c.name, width: 32 },
+              { header: 'Source', value: (c) => (c.company_id === myCompanyId ? 'Your company' : c.source_company_name), width: 26 },
+              { header: 'Status', value: (c) => `${c.company_id === myCompanyId ? 'Shared by you' : 'Shared with you'}${c.share_watermark ? ' · Watermarked' : ''}`, width: 26 },
+              { header: 'Category', value: (c) => c.category ?? 'Uncategorised', width: 22 },
+              { header: 'Wastage', value: (c) => (c.waste == null ? null : Number(c.waste)), kind: 'decimal' },
+              { header: 'Impurity', value: (c) => (c.impurity == null ? null : Number(c.impurity)), kind: 'decimal' },
+              { header: 'Labour /g (Rs)', value: (c) => (c.per_gram_lab == null ? null : Number(c.per_gram_lab)), kind: 'money' },
+            ]}
+          />
+          </div>
           {cardTable(ownPager.pageRows, true)}
         </>
       )}
@@ -470,7 +492,28 @@ export default function SharingPage() {
       )}
       {cards && crossCards.length > 0 && (
         <>
-          <RecordPagerBar pager={crossPager} noun="designs" />
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+            <div style={{ flex: '1 1 20rem', minWidth: 0 }}>
+              <RecordPagerBar pager={crossPager} noun="designs" />
+            </div>
+          <ListExportButtons
+            title="Designs from other companies"
+            rows={crossPager.filteredRows}
+            criteria={[
+              categoryFilter ? `Category: ${categoryFilter}` : '',
+              crossPager.query.trim() ? `Search: "${crossPager.query.trim()}"` : '',
+            ].filter(Boolean).join(' · ') || undefined}
+            columns={[
+              { header: 'Design', value: (c) => c.name, width: 32 },
+              { header: 'Source', value: (c) => (c.company_id === myCompanyId ? 'Your company' : c.source_company_name), width: 26 },
+              { header: 'Status', value: (c) => `${c.company_id === myCompanyId ? 'Shared by you' : 'Shared with you'}${c.share_watermark ? ' · Watermarked' : ''}`, width: 26 },
+              { header: 'Category', value: (c) => c.category ?? 'Uncategorised', width: 22 },
+              { header: 'Wastage', value: (c) => (c.waste == null ? null : Number(c.waste)), kind: 'decimal' },
+              { header: 'Impurity', value: (c) => (c.impurity == null ? null : Number(c.impurity)), kind: 'decimal' },
+              { header: 'Labour /g (Rs)', value: (c) => (c.per_gram_lab == null ? null : Number(c.per_gram_lab)), kind: 'money' },
+            ]}
+          />
+          </div>
           {cardTable(crossPager.pageRows, false)}
         </>
       )}

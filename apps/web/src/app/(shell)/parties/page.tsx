@@ -4,6 +4,7 @@ import { api } from '@/lib/api';
 import { focusField, formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
 import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import { ListExportButtons } from '@/components/list-export-buttons';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { SummaryStrip } from '@/components/summary-strip';
 import {
@@ -63,7 +64,7 @@ export default function PartiesPage() {
 
   const load = useCallback(async (del = false) => {
     try {
-      const data = await api<Party[]>(`/parties?limit=500${del ? '&deleted=1' : ''}`);
+      const data = await api<Party[]>(`/parties?limit=10000${del ? '&deleted=1' : ''}`);
       setRows(data);
       if (!del) setLiveRows(data);
       // True totals for the summary strip; failure leaves the
@@ -364,7 +365,25 @@ export default function PartiesPage() {
       {rows && rows.length === 0 && <ListEmpty>{showDeleted ? 'No deleted parties.' : 'No parties found.'}</ListEmpty>}
       {rows && rows.length > 0 && (
         <>
+<div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+        <div style={{ flex: '1 1 20rem', minWidth: 0 }}>
         <RecordPagerBar pager={pager} noun="parties" />
+        </div>
+        <ListExportButtons
+          title={showDeleted ? 'Deleted parties' : 'Existing parties'}
+          pageKey="party_accounts"
+          rows={pager.filteredRows}
+          criteria={[pager.query.trim() ? `Search: "${pager.query.trim()}"` : '', showDeleted ? 'Deleted records' : ''].filter(Boolean).join(' · ') || undefined}
+          columns={[
+            { header: 'Party', value: (p) => p.name, width: 28 },
+            { header: 'Mobile', value: (p) => p.mobile, width: 18 },
+            { header: 'CNIC', value: (p) => p.cnic, width: 20 },
+            { header: 'Roles', value: (p) => (showDeleted ? 'Deleted' : roles(p)), width: 30 },
+            { header: 'Gold balance (g)', value: (p) => Number(p.gold_balance), kind: 'gold', total: true },
+            { header: 'Amount balance (Rs)', value: (p) => Number(p.amount_balance), kind: 'money', total: true },
+          ]}
+        />
+        </div>
         <div className="gv-table-wrap">
         <table className="gv-table" style={{ width: '100%' }}>
           <thead><tr><th>Party</th><th>Roles</th><th className="gv-num">Gold balance (g)</th><th className="gv-num">Amount balance (Rs)</th><th>Action</th></tr></thead>

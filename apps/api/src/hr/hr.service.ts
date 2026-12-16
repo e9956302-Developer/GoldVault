@@ -255,7 +255,7 @@ export class HrService {
         employees_with_salary: withSalary.length,
         employees_without_salary: rows.length - withSalary.length,
         total_monthly_burden: total,
-        average_salary: withSalary.length ? dRound(dDiv(total, String(withSalary.length), 6), 2) : null,
+        average_salary: withSalary.length ? dRound(dDiv(total, String(withSalary.length), 6), 0) : null,
       };
       let out = rows;
       if (filter.search?.trim()) {
@@ -410,8 +410,8 @@ export class HrService {
         }
         const oldSalary = String(e.base_salary);
         const increase = dto.mode === 'percent'
-          ? dRound(dDiv(dMul(oldSalary, dto.value, 6), '100', 6), 2)
-          : dRound(dto.value, 2);
+          ? dRound(dDiv(dMul(oldSalary, dto.value, 6), '100', 6), 0)
+          : dRound(dto.value, 0);
         const newSalary = dAdd(oldSalary, increase, MONEY_SCALE);
         const conflict = await this.paidMonthConflict(client, user, e.id, dto.effectiveFrom);
         if (conflict) conflicts.push({ ...conflict, full_name: e.full_name });
@@ -691,7 +691,7 @@ export class HrService {
             AND ($1::uuid IS NULL OR d.branch_id = $1)
             AND ($2::uuid IS NULL OR d.employee_id = $2)
             AND ($3::text IS NULL OR d.status = $3)
-          ORDER BY d.created_at DESC LIMIT 100`,
+          ORDER BY d.created_at DESC LIMIT 10000`,
         [filter.branchId ?? null, filter.employeeId ?? null, filter.status ?? null, !!filter.deleted, user.companyId]);
       return res.rows;
     });
@@ -824,7 +824,7 @@ export class HrService {
             AND ($3::boolean AND b.deleted_at IS NOT NULL OR NOT $3::boolean AND b.deleted_at IS NULL)
             AND ($1::uuid IS NULL OR b.branch_id = $1)
             AND ($2::uuid IS NULL OR b.employee_id = $2)
-          ORDER BY b.bonus_date DESC, b.created_at DESC LIMIT 100`,
+          ORDER BY b.bonus_date DESC, b.created_at DESC LIMIT 10000`,
         [filter.branchId ?? null, filter.employeeId ?? null, !!filter.deleted, user.companyId]);
       return res.rows;
     });

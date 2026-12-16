@@ -2,6 +2,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
+import { ListExportButtons } from '@/components/list-export-buttons';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, type StripKey } from '@/components/shortcut-strip';
 import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
@@ -869,7 +870,30 @@ export default function TransfersPage() {
       )}
       {shownDocs !== null && shownDocs.length > 0 && (
         <>
-          <RecordPagerBar pager={docsPager} noun="transfers" />
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem 0.75rem', alignItems: 'center' }}>
+            <div style={{ flex: '1 1 16rem', minWidth: 0 }}>
+              <RecordPagerBar pager={docsPager} noun="transfers" />
+            </div>
+            <ListExportButtons
+              title={showDeleted ? 'Deleted inter-branch transfers' : 'Existing inter-branch transfers'}
+              pageKey="inter_branch_transfer"
+              rows={docsPager.filteredRows}
+              criteria={[
+                docsPager.query.trim() && `Search: "${docsPager.query.trim()}"`,
+                !showDeleted && statusFilter && `Status: ${TR_STATUS[statusFilter] ?? statusFilter}`,
+                showDeleted && 'Deleted records',
+              ].filter(Boolean).join(' · ') || undefined}
+              columns={[
+                { header: 'Document', value: (d) => d.company_doc_no ?? 'Draft', width: 18 },
+                { header: 'Branch Serial', value: (d) => d.branch_serial_no, width: 16 },
+                { header: 'Date', value: (d) => d.doc_date, kind: 'date', width: 13 },
+                { header: 'From', value: (d) => d.from_branch_name, width: 24 },
+                { header: 'To', value: (d) => d.to_branch_name, width: 24 },
+                { header: 'Status', value: (d) => showDeleted ? 'Deleted' : d.is_return ? 'Return' : (TR_STATUS[d.status] ?? d.status), width: 15 },
+                { header: 'Lines', value: (d) => Number(d.line_count), kind: 'count', total: true, width: 10 },
+              ]}
+            />
+          </div>
           <div className="gv-table-wrap">
             <table className="gv-table" style={{ width: '100%' }}>
               <thead>
@@ -1242,7 +1266,32 @@ export default function TransfersPage() {
       )}
       {shownCt !== null && shownCt.length > 0 && (
         <>
-          <RecordPagerBar pager={ctPager} noun="transfers" />
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem 0.75rem', alignItems: 'center' }}>
+            <div style={{ flex: '1 1 16rem', minWidth: 0 }}>
+              <RecordPagerBar pager={ctPager} noun="transfers" />
+            </div>
+            <ListExportButtons
+              title={ctShowDeleted ? 'Deleted counter transfers' : 'Existing counter transfers'}
+              pageKey="inter_branch_transfer"
+              rows={ctPager.filteredRows}
+              criteria={[
+                ctPager.query.trim() && `Search: "${ctPager.query.trim()}"`,
+                !ctShowDeleted && ctStatusFilter && `Status: ${ctStatusFilter === 'draft' ? 'Draft' : 'Posted'}`,
+                ctShowDeleted && 'Deleted records',
+              ].filter(Boolean).join(' · ') || undefined}
+              columns={[
+                { header: 'Document', value: (d) => d.company_doc_no ?? 'Draft', width: 18 },
+                { header: 'Branch Serial', value: (d) => d.branch_serial_no, width: 16 },
+                { header: 'Date', value: (d) => d.doc_date, kind: 'date', width: 13 },
+                { header: 'Type', value: (d) => d.corrects_document_id ? 'Transfer back' : null, width: 16 },
+                { header: 'From counter', value: (d) => d.from_counter_name, width: 24 },
+                { header: 'To counter', value: (d) => d.to_counter_name, width: 24 },
+                { header: 'Status', value: (d) => ctShowDeleted ? 'Deleted' : d.status === 'posted' ? 'Posted' : 'Draft', width: 13 },
+                { header: 'Gold (g)', value: (d) => d.gold_weight, kind: 'gold', total: true, width: 15 },
+                { header: 'Cash (Rs)', value: (d) => d.cash_amount, kind: 'money', total: true, width: 16 },
+              ]}
+            />
+          </div>
           <div className="gv-table-wrap">
             <table className="gv-table" style={{ width: '100%' }}>
               <thead>

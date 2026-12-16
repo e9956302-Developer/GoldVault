@@ -3,6 +3,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { api } from '@/lib/api';
 import { adoptVisitFromQuery } from '@/components/visit-bar';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import { ListExportButtons } from '@/components/list-export-buttons';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
 import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
@@ -1143,7 +1144,30 @@ export default function JewelleryOrderPage() {
         )}
         {shownDocs !== null && shownDocs.length > 0 && (
           <>
-            <RecordPagerBar pager={docsPager} noun="documents" />
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem 0.75rem', alignItems: 'center' }}>
+              <div style={{ flex: '1 1 16rem', minWidth: 0 }}>
+                <RecordPagerBar pager={docsPager} noun="documents" />
+              </div>
+              <ListExportButtons
+                title={showDeleted ? 'Deleted Jewellery Order documents' : 'Existing Jewellery Order documents'}
+                pageKey="jewellery_order"
+                rows={docsPager.filteredRows}
+                criteria={[
+                  docsPager.query.trim() && `Search: "${docsPager.query.trim()}"`,
+                  !showDeleted && statusFilter && `Status: ${statusFilter === 'draft' ? 'Draft' : 'Posted'}`,
+                  showDeleted && 'Deleted records',
+                ].filter(Boolean).join(' · ') || undefined}
+                columns={[
+                  { header: 'Document', value: (d) => d.company_doc_no ?? 'Draft', width: 18 },
+                  { header: 'Branch Serial', value: (d) => d.branch_serial_no, width: 16 },
+                  { header: 'Date', value: (d) => d.doc_date, kind: 'date', width: 13 },
+                  { header: 'Party', value: (d) => d.party_name, width: 26 },
+                  { header: 'Status', value: (d) => showDeleted ? 'Deleted' : d.is_return ? 'Return' : d.status === 'posted' ? 'Posted' : 'Draft', width: 13 },
+                  { header: 'Bill (Rs)', value: (d) => d.total_bill, kind: 'money', total: true, width: 16 },
+                  { header: 'Remaining (Rs)', value: (d) => d.remaining_amount, kind: 'money', total: true, width: 17 },
+                ]}
+              />
+            </div>
             <div className="gv-table-wrap">
               <table className="gv-table" style={{ width: '100%' }}>
                 <thead>

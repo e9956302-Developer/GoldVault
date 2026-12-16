@@ -3,6 +3,7 @@ import { ShortcutGuide } from '../page-shortcuts';
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import { ListExportButtons } from '@/components/list-export-buttons';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
   ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsDialog,
@@ -482,7 +483,27 @@ export default function AdminOwnerAccountsPage() {
           )}
           {shownOwners !== null && filteredRows.length > 0 && (
             <>
-              <RecordPagerBar pager={pager} noun="Owner accounts" />
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem 0.75rem', alignItems: 'center' }}>
+                <div style={{ flex: '1 1 16rem', minWidth: 0 }}>
+                  <RecordPagerBar pager={pager} noun="Owner accounts" />
+                </div>
+                <ListExportButtons
+                  title={showDeleted ? 'Deleted Owner Accounts' : 'Existing Owner Accounts'}
+                  rows={pager.filteredRows}
+                  criteria={[
+                    pager.query && `Search: "${pager.query}"`,
+                    filterCompanyId && `Company: ${companies.find((c) => c.id === filterCompanyId)?.name ?? filterCompanyId}`,
+                    !showDeleted && statusFilter !== 'all' && `Status: ${statusFilter === 'active' ? 'Active' : 'Inactive'}`,
+                  ].filter(Boolean).join(' · ') || undefined}
+                  columns={[
+                    { header: 'Owner', value: (o) => (o.email ? `${o.name} (${o.email})` : o.name), width: 36 },
+                    { header: 'Company', value: (o) => o.companyName, width: 28 },
+                    { header: 'Status', value: (o) => `${o.deletedAt ? 'Deleted' : o.isActive ? 'Active' : 'Inactive'} · ${o.totpEnrolled ? 'Authenticator enrolled' : 'Authenticator not enrolled'}`, width: 36 },
+                    { header: 'Last login', value: (o) => o.lastLoginAt ?? 'Never', kind: 'date', width: 16 },
+                    { header: 'Created', value: (o) => o.createdAt, kind: 'date', width: 16 },
+                  ]}
+                />
+              </div>
               <div className="gv-table-wrap">
                 <table className="gv-table" style={{ width: '100%' }}>
                   <thead>

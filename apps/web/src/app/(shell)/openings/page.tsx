@@ -4,6 +4,7 @@ import { api } from '@/lib/api';
 import { focusField, formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
 import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import { ListExportButtons } from '@/components/list-export-buttons';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { SummaryStrip } from '@/components/summary-strip';
 import {
@@ -281,7 +282,27 @@ export default function OpeningsPage() {
 
           {branches!.length > 1 && (
             <div style={{ overflowX: 'auto', marginBottom: '1.25rem' }}>
-              <RecordPagerBar pager={branchPager} noun="branches" />
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+                <div style={{ flex: '1 1 20rem', minWidth: 0 }}>
+                  <RecordPagerBar pager={branchPager} noun="branches" />
+                </div>
+                <ListExportButtons
+                  title="Branch opening status"
+                  rows={branchPager.filteredRows}
+                  criteria={branchPager.query.trim() ? `Search: "${branchPager.query.trim()}"` : undefined}
+                  columns={[
+                    { header: 'Branch', value: (b) => b.name, width: 28 },
+                    { header: 'Code', value: (b) => b.code, width: 14 },
+                    { header: 'Opening Balances posted?', value: (b) => (allBal.some((d) => d.branch_id === b.id && d.status === 'posted') ? 'Yes' : 'No'), width: 24 },
+                    { header: 'Opening Stock posted?', value: (b) => (allStock.some((d) => d.branch_id === b.id && d.status === 'posted') ? 'Yes' : 'No'), width: 24 },
+                    { header: 'State', value: (b) => {
+                      const ob = allBal.some((d) => d.branch_id === b.id && d.status === 'posted');
+                      const os = allStock.some((d) => d.branch_id === b.id && d.status === 'posted');
+                      return ob && os ? 'Opened' : ob || os ? 'Partially opened' : 'Not opened';
+                    }, width: 20 },
+                  ]}
+                />
+              </div>
               <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead><tr><th>Branch</th><th>Opening Balances posted?</th><th>Opening Stock posted?</th><th>State</th></tr></thead>
@@ -787,7 +808,30 @@ function BalanceSection(props: SectionShared & {
           )}
           {shownDocs !== null && shownDocs.length > 0 && (
             <>
-              <RecordPagerBar pager={pager} noun="documents" />
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+                <div style={{ flex: '1 1 20rem', minWidth: 0 }}>
+                  <RecordPagerBar pager={pager} noun="documents" />
+                </div>
+                <ListExportButtons
+                  title={props.showDeleted ? 'Deleted Opening Balances (OB)' : 'Opening Balances (OB)'}
+                  pageKey="expenses"
+                  rows={pager.filteredRows}
+                  criteria={[
+                    `Branch: ${branch.name} (${branch.code})`,
+                    props.showDeleted ? 'Deleted records' : '',
+                    pager.query.trim() ? `Search: "${pager.query.trim()}"` : '',
+                  ].filter(Boolean).join(' · ')}
+                  columns={[
+                    { header: 'Document', value: (d) => d.company_doc_no ?? 'Draft', width: 20 },
+                    { header: 'Branch serial', value: (d) => d.branch_serial_no, width: 16 },
+                    { header: 'As-of date', value: (d) => d.as_of_date, kind: 'date' },
+                    { header: 'Status', value: (d) => (d.deleted_at ? 'Deleted' : `${d.status === 'posted' ? 'Posted' : 'Draft'}${d.is_adjustment ? ' · Adjustment' : ''}`), width: 22 },
+                    { header: 'Lines', value: (d) => Number(d.line_count), kind: 'count', total: true },
+                    { header: 'Gold (g)', value: (d) => Number(d.total_gold ?? 0), kind: 'gold', total: true },
+                    { header: 'Amount (Rs)', value: (d) => Number(d.total_amount ?? 0), kind: 'money', total: true },
+                  ]}
+                />
+              </div>
               <div className="gv-table-wrap">
               <table className="gv-table" style={{ width: '100%' }}>
                 <thead><tr><th>Document</th><th>Status</th><th className="gv-num">Lines</th><th className="gv-num">Gold (g)</th><th className="gv-num">Amount (Rs)</th><th>Action</th></tr></thead>
@@ -1359,7 +1403,30 @@ function StockSection(props: SectionShared & {
           )}
           {shownDocs !== null && shownDocs.length > 0 && (
             <>
-              <RecordPagerBar pager={pager} noun="documents" />
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+                <div style={{ flex: '1 1 20rem', minWidth: 0 }}>
+                  <RecordPagerBar pager={pager} noun="documents" />
+                </div>
+                <ListExportButtons
+                  title={props.showDeleted ? 'Deleted Opening Stock (OS)' : 'Opening Stock (OS)'}
+                  pageKey="expenses"
+                  rows={pager.filteredRows}
+                  criteria={[
+                    `Branch: ${branch.name} (${branch.code})`,
+                    props.showDeleted ? 'Deleted records' : '',
+                    pager.query.trim() ? `Search: "${pager.query.trim()}"` : '',
+                  ].filter(Boolean).join(' · ')}
+                  columns={[
+                    { header: 'Document', value: (d) => d.company_doc_no ?? 'Draft', width: 20 },
+                    { header: 'Branch serial', value: (d) => d.branch_serial_no, width: 16 },
+                    { header: 'As-of date', value: (d) => d.as_of_date, kind: 'date' },
+                    { header: 'Status', value: (d) => (d.deleted_at ? 'Deleted' : `${d.status === 'posted' ? 'Posted' : 'Draft'}${d.is_adjustment ? ' · Adjustment' : ''}`), width: 22 },
+                    { header: 'Lines', value: (d) => Number(d.line_count), kind: 'count', total: true },
+                    { header: 'Qty', value: (d) => Number(d.total_qty ?? 0), kind: 'decimal', total: true },
+                    { header: 'Weight (g)', value: (d) => Number(d.total_weight ?? 0), kind: 'gold', total: true },
+                  ]}
+                />
+              </div>
               <div className="gv-table-wrap">
               <table className="gv-table" style={{ width: '100%' }}>
                 <thead><tr><th>Document</th><th>Status</th><th className="gv-num">Lines</th><th className="gv-num">Qty</th><th className="gv-num">Weight (g)</th><th>Action</th></tr></thead>

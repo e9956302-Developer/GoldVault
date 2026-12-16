@@ -3,6 +3,7 @@ import { ShortcutGuide } from '../page-shortcuts';
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api, getToken } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import { ListExportButtons, type ListColumn } from '@/components/list-export-buttons';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
   ActionButton, ConfirmAction, DetailsDialog,
@@ -467,6 +468,14 @@ export default function AdminPaymentsPage() {
     </div>
   );
 
+  const paymentColumns: ListColumn<PaymentRow>[] = [
+    { header: 'Payment', value: (p) => `Invoice ${p.invoice_no} — ${p.company_name}${p.branch_name ? ` · ${p.branch_name}` : ''}`, width: 40 },
+    { header: 'Status', value: (p) => `${p.status.charAt(0).toUpperCase() + p.status.slice(1)}${p.is_reversal ? ' (reversal)' : ''}`, width: 18 },
+    { header: 'Amount', value: (p) => Number(p.amount), kind: 'money', total: true, width: 16 },
+    { header: 'Method', value: (p) => `${methodLabel(p.method)}${p.reference ? ` — ${p.reference}` : ''}`, width: 28 },
+    { header: 'Paid on', value: (p) => p.paid_on, kind: 'date', width: 16 },
+  ];
+
   const paymentHead = (
     <thead>
       <tr><th>Payment</th><th>Status</th><th>Amount</th><th>Method</th><th>Paid on</th><th>Action</th></tr>
@@ -563,7 +572,20 @@ export default function AdminPaymentsPage() {
       {queue && queue.length === 0 && <ListEmpty>No payments are waiting for verification.</ListEmpty>}
       {queue && queue.length > 0 && (
         <>
-        <RecordPagerBar pager={queuePager} noun="payments in queue" />
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem 0.75rem', alignItems: 'center' }}>
+          <div style={{ flex: '1 1 16rem', minWidth: 0 }}>
+            <RecordPagerBar pager={queuePager} noun="payments in queue" />
+          </div>
+          <ListExportButtons
+            title="Payments — Approval Queue"
+            rows={queuePager.filteredRows}
+            criteria={[
+              'Status: Pending',
+              queuePager.query && `Search: "${queuePager.query}"`,
+            ].filter(Boolean).join(' · ') || undefined}
+            columns={paymentColumns}
+          />
+        </div>
         <div className="gv-table-wrap">
           <table className="gv-table" style={{ width: '100%' }}>
             {paymentHead}
@@ -715,7 +737,24 @@ export default function AdminPaymentsPage() {
       {ledger && ledger.length === 0 && <ListEmpty>No payments match these filters.</ListEmpty>}
       {ledger && ledger.length > 0 && (
         <>
-        <RecordPagerBar pager={ledgerPager} noun="payments" />
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem 0.75rem', alignItems: 'center' }}>
+          <div style={{ flex: '1 1 16rem', minWidth: 0 }}>
+            <RecordPagerBar pager={ledgerPager} noun="payments" />
+          </div>
+          <ListExportButtons
+            title="Payment Ledger"
+            rows={ledgerPager.filteredRows}
+            criteria={[
+              ledgerPager.query && `Search: "${ledgerPager.query}"`,
+              fCompanyId && `Company: ${companies.find((c) => c.id === fCompanyId)?.name ?? fCompanyId}`,
+              fStatus && `Status: ${fStatus.charAt(0).toUpperCase() + fStatus.slice(1)}`,
+              fMethod && `Method: ${methodLabel(fMethod)}`,
+              fFrom && `Paid from: ${fFrom}`,
+              fTo && `Paid to: ${fTo}`,
+            ].filter(Boolean).join(' · ') || undefined}
+            columns={paymentColumns}
+          />
+        </div>
         <div className="gv-table-wrap">
           <table className="gv-table" style={{ width: '100%' }}>
             {paymentHead}

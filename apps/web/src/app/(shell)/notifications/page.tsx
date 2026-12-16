@@ -5,12 +5,13 @@
 // Record-list pattern: universal search pager above a gv-table,
 // vertical colourful action stack, soft delete + Show-deleted
 // restore, confirmations in the shared pop-up (Rule 14). Rows are
-// fetched at limit=200 and searched/paged client-side; the
+// fetched in full and searched/paged client-side; the
 // All/Unread and type filters are server-side query parameters.
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import { ListExportButtons } from '@/components/list-export-buttons';
 import {
   ActionButton, ActionStack, ConfirmAction, DeletedBadge,
   InlineDeleteConfirm,
@@ -42,7 +43,7 @@ export default function NotificationsPage() {
   );
 
   const load = useCallback(async () => {
-    const params = new URLSearchParams({ limit: '200' });
+    const params = new URLSearchParams({ limit: '10000' });
     if (showDeleted) params.set('deleted', '1');
     if (!showDeleted && stateFilter === 'unread') params.set('unread', '1');
     if (typeFilter) params.set('type', typeFilter);
@@ -185,7 +186,28 @@ export default function NotificationsPage() {
         )}
         {rows !== null && rows.length > 0 && (
           <>
-            <RecordPagerBar pager={pager} noun="notifications" />
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+              <div style={{ flex: '1 1 20rem', minWidth: 0 }}>
+                <RecordPagerBar pager={pager} noun="notifications" />
+              </div>
+              <ListExportButtons
+                title={showDeleted ? 'Deleted notifications' : 'Existing notifications'}
+                rows={pager.filteredRows}
+                criteria={[
+                  pager.query.trim() ? `Search: "${pager.query.trim()}"` : '',
+                  showDeleted ? 'Deleted records' : stateFilter === 'unread' ? 'State: Unread' : '',
+                  typeFilter ? `Type: ${typeLabel(typeFilter)}` : '',
+                ].filter(Boolean).join(' · ') || undefined}
+                columns={[
+                  { header: 'Notification', value: (n) => n.title, width: 36 },
+                  { header: 'Message', value: (n) => n.body, width: 60 },
+                  { header: 'Tone', value: (n) => toneWord(n.tone) },
+                  { header: 'Type', value: (n) => typeLabel(n.type_key), width: 24 },
+                  { header: 'When', value: (n) => n.created_at, kind: 'date' },
+                  { header: 'State', value: (n) => (showDeleted ? 'Deleted' : n.read_at ? 'Read' : 'Unread') },
+                ]}
+              />
+            </div>
             <div className="gv-table-wrap">
               <table className="gv-table" style={{ width: '100%' }}>
                 <thead>

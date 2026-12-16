@@ -326,7 +326,7 @@ export class MeltingService {
           WHERE d.company_id = $4
             AND ($3::boolean AND d.deleted_at IS NOT NULL OR NOT $3::boolean AND d.deleted_at IS NULL)
             AND ($1::uuid IS NULL OR d.branch_id = $1) AND ($2::text IS NULL OR d.status = $2)
-          ORDER BY d.created_at DESC LIMIT 100`,
+          ORDER BY d.created_at DESC LIMIT 10000`,
         [filter.branchId ?? null, filter.status ?? null, !!filter.deleted, user.companyId]);
       return res.rows.map((r: any) => ({
         ...r,

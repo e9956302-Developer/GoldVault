@@ -3,6 +3,7 @@ import { ShortcutGuide } from '../page-shortcuts';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import { ListExportButtons } from '@/components/list-export-buttons';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
   ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsDialog,
@@ -574,7 +575,28 @@ export default function AdminBranchesPage() {
           )}
           {shownBranches !== null && filteredBranches.length > 0 && (
             <>
-              <RecordPagerBar pager={pager} noun="branches" />
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem 0.75rem', alignItems: 'center' }}>
+                <div style={{ flex: '1 1 16rem', minWidth: 0 }}>
+                  <RecordPagerBar pager={pager} noun="branches" />
+                </div>
+                <ListExportButtons
+                  title={showDeleted ? 'Deleted Branches' : 'Existing Branches'}
+                  rows={pager.filteredRows}
+                  criteria={[
+                    pager.query && `Search: "${pager.query}"`,
+                    filterCompany && `Company: ${filterCompany.name}`,
+                    summaryFilter !== 'all' && `Filter: ${summaryFilter === 'active' ? 'Active subscriptions' : summaryFilter === 'expiring' ? 'Expiring ≤7 days' : summaryFilter === 'suspendedExpired' ? 'Suspended / expired' : 'No plan'}`,
+                  ].filter(Boolean).join(' · ') || undefined}
+                  columns={[
+                    { header: 'Branch', value: (b) => `${b.name} (${b.code})`, width: 30 },
+                    { header: 'Company', value: (b) => b.companyName, width: 28 },
+                    { header: 'Plan', value: (b) => (b.subscription ? `${b.subscription.planName ?? 'Plan'}${b.subscription.price !== null ? ` (Rs ${b.subscription.price}${b.subscription.durationMonths ? ` / ${b.subscription.durationMonths} month(s)` : ''})` : ''}` : 'No plan'), width: 30 },
+                    { header: 'Status', value: (b) => (b.deletedAt ? 'Deleted' : `${b.subscription?.status ?? 'none'} · ${b.isActive ? 'Active' : 'Inactive'} · ${b.isOpened ? 'Opened' : 'Not opened'}`), width: 30 },
+                    { header: 'Period end', value: (b) => b.subscription?.periodEnd ?? null, kind: 'date', width: 16 },
+                    { header: 'Counters', value: (b) => b.counterCount, kind: 'count', total: true, width: 14 },
+                  ]}
+                />
+              </div>
               <div className="gv-table-wrap">
                 <table className="gv-table" style={{ width: '100%' }}>
                   <thead>

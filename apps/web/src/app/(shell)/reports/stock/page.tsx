@@ -9,6 +9,7 @@ import {
   useBranches,
   useReportMessages, ReportMessages, useReportGrant, ReportGate, useReportShortcuts,
 } from '../shared';
+import { ListExportButtons } from '@/components/list-export-buttons';
 import { VaultWheel } from '@/components/vault-wheel';
 
 // Stock Report page (split from /reports, 15 Dec 2026). Summary
@@ -50,6 +51,20 @@ export default function StockReportPage() {
 
   const pager = useRecordPager(rows, (r) => r.product_name);
   const transitPager = useRecordPager(transit, (r) => r.product_name);
+  const loadedBranch = branches.find((b) => b.id === stock?.branchId);
+  const criteria = [
+    loadedBranch ? `Branch: ${loadedBranch.code ? `${loadedBranch.code} - ${loadedBranch.name}` : loadedBranch.name}` : '',
+    pager.query.trim() ? `Search: "${pager.query.trim()}"` : '',
+  ].filter(Boolean).join(' \u00b7 ') || undefined;
+  const transitCriteria = [
+    'All branches',
+    transitPager.query.trim() ? `Search: "${transitPager.query.trim()}"` : '',
+  ].filter(Boolean).join(' \u00b7 ');
+  const stockColumns = [
+    { header: 'Product', value: (r: StockResult['stock'][number]) => r.product_name },
+    { header: 'Qty', value: (r: StockResult['stock'][number]) => r.qty, kind: 'decimal' as const, total: true },
+    { header: 'Weight (g)', value: (r: StockResult['stock'][number]) => r.weight, kind: 'gold' as const, total: true },
+  ];
 
   useReportShortcuts({ hasSearch: rows.length > 0 || transit.length > 0 });
 
@@ -88,6 +103,15 @@ export default function StockReportPage() {
         {stock && rows.length === 0 && <p className="gv-muted">No stock recorded for this branch.</p>}
         {rows.length > 0 && (
           <>
+<div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', justifyContent: 'flex-end', marginBottom: '0.5rem' }}>
+              <ListExportButtons
+                title="Stock Report"
+                pageKey="reports.stock_report"
+                rows={pager.filteredRows}
+                criteria={criteria}
+                columns={stockColumns}
+              />
+            </div>
             <RecordPagerBar pager={pager} noun="products" />
             <div className="gv-table-wrap">
               <table className="gv-table" style={{ width: '100%' }}>
@@ -109,6 +133,15 @@ export default function StockReportPage() {
         {transit.length > 0 && (
           <>
             <h4 style={{ marginBottom: '0.25rem' }}>In transit (all branches)</h4>
+<div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', justifyContent: 'flex-end', marginBottom: '0.5rem' }}>
+              <ListExportButtons
+                title="Stock Report — In Transit (All Branches)"
+                pageKey="reports.stock_report"
+                rows={transitPager.filteredRows}
+                criteria={transitCriteria}
+                columns={stockColumns}
+              />
+            </div>
             <RecordPagerBar pager={transitPager} noun="products" />
             <div className="gv-table-wrap">
               <table className="gv-table" style={{ width: '100%' }}>

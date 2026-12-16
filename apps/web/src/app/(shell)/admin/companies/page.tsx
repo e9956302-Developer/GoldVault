@@ -3,6 +3,7 @@ import { ShortcutGuide } from '../page-shortcuts';
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import { ListExportButtons } from '@/components/list-export-buttons';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import {
   ACTION_REGISTRY, ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsDialog,
@@ -695,7 +696,25 @@ export default function AdminCompaniesPage() {
       )}
       {shownCompanies !== null && filteredCompanies.length > 0 && (
         <>
-          <RecordPagerBar pager={pager} noun="companies" />
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem 0.75rem', alignItems: 'center' }}>
+            <div style={{ flex: '1 1 16rem', minWidth: 0 }}>
+              <RecordPagerBar pager={pager} noun="companies" />
+            </div>
+            <ListExportButtons
+              title={showDeleted ? 'Deleted Companies' : 'Existing Companies'}
+              rows={pager.filteredRows}
+              criteria={[
+                pager.query && `Search: "${pager.query}"`,
+                statusFilter !== 'all' && `Filter: ${statusFilter === 'active' ? 'Active' : statusFilter === 'suspended' ? 'Suspended' : 'Trial ending ≤7 days'}`,
+              ].filter(Boolean).join(' · ') || undefined}
+              columns={[
+                { header: 'Company', value: (c) => c.name, width: 34 },
+                { header: 'Status', value: (c) => (c.deleted_at ? 'Deleted' : c.status === 'blocked' ? 'Inactive' : c.status.charAt(0).toUpperCase() + c.status.slice(1)), width: 16 },
+                { header: 'Branches', value: (c) => Number(c.branch_count), kind: 'count', total: true, width: 14 },
+                { header: 'Created', value: (c) => c.created_at, kind: 'date', width: 16 },
+              ]}
+            />
+          </div>
           <div className="gv-table-wrap">
             <table className="gv-table" style={{ width: '100%' }}>
               <thead>
@@ -846,6 +865,20 @@ export default function AdminCompaniesPage() {
                         </div>
                         {detail.branches.length === 0 && <p className="gv-muted">No branches.</p>}
                         {detail.branches.length > 0 && (
+                          <>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', justifyContent: 'flex-end', margin: '0.25rem 0' }}>
+                            <ListExportButtons
+                              title={`${detail.company.name} — Branches & their subscriptions`}
+                              rows={detail.branches}
+                              criteria={`Company: ${detail.company.name}`}
+                              columns={[
+                                { header: 'Branch', value: (b) => `${b.name} (${b.code})`, width: 30 },
+                                { header: 'Plan', value: (b) => (b.subscription ? (b.subscription.plan_name ?? 'Plan') : 'No plan'), width: 24 },
+                                { header: 'Status', value: (b) => `${b.subscription?.status ?? 'none'} · ${b.is_active ? 'Active' : 'Inactive'} · ${b.is_opened ? 'Opened' : 'Not opened'}`, width: 30 },
+                                { header: 'Period end', value: (b) => b.subscription?.current_period_end ?? null, kind: 'date', width: 16 },
+                              ]}
+                            />
+                          </div>
                           <div className="gv-table-wrap">
                             <table className="gv-table" style={{ width: '100%' }}>
                               <thead>
@@ -874,11 +907,29 @@ export default function AdminCompaniesPage() {
                               </tbody>
                             </table>
                           </div>
+                          </>
                         )}
 
                         <h4 style={{ margin: '1rem 0 0.25rem' }}>Invoices &amp; payments</h4>
                         {(!detail.invoices || detail.invoices.length === 0) && <p className="gv-muted">No invoices.</p>}
                         {detail.invoices && detail.invoices.length > 0 && (
+                          <>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', justifyContent: 'flex-end', margin: '0.25rem 0' }}>
+                            <ListExportButtons
+                              title={`${detail.company.name} — Invoices & payments`}
+                              rows={detail.invoices}
+                              criteria={`Company: ${detail.company.name}`}
+                              columns={[
+                                { header: 'Invoice', value: (inv) => inv.invoice_no, width: 18 },
+                                { header: 'Branch', value: (inv) => inv.branch_name ?? 'Company-level', width: 26 },
+                                { header: 'Plan', value: (inv) => inv.plan_name, width: 24 },
+                                { header: 'Status', value: (inv) => inv.status, width: 16 },
+                                { header: 'Amount', value: (inv) => Number(inv.amount) + Number(inv.adjustment), kind: 'money', total: true, width: 16 },
+                                { header: 'Outstanding', value: (inv) => Number(inv.outstanding), kind: 'money', total: true, width: 16 },
+                                { header: 'Due', value: (inv) => inv.due_date, kind: 'date', width: 16 },
+                              ]}
+                            />
+                          </div>
                           <div className="gv-table-wrap">
                             <table className="gv-table" style={{ width: '100%' }}>
                               <thead>
@@ -899,6 +950,7 @@ export default function AdminCompaniesPage() {
                               </tbody>
                             </table>
                           </div>
+                          </>
                         )}
 
                         <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap', margin: '1rem 0 0.25rem' }}>
@@ -921,6 +973,18 @@ export default function AdminCompaniesPage() {
                         </div>
                         {detail.owners.length === 0 && <p className="gv-muted">No Owner accounts.</p>}
                         {detail.owners.length > 0 && (
+                          <>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', justifyContent: 'flex-end', margin: '0.25rem 0' }}>
+                            <ListExportButtons
+                              title={`${detail.company.name} — Admin (Owner) accounts`}
+                              rows={detail.owners}
+                              criteria={`Company: ${detail.company.name}`}
+                              columns={[
+                                { header: 'Owner', value: (o) => (o.login_email ? `${o.full_name} (${o.login_email})` : o.full_name), width: 36 },
+                                { header: 'Status', value: (o) => (o.is_active ? 'Active' : 'Inactive'), width: 16 },
+                              ]}
+                            />
+                          </div>
                           <div className="gv-table-wrap">
                             <table className="gv-table" style={{ width: '100%' }}>
                               <thead>
@@ -944,6 +1008,7 @@ export default function AdminCompaniesPage() {
                               </tbody>
                             </table>
                           </div>
+                          </>
                         )}
 
                         <h4 style={{ margin: '1rem 0 0.25rem' }}>Plan access (all branches)</h4>

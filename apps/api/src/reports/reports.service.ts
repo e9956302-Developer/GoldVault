@@ -200,7 +200,7 @@ export class ReportsService {
            FROM transfer_documents d
            JOIN branches fb ON fb.id = d.from_branch_id AND fb.company_id = $1
            JOIN branches tb ON tb.id = d.to_branch_id AND tb.company_id = $1
-          WHERE d.company_id = $1 AND d.deleted_at IS NULL ORDER BY d.created_at DESC LIMIT 200`, [user.companyId]);
+          WHERE d.company_id = $1 AND d.deleted_at IS NULL ORDER BY d.created_at DESC LIMIT 10000`, [user.companyId]);
       return res.rows.map((r: any) => ({
         ...r,
         shortage_qty: r.status === 'received' ? (Number(r.sent_qty) - Number(r.received_qty)).toFixed(2) : null,
@@ -244,7 +244,7 @@ export class ReportsService {
            FROM repair_documents d JOIN parties p ON p.id = d.party_id AND p.company_id = $2
           WHERE d.company_id = $2 AND d.deleted_at IS NULL AND d.is_return = false
             AND ($1::uuid IS NULL OR d.branch_id = $1)
-          ORDER BY d.created_at DESC LIMIT 200`, [branchId ?? null, user.companyId]);
+          ORDER BY d.created_at DESC LIMIT 10000`, [branchId ?? null, user.companyId]);
       return res.rows;
     });
   }

@@ -103,7 +103,7 @@ export class CountersService {
            LEFT JOIN employees vb ON vb.id = s.verified_by AND vb.company_id = s.company_id
           WHERE s.company_id = $1
           ORDER BY s.opened_at DESC
-          LIMIT 100`,
+          LIMIT 10000`,
         [user.companyId],
       );
       return res.rows;

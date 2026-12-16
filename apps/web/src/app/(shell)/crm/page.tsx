@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import { ListExportButtons } from '@/components/list-export-buttons';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { SummaryStrip, type SummaryItem } from '@/components/summary-strip';
 import { useCompanyPages, sectionVisible } from '@/components/use-company-pages';
@@ -119,6 +120,7 @@ export default function CrmPage() {
 
   // Occasions
   const [occDate, setOccDate] = useState(today());
+  const [loadedOccDate, setLoadedOccDate] = useState(today());
   const [occasions, setOccasions] = useState<Occasion[] | null>(null);
   const [occChannel, setOccChannel] = useState<Record<string, string>>({});
   const [occBusyId, setOccBusyId] = useState<string | null>(null);
@@ -166,6 +168,7 @@ export default function CrmPage() {
     catch (err: any) { setError(err.message); }
   }, []);
   const loadOccasions = useCallback(async (date: string) => {
+    setLoadedOccDate(date);
     try { setOccasions(await api<Occasion[]>(`/crm/occasions?date=${encodeURIComponent(date)}`)); }
     catch (err: any) { setError(err.message); }
   }, []);
@@ -480,7 +483,23 @@ export default function CrmPage() {
         {templates && templates.length === 0 && <ListEmpty>No templates yet.</ListEmpty>}
         {templates && templates.length > 0 && (
           <>
-          <RecordPagerBar pager={tplPager} noun="templates" />
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+            <div style={{ flex: '1 1 20rem', minWidth: 0 }}>
+              <RecordPagerBar pager={tplPager} noun="templates" />
+            </div>
+          <ListExportButtons
+            title="Existing message templates"
+            pageKey="crm_reminders.message_templates"
+            rows={tplPager.filteredRows}
+            criteria={tplPager.query.trim() ? `Search: "${tplPager.query.trim()}"` : undefined}
+            columns={[
+              { header: 'Type', value: (t) => kindLabel(t.kind), width: 32 },
+              { header: 'Saved', value: (t) => t.created_at, kind: 'date' },
+              { header: 'Status', value: (t) => (inUseIds.has(t.id) ? 'In use' : t.is_active ? 'Active' : 'Off') },
+              { header: 'Text', value: (t) => t.body, width: 70 },
+            ]}
+          />
+          </div>
           <div className="gv-table-wrap">
           <table className="gv-table" style={{ width: '100%' }}>
             <thead><tr><th>Type</th><th>Status</th><th>Text</th><th>Action</th></tr></thead>
@@ -549,7 +568,28 @@ export default function CrmPage() {
         {followups && followups.length === 0 && <ListEmpty>Nobody to follow up.</ListEmpty>}
         {followups && followups.length > 0 && (
           <>
-          <RecordPagerBar pager={fuPager} noun="parties" />
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+            <div style={{ flex: '1 1 20rem', minWidth: 0 }}>
+              <RecordPagerBar pager={fuPager} noun="parties" />
+            </div>
+          <ListExportButtons
+            title="Balance follow-ups"
+            pageKey="crm_reminders.balance_followups"
+            rows={fuPager.filteredRows}
+            criteria={[
+              `No movement for ${loadedDays} days`,
+              fuFilter === 'due' ? 'Due today' : fuFilter === 'overdue' ? 'Overdue' : '',
+              fuPager.query.trim() ? `Search: "${fuPager.query.trim()}"` : '',
+            ].filter(Boolean).join(' · ')}
+            columns={[
+              { header: 'Party', value: (f) => f.name, width: 30 },
+              { header: 'Mobile', value: (f) => f.mobile, width: 18 },
+              { header: 'Gold (g)', value: (f) => Number(f.gold_balance), kind: 'gold', total: true },
+              { header: 'Cash (Rs)', value: (f) => Number(f.amount_balance), kind: 'money', total: true },
+              { header: 'Last movement', value: (f) => f.last_movement, kind: 'date' },
+            ]}
+          />
+          </div>
           <div className="gv-table-wrap">
             <table className="gv-table" style={{ width: '100%' }}>
               <thead><tr><th>Party</th><th className="gv-num">Gold (g)</th><th className="gv-num">Cash (Rs)</th><th>Last movement</th><th>Action</th></tr></thead>
@@ -605,7 +645,25 @@ export default function CrmPage() {
         {occasions && occasions.length === 0 && <ListEmpty>No birthdays or anniversaries on {fmtDate(occDate)}.</ListEmpty>}
         {occasions && occasions.length > 0 && (
           <>
-          <RecordPagerBar pager={occPager} noun="occasions" />
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+            <div style={{ flex: '1 1 20rem', minWidth: 0 }}>
+              <RecordPagerBar pager={occPager} noun="occasions" />
+            </div>
+          <ListExportButtons
+            title="Birthdays & anniversaries"
+            pageKey="crm_reminders.occasions"
+            rows={occPager.filteredRows}
+            criteria={[
+              `Date: ${fmtDate(loadedOccDate)}`,
+              occPager.query.trim() ? `Search: "${occPager.query.trim()}"` : '',
+            ].filter(Boolean).join(' · ')}
+            columns={[
+              { header: 'Party', value: (o) => o.name, width: 30 },
+              { header: 'Mobile', value: (o) => o.mobile, width: 18 },
+              { header: 'Occasion', value: (o) => (o.occasion === 'birthday' ? 'Birthday' : 'Anniversary') },
+            ]}
+          />
+          </div>
           <div className="gv-table-wrap">
           <table className="gv-table" style={{ width: '100%' }}>
             <thead><tr><th>Party</th><th>Occasion</th><th>Action</th></tr></thead>
@@ -656,7 +714,27 @@ export default function CrmPage() {
         {repairs && repairs.length === 0 && <ListEmpty>No repair jobs are waiting at “ready” right now.</ListEmpty>}
         {repairs && repairs.length > 0 && (
           <>
-          <RecordPagerBar pager={rpPager} noun="repair jobs" />
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+            <div style={{ flex: '1 1 20rem', minWidth: 0 }}>
+              <RecordPagerBar pager={rpPager} noun="repair jobs" />
+            </div>
+          <ListExportButtons
+            title="Ready for collection — repairs"
+            pageKey="crm_reminders.ready_for_collection"
+            rows={rpPager.filteredRows}
+            criteria={[
+              rpFilter === 'today' ? 'Promised today' : rpFilter === 'overdue' ? 'Overdue' : '',
+              rpPager.query.trim() ? `Search: "${rpPager.query.trim()}"` : '',
+            ].filter(Boolean).join(' · ') || undefined}
+            columns={[
+              { header: 'Job', value: (r) => r.company_doc_no, width: 18 },
+              { header: 'Customer', value: (r) => r.customer_name, width: 28 },
+              { header: 'Item', value: (r) => r.item_description, width: 36 },
+              { header: 'Status', value: () => 'Ready' },
+              { header: 'Promised', value: (r) => r.promised_date, kind: 'date' },
+            ]}
+          />
+          </div>
           <div className="gv-table-wrap">
           <table className="gv-table" style={{ width: '100%' }}>
             <thead><tr><th>Job</th><th>Status</th><th>Promised</th><th>Action</th></tr></thead>
@@ -775,7 +853,25 @@ export default function CrmPage() {
         {log && log.length === 0 && <ListEmpty>No messages yet.</ListEmpty>}
         {log && log.length > 0 && (
           <>
-          <RecordPagerBar pager={logPager} noun="messages" />
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+            <div style={{ flex: '1 1 20rem', minWidth: 0 }}>
+              <RecordPagerBar pager={logPager} noun="messages" />
+            </div>
+          <ListExportButtons
+            title="Message log"
+            pageKey="crm_reminders.message_log"
+            rows={logPager.filteredRows}
+            criteria={logPager.query.trim() ? `Search: "${logPager.query.trim()}"` : undefined}
+            columns={[
+              { header: 'Recipient', value: (m) => m.recipient, width: 26 },
+              { header: 'When', value: (m) => m.created_at, kind: 'date' },
+              { header: 'Status', value: (m) => (m.status === 'queued' ? 'Queued' : m.status) },
+              { header: 'Channel', value: (m) => m.channel },
+              { header: 'Type', value: (m) => kindLabel(m.template_kind), width: 30 },
+              { header: 'Message', value: (m) => m.body, width: 70 },
+            ]}
+          />
+          </div>
           <div className="gv-table-wrap">
             <table className="gv-table" style={{ width: '100%' }}>
               <thead><tr><th>Recipient</th><th>Status</th><th>Channel</th><th>Type</th><th>Message</th><th>Action</th></tr></thead>

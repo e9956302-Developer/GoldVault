@@ -2,6 +2,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
+import { ListExportButtons } from '@/components/list-export-buttons';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, type StripKey } from '@/components/shortcut-strip';
 import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
@@ -797,7 +798,33 @@ export default function MeltingPage() {
       )}
       {shownJobs !== null && shownJobs.length > 0 && (
         <>
-          <RecordPagerBar pager={jobsPager} noun="jobs" />
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem 0.75rem', alignItems: 'center' }}>
+            <div style={{ flex: '1 1 16rem', minWidth: 0 }}>
+              <RecordPagerBar pager={jobsPager} noun="jobs" />
+            </div>
+            <ListExportButtons
+              title={showDeleted ? 'Deleted melting jobs' : 'Existing melting jobs'}
+              pageKey="melting_refining"
+              rows={jobsPager.filteredRows}
+              criteria={[
+                jobsPager.query.trim() && `Search: "${jobsPager.query.trim()}"`,
+                !showDeleted && branchFilter && `Branch: ${branches.find((b) => b.id === branchFilter)?.name ?? branchFilter}`,
+                !showDeleted && statusFilter && `Status: ${STATUS_LABEL[statusFilter] ?? statusFilter}`,
+                showDeleted && 'Deleted records',
+              ].filter(Boolean).join(' · ') || undefined}
+              columns={[
+                { header: 'Document', value: (j) => j.company_doc_no ?? 'Draft', width: 18 },
+                { header: 'Branch Serial', value: (j) => j.branch_serial_no, width: 16 },
+                { header: 'Date', value: (j) => j.doc_date, kind: 'date', width: 13 },
+                { header: 'Refiner', value: (j) => j.refiner_name, width: 26 },
+                { header: 'Status', value: (j) => showDeleted ? 'Deleted' : j.is_return ? 'Return' : (STATUS_LABEL[j.status] ?? j.status), width: 20 },
+                { header: 'Close decision', value: (j) => !showDeleted && j.status === 'closed' && j.close_decision ? (DECISION_LABEL[j.close_decision] ?? j.close_decision) : null, width: 20 },
+                { header: 'Issued pure (g)', value: (j) => j.total_issued_pure, kind: 'gold', total: true, width: 17 },
+                { header: 'Returned (g)', value: (j) => j.returned_pure, kind: 'gold', total: true, width: 16 },
+                { header: 'Loss now (g)', value: (j) => j.status === 'draft' ? null : j.current_loss, kind: 'gold', total: true, width: 16 },
+              ]}
+            />
+          </div>
           <div className="gv-table-wrap">
             <table className="gv-table" style={{ width: '100%' }}>
               <thead>

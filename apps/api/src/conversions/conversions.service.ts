@@ -351,7 +351,7 @@ export class ConversionsService {
           WHERE company_id = $3
             AND ($2::boolean AND deleted_at IS NOT NULL OR NOT $2::boolean AND deleted_at IS NULL)
             AND ($1::text IS NULL OR status = $1)
-          ORDER BY created_at DESC LIMIT 100`,
+          ORDER BY created_at DESC LIMIT 10000`,
         [filter.status ?? null, !!filter.deleted, user.companyId],
       );
       return res.rows;

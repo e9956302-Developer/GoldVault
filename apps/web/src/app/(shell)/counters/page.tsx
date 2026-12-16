@@ -4,6 +4,7 @@ import { api } from '@/lib/api';
 import { focusField, formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
 import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import { ListExportButtons } from '@/components/list-export-buttons';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { SummaryStrip } from '@/components/summary-strip';
 import {
@@ -431,7 +432,26 @@ export default function CountersPage() {
       {rows && rows.length === 0 && <ListEmpty>{showDeleted ? 'No deleted counters.' : 'No counters yet.'}</ListEmpty>}
       {rows && rows.length > 0 && (
         <>
+<div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+        <div style={{ flex: '1 1 20rem', minWidth: 0 }}>
         <RecordPagerBar pager={pager} noun="counters" />
+        </div>
+        <ListExportButtons
+          title={showDeleted ? 'Deleted counters' : 'Existing counters'}
+          pageKey="counter_transfer"
+          rows={pager.filteredRows}
+          criteria={[pager.query.trim() ? `Search: "${pager.query.trim()}"` : '', showDeleted ? 'Deleted records' : ''].filter(Boolean).join(' · ') || undefined}
+          columns={[
+            { header: 'Counter', value: (c) => c.name, width: 24 },
+            { header: 'Branch', value: (c) => branchName(c.branch_id), width: 24 },
+            { header: 'Session', value: (c) => (showDeleted ? 'Deleted' : c.open_session_id ? 'Open' : 'Closed') },
+            { header: 'Opened at', value: (c) => (c.open_session_id ? c.opened_at : null), kind: 'date' },
+            { header: 'Opened by', value: (c) => (c.open_session_id ? c.opened_by_name ?? null : null), width: 22 },
+            { header: 'Gold in hand (g)', value: (c) => (c.gold_in_hand == null ? null : Number(c.gold_in_hand)), kind: 'gold', total: true },
+            { header: 'Cash in hand (Rs)', value: (c) => (c.cash_in_hand == null ? null : Number(c.cash_in_hand)), kind: 'money', total: true },
+          ]}
+        />
+        </div>
         <div className="gv-table-wrap">
         <table className="gv-table" style={{ width: '100%' }}>
           <thead><tr><th>Counter</th><th>Session</th><th className="gv-num">Gold in hand (g)</th><th className="gv-num">Cash in hand (Rs)</th><th>Action</th></tr></thead>
@@ -553,7 +573,27 @@ export default function CountersPage() {
       {sessions && sessions.length === 0 && <ListEmpty>No sessions yet.</ListEmpty>}
       {sessions && sessions.length > 0 && (
         <>
+<div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+        <div style={{ flex: '1 1 20rem', minWidth: 0 }}>
         <RecordPagerBar pager={pager2} noun="sessions" />
+        </div>
+        <ListExportButtons
+          title="Counter sessions"
+          rows={pager2.filteredRows}
+          criteria={pager2.query.trim() ? `Search: "${pager2.query.trim()}"` : undefined}
+          columns={[
+            { header: 'Counter', value: (s) => s.counter_name, width: 24 },
+            { header: 'Branch', value: (s) => branchName(s.branch_id), width: 24 },
+            { header: 'Status', value: (s) => (s.state === 'open' ? 'Open' : s.state === 'pending_verification' ? 'Pending verification' : 'Verified'), width: 22 },
+            { header: 'Opened', value: (s) => s.opened_at, kind: 'date' },
+            { header: 'Opened by', value: (s) => s.opened_by_name, width: 22 },
+            { header: 'Opening gold (g)', value: (s) => Number(s.opening_gold), kind: 'gold' },
+            { header: 'Opening cash (Rs)', value: (s) => Number(s.opening_cash), kind: 'money' },
+            { header: 'Counted gold (g)', value: (s) => (s.closed_at && s.counted_gold != null ? Number(s.counted_gold) : null), kind: 'gold' },
+            { header: 'Counted cash (Rs)', value: (s) => (s.closed_at && s.counted_cash != null ? Number(s.counted_cash) : null), kind: 'money' },
+          ]}
+        />
+        </div>
         <div className="gv-table-wrap">
         <table className="gv-table" style={{ width: '100%' }}>
           <thead><tr><th>Session</th><th>Status</th><th>Opened</th><th className="gv-num">Opening</th><th className="gv-num">Counted</th><th>Action</th></tr></thead>

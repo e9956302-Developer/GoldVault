@@ -2,6 +2,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
+import { ListExportButtons } from '@/components/list-export-buttons';
 import {
   ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsDialog,
   InlineDeleteConfirm, ListEmpty, ListLoading,
@@ -698,7 +699,31 @@ export default function StockConversionsPage() {
         )}
         {shownDocs !== null && shownDocs.length > 0 && (
           <>
-            <RecordPagerBar pager={docsPager} noun="documents" />
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem 0.75rem', alignItems: 'center' }}>
+              <div style={{ flex: '1 1 16rem', minWidth: 0 }}>
+                <RecordPagerBar pager={docsPager} noun="documents" />
+              </div>
+              <ListExportButtons
+                title={showDeleted ? 'Deleted Stock Conversion documents' : 'Existing Stock Conversion documents'}
+                pageKey="stock_conversion"
+                rows={docsPager.filteredRows}
+                criteria={[
+                  docsPager.query.trim() && `Search: "${docsPager.query.trim()}"`,
+                  !showDeleted && statusFilter && `Status: ${statusFilter === 'draft' ? 'Draft' : 'Posted'}`,
+                  showDeleted && 'Deleted records',
+                ].filter(Boolean).join(' · ') || undefined}
+                columns={[
+                  { header: 'Document', value: (d) => d.company_doc_no ?? 'Draft', width: 18 },
+                  { header: 'Branch Serial', value: (d) => d.branch_serial_no, width: 16 },
+                  { header: 'Date', value: (d) => d.doc_date, kind: 'date', width: 13 },
+                  { header: 'Narration', value: (d) => d.narration, width: 30 },
+                  { header: 'Branch', value: (d) => branchName(d.branch_id), width: 24 },
+                  { header: 'Status', value: (d) => showDeleted ? 'Deleted' : d.is_return ? 'Return' : d.status === 'posted' ? 'Posted' : 'Draft', width: 13 },
+                  { header: 'Out (g)', value: (d) => d.out_weight ?? null, kind: 'gold', total: true, width: 15 },
+                  { header: 'In (g)', value: (d) => d.in_weight ?? null, kind: 'gold', total: true, width: 15 },
+                ]}
+              />
+            </div>
             <div className="gv-table-wrap">
               <table className="gv-table" style={{ width: '100%' }}>
                 <thead>

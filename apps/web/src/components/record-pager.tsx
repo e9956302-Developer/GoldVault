@@ -22,6 +22,8 @@ export type RecordPager<T> = {
   from: number;
   to: number;
   pageRows: T[];
+  /** All rows matching the search criteria (every row when none entered) — for Export/Print. */
+  filteredRows: T[];
 };
 
 function defaultText(row: unknown): string {
@@ -76,6 +78,7 @@ export function useRecordPager<T>(rows: T[], getText?: (row: T) => string): Reco
     from,
     to,
     pageRows,
+    filteredRows: filtered,
   };
 }
 

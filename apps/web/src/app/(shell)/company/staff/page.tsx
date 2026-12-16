@@ -14,6 +14,7 @@ import {
 } from '@/components/record-actions';
 import { SearchSelect } from '@/components/search-select';
 import { VaultWheel } from '@/components/vault-wheel';
+import { ListExportButtons } from '@/components/list-export-buttons';
 
 interface StaffBranch { id: string; name: string; is_primary?: boolean }
 interface StaffRole { id: string; name: string }
@@ -327,6 +328,13 @@ export default function CompanyStaffPage() {
   }
 
   const detailsStaff = detailsId ? (rows ?? []).find((s) => s.id === detailsId) ?? null : null;
+  const exportCriteria = [
+    showDeleted ? 'Deleted employees' : '',
+    pager.query.trim() === 'staff-active' ? 'Status: Active'
+      : pager.query.trim() === 'staff-inactive' ? 'Status: Inactive'
+      : pager.query.trim() === 'totp-enrolled' ? 'Authenticator enrolled'
+      : pager.query.trim() ? `Search: "${pager.query.trim()}"` : '',
+  ].filter(Boolean).join(' \u00b7 ') || undefined;
 
   return (
     <div>
@@ -503,7 +511,23 @@ export default function CompanyStaffPage() {
       {rows && rows.length === 0 && <ListEmpty>{showDeleted ? 'No deleted employees.' : 'No staff accounts found.'}</ListEmpty>}
       {rows && rows.length > 0 && (
         <>
-        <RecordPagerBar pager={pager} noun="staff accounts" />
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0 0.75rem', alignItems: 'center' }}>
+          <div style={{ flex: '1 1 16rem', minWidth: 0 }}>
+            <RecordPagerBar pager={pager} noun="staff accounts" />
+          </div>
+          <ListExportButtons
+            title={showDeleted ? 'Deleted Employees' : 'Existing Employees'}
+            rows={pager.filteredRows}
+            criteria={exportCriteria}
+            columns={[
+              { header: 'Employee', value: (s) => `${s.full_name}${s.login_email ? ` (${s.login_email})` : ''}`, width: 36 },
+              { header: 'Status', value: (s) => (showDeleted ? 'Deleted' : s.is_active ? 'Active' : 'Inactive'), width: 12 },
+              { header: 'Branch', value: (s) => branchName(s.home_branch_id), width: 22 },
+              { header: 'Role', value: (s) => s.roles.map((r) => r.name).join(', ') || null, width: 26 },
+              { header: 'Authenticator', value: (s) => (s.totp_enrolled ? 'Enrolled' : 'Not enrolled'), width: 16 },
+            ]}
+          />
+        </div>
         <div className="gv-table-wrap">
         <table className="gv-table" style={{ width: '100%' }}>
           <thead><tr><th>Employee</th><th>Status</th><th>Branch</th><th>Role</th><th>Authenticator</th><th>Action</th></tr></thead>

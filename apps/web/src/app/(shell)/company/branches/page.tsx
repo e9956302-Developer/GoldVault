@@ -12,6 +12,7 @@ import {
 import { NumericInput } from '@/components/numeric-input';
 import { numericFieldErrors } from '@/lib/numeric';
 import { VaultWheel, WaitState } from '@/components/vault-wheel';
+import { ListExportButtons } from '@/components/list-export-buttons';
 
 interface Branch {
   id: string;
@@ -89,6 +90,7 @@ export default function CompanyBranchesPage() {
   const [historyRows, setHistoryRows] = useState<RateEntry[] | null>(null);
   const [histFrom, setHistFrom] = useState('');
   const [histTo, setHistTo] = useState('');
+  const [histApplied, setHistApplied] = useState({ from: '', to: '' });
   const nameRef = useRef<HTMLInputElement | null>(null);
   const histFromRef = useRef<HTMLInputElement | null>(null);
 
@@ -137,8 +139,9 @@ export default function CompanyBranchesPage() {
   }
 
   const loadHistory = useCallback(async (b: Branch, from = '', to = '') => {
+    setHistApplied({ from, to });
     try {
-      const qs = new URLSearchParams({ branchId: b.id, limit: '200' });
+      const qs = new URLSearchParams({ branchId: b.id, limit: '10000' });
       if (from) qs.set('from', from);
       if (to) qs.set('to', to);
       setHistoryRows(await api<RateEntry[]>(`/gold-rates?${qs.toString()}`));
@@ -188,6 +191,16 @@ export default function CompanyBranchesPage() {
   const pager2 = useRecordPager(historyRows ?? [], (h) => [
     fmtSetAt(h.effective_at), h.rate, h.set_by_name ?? '', h.source,
   ].join(' '));
+  const branchCriteria = pager.query.trim() === 'branch-active' ? 'Status: Active'
+    : pager.query.trim() === 'rate-set' ? 'Gold rate set'
+    : pager.query.trim() ? `Search: "${pager.query.trim()}"` : undefined;
+  const historyCriteria = [
+    historyBranch ? `Branch: ${historyBranch.name} (${historyBranch.code})` : '',
+    histApplied.from ? `From: ${histApplied.from}` : '',
+    histApplied.to ? `To: ${histApplied.to}` : '',
+    pager2.query.trim() ? `Search: "${pager2.query.trim()}"` : '',
+    
+  ].filter(Boolean).join(' \u00b7 ') || undefined;
 
 
   // The record's action set (Details excluded), rendered identically
@@ -269,7 +282,25 @@ export default function CompanyBranchesPage() {
       {rows && rows.length === 0 && <ListEmpty>'No branches found.'</ListEmpty>}
       {rows && rows.length > 0 && (
         <>
-        <RecordPagerBar pager={pager} noun="branches" />
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0 0.75rem', alignItems: 'center' }}>
+          <div style={{ flex: '1 1 16rem', minWidth: 0 }}>
+            <RecordPagerBar pager={pager} noun="branches" />
+          </div>
+          <ListExportButtons
+            title="Existing Branches"
+            rows={pager.filteredRows}
+            criteria={branchCriteria}
+            columns={[
+              { header: 'Branch', value: (b) => `${b.name} (${b.code})`, width: 26 },
+              { header: 'Status', value: (b) => (b.is_active ? 'Active' : 'Inactive'), width: 12 },
+              { header: 'Opened', value: (b) => (b.is_opened ? 'Opened' : 'Not opened'), width: 14 },
+              { header: 'Plan', value: (b) => (b.plan_name ? `${b.plan_name}${b.subscription_status ? ` \u2014 ${subStatusLabel(b.subscription_status)}` : ''}` : 'No plan'), width: 24 },
+              { header: 'Gold rate (Rs / g)', value: (b) => (canViewRate && currentRates[b.id] ? Number(currentRates[b.id]!.rate) : null), kind: 'money', width: 16 },
+              { header: 'Counters', value: (b) => b.counter_count ?? null, kind: 'count', total: true, width: 12 },
+              { header: 'Staff', value: (b) => b.staff_count ?? null, kind: 'count', total: true, width: 12 },
+            ]}
+          />
+        </div>
         <div className="gv-table-wrap gv-branches-wrap">
         <table className="gv-table gv-branches-table" style={{ width: '100%' }}>
           <thead><tr><th>Branch</th><th>Status</th><th>Opened</th><th>Plan</th><th>Gold rate (Rs / g)</th><th className="gv-num">Counters</th><th className="gv-num">Staff</th><th>Action</th></tr></thead>
@@ -395,7 +426,23 @@ export default function CompanyBranchesPage() {
           {historyRows && historyRows.length === 0 && <p className="gv-muted">No rates recorded for this branch.</p>}
           {historyRows && historyRows.length > 0 && (
             <>
-            <RecordPagerBar pager={pager2} noun="rate entries" />
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0 0.75rem', alignItems: 'center' }}>
+              <div style={{ flex: '1 1 16rem', minWidth: 0 }}>
+                <RecordPagerBar pager={pager2} noun="rate entries" />
+              </div>
+              <ListExportButtons
+                title={historyBranch ? `Rate History \u2014 ${historyBranch.name}` : 'Rate History'}
+                rows={pager2.filteredRows}
+                criteria={historyCriteria}
+                columns={[
+                  { header: 'Effective from', value: (h) => h.effective_at, kind: 'date', width: 16 },
+                  { header: 'Rate (Rs / g)', value: (h) => Number(h.rate), kind: 'money', width: 16 },
+                  { header: 'Change', value: (h) => (h.change === null || h.change === undefined ? null : Number(h.change)), kind: 'money', width: 14 },
+                  { header: 'Set by', value: (h) => (h.source === 'seeded-from-document' ? 'Saved document' : h.set_by_name), width: 20 },
+                  { header: 'Source', value: (h) => (h.source === 'seeded-from-document' ? 'Seeded from document' : h.source === 'form' ? 'Gold Cast form' : 'Manual'), width: 22 },
+                ]}
+              />
+            </div>
             <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead><tr><th>Effective from</th><th className="gv-num">Rate (Rs / g)</th><th className="gv-num">Change</th><th>Set by</th><th>Source</th></tr></thead>

@@ -11,6 +11,7 @@ import {
 import { NumericInput } from '@/components/numeric-input';
 import { numericFieldErrors } from '@/lib/numeric';
 import { VaultWheel } from '@/components/vault-wheel';
+import { ListExportButtons } from '@/components/list-export-buttons';
 
 interface BranchSub {
   id: string | null;
@@ -205,7 +206,7 @@ function PaymentEvidence({ paymentId }: { paymentId: string }) {
   );
 }
 
-function InvoicePayments({ payments }: { payments: InvoicePayment[] }) {
+function InvoicePayments({ payments, invoiceNo }: { payments: InvoicePayment[]; invoiceNo: string }) {
   const pager = useRecordPager(payments, (p) => [
     p.amount, methodLabel(p.method), p.reference ?? '', p.status, fmtDate(p.paid_on),
     p.is_reversal ? 'reversal' : '', p.review_note ?? '',
@@ -213,7 +214,28 @@ function InvoicePayments({ payments }: { payments: InvoicePayment[] }) {
   if (payments.length === 0) return null;
   return (
     <div style={{ marginTop: '0.6rem', borderTop: '1px solid var(--gv-line)', paddingTop: '0.6rem' }}>
-      <RecordPagerBar pager={pager} noun="payments" />
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0 0.75rem', alignItems: 'center' }}>
+        <div style={{ flex: '1 1 16rem', minWidth: 0 }}>
+          <RecordPagerBar pager={pager} noun="payments" />
+        </div>
+        <ListExportButtons
+          title={`Invoice Payments \u2014 ${invoiceNo}`}
+          rows={pager.filteredRows}
+          criteria={[
+            `Invoice: ${invoiceNo}`,
+            pager.query.trim() ? `Search: "${pager.query.trim()}"` : '',
+          ].filter(Boolean).join(' \u00b7 ')}
+          columns={[
+            { header: 'Amount', value: (p) => Number(p.amount), kind: 'money', total: true, width: 16 },
+            { header: 'Reversal', value: (p) => (p.is_reversal ? 'Yes' : 'No'), width: 12 },
+            { header: 'Method', value: (p) => methodLabel(p.method), width: 18 },
+            { header: 'Reference', value: (p) => p.reference, width: 24 },
+            { header: 'Paid on', value: (p) => p.paid_on, kind: 'date', width: 14 },
+            { header: 'Status', value: (p) => statusLabel(p.status), width: 16 },
+            { header: 'Operator note', value: (p) => (p.status === 'rejected' ? p.review_note : null), width: 28 },
+          ]}
+        />
+      </div>
       {pager.pageRows.map((p) => (
         <div key={p.id} style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'baseline', padding: '0.2rem 0' }}>
           <span>{fmtMoney(p.amount)}{p.is_reversal ? ' (reversal)' : ''}</span>
@@ -363,6 +385,14 @@ export default function CompanySubscriptionPage() {
     );
   }
 
+  const branchesCriteria = branchesPager.query.trim() === 'sub-active' ? 'Status: Active'
+    : branchesPager.query.trim() === 'expiring-soon' ? 'Expiring \u22647 days'
+    : branchesPager.query.trim() ? `Search: "${branchesPager.query.trim()}"` : undefined;
+  const invoicesCriteria = [
+    filterBranch ? `Branch: ${filterBranch.branch_name} (${filterBranch.branch_code})` : '',
+    invoicesPager.query.trim() ? `Search: "${invoicesPager.query.trim()}"` : '',
+  ].filter(Boolean).join(' \u00b7 ') || undefined;
+
   const detailsBranch = detailsId ? view?.branches.find((b) => b.branch_id === detailsId) ?? null : null;
   const detailsOpen = detailsBranch ? branchInvoices(detailsBranch.branch_id).filter(payable) : [];
   const detailsOutstanding = detailsOpen.reduce((sum, inv) => sum + Number(inv.outstanding), 0);
@@ -412,7 +442,23 @@ export default function CompanySubscriptionPage() {
           {view.branches.length === 0 && <ListEmpty>No branches yet.</ListEmpty>}
           {view.branches.length > 0 && (
             <>
-              <RecordPagerBar pager={branchesPager} noun="branches" />
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0 0.75rem', alignItems: 'center' }}>
+                <div style={{ flex: '1 1 16rem', minWidth: 0 }}>
+                  <RecordPagerBar pager={branchesPager} noun="branches" />
+                </div>
+                <ListExportButtons
+                  title="Branch Subscriptions"
+                  rows={branchesPager.filteredRows}
+                  criteria={branchesCriteria}
+                  columns={[
+                    { header: 'Branch', value: (b) => `${b.branch_name} (${b.branch_code})`, width: 28 },
+                    { header: 'Plan', value: (b) => (b.plan_name ? `${b.plan_name}${b.snapshot?.price !== undefined && b.snapshot?.price !== null ? ` \u2014 ${fmtMoney(b.snapshot.price)}${b.snapshot.duration_months ? ` / ${b.snapshot.duration_months} month(s)` : ''}` : ''}` : 'No plan'), width: 32 },
+                    { header: 'Status', value: (b) => { const st = b.derived_status ?? b.status; return st ? statusLabel(st) : null; }, width: 16 },
+                    { header: 'Period ends', value: (b) => b.current_period_end, kind: 'date', width: 14 },
+                    { header: 'Trial ends', value: (b) => b.trial_ends_on, kind: 'date', width: 14 },
+                  ]}
+                />
+              </div>
               <div className="gv-table-wrap">
                 <table className="gv-table" style={{ width: '100%' }}>
                   <thead>
@@ -493,7 +539,30 @@ export default function CompanySubscriptionPage() {
       </div>
       {!invoices && <ListLoading />}
       {invoices && shownInvoices.length === 0 && <ListEmpty>{branchFilter ? 'No invoices for this branch.' : 'No invoices yet.'}</ListEmpty>}
-      {invoices && shownInvoices.length > 0 && <RecordPagerBar pager={invoicesPager} noun="invoices" />}
+      {invoices && shownInvoices.length > 0 && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0 0.75rem', alignItems: 'center' }}>
+          <div style={{ flex: '1 1 16rem', minWidth: 0 }}>
+            <RecordPagerBar pager={invoicesPager} noun="invoices" />
+          </div>
+          <ListExportButtons
+            title={filterBranch ? `Invoices \u2014 ${filterBranch.branch_name}` : 'Invoices'}
+            rows={invoicesPager.filteredRows}
+            criteria={invoicesCriteria}
+            columns={[
+              { header: 'Invoice No', value: (inv) => inv.invoice_no, width: 18 },
+              { header: 'Plan', value: (inv) => inv.plan_name, width: 22 },
+              { header: 'Branch', value: (inv) => (inv.branch_name ? `${inv.branch_name}${inv.branch_code ? ` (${inv.branch_code})` : ''}` : null), width: 26 },
+              { header: 'Status', value: (inv) => statusLabel(inv.status), width: 16 },
+              { header: 'Period from', value: (inv) => inv.period_from, kind: 'date', width: 14 },
+              { header: 'Period to', value: (inv) => inv.period_to, kind: 'date', width: 14 },
+              { header: 'Due date', value: (inv) => inv.due_date, kind: 'date', width: 14 },
+              { header: 'Invoice total', value: (inv) => Number(inv.amount) + Number(inv.adjustment), kind: 'money', total: true, width: 16 },
+              { header: 'Paid', value: (inv) => Number(inv.paid_amount), kind: 'money', total: true, width: 16 },
+              { header: 'Outstanding', value: (inv) => Number(inv.outstanding), kind: 'money', total: true, width: 16 },
+            ]}
+          />
+        </div>
+      )}
       <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
         {invoicesPager.pageRows.map((inv) => {
           const due = Number(inv.amount) + Number(inv.adjustment);
@@ -519,7 +588,7 @@ export default function CompanySubscriptionPage() {
                 <span>Outstanding: <strong style={{ color: 'var(--gv-ink)' }}>{fmtMoney(inv.outstanding)}</strong></span>
               </div>
 
-              <InvoicePayments payments={inv.payments} />
+              <InvoicePayments payments={inv.payments} invoiceNo={inv.invoice_no} />
 
               {payingId === inv.id && (
                 <div style={{ marginTop: '0.75rem', borderTop: '1px solid var(--gv-line)', paddingTop: '0.75rem' }}>
