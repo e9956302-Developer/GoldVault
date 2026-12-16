@@ -258,8 +258,16 @@ export class CompanyAdminService {
       const branchIds = [...new Set(dto.branchIds ?? [])];
       await this.assertRolesOwned(client, user.companyId, roleIds);
       await this.assertBranchesOwned(client, user.companyId, branchIds);
+      // Home branch and assignments stay in sync (branch-resolution.ts):
+      // home defaults to the first assigned branch, and a named home
+      // branch is always one of the assignments (its primary row), so
+      // an account can never be assigned-but-homeless or home-but-
+      // unassigned from this path.
       const homeBranchId = dto.homeBranchId ?? branchIds[0] ?? null;
-      if (homeBranchId) await this.assertBranchesOwned(client, user.companyId, [homeBranchId]);
+      if (homeBranchId) {
+        await this.assertBranchesOwned(client, user.companyId, [homeBranchId]);
+        if (!branchIds.includes(homeBranchId)) branchIds.push(homeBranchId);
+      }
       const { limit: employeeLimit, branchScoped } = await this.staffLimit(client, user.companyId, homeBranchId);
       if (employeeLimit !== null) {
         const count = await client.query(
@@ -320,6 +328,27 @@ export class CompanyAdminService {
       if (dto.homeBranchId) await this.assertBranchesOwned(client, user.companyId, [dto.homeBranchId]);
       const sets = keys.map((k, i) => `${map[k]} = $${i + 2}`).join(', ');
       await client.query(`UPDATE employees SET ${sets} WHERE id = $1`, [id, ...keys.map((k) => (dto as any)[k])]);
+      // Home/assignment sync: a named home branch becomes the primary
+      // assignment (added when missing, others demoted); clearing the
+      // home branch demotes every primary flag but keeps assignments.
+      if (dto.homeBranchId !== undefined) {
+        if (dto.homeBranchId) {
+          await client.query(
+            `INSERT INTO employee_branches (employee_id, branch_id, is_primary) VALUES ($1,$2,true)
+             ON CONFLICT (employee_id, branch_id) DO UPDATE SET is_primary = true`,
+            [id, dto.homeBranchId],
+          );
+          await client.query(
+            'UPDATE employee_branches SET is_primary = false WHERE employee_id = $1 AND branch_id <> $2',
+            [id, dto.homeBranchId],
+          );
+        } else {
+          await client.query(
+            'UPDATE employee_branches SET is_primary = false WHERE employee_id = $1',
+            [id],
+          );
+        }
+      }
       const after = await client.query('SELECT * FROM employees WHERE id = $1', [id]);
       await this.audit.logDiff(client, { ...this.ctx(user, 'employees'), entityId: id }, before.rows[0], after.rows[0], keys.map((k) => map[k]));
       return { ok: true, changed: keys };
@@ -451,7 +480,10 @@ export class CompanyAdminService {
           [id, branchId, branchId === primary],
         );
       }
-      if (primary) await client.query('UPDATE employees SET branch_id = $2 WHERE id = $1', [id, primary]);
+      // Home stays synced with the primary assignment — including
+      // clearing ALL branches, which must clear the home branch too
+      // (previously the stale home survived an empty assignment set).
+      await client.query('UPDATE employees SET branch_id = $2 WHERE id = $1', [id, primary]);
       await this.audit.log(client, { ...this.ctx(user, 'employees'), entityId: id, action: 'edit', fieldName: 'branches', newValue: unique.join(',') });
       return { ok: true, branchIds: unique, primaryBranchId: primary };
     });

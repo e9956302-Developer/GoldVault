@@ -1,7 +1,8 @@
-import { BadRequestException, ForbiddenException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthedUser } from '../auth/auth.types';
+import { resolveAccountBranch } from '../auth/branch-resolution';
 import { hasRight, requireRight } from '../auth/rights';
 import { NotificationsService, NotificationRow } from '../notifications/notifications.service';
 import { vRate } from '../common/validate';
@@ -26,18 +27,16 @@ export class GoldRatesService {
     private readonly notifications: NotificationsService,
   ) {}
 
-  /** Resolve which branch a read/write targets. A branch account always
-   *  means its own branch; naming another branch of the same company is a
-   *  company-admin act (the Branches page). */
+  /** Resolve which branch a read/write targets, through the central
+   *  branch resolution (branch-resolution.ts): omitted = the account's
+   *  resolved branch (assigned branch even when home is NULL); a named
+   *  branch must be assigned to the account or its home branch. Naming
+   *  another branch of the same company remains a company-admin act
+   *  (the Branches page) — the queries below still prove the branch
+   *  belongs to the caller's company. */
   private targetBranch(user: AuthedUser, branchId?: string): string {
-    if (!branchId) {
-      if (!user.branchId) throw new BadRequestException('Your account is not linked to a branch');
-      return user.branchId;
-    }
-    if (branchId !== user.branchId && !hasRight(user, 'company_admin.manage')) {
-      throw new ForbiddenException('You can only access your own branch\'s gold rates');
-    }
-    return branchId;
+    if (branchId && hasRight(user, 'company_admin.manage')) return branchId;
+    return resolveAccountBranch(user, branchId);
   }
 
   /** The rate effective at a moment: latest entry with effective_at <= moment.

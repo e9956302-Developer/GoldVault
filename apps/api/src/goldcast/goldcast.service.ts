@@ -7,6 +7,7 @@ import { computeGoldCastLine, goldCastDeltas, GoldCastLineComputed } from '../po
 import { dAdd, dDiv, dNeg, dRound, dSub, GOLD_SCALE, MONEY_SCALE } from '../posting/dec';
 import { vDocDate, vFactor, vNonNeg, vPositive, vWholeFactor } from '../common/validate';
 import { AuthedUser } from '../auth/auth.types';
+import { resolveAccountBranch } from '../auth/branch-resolution';
 import { requireRight } from '../auth/rights';
 import { assertCounterSessionLive, assertReferencesLive, lineReferences, ref, refs } from '../posting/deleted-reference.guard';
 
@@ -29,13 +30,6 @@ export class GoldCastService {
     private readonly posting: PostingService,
   ) {}
 
-  /** REQ-136: the document's branch is the signed-in account's branch —
-   *  never a client-supplied value. An account with no branch cannot use
-   *  this page at all. */
-  private accountBranch(user: AuthedUser): string {
-    if (!user.branchId) throw new BadRequestException('Your account is not linked to a branch');
-    return user.branchId;
-  }
 
   private ctx(user: AuthedUser) {
     return {
@@ -94,7 +88,7 @@ export class GoldCastService {
   async create(user: AuthedUser, dto: any) {
     requireRight(user, 'gold_cast.create');
     this.validateHeader(dto);
-    const branchId = this.accountBranch(user);
+    const branchId = resolveAccountBranch(user, dto.branchId);
     return this.db.withTenant(user.companyId, async (client) => {
       const convertedGold = this.resolveConvertedGold(dto);
       await this.assertOwned(client, user.companyId, 'branches', branchId, 'Branch');
@@ -303,8 +297,8 @@ export class GoldCastService {
     });
   }
 
-  async list(user: AuthedUser, filter: { status?: string; deleted?: boolean } = {}) {
-    const branchId = this.accountBranch(user);
+  async list(user: AuthedUser, filter: { branchId?: string; status?: string; deleted?: boolean } = {}) {
+    const branchId = resolveAccountBranch(user, filter.branchId);
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT d.id, d.party_id, p.name AS party_name, d.company_doc_no, d.branch_serial_no, d.doc_date, d.status,

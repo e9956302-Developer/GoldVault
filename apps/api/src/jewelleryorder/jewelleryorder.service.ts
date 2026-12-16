@@ -7,6 +7,7 @@ import { computeJoLine, joDeltas, joHeadTotals, JoLineComputed } from '../postin
 import { dNeg, MONEY_SCALE } from '../posting/dec';
 import { vDocDate, vFactor, vInt, vNonNeg, vPct, vPositive } from '../common/validate';
 import { AuthedUser } from '../auth/auth.types';
+import { resolveAccountBranch } from '../auth/branch-resolution';
 import { requireRight } from '../auth/rights';
 import { assertCounterSessionLive, assertReferencesLive, lineReferences, ref, refs } from '../posting/deleted-reference.guard';
 
@@ -25,12 +26,6 @@ export class JewelleryOrderService {
     private readonly posting: PostingService,
   ) {}
 
-  /** REQ-137: the document's branch is the signed-in account's branch —
-   *  never a client-supplied value. */
-  private accountBranch(user: AuthedUser): string {
-    if (!user.branchId) throw new BadRequestException('Your account is not linked to a branch');
-    return user.branchId;
-  }
 
   private ctx(user: AuthedUser) {
     return {
@@ -142,7 +137,7 @@ export class JewelleryOrderService {
   async create(user: AuthedUser, dto: any) {
     requireRight(user, 'jewellery_order.create');
     this.validateHeader(dto, dto.goldRate ?? '0');
-    const branchId = this.accountBranch(user);
+    const branchId = resolveAccountBranch(user, dto.branchId);
     return this.db.withTenant(user.companyId, async (client) => {
       await this.assertHeaderFks(client, user, branchId, dto.partyId, dto.counterSessionId);
       const computedLines = await this.computeLines(client, user.companyId, dto.lines ?? [], dto.goldRate ?? '0');
@@ -309,8 +304,8 @@ export class JewelleryOrderService {
     });
   }
 
-  async list(user: AuthedUser, filter: { status?: string; deleted?: boolean } = {}) {
-    const branchId = this.accountBranch(user);
+  async list(user: AuthedUser, filter: { branchId?: string; status?: string; deleted?: boolean } = {}) {
+    const branchId = resolveAccountBranch(user, filter.branchId);
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT d.id, d.party_id, p.name AS party_name, d.company_doc_no, d.branch_serial_no, d.doc_date, d.status,

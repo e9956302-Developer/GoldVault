@@ -11,8 +11,8 @@ class GoldCastLineDto {
   @IsOptional() @IsNumberString() purityFactor?: string;
 }
 class CreateGoldCastDto {
-  // Branch comes from the signed-in account (REQ-136); branchId is accepted
-  // for compatibility but ignored by the service.
+  // Optional branch choice: must be a branch assigned to the account
+  // in Staff (or its home branch); omitted = the resolved branch.
   @IsOptional() @IsString() branchId?: string;
   @IsString() partyId: string;
   @IsDateString() docDate: string;
@@ -49,8 +49,8 @@ export class GoldCastController {
   constructor(private readonly svc: GoldCastService) {}
 
   @Get()
-  list(@CurrentUser() user: AuthedUser, @Query('status') status?: string, @Query('deleted') deleted?: string) {
-    return this.svc.list(user, { status, deleted: deleted === '1' });
+  list(@CurrentUser() user: AuthedUser, @Query('branchId') branchId?: string, @Query('status') status?: string, @Query('deleted') deleted?: string) {
+    return this.svc.list(user, { branchId, status, deleted: deleted === '1' });
   }
   @Post()
   create(@CurrentUser() user: AuthedUser, @Body() dto: CreateGoldCastDto) {

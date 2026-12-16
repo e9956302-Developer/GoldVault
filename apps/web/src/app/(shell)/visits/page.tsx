@@ -8,6 +8,7 @@
 // in components/visit-bar.tsx.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
+import { preferredBranchId, type MeBranchInfo } from '@/lib/assigned-branch';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { ListExportButtons } from '@/components/list-export-buttons';
@@ -16,7 +17,7 @@ import {
   ActionButton, ActionStack, ConfirmAction, DetailsDialog,
   InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle, ToneBadge,
 } from '@/components/record-actions';
-import { printHref } from '@/components/print-button';
+import { PrintButton } from '@/components/print-button';
 import { useMyRights, useMyRevokedRights, hasActionRight } from '@/components/permission-matrix';
 import { focusField } from '@/components/use-page-shortcuts';
 import { SearchSelect } from '@/components/search-select';
@@ -154,6 +155,14 @@ export default function VisitsPage() {
     api<any>('/company/profile')
       .then((p) => setBranches(p.branches ?? []))
       .catch(() => {});
+    // Preselect the resolved/primary ASSIGNED branch for a new visit
+    // (branch stays optional; no assignment leaves it unselected).
+    api<MeBranchInfo>('/auth/me')
+      .then((me) => {
+        const preferred = preferredBranchId(me, []);
+        if (preferred) setFBranchId((cur) => cur || preferred);
+      })
+      .catch(() => {});
     // Deep link from the visit bar: /visits?visit=<id> opens Details.
     const deep = new URLSearchParams(window.location.search).get('visit');
     if (deep) {
@@ -265,9 +274,7 @@ export default function VisitsPage() {
   const rowActions = (v: Visit) => (
     <ActionStack>
       <ActionButton action="details" onClick={() => void openDetails(v)}>Details</ActionButton>
-      <ActionButton action="print" pageKey="visits" onClick={() => window.open(printHref('visit_summary', v.id), '_blank')}>
-        Print Summary
-      </ActionButton>
+      <PrintButton docType="visit_summary" id={v.id} pageKey="visits" label="Print Summary" title="Print Summary" />
       {!v.deleted_at && v.status === 'open' && can('close') && (
         <ActionButton action="closeVisit" onClick={() => setPending({ kind: 'close', visit: v })}>Close</ActionButton>
       )}
@@ -562,10 +569,7 @@ export default function VisitsPage() {
                               Open
                             </ActionButton>
                           )}
-                          <ActionButton action="print"
-                            onClick={() => window.open(printHref(e.doc_type, e.document_id), '_blank')}>
-                            Print
-                          </ActionButton>
+                          <PrintButton docType={e.doc_type} id={e.document_id} pageKey="visits" />
                         </ActionStack>
                       </td>
                     </tr>

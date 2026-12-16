@@ -17,7 +17,8 @@ class WalkInDto {
   @IsOptional() @IsString() phone?: string;
 }
 class CreateOpDto {
-  // Branch comes from the signed-in account (REQ-137); accepted for compatibility, ignored.
+  // Optional branch choice: must be a branch assigned to the account
+  // in Staff (or its home branch); omitted = the resolved branch.
   @IsOptional() @IsString() branchId?: string;
   @IsOptional() @IsString() partyId?: string;
   @IsOptional() walkIn?: WalkInDto;

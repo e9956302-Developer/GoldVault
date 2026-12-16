@@ -17,6 +17,7 @@ import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
 import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
 import { NumericInput } from '@/components/numeric-input';
 import { SearchSelect } from '@/components/search-select';
+import { BranchSelector, NoBranchGuidance, useAssignedBranch, NO_BRANCH_MESSAGE } from '@/components/branch-selector';
 import { numericFieldErrors } from '@/lib/numeric';
 import { usePartyBalance } from '@/components/use-party-balance';
 import { VaultWheel, WaitState } from '@/components/vault-wheel';
@@ -88,7 +89,13 @@ interface DocDetail {
   totals: { cast_weight: string; net_weight: string };
 }
 
-interface MeInfo { employeeId: string; companyId: string; branchId: string | null; rights: string[]; roles: string[] }
+interface MeInfo {
+  employeeId: string; companyId: string; branchId: string | null; rights: string[]; roles: string[];
+  // Assigned branches from /auth/me (a Manager may be assigned a branch
+  // with no home branch); branch = home branch object fallback.
+  assignedBranches?: { id: string; name: string; code?: string | null; isPrimary?: boolean }[];
+  branch?: { id: string; name: string; code?: string | null } | null;
+}
 interface RateEntry {
   id: string; rate: string; effective_at: string; source: string;
   set_by_name: string | null; change?: string | null;
@@ -202,6 +209,9 @@ interface LinePreview { waste: number; tot: number; net: number; impurity: numbe
 export default function GoldCastPage() {
   const { markPickerInvalid, pickerError, pickerErrorKeys } = usePickerInvalid();
   const [me, setMe] = useState<MeInfo | null>(null);
+  // Working branch from the ASSIGNED branches (not the home branch
+  // alone): drives counter sessions, list query and save bodies.
+  const { branches: assignedBranches, branchId, setBranchId, noBranch } = useAssignedBranch(me);
   const [parties, setParties] = useState<PartyOpt[]>([]);
   const [products, setProducts] = useState<ProductOpt[]>([]);
   const [counters, setCounters] = useState<CounterRow[]>([]);
@@ -216,6 +226,7 @@ export default function GoldCastPage() {
 
   // create-form state (preserved across tab switches)
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [editBranchId, setEditBranchId] = useState('');
   const [fPartyId, setFPartyId] = useState('');
   // Visit Add Entry deep link: prefill party + adopt active visit.
   useEffect(() => { const pid = adoptVisitFromQuery(); if (pid) { setFPartyId(pid); } }, []);
@@ -264,17 +275,20 @@ export default function GoldCastPage() {
   const notify = useCallback((msg: string) => { setError(''); setNotice(msg); }, []);
 
   const loadDocs = useCallback(async () => {
+    if (!branchId) return;
     try {
-      const qs = statusFilter ? `?status=${encodeURIComponent(statusFilter)}` : '';
-      setDocs(await api<DocRow[]>(`/gold-cast${qs}`));
+      const params = new URLSearchParams({ branchId });
+      if (statusFilter) params.set('status', statusFilter);
+      setDocs(await api<DocRow[]>(`/gold-cast?${params.toString()}`));
     } catch (err: any) { fail(err.message); }
-  }, [statusFilter, fail]);
+  }, [statusFilter, branchId, fail]);
 
   const loadDeleted = useCallback(async () => {
+    if (!branchId) return;
     try {
-      setDeletedDocs(await api<DocRow[]>('/gold-cast?deleted=1'));
+      setDeletedDocs(await api<DocRow[]>(`/gold-cast?deleted=1&branchId=${encodeURIComponent(branchId)}`));
     } catch (err: any) { fail(err.message); }
-  }, [fail]);
+  }, [branchId, fail]);
 
   useEffect(() => { loadDocs(); }, [loadDocs]);
   useEffect(() => { if (showDeleted) loadDeleted(); }, [showDeleted, loadDeleted]);
@@ -304,7 +318,8 @@ export default function GoldCastPage() {
 
   const openSessionsFor = useCallback((branchId: string) =>
     counters.filter((c) => c.branch_id === branchId && c.open_session_id), [counters]);
-  const effectiveSessions = me?.branchId ? openSessionsFor(me.branchId) : [];
+  const effectiveBranchId = editingId ? (editBranchId || branchId) : branchId;
+  const effectiveSessions = effectiveBranchId ? openSessionsFor(effectiveBranchId) : [];
 
   // ---------- line previews (mirror the server chain) ----------
   const eff = useCallback((raw: string, fallback: string | null | undefined): number | null => {
@@ -403,19 +418,23 @@ export default function GoldCastPage() {
   const canSetRate = !!me && (me.rights.includes('*') || me.rights.includes('gold_rate.set'));
   const resolveRateForDate = useCallback(async (dateStr: string, applyPrefill: boolean) => {
     try {
-      const entry = validRate(await api<RateEntry | null>(`/gold-rates/current?date=${encodeURIComponent(dateStr)}`));
+      const entry = validRate(await api<RateEntry | null>(`/gold-rates/current?branchId=${encodeURIComponent(effectiveBranchId)}&date=${encodeURIComponent(dateStr)}`));
       setRateEntry(entry);
       if (applyPrefill) setFGoldRate(entry ? String(entry.rate) : '');
     } catch { /* register read is best-effort; the field stays editable */ }
-  }, []);
+  }, [effectiveBranchId]);
   const resolveCurrentRate = useCallback(async () => {
     try {
-      setCurrentRate(validRate(await api<RateEntry | null>('/gold-rates/current')));
+      setCurrentRate(validRate(await api<RateEntry | null>(`/gold-rates/current?branchId=${encodeURIComponent(effectiveBranchId)}`)));
     } catch { /* same */ }
-  }, []);
+  }, [effectiveBranchId]);
   useEffect(() => {
-    if (me?.branchId) { void resolveCurrentRate(); void resolveRateForDate(today(), true); }
-  }, [me, resolveCurrentRate, resolveRateForDate]);
+    if (!effectiveBranchId) return;
+    void resolveCurrentRate();
+    void resolveRateForDate(fDate, ratePristine && !editingId);
+    // Branch switch only: date/pristine changes are handled by onDateChange.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [effectiveBranchId, resolveCurrentRate, resolveRateForDate]);
 
   function onDateChange(v: string) {
     setFDate(v);
@@ -427,7 +446,7 @@ export default function GoldCastPage() {
     if (v === null || Number.isNaN(v) || v <= 0) { fail('Gold rate must be greater than 0 to set it as the branch rate.'); rateRef.current?.focus(); return; }
     setBusy(true);
     try {
-      const entry = await api<RateEntry>('/gold-rates', { method: 'POST', body: JSON.stringify({ rate: String(v), source: 'form' }) });
+      const entry = await api<RateEntry>('/gold-rates', { method: 'POST', body: JSON.stringify({ branchId: effectiveBranchId, rate: String(v), source: 'form' }) });
       setCurrentRate(entry);
       setRateEntry(entry);
       notify('Branch rate updated');
@@ -445,7 +464,7 @@ export default function GoldCastPage() {
   async function toggleRateHistory() {
     if (rateHistoryOpen) { setRateHistoryOpen(false); return; }
     try {
-      setRateHistory(await api<RateEntry[]>('/gold-rates?limit=5'));
+      setRateHistory(await api<RateEntry[]>(`/gold-rates?branchId=${encodeURIComponent(effectiveBranchId)}&limit=5`));
     } catch { setRateHistory([]); }
     setRateHistoryOpen(true);
   }
@@ -509,7 +528,7 @@ export default function GoldCastPage() {
 
   // ---------- form lifecycle ----------
   function resetForm() {
-    setEditingId(null);
+    setEditingId(null); setEditBranchId('');
     setFPartyId(''); setFDate(today());
     setEntry({ ...EMPTY_ENTRY }); setCart([]);
     setFAmount(''); setPhysical(0); setGoldText(''); setGoldEditing(false);
@@ -524,7 +543,7 @@ export default function GoldCastPage() {
     fail(''); setNotice('');
     try {
       const d = await api<DocDetail>(`/gold-cast/${doc.id}`);
-      setEditingId(d.id);
+      setEditingId(d.id); setEditBranchId(d.branch_id);
       setRatePristine(false);
       setFPartyId(d.party_id); setFDate(String(d.doc_date).slice(0, 10));
       setFGoldRate(d.gold_rate != null ? String(d.gold_rate) : '');
@@ -548,6 +567,7 @@ export default function GoldCastPage() {
   }
 
   function validateForSave(focus = true): Record<string, unknown> | null {
+    if (!effectiveBranchId) { fail(NO_BRANCH_MESSAGE); return null; }
     { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return null; } }
     if (pickerError('form:')) { fail('A search field has typed text that is not selected from the list. Select it from the list, or clear it, before saving.'); return null; }
     const bad = (msg: string, el?: HTMLElement | null) => {
@@ -574,6 +594,7 @@ export default function GoldCastPage() {
       return out;
     });
     const body: Record<string, unknown> = {
+      branchId: effectiveBranchId,
       partyId: fPartyId,
       docDate: fDate,
       goldRate: fGoldRate.trim() || undefined,
@@ -629,7 +650,7 @@ export default function GoldCastPage() {
         await api('/gold-cast', { method: 'POST', body: JSON.stringify(body) });
         notify('Draft created. It has no document number yet — numbers are assigned when it is posted.');
       }
-      setEditingId(null);
+      setEditingId(null); setEditBranchId('');
       setTab('existing');
       await reload();
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
@@ -696,6 +717,7 @@ export default function GoldCastPage() {
       const r = await api<any>(`/gold-cast/${returnFor.id}/return`, {
         method: 'POST',
         body: JSON.stringify({
+          branchId: returnFor.branch_id,
           docDate: returnDate,
           counterSessionId: returnSessionId || undefined,
           narration: returnNarration.trim() || undefined,
@@ -797,7 +819,6 @@ export default function GoldCastPage() {
 
   const updGoldTag = balanceView ? balanceTag(balanceView.updGold) : null;
   const updAmtTag = balanceView ? balanceTag(balanceView.updAmount) : null;
-  const noBranch = me !== null && !me.branchId;
   // Existing-tab keys (owner scheme): F2 New, F8 Search, Esc Clear search.
   // Inactive while the inline Return panel is open; modal pop-ups stand aside in the helper.
   useExistingShortcuts({
@@ -810,7 +831,16 @@ export default function GoldCastPage() {
     <div>
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
-      {noBranch && <p className="gv-error">Your account is not linked to a branch</p>}
+      {noBranch && <NoBranchGuidance />}
+      {!noBranch && (
+        <BranchSelector
+          branches={assignedBranches}
+          value={branchId}
+          disabled={!!editingId}
+          onChange={(id) => { setBranchId(id); setFSessionId(''); }}
+          onInvalidChange={markPickerInvalid('form:branch')}
+        />
+      )}
 
       <RecordTabs
         createLabel="Create New Gold Cast"

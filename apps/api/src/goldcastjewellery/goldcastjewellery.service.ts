@@ -7,6 +7,7 @@ import { computeGcjLine, gcjDeltas, GcjLineComputed } from '../posting/gold-cast
 import { dAdd, dNeg, GOLD_SCALE, MONEY_SCALE } from '../posting/dec';
 import { vAmount, vDocDate, vInt, vNonNeg, vPositive, vWholeFactor } from '../common/validate';
 import { AuthedUser } from '../auth/auth.types';
+import { resolveAccountBranch } from '../auth/branch-resolution';
 import { requireRight } from '../auth/rights';
 import { assertCounterSessionLive, assertReferencesLive, lineReferences, ref, refs } from '../posting/deleted-reference.guard';
 
@@ -25,12 +26,6 @@ export class GoldCastJewelleryService {
     private readonly posting: PostingService,
   ) {}
 
-  /** REQ-137: the document's branch is the signed-in account's branch —
-   *  never a client-supplied value. */
-  private accountBranch(user: AuthedUser): string {
-    if (!user.branchId) throw new BadRequestException('Your account is not linked to a branch');
-    return user.branchId;
-  }
 
   private ctx(user: AuthedUser) {
     return {
@@ -102,7 +97,7 @@ export class GoldCastJewelleryService {
   async create(user: AuthedUser, dto: any) {
     requireRight(user, 'gold_cast_jewellery.create');
     this.validateHeader(dto);
-    const branchId = this.accountBranch(user);
+    const branchId = resolveAccountBranch(user, dto.branchId);
     return this.db.withTenant(user.companyId, async (client) => {
       await this.assertHeaderFks(client, user, branchId, dto.partyId, dto.counterSessionId);
       const doc = await client.query(
@@ -299,8 +294,8 @@ export class GoldCastJewelleryService {
     });
   }
 
-  async list(user: AuthedUser, filter: { status?: string; deleted?: boolean } = {}) {
-    const branchId = this.accountBranch(user);
+  async list(user: AuthedUser, filter: { branchId?: string; status?: string; deleted?: boolean } = {}) {
+    const branchId = resolveAccountBranch(user, filter.branchId);
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT d.id, d.party_id, p.name AS party_name, d.company_doc_no, d.branch_serial_no, d.doc_date, d.status,

@@ -3,7 +3,8 @@ import { Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
 import { DbService } from '../db/db.service';
 import { IS_PUBLIC_KEY } from './decorators';
-import { AuthedUser } from './auth.types';
+import { AssignedBranch, AuthedUser } from './auth.types';
+import { pickResolvedBranchId } from './branch-resolution';
 import { snapshotModules, snapshotPages } from '../subscriptions/branch-plan-terms';
 import { assertActionAccess, assertPanelAccess, computeEffectiveRights } from './rights';
 
@@ -120,15 +121,58 @@ export class AuthGuard implements CanActivate {
       'SELECT page_key FROM company_pages WHERE company_id = $1',
       [companyId],
     );
+    // Central branch resolution (owner bug, 16 Dec 2026): the account's
+    // working branch is NOT only employees.branch_id. A Manager assigned
+    // Main Branch in Staff (employee_branches) with a NULL home branch
+    // was refused by Gold Cast et al. Load the live same-company
+    // assignments and resolve: live home branch if valid, else primary
+    // assigned, else first assigned. A home branch that is deleted or
+    // belongs to another company never resolves. See branch-resolution.ts.
+    const homeBranchId = session.branch_id ?? null;
+    let assignedBranches: AssignedBranch[] = [];
+    let homeIsLive = false;
+    try {
+      const assignedRows = await this.db.platformQuery<{
+        id: string; name: string; code: string; is_primary: boolean;
+      }>(
+        `SELECT b.id, b.name, b.code, eb.is_primary
+           FROM employee_branches eb
+           JOIN branches b ON b.id = eb.branch_id
+            AND b.company_id = $2 AND b.deleted_at IS NULL
+          WHERE eb.employee_id = $1
+          ORDER BY eb.is_primary DESC, b.name ASC, b.code ASC`,
+        [payload.sub, companyId],
+      );
+      assignedBranches = assignedRows.map((r) => ({
+        id: r.id, name: r.name, code: r.code, isPrimary: r.is_primary === true,
+      }));
+      if (homeBranchId) {
+        homeIsLive = assignedBranches.some((b) => b.id === homeBranchId);
+        if (!homeIsLive) {
+          const homeRows = await this.db.platformQuery<{ id: string }>(
+            'SELECT id FROM branches WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL',
+            [homeBranchId, companyId],
+          );
+          homeIsLive = !!homeRows[0];
+        }
+      }
+    } catch {
+      // employee_branches not present yet (pre-0025 database): legacy
+      // posture — the home branch alone resolves, exactly as before.
+      assignedBranches = [];
+      homeIsLive = !!homeBranchId;
+    }
+    const branchId = pickResolvedBranchId(homeBranchId, homeIsLive, assignedBranches);
+
     // Per-branch packages (Batches 1+3): branch staff resolve modules /
-    // pages from their HOME BRANCH snapshot — this drives /auth/me (menu
-    // + typed-URL route guard) and requireRight alike. Owner-role
+    // pages from their RESOLVED branch snapshot (home when valid, else
+    // the assigned branch they actually work in) — this drives /auth/me
+    // (menu + typed-URL route guard) and requireRight alike. Owner-role
     // accounts keep the union of all branch packages (their home branch
     // is just the first branch). Legacy snapshots without lists and
     // grandfathered branches keep the company union exactly as before.
     let modules = moduleRows.map((r) => r.module_key);
     let pages = pageRows.map((r) => r.page_key);
-    const branchId = session.branch_id ?? null;
     const roleNames = roleRows.map((r) => r.name);
     if (branchId && !roleNames.includes('Owner')) {
       const subRows = await this.db.platformQuery<{ snapshot: unknown }>(
@@ -146,6 +190,8 @@ export class AuthGuard implements CanActivate {
       employeeId: payload.sub,
       companyId,
       branchId,
+      homeBranchId,
+      assignedBranches,
       sessionId: payload.sid,
       deviceId: payload.deviceId ?? null,
       // Platform = SaaS Admin role AND platform-company employee; any

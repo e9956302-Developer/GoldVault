@@ -264,9 +264,12 @@ export class AuthService {
               b.id AS branch_id, b.name AS branch_name, b.code AS branch_code
          FROM employees e
          JOIN companies c ON c.id = e.company_id
-         LEFT JOIN branches b ON b.id = e.branch_id AND b.company_id = e.company_id
+         -- Display the guard-RESOLVED branch (assigned branch when the
+         -- home branch is NULL/invalid), not only employees.branch_id.
+         LEFT JOIN branches b ON b.id = COALESCE($3::uuid, e.branch_id)
+          AND b.company_id = e.company_id AND b.deleted_at IS NULL
         WHERE e.id = $1 AND e.company_id = $2 AND e.deleted_at IS NULL`,
-      [user.employeeId, user.companyId],
+      [user.employeeId, user.companyId, user.branchId ?? null],
     );
     const r = rows[0];
     if (!r) throw new UnauthorizedException('Employee not found');
@@ -283,7 +286,12 @@ export class AuthService {
       roles: user.roles,
       companyId: r.company_id,
       company: { id: r.company_id, name: r.company_name, code: r.company_code ?? null },
-      branchId: r.branch_id ?? null,
+      // Resolved working branch + assignments (branch-resolution.ts):
+      // branchId is where transactions land; homeBranchId is the raw
+      // employees.branch_id; assignedBranches feeds branch pickers.
+      branchId: user.branchId ?? r.branch_id ?? null,
+      homeBranchId: user.homeBranchId ?? null,
+      assignedBranches: user.assignedBranches ?? [],
       branch: r.branch_id
         ? { id: r.branch_id, name: r.branch_name, code: r.branch_code ?? null }
         : null,

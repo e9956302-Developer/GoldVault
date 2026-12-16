@@ -2,7 +2,7 @@ import { BadRequestException, Injectable, NotFoundException, Optional } from '@n
 import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
 import { StorageService } from '../attachments/storage.service';
-import { renderTemplate, wrapDocument } from './template.util';
+import { isPrintPaper, renderTemplate, wrapDocument, PrintPaper } from './template.util';
 import {
   buildPrintFooter, buildPrintHeader, formatGeneratedAt, frameInfoFromRecord, printFrameCss,
 } from './print-frame';
@@ -436,23 +436,39 @@ export class PrintingService {
     };
   }
 
-  async printData(user: AuthedUser, docType: string, docId: string) {
+  /** Print popup paper override (?paper=thermal80|A5|A4): undefined keeps
+   *  the resolved template's paper; anything else invalid is a 400 before
+   *  any query. The override changes paper/frame/adaptation only — never
+   *  template resolution (branch > company > platform) or print rights. */
+  private paperOverride(paper?: string): PrintPaper | undefined {
+    if (paper === undefined) return undefined;
+    if (!isPrintPaper(paper)) {
+      throw new BadRequestException(`Invalid paper: ${paper}. Use thermal80, A5 or A4`);
+    }
+    return paper;
+  }
+
+  async printData(user: AuthedUser, docType: string, docId: string, paper?: string) {
+    const override = this.paperOverride(paper);
     this.assertPrintRight(user, docType);
     return this.db.withTenant(user.companyId, async (client) => {
       const record = await this.voucherData(client, user.companyId, docType, docId, user);
       this.assertGoldCashPrintRight(user, docType, record);
       const t = await this.resolveTemplate(client, user.companyId, docType,
         docType === 'payslip' ? null : (record as any).branch_id ?? null);
+      const paperSize = override ?? t.paper_size;
       const body = renderTemplate(t.html_body, record);
       return {
         doc_type: docType,
+        // Effective (chosen) paper; template.paper_size stays the design's.
+        paper_size: paperSize,
         record,
         template: {
           id: t.id, name: t.name, doc_type: t.doc_type, paper_size: t.paper_size,
           html_body: t.html_body, css: t.css, scope: t._scope,
           company_id: t.company_id, branch_id: t.branch_id ?? null,
         },
-        html: wrapDocument(body, t.css, t.paper_size, this.frame(docType, record, t.paper_size)),
+        html: wrapDocument(body, t.css, paperSize, this.frame(docType, record, paperSize), t.paper_size),
       };
     });
   }
@@ -470,23 +486,30 @@ export class PrintingService {
     });
   }
 
-  async renderVoucher(user: AuthedUser, docType: string, docId: string) {
+  async renderVoucher(user: AuthedUser, docType: string, docId: string, paper?: string) {
+    const override = this.paperOverride(paper);
     this.assertPrintRight(user, docType);
     return this.db.withTenant(user.companyId, async (client) => {
       const data = await this.voucherData(client, user.companyId, docType, docId, user);
       this.assertGoldCashPrintRight(user, docType, data);
       const template = await this.resolveTemplate(client, user.companyId, docType,
         docType === 'payslip' ? null : (data as any).branch_id ?? null);
+      const paperSize = override ?? template.paper_size;
       const body = renderTemplate(template.html_body, data);
       return {
-        html: wrapDocument(body, template.css, template.paper_size, this.frame(docType, data, template.paper_size)),
-        templateId: template.id, paperSize: template.paper_size,
+        html: wrapDocument(body, template.css, paperSize, this.frame(docType, data, paperSize), template.paper_size),
+        templateId: template.id,
+        // paperSize = effective (chosen) paper; templatePaperSize = design's.
+        paperSize, templatePaperSize: template.paper_size,
       };
     });
   }
 
-  async renderVoucherPdf(user: AuthedUser, docType: string, docId: string): Promise<Buffer> {
-    const { html } = await this.renderVoucher(user, docType, docId);
+  async renderVoucherPdf(user: AuthedUser, docType: string, docId: string, paper?: string): Promise<Buffer> {
+    // renderVoucher validates the paper first, so an invalid override is a
+    // 400 even on a host without Chromium configured. The PDF honours the
+    // chosen paper through @page (preferCSSPageSize below).
+    const { html, paperSize } = await this.renderVoucher(user, docType, docId, paper);
     const chromiumPath = process.env.CHROMIUM_PATH;
     if (!chromiumPath) {
       throw new BadRequestException('PDF rendering is not configured on this host (CHROMIUM_PATH is not set) — the HTML voucher is available');
@@ -497,7 +520,12 @@ export class PrintingService {
     try {
       const page = await browser.newPage();
       await page.setContent(html, { waitUntil: 'load' });
-      const pdf = await page.pdf({ printBackground: true, preferCSSPageSize: true });
+      // Thermal roll CSS is `80mm auto` (correct for a roll printer,
+      // but Chromium PDF needs a finite height or it falls back to
+      // Letter width) — give PDF an explicit 80mm-wide page.
+      const pdf = await page.pdf(paperSize === 'thermal80'
+        ? { printBackground: true, width: '80mm', height: '297mm', margin: { top: 0, bottom: 0, left: 0, right: 0 } }
+        : { printBackground: true, preferCSSPageSize: true });
       return Buffer.from(pdf);
     } finally {
       await browser.close();

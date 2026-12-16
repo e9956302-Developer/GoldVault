@@ -6,6 +6,7 @@ import { PostingService } from '../posting/posting.service';
 import { computeOpLine, opDeltas, OpLineComputed } from '../posting/old-gold-purchase.formula';
 import { dNeg, GOLD_SCALE, MONEY_SCALE } from '../posting/dec';
 import { AuthedUser } from '../auth/auth.types';
+import { resolveAccountBranch } from '../auth/branch-resolution';
 import { requireRight } from '../auth/rights';
 import { assertCounterSessionLive, assertReferencesLive, lineReferences, ref, refs } from '../posting/deleted-reference.guard';
 import { vCnic, vDec, vDocDate, vPhone, vNonNeg, vPct, vPositive, vPurity96 } from '../common/validate';
@@ -25,12 +26,6 @@ export class OldGoldPurchaseService {
     private readonly posting: PostingService,
   ) {}
 
-  /** REQ-137: the document's branch is the signed-in account's branch —
-   *  never a client-supplied value. */
-  private accountBranch(user: AuthedUser): string {
-    if (!user.branchId) throw new BadRequestException('Your account is not linked to a branch');
-    return user.branchId;
-  }
 
   private ctx(user: AuthedUser) {
     return {
@@ -134,7 +129,7 @@ export class OldGoldPurchaseService {
     vDocDate(dto.docDate, 'Date');
     const goldRate = vDec(dto.goldRate, 'Gold rate', { required: true, min: '0', minExclusive: true });
     const paidAmount = vNonNeg(dto.paidAmount, 'Paid amount');
-    const branchId = this.accountBranch(user);
+    const branchId = resolveAccountBranch(user, dto.branchId);
     return this.db.withTenant(user.companyId, async (client) => {
       await this.assertBranchOwned(client, user.companyId, branchId);
       await this.assertCounterSessionOwned(client, user.companyId, dto.counterSessionId);
@@ -298,7 +293,7 @@ export class OldGoldPurchaseService {
   }
 
   async list(user: AuthedUser, filter: { branchId?: string; status?: string; deleted?: boolean } = {}) {
-    const branchId = this.accountBranch(user);
+    const branchId = resolveAccountBranch(user, filter.branchId);
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT d.*, p.name AS party_name,

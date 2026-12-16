@@ -41,22 +41,27 @@ export class PrintingController {
   restoreSampleTemplate(@CurrentUser() user: AuthedUser, @Param('id') id: string) { return this.svc.restoreSampleTemplate(user, id); }
 
   @Get('data/:docType/:docId')
-  printData(@CurrentUser() user: AuthedUser, @Param('docType') docType: string, @Param('docId') docId: string) {
-    return this.svc.printData(user, docType, docId);
+  printData(@CurrentUser() user: AuthedUser, @Param('docType') docType: string, @Param('docId') docId: string,
+            @Query('paper') paper?: string) {
+    return this.svc.printData(user, docType, docId, paper);
   }
 
+  // ?paper=thermal80|A5|A4 overrides the template's paper for this render
+  // (print popup Thermal default + A5 tab); invalid values are a 400 from
+  // the service. Applies to the PDF exactly as to the HTML.
   @Get('voucher/:docType/:docId')
   async voucher(@CurrentUser() user: AuthedUser, @Param('docType') docType: string,
                 @Param('docId') docId: string, @Query('format') format: string | undefined,
+                @Query('paper') paper: string | undefined,
                 @Res() res: Response) {
     if (format === 'pdf') {
-      const pdf = await this.svc.renderVoucherPdf(user, docType, docId);
+      const pdf = await this.svc.renderVoucherPdf(user, docType, docId, paper);
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', `inline; filename="${docType}-${docId}.pdf"`);
       res.send(pdf);
       return;
     }
-    const { html } = await this.svc.renderVoucher(user, docType, docId);
+    const { html } = await this.svc.renderVoucher(user, docType, docId, paper);
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.send(html);
   }

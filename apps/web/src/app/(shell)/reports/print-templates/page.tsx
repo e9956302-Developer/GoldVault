@@ -12,6 +12,7 @@ import {
 } from '../shared';
 import { ListExportButtons } from '@/components/list-export-buttons';
 import { VaultWheel, WaitState } from '@/components/vault-wheel';
+import { PrintPopup, type PrintPaper } from '@/components/print-popup';
 
 // Print Templates page (split from /reports, 15 Dec 2026; D1 own
 // page under Insights). The Print Voucher tool that sat beside it on
@@ -54,6 +55,7 @@ export default function PrintTemplatesPage() {
   const [vType, setVType] = useState('gold_cash');
   const [vId, setVId] = useState('');
   const [vBusy, setVBusy] = useState('');
+  const [vPrintOpen, setVPrintOpen] = useState(false);
   const [filterInvalid, setFilterInvalid] = useState(false);
   const [branchFilterInvalid, setBranchFilterInvalid] = useState(false);
   const [formBranchInvalid, setFormBranchInvalid] = useState(false);
@@ -151,20 +153,19 @@ export default function PrintTemplatesPage() {
   async function openVoucher(format: 'html' | 'pdf') {
     if (vTypeInvalid) { fail(new Error('Select a document type from the list.')); return; }
     if (!vId.trim()) { fail(new Error('Enter the document id to print.')); return; }
+    // Print pop-up (owner, 16 Dec 2026): Thermal default, A5 tab.
+    if (format === 'html') { setVPrintOpen(true); return; }
     setVBusy(format);
     try {
       const blob = await fetchVoucherBlob(vType, vId.trim(), format);
       const url = URL.createObjectURL(blob);
-      if (format === 'html') {
-        window.open(url, '_blank');
-        setTimeout(() => URL.revokeObjectURL(url), 60_000);
-      } else {
+      {
         const a = document.createElement('a');
         a.href = url; a.download = `${vType}-${vId.trim()}.pdf`;
         document.body.appendChild(a); a.click(); a.remove();
         setTimeout(() => URL.revokeObjectURL(url), 60_000);
       }
-      note(`${voucherLabel(vType)} voucher ${format === 'html' ? 'opened' : 'downloaded'}.`);
+      note(`${voucherLabel(vType)} voucher downloaded.`);
     } catch (err: any) { fail(err); }
     finally { setVBusy(''); }
   }
@@ -459,7 +460,7 @@ export default function PrintTemplatesPage() {
             </div>
             <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
               <button type="button" className="gv-btn" style={{ width: 'auto' }} disabled={!!vBusy} onClick={() => void openVoucher('html')}>
-                {vBusy === 'html' ? <><VaultWheel size="sm" /> Opening…</> : 'Open HTML'}
+                'Print'
               </button>
               <button type="button" className="gv-btn-secondary" disabled={!!vBusy} onClick={() => void openVoucher('pdf')}>
                 {vBusy === 'pdf' ? <><VaultWheel size="sm" /> Preparing…</> : 'Download PDF'}
@@ -467,6 +468,17 @@ export default function PrintTemplatesPage() {
             </div>
           </div>
         </div>
+      )}
+      {vPrintOpen && (
+        <PrintPopup
+          title={`Print ${voucherLabel(vType)}`}
+          papers={['thermal80', 'A5', 'A4']}
+          onClose={() => setVPrintOpen(false)}
+          loadHtml={async (paper: PrintPaper) => {
+            const res = await apiRaw(`/print/voucher/${encodeURIComponent(vType)}/${encodeURIComponent(vId.trim())}?paper=${paper}`);
+            return res.text();
+          }}
+        />
       )}
     </ReportGate>
   );

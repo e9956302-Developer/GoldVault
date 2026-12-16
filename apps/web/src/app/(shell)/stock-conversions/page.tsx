@@ -1,6 +1,7 @@
 'use client';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
+import { preferredBranchId, type MeBranchInfo } from '@/lib/assigned-branch';
 import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
 import { ListExportButtons } from '@/components/list-export-buttons';
 import {
@@ -196,7 +197,11 @@ export default function StockConversionsPage() {
       try {
         const profile = await api<{ branches: Branch[] }>('/company/profile');
         setBranches(profile.branches);
-        if (profile.branches[0]) setFBranchId((cur) => cur || profile.branches[0].id);
+        // Default to the resolved/primary ASSIGNED branch, not simply
+        // the first company branch (Manager assigned elsewhere).
+        const me = await api<MeBranchInfo>('/auth/me').catch(() => null);
+        const preferred = preferredBranchId(me, profile.branches);
+        if (preferred) setFBranchId((cur) => cur || preferred);
       } catch (err: any) { fail(err.message); }
       try { setProducts(await api<ProductOpt[]>('/products?picker=1&limit=200')); } catch (err: any) { (/Missing right/.test(err.message ?? '') ? undefined : fail(err.message)); }
     })();

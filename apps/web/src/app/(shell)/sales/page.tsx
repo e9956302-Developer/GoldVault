@@ -1,6 +1,7 @@
 'use client';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
+import { preferredBranchId, type MeBranchInfo } from '@/lib/assigned-branch';
 import { adoptVisitFromQuery } from '@/components/visit-bar';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { ListExportButtons } from '@/components/list-export-buttons';
@@ -297,9 +298,13 @@ export default function SalesPage() {
         const profile = await api<{ branches: Branch[]; company?: { sales_discount_limit_percent?: string } }>('/company/profile');
         setBranches(profile.branches);
         if (profile.company?.sales_discount_limit_percent) setDiscountLimit(Number(profile.company.sales_discount_limit_percent) || 10);
-        if (profile.branches[0]) {
-          setFBranchId((cur) => cur || profile.branches[0].id);
-          setTBranchId((cur) => cur || profile.branches[0].id);
+        // Default to the resolved/primary ASSIGNED branch, not simply
+        // the first company branch (Manager assigned elsewhere).
+        const me = await api<MeBranchInfo>('/auth/me').catch(() => null);
+        const preferred = preferredBranchId(me, profile.branches);
+        if (preferred) {
+          setFBranchId((cur) => cur || preferred);
+          setTBranchId((cur) => cur || preferred);
         }
       } catch (err: any) { fail(err.message); }
       try { setParties(await api<PartyOpt[]>('/parties?picker=1&limit=200')); } catch (err: any) { (/Missing right/.test(err.message ?? '') ? undefined : fail(err.message)); }

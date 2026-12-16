@@ -9,7 +9,7 @@
 // mode. Rights: with a pageKey, each button follows that page's
 // export/print permission (legacy viewers keep both); without one,
 // the buttons render wherever the gated list itself renders.
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { api, apiRaw } from '@/lib/api';
 import {
   buildPrintHtml, buildXlsx, exportFileName,
@@ -18,6 +18,7 @@ import {
 import { ActionButton } from './record-actions';
 import { hasActionRight, useMyRevokedRights, useMyRights } from './permission-matrix';
 import { VaultWheel } from './vault-wheel';
+import { PrintPopup, type PrintPaper } from './print-popup';
 
 export type { ListColumn };
 
@@ -173,6 +174,8 @@ export function ListExportButtons<T>({
   const rights = useMyRights();
   const revoked = useMyRevokedRights();
   const [busy, setBusy] = useState<'export' | 'print' | null>(null);
+  const [printOpen, setPrintOpen] = useState(false);
+  const printCacheRef = useRef<Promise<{ m: ListExportMeta; printRows: T[] }> | null>(null);
   // Owner rule: page viewers may export/print. An explicit export/print
   // right also qualifies; action rights alone (add/edit/…) do not hide
   // the buttons from someone who can view the list.
@@ -224,25 +227,19 @@ export function ListExportButtons<T>({
     }
   }
 
-  async function onPrint() {
-    if (busy) return;
-    setBusy('print');
-    try {
-      const m = await meta();
-      await new Promise((r) => setTimeout(r, 30));
-      const printRows = fetchRows ? await fetchRows() : rows;
-      const html = buildPrintHtml(m, columns, printRows);
-      const win = window.open('', '_blank');
-      if (!win) return;
-      win.document.open();
-      win.document.write(html);
-      win.document.close();
-      win.focus();
-      // Print once the clean view has laid out.
-      setTimeout(() => { try { win.print(); } catch { /* user can print manually */ } }, 250);
-    } finally {
-      setBusy(null);
+  // Print pop-up (owner, 16 Dec 2026): Thermal tab by default, A5
+  // beside it, A4 retained third (the previous list paper). Rows and
+  // header meta are fetched once when the pop-up opens; switching
+  // tab re-renders the same rows at that paper size.
+  function loadPrintHtml(paper: PrintPaper): Promise<string> {
+    if (!printCacheRef.current) {
+      printCacheRef.current = (async () => {
+        const m = await meta();
+        const printRows = fetchRows ? await fetchRows() : rows;
+        return { m, printRows };
+      })();
     }
+    return printCacheRef.current.then(({ m, printRows }) => buildPrintHtml(m, columns, printRows, paper));
   }
 
   return (
@@ -250,16 +247,24 @@ export function ListExportButtons<T>({
       className="gv-list-export"
       style={{ display: 'inline-flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}
     >
-      {busy && <VaultWheel size="sm" label={busy === 'export' ? 'Preparing Excel file' : 'Preparing print view'} />}
+      {busy && <VaultWheel size="sm" label="Preparing Excel file" />}
       {canExport && (
         <ActionButton action="export" onClick={onExport} disabled={busy !== null}>
           Export to Excel
         </ActionButton>
       )}
       {canPrint && (
-        <ActionButton action="print" onClick={onPrint} disabled={busy !== null}>
+        <ActionButton action="print" onClick={() => setPrintOpen(true)} disabled={busy !== null}>
           Print
         </ActionButton>
+      )}
+      {printOpen && (
+        <PrintPopup
+          title={title}
+          papers={['thermal80', 'A5', 'A4']}
+          loadHtml={loadPrintHtml}
+          onClose={() => { setPrintOpen(false); printCacheRef.current = null; }}
+        />
       )}
     </span>
   );

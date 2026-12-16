@@ -269,7 +269,7 @@ export function StatusSwitch({ checked, ariaLabel, onToggle, disabled, onWord = 
 const dialogStack: symbol[] = [];
 let savedBodyOverflow: string | null = null;
 
-function useDialogShell(onClose: () => void, pickInitialFocus: (box: HTMLElement) => HTMLElement | null | undefined) {
+export function useDialogShell(onClose: () => void, pickInitialFocus: (box: HTMLElement) => HTMLElement | null | undefined) {
   const boxRef = useRef<HTMLDivElement>(null);
   const [depth, setDepth] = useState(0);
   const closeRef = useRef(onClose);

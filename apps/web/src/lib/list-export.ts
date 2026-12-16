@@ -180,7 +180,12 @@ function safeLogoSrc(meta: ListExportMeta): string {
  *  (Chrome/Edge repeat it per page) inside the @page bottom margin,
  *  plus @page margin boxes carrying "Page X of Y" counters where the
  *  browser supports them. */
-export function buildPrintHtml<T>(meta: ListExportMeta, columns: ListColumn<T>[], rows: T[]): string {
+export type ListPrintPaper = 'thermal80' | 'A5' | 'A4';
+
+/** Paper-aware list print (owner, 16 Dec 2026): Thermal (80mm,
+ *  compact stacked header, small type, columns wrap) and A5 beside
+ *  the existing A4. Header/footer/tagline on every paper. */
+export function buildPrintHtml<T>(meta: ListExportMeta, columns: ListColumn<T>[], rows: T[], paper: ListPrintPaper = 'A4'): string {
   const at = meta.at ?? new Date();
   const totals = columnTotals(columns, rows);
   const showTotals = hasTotals(columns);
@@ -216,7 +221,8 @@ export function buildPrintHtml<T>(meta: ListExportMeta, columns: ListColumn<T>[]
     scope ? `Branch scope: ${scope}` : '',
     `${rows.length} record${rows.length === 1 ? '' : 's'}`,
   ].filter(Boolean).map(esc).join(' &nbsp;·&nbsp; ');
-  const landscape = columns.length >= 8;
+  const thermal = paper === 'thermal80';
+  const landscape = paper === 'A4' ? columns.length >= 8 : paper === 'A5' && columns.length >= 6;
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <title>${esc(meta.title)} — ${esc(meta.companyName)}</title>
@@ -258,9 +264,29 @@ export function buildPrintHtml<T>(meta: ListExportMeta, columns: ListColumn<T>[]
   .gv-footer .tagline { color: #7a5c00; font-style: italic; }
   .gv-footer .gen { margin-left: auto; color: #3d4a63; font-size: 0.6875rem;
     text-align: right; }
+  ${thermal ? `
+  body { padding: 0.5rem 0.5rem 3rem; font-size: 0.625rem; }
+  .head { flex-direction: column; align-items: center; text-align: center; gap: 0.25rem; }
+  .logo { width: 2.25rem; height: 2.25rem; }
+  .company { font-size: 1rem; }
+  .branch { font-size: 0.75rem; }
+  .title { font-size: 1rem; text-align: center; }
+  .meta, .criteria { font-size: 0.5625rem; text-align: center; }
+  table { table-layout: fixed; font-size: 0.5625rem; }
+  th, td { padding: 0.125rem 0.1875rem; overflow-wrap: anywhere; word-break: break-word; }
+  td.num, th.num { white-space: normal; }
+  .gv-footer { flex-direction: column; gap: 0.125rem; text-align: center; font-size: 0.5625rem; }
+  .gv-footer .gen { margin-left: 0; text-align: center; }
+  ` : paper === 'A5' ? `
+  body { padding: 0.75rem 0.75rem 3.5rem; font-size: 0.6875rem; }
+  .logo { width: 2.75rem; height: 2.75rem; }
+  .company { font-size: 1.125rem; }
+  .title { font-size: 1.25rem; }
+  th, td { padding: 0.1875rem 0.3125rem; }
+  ` : ''}
   @page {
-    size: A4 ${landscape ? 'landscape' : 'portrait'};
-    margin: 12mm 12mm 16mm;
+    size: ${thermal ? '80mm auto' : `${paper} ${landscape ? 'landscape' : 'portrait'}`};
+    margin: ${thermal ? '4mm' : paper === 'A5' ? '8mm 8mm 12mm' : '12mm 12mm 16mm'};
     @bottom-right { content: "Page " counter(page) " of " counter(pages);
       font-family: Arial, Helvetica, sans-serif; font-size: 7.5pt; color: #3d4a63; }
   }
@@ -276,7 +302,7 @@ export function buildPrintHtml<T>(meta: ListExportMeta, columns: ListColumn<T>[]
        Edge do; where unsupported this footer still prints, without
        page numbers). */
     tfoot { display: table-footer-group; }
-    td.spacer { height: 11mm; }
+    td.spacer { height: ${thermal ? '14mm' : '11mm'}; }
     .gv-footer { position: fixed; left: 0; right: 0; bottom: 0; background: #ffffff; }
   }
 </style></head><body>
