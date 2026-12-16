@@ -31,7 +31,10 @@ describe('numeric rule: gold 3dp, money integer, .5 up (owner 16 Dec 2026)', () 
         'Impurity factor must be a whole number',
         'Labour per gram must be a whole number (no paisa)',
       ]));
-    expect(validateNumericPayload({ div_factor: '96', mul_factor: '4', impurity: '92', per_gram_lab: '250' }, '/api/products')).toEqual([]);
+    expect(validateNumericPayload({ div_factor: '96', mul_factor: '4', impurity: '4', per_gram_lab: '250' }, '/api/products')).toEqual([]);
+    // Impurity factor is true impurity out of 96: 0..96 only (owner, 16 Dec 2026).
+    expect(validateNumericPayload({ impurity: '97' }, '/api/products')).toEqual(['Impurity factor cannot be more than 96']);
+    expect(validateNumericPayload({ lines: [{ impurityFactor: '120' }] }, '/api/gold-cast')).toEqual(['Line 1 Impurity factor cannot be more than 96']);
     expect(validateNumericPayload({ lines: [{ labourRate: '3.123', polishRate: '6.1234', purityFactor: '92.5', wastePerTen: '0.5' }] }, '/api/jewellery-order'))
       .toEqual([
         'Line 1 Polish rate can have at most 3 decimal places',

@@ -853,12 +853,6 @@ export default function JewelleryOrderPage() {
                   />
                 </div>
               </div>
-              {selectedParty && balanceView && (
-                <div className="gv-gc-balcompact" aria-live="polite">
-                  <div><strong>Prev</strong><span style={{ color: balanceColor(balanceView.curGold) }}>{fmtGold(balanceView.curGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(balanceView.curAmount) }}>Rs {fmtRs(balanceView.curAmount)}</span></div>
-                  <div><strong>Expected</strong><span style={{ color: balanceColor(balanceView.updGold) }}>{fmtGold(balanceView.updGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(balanceView.updAmount) }}>Rs {fmtRs(balanceView.updAmount)}</span></div>
-                </div>
-              )}
               <div className="gv-field" style={{ flex: '0 1 9.5rem', minWidth: 'min(8.5rem, 100%)' }}>
                 <label>Date</label>
                 <input ref={dateRef} type="date" value={fDate} onChange={(e) => onDateChange(e.target.value)}
@@ -980,6 +974,12 @@ export default function JewelleryOrderPage() {
           {/* ---------- right panel ---------- */}
           <div className="gv-gc-right">
             <div className="gv-gc-settle" style={{ padding: '0.75rem 1rem', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(9rem, 100%), 1fr))', gap: '0 0.75rem' }}>
+              {selectedParty && balanceView && (
+                <div className="gv-gc-balcompact" aria-live="polite">
+                  <div><strong>Previous Balance</strong><span style={{ color: balanceColor(balanceView.curGold) }}>{fmtGold(balanceView.curGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(balanceView.curAmount) }}>{fmtRs(balanceView.curAmount)} PKR</span></div>
+                  <div><strong>Expected Balance</strong><span style={{ color: balanceColor(balanceView.updGold) }}>{fmtGold(balanceView.updGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(balanceView.updAmount) }}>{fmtRs(balanceView.updAmount)} PKR</span></div>
+                </div>
+              )}
               <div className="gv-field" style={{ marginBottom: '0.5rem' }}>
                 <label>Bill (Rs)</label>
                 <div className="gv-gc-netfield" aria-label="Bill (Rs)">{headPreview ? fmtRs(headPreview.totalBill) : '—'}</div>

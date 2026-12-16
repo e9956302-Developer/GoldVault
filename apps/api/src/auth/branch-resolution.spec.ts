@@ -199,7 +199,7 @@ function fakeDb() {
     if (flat.includes('AS ref_id FROM')) return { rows: [], rowCount: 0 };
     if (flat.startsWith('SELECT c.id FROM counter_sessions')) return { rows: [], rowCount: 0 };
     if (flat.includes('FROM products WHERE')) {
-      return { rows: [{ waste: '0', impurity: '96', mul_factor: '0', div_factor: '96', per_gram_lab: '0' }], rowCount: 1 };
+      return { rows: [{ waste: '0', impurity: '0', mul_factor: '0', div_factor: '96', per_gram_lab: '0' }], rowCount: 1 };
     }
     if (/^INSERT INTO \w+_documents/.test(flat)) return { rows: [{ id: 'doc-1' }], rowCount: 1 };
     if (flat.includes('AS line_count')) return { rows: [], rowCount: 0 };

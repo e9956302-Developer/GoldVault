@@ -84,12 +84,37 @@ describe('rights matrix — template buttons are API-allowed', () => {
     expect(hasRight(cashier(), 'ready_made_sales.tag')).toBe(true);
   });
 
-  it('Owner visit-summary print stands with visits.print; other vouchers refuse', () => {
-    expect(() => assertPanelAccess(owner(), 'GET', '/api/print/voucher/visit_summary/x')).not.toThrow();
-    expect(() => assertPanelAccess(owner(), 'GET', '/api/print/voucher/gold_cast/x')).toThrow(/do not run operations/);
-    expect(hasRight(owner(), 'visits.print')).toBe(true);
-    const revoked = user(['*'], { roles: ['Owner'], revokedRights: ['visits.print'] });
-    expect(hasRight(revoked, 'visits.print')).toBe(false);
+  it('Owner has no Counters/Customer Visits anywhere (owner, 16 Dec 2026)', () => {
+    // Menu/favourite mirror + typed URL share MANAGEMENT_HREFS.
+    expect(canOpenFavourite(owner(), '/counters')).toBe(false);
+    expect(canOpenFavourite(owner(), '/visits')).toBe(false);
+    const layout = read('apps/web/src/app/(shell)/layout.tsx');
+    const mgmt = layout.split('MANAGEMENT_HREFS')[1].split(']);')[0];
+    expect(mgmt).not.toContain("'/visits'");
+    expect(mgmt).not.toContain("'/counters'");
+    // API: every verb refused, print/export included.
+    for (const [m, path] of [
+      ['GET', '/api/counters'], ['GET', '/api/counters?picker=1'],
+      ['POST', '/api/counters/abc/open'], ['GET', '/api/visits'],
+      ['GET', '/api/visits/export'], ['GET', '/api/visits/abc/print-summary'],
+      ['POST', '/api/visits'], ['GET', '/api/print/voucher/visit_summary/x'],
+      ['GET', '/api/print/data/visit_summary/x'],
+    ] as const) {
+      expect(() => assertPanelAccess(owner(), m, path)).toThrow(/do not run operations/);
+    }
+    for (const r of ['counters.view', 'counters.manage', 'visits.view', 'visits.print', 'visits.export']) {
+      expect(hasRight(owner(), r)).toBe(false);
+    }
+    // Even an Owner also holding Manager + explicit rights cannot.
+    const both = user(['*', 'counters.manage', 'visits.view'], { roles: ['Owner', 'Manager'] });
+    expect(canOpenFavourite(both, '/counters')).toBe(false);
+    expect(canOpenFavourite(both, '/visits')).toBe(false);
+    expect(() => assertPanelAccess(both, 'GET', '/api/visits')).toThrow(/do not run operations/);
+    // Employee/manager unchanged.
+    expect(canOpenFavourite(manager(), '/counters')).toBe(true);
+    expect(canOpenFavourite(manager(), '/visits')).toBe(true);
+    expect(() => assertPanelAccess(manager(), 'GET', '/api/visits')).not.toThrow();
+    expect(() => assertPanelAccess(manager(), 'GET', '/api/counters')).not.toThrow();
   });
 });
 

@@ -28,8 +28,8 @@ function makeWorld() {
       { id: 'party-b', company_id: 'co-b', name: 'Party B' },
     ],
     products: [
-      { id: 'prod-a', company_id: 'co-a', name: 'Product A', sku: 'A1', waste: '0', impurity: '96' },
-      { id: 'prod-b', company_id: 'co-b', name: 'Product B', sku: 'B1', waste: '0', impurity: '96' },
+      { id: 'prod-a', company_id: 'co-a', name: 'Product A', sku: 'A1', waste: '0', impurity: '0' },
+      { id: 'prod-b', company_id: 'co-b', name: 'Product B', sku: 'B1', waste: '0', impurity: '0' },
     ],
     counter_sessions: [
       { id: 'sess-a', company_id: 'co-a' },
@@ -53,7 +53,7 @@ function makeWorld() {
   });
   const line = (over: any) => ({
     id: `line-${++seq}`, document_id: null, product_id: 'prod-a', cast_weight: '10.000',
-    waste_per_ten: '0', waste: '0', tot_weight: '10.0000', purity_factor: '96',
+    waste_per_ten: '0', waste: '0', tot_weight: '10.0000', purity_factor: '0',
     impurity_weight: '0', net_weight: '10.0000', posted_stock_delta: null, ...over,
   });
 

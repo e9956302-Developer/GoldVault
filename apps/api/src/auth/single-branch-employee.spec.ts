@@ -302,7 +302,7 @@ describe('wrong-branch refused matrix (branch staff, own branch accepted)', () =
     expect(db.calls.some((c) => c.sql.includes('INSERT INTO repair_documents'))).toBe(false);
   });
 
-  it('visits list + create; Owner lists across branches', async () => {
+  it('visits list + create single-branch; Owner has no Visits page', async () => {
     const db = fakeDb();
     const svc = new VisitsService(db as any, audit() as any);
     await expect(svc.list(manager, { branchId: 'br-second' }))
@@ -310,9 +310,8 @@ describe('wrong-branch refused matrix (branch staff, own branch accepted)', () =
     await expect(svc.create(manager, { partyId: 'party-1', branchId: 'br-second' }))
       .rejects.toThrow(WRONG_BRANCH_MESSAGE);
     const db2 = fakeDb();
-    await new VisitsService(db2 as any, audit() as any).list(owner, {});
-    const list = db2.calls.find((c) => c.sql.includes('customer_visits v'))!;
-    expect(list.params[6]).toBeNull(); // management: all branches
+    await expect(new VisitsService(db2 as any, audit() as any).list(owner, {}))
+      .rejects.toThrow(/do not run operations/);
   });
 
   it('dashboard branch figures: own only for employees, any for Owner', async () => {
@@ -333,7 +332,7 @@ describe('wrong-branch refused matrix (branch staff, own branch accepted)', () =
     expect(db.calls[0].params).toContain('br-main');
     db.calls.length = 0;
     await svc.list(manager, false, true);
-    expect(db.calls[0].params).toEqual(['co-1', 'br-main']);
+    expect(db.calls[0].params.slice(0, 2)).toEqual(['co-1', 'br-main']);
     db.calls.length = 0;
     await svc.sessions(manager);
     expect(db.calls[0].params).toEqual(['co-1', 'br-main']);
@@ -341,11 +340,13 @@ describe('wrong-branch refused matrix (branch staff, own branch accepted)', () =
       .rejects.toThrow(WRONG_BRANCH_MESSAGE);
     await expect(svc.open(manager, 'ctr-second', { openingGold: '0', openingCash: '0' }))
       .rejects.toThrow(WRONG_BRANCH_MESSAGE);
-    // Management keeps every branch.
+    // Owner portal has no Counters at all (owner, 16 Dec 2026).
     const db2 = fakeDb();
-    await new CountersService(db2 as any, audit() as any,
-      { notify: jest.fn(async () => []), emit: jest.fn() } as any).sessions(owner);
-    expect(db2.calls[0].params).toEqual(['co-1', null]);
+    const ownerSvc = new CountersService(db2 as any, audit() as any,
+      { notify: jest.fn(async () => []), emit: jest.fn() } as any);
+    await expect(ownerSvc.sessions(owner)).rejects.toThrow(/do not run operations/);
+    await expect(ownerSvc.list(owner)).rejects.toThrow(/do not run operations/);
+    await expect(ownerSvc.list(owner, false, true)).rejects.toThrow(/do not run operations/);
   });
 
   it('gold/cash create and inter-branch transfer from-branch', async () => {

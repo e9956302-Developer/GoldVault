@@ -101,7 +101,7 @@ const REPORT_PAGE_KEYS: Record<string, string> = Object.fromEntries(
 const MANAGEMENT_HREFS = new Set([
   '/company', '/company/branches', '/company/staff', '/company/roles',
   '/company/subscription', '/company/sessions', '/company/audit-log',
-  '/company/branding', '/hr', '/visits',
+  '/company/branding', '/hr',
   ...Object.keys(REPORT_PAGE_KEYS),
 ]);
 

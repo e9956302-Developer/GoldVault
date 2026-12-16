@@ -132,9 +132,9 @@ describe('Lane C audit coverage', () => {
     expect(src).toContain('EXISTS (SELECT 1 FROM sales_documents d WHERE d.id = sales_lines.document_id AND d.company_id = $2)');
   });
 
-  it('single-row actions only on Categories + Products; trend colours are tokens', () => {
+  it('single-row actions on masters (compact pass); trend colours are tokens', () => {
     const partyTypes = readFileSync(join(webApp, '(shell)', 'party-types', 'page.tsx'), 'utf8');
-    expect(partyTypes).not.toContain('gv-actions-single-row');
+    expect(partyTypes).toContain('gv-actions-single-row');
     for (const p of ['products/page.tsx', 'products/categories/page.tsx']) {
       expect(readFileSync(join(webApp, '(shell)', p), 'utf8')).toContain('gv-actions-single-row');
     }

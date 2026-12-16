@@ -8,6 +8,8 @@ class GoldCastLineDto {
   @IsString() productId: string;
   @IsNumberString() castWeight: string;
   @IsOptional() @IsNumberString() wastePerTen?: string;
+  @IsOptional() @IsNumberString() impurityFactor?: string;
+  // Legacy alias (same new meaning); web sends impurityFactor.
   @IsOptional() @IsNumberString() purityFactor?: string;
 }
 class CreateGoldCastDto {

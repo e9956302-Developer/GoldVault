@@ -89,9 +89,9 @@ export function isManagementRight(right: string): boolean {
   // Salary Setup incl. action rights hr_payroll.salary_setup.<action>
   // (Add/Edit/Delete/Print ticked separately, owner 15 Dec 2026).
   if (right === 'hr_payroll.salary' || right.startsWith('hr_payroll.salary_setup')) return true;
-  // Customer Visits (owner, 16 Dec 2026): viewing/printing/exporting
-  // visits stands with the Owner; running visits is an operation.
-  if (['visits.view', 'visits.print', 'visits.export'].includes(right)) return true;
+  // Customer Visits + Counters (owner, 16 Dec 2026): no transaction
+  // pages in the Owner portal at all — visits.view/print/export and
+  // every counters.* right are operations, like every transaction.
   const prefix = right.split('.')[0];
   return ['company_admin', 'audit', 'dashboard', 'gold_rate', 'reports'].includes(prefix);
 }
@@ -279,7 +279,7 @@ const OPERATION_PREFIXES = [
   'old-gold-purchase', 'gold-cash', 'sales', 'stock-items', 'expenses',
   'expense-types', 'gold-expenses', 'gold-conversions', 'stock-conversions',
   'transfers', 'counter-transfers', 'melting', 'repairs', 'workshop',
-  'counters', 'openings', 'sharing', 'payroll',
+  'counters', 'openings', 'sharing', 'payroll', 'visits',
 ];
 const SHARED_PREFIXES = ['auth', 'modules', 'notifications', 'market', 'health', 'trial-requests'];
 
@@ -323,12 +323,6 @@ export function assertPanelAccess(user: AuthedUser, method: string, rawPath: str
     if (!hasRight(user, 'dashboard.view')) refuseManagement();
     return;
   }
-  if (path === 'visits' || path.startsWith('visits/')) {
-    // Customer Visits: Owner view/print/export (GET) only; running
-    // visits is an employee operation. Per-action rights in service.
-    if (owner && verb !== 'GET') refuseOperation();
-    return;
-  }
   if (path.startsWith('print/templates')) {
     if (!owner && !hasManage) refuseManagement();
     return;
@@ -364,9 +358,8 @@ export function assertPanelAccess(user: AuthedUser, method: string, rawPath: str
   // the entity check itself lives in AttachmentsService.
   if (path.startsWith('attachments')) return;
   if (path.startsWith('print/')) { // transaction voucher/data print = operations
-    // Visit Summary print stands with the Owner (visits.print is a
-    // management right); the service still enforces visits.print.
-    if (owner && verb === 'GET' && /^print\/(voucher|data)\/visit_summary\//.test(path)) return;
+    // Visit Summary print included (owner, 16 Dec 2026): Customer
+    // Visits is not in the Owner portal in any form.
     if (owner) refuseOperation();
     return;
   }
@@ -476,7 +469,8 @@ export function hasPickerOperationRight(user: AuthedUser): boolean {
   return (user.rights ?? []).some((k) => {
     if (k === '*' || (user.revokedRights ?? []).includes(k)) return false;
     if (!PICKER_OPERATION_PREFIXES.includes(k.split('.')[0])) return false;
-    if (isManagementRight(k)) return false; // visits.view/print/export alone do not qualify
+    if (isManagementRight(k)) return false;
+    if (['visits.view', 'visits.print', 'visits.export'].includes(k)) return false; // view-only visits do not qualify
     const mod = moduleForRight(k);
     if (mod && user.modules && user.modules.length > 0 && !user.modules.includes(mod)) return false;
     return true;

@@ -5,7 +5,7 @@ import { NumberingService } from '../numbering/numbering.service';
 import { PostingService } from '../posting/posting.service';
 import { computeGoldCastLine, goldCastDeltas, GoldCastLineComputed } from '../posting/gold-cast.formula';
 import { dAdd, dDiv, dNeg, dRound, dSub, GOLD_SCALE, MONEY_SCALE } from '../posting/dec';
-import { vDocDate, vFactor, vNonNeg, vPositive, vWholeFactor } from '../common/validate';
+import { vDocDate, vFactor, vImpurityFactor, vNonNeg, vPositive } from '../common/validate';
 import { appendGoldRateAuditNote, resolveBranchGoldRate } from '../common/branch-gold-rate';
 import { AuthedUser } from '../auth/auth.types';
 import { resolveAccountBranch } from '../auth/branch-resolution';
@@ -127,12 +127,12 @@ export class GoldCastService {
       // product default it falls back to) before they feed the formula.
       const castWeight = vPositive(line.castWeight, 'Cast weight');
       const wastePerTen = vFactor(line.wastePerTen ?? String(prod.rows[0].waste ?? '0'), 'Waste per 10 g');
-      const purityFactor = vWholeFactor(line.purityFactor ?? String(prod.rows[0].impurity ?? '0'), 'Impurity factor');
+      const impurityFactor = vImpurityFactor(line.impurityFactor ?? line.purityFactor ?? String(prod.rows[0].impurity ?? '0'), 'Impurity factor');
       const computed = computeGoldCastLine({
         productId: line.productId,
         castWeight,
         wastePerTen,
-        purityFactor,
+        impurityFactor,
         goldRate,
       });
       await client.query(
@@ -141,7 +141,7 @@ export class GoldCastService {
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
         [
           docId, computed.productId, computed.castWeight, computed.wastePerTen, computed.waste, computed.totWeight,
-          computed.purityFactor, computed.impurityWeight, computed.netWeight,
+          computed.impurityFactor, computed.impurityWeight, computed.netWeight,
         ],
       );
     }
@@ -155,7 +155,7 @@ export class GoldCastService {
       [docId, companyId],
     );
     return res.rows.map((r: any) => ({
-      productId: r.product_id, castWeight: r.cast_weight, wastePerTen: r.waste_per_ten, purityFactor: r.purity_factor,
+      productId: r.product_id, castWeight: r.cast_weight, wastePerTen: r.waste_per_ten, impurityFactor: r.purity_factor,
       goldRate,
       waste: r.waste, totWeight: r.tot_weight, impurityWeight: r.impurity_weight, netWeight: r.net_weight,
     }));

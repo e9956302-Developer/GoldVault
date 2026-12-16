@@ -218,16 +218,15 @@ describe('customer visits — rights', () => {
     expect(() => svc.requireVisitRight(revoked, 'close')).toThrow(/Missing right/);
   });
 
-  it('Owner views/prints/exports only — operations refused', () => {
+  it('Owner has no Customer Visits at all — view/print/export refused too', () => {
     const owner = { ...base, roles: ['Owner'], rights: ['*'] };
-    expect(() => svc.requireVisitRight(owner, 'view')).not.toThrow();
-    expect(() => svc.requireVisitRight(owner, 'print')).not.toThrow();
-    expect(() => svc.requireVisitRight(owner, 'export')).not.toThrow();
-    expect(() => svc.requireVisitRight(owner, 'add')).toThrow(/do not run operations/);
-    expect(() => svc.requireVisitRight(owner, 'close')).toThrow(/do not run operations/);
-    expect(() => assertPanelAccess(owner, 'GET', '/api/visits')).not.toThrow();
+    for (const a of ['view', 'print', 'export', 'add', 'close']) {
+      expect(() => svc.requireVisitRight(owner, a)).toThrow(/do not run operations/);
+    }
+    expect(() => assertPanelAccess(owner, 'GET', '/api/visits')).toThrow(/do not run operations/);
     expect(() => assertPanelAccess(owner, 'POST', '/api/visits')).toThrow(/do not run operations/);
     expect(() => assertPanelAccess(base, 'POST', '/api/visits')).not.toThrow();
+    expect(() => svc.requireVisitRight(base, 'view')).not.toThrow();
   });
 
   it('package gate: visits module absent from package refuses view', () => {

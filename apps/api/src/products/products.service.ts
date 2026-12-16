@@ -3,7 +3,7 @@ import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthedUser } from '../auth/auth.types';
 import { canUsePicker, hasRight, isManagementOnlyAccount, requireRight } from '../auth/rights';
-import { vAmount, vFactor, vText, vWholeFactor } from '../common/validate';
+import { vAmount, vFactor, vImpurityFactor, vText, vWholeFactor } from '../common/validate';
 import { allocateProductSku } from './product-sku';
 import { assertReferencesLive, ref } from '../posting/deleted-reference.guard';
 import {
@@ -27,7 +27,7 @@ export const STANDARD_CATEGORIES = STANDARD_CATEGORY_CODES.map((c) => c.name);
 /**
  * Product master (desktop tbl_Product) and its categories. The calculation
  * columns keep the desktop meanings the Phase 0 audit verified: waste =
- * wastage per 10 g, impurity = purity factor used by Gold Cast, div_factor /
+ * wastage per 10 g, impurity = true impurity factor out of 96 used by Gold Cast, div_factor /
  * mul_factor drive the Gold Cast Jewellery net-weight formula, per_gram_lab
  * is the per-gram labour (spec decision 7: labour is per gram everywhere).
  * Stock is never edited here — it moves only through documents.
@@ -135,9 +135,10 @@ export class ProductsService {
     return res.rows[0].name as string;
   }
 
-  /** Master checks: name required/<=80. Impurity factor, div factor,
-   *  multiplication factor and labour per gram are integers (owner,
-   *  16 Dec 2026); div factor defaults to 96 when blank and must be
+  /** Master checks: name required/<=80. Impurity factor (true impurity
+   *  out of 96, whole number 0..96), div factor, multiplication factor
+   *  and labour per gram are integers (owner, 16 Dec 2026); div factor
+   *  defaults to 96 when blank and must be
    *  > 0 (it divides). Jeweller labour is gone — ignored if sent. */
   private validateProduct(dto: Record<string, any>, partial: boolean) {
     delete dto.labour_jeweller;
@@ -154,7 +155,7 @@ export class ProductsService {
     opt('waste', '0'); opt('impurity', '0'); opt('mul_factor', '0');
     opt('per_gram_lab', '0'); opt('div_factor', '96');
     if (!blank(dto.waste)) dto.waste = vFactor(dto.waste, 'Waste');
-    if (!blank(dto.impurity)) dto.impurity = vWholeFactor(dto.impurity, 'Impurity factor');
+    if (!blank(dto.impurity)) dto.impurity = vImpurityFactor(dto.impurity, 'Impurity factor');
     if (!blank(dto.mul_factor)) dto.mul_factor = vWholeFactor(dto.mul_factor, 'Multiplication factor');
     if (!blank(dto.div_factor)) dto.div_factor = vWholeFactor(dto.div_factor, 'Div factor', { positive: true });
     if (!blank(dto.per_gram_lab)) dto.per_gram_lab = vAmount(dto.per_gram_lab, 'Labour per gram');

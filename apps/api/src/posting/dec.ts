@@ -89,6 +89,13 @@ export function dIsZero(a: string, scale: number): boolean {
 export function dRound(a: string, dp: number): string {
   return fromUnits(toUnits(a, dp), dp);
 }
+/** Round half-UP (ties away from zero) at dp places. Gold Cast chain only
+ *  (owner worked example, 16 Dec 2026: 10.0625 -> 10.063 at 3dp). */
+export function dRoundHalfUp(a: string, dp: number): string {
+  const units = toUnits(a, WORK_SCALE);
+  const divisor = 10n ** BigInt(WORK_SCALE - dp);
+  return fromUnits(divRoundHalfUp(units, divisor), dp);
+}
 /** Exact multiply, result rounded half-even at dp places. */
 export function dMul(a: string, b: string, dp: number): string {
   const ua = toUnits(a, WORK_SCALE);

@@ -12,8 +12,9 @@ export interface CounterPickerRow {
 /**
  * "No counter session is open…" message with an Open Counter link
  * beside it (owner, 16 Dec 2026) — shown only when this employee may
- * actually open a counter: assigned to a closed counter in the branch
- * (i_may_open from the counters picker, or Owner '*') AND holding a
+ * actually open a counter: i_may_open from the counters picker
+ * (assigned to a closed counter in the branch, or counters.manage /
+ * '*' employee — Manager runs the branch counters) AND holding a
  * counters right so the Counters page itself is reachable. The link
  * carries returnTo so opening the session returns to this form.
  */

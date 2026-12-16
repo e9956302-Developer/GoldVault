@@ -346,7 +346,7 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
   const MANAGEMENT_HREFS = new Set([
     '/company', '/company/branches', '/company/staff', '/company/roles',
     '/company/subscription', '/company/sessions', '/company/audit-log',
-    '/company/branding', '/reports', '/hr', '/visits',
+    '/company/branding', '/reports', '/hr',
     ...REPORT_PAGES.map((p) => p.href),
   ]);
   const navGroups: { title: string; flat?: boolean; links: [string, string][] }[] = [

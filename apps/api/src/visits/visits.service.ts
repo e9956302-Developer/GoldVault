@@ -18,7 +18,8 @@ import { assertCounterSessionLive, assertReferencesLive, ref } from '../posting/
  * documents keep their own numbering/posting/returns; visit totals
  * are computed from linked party-ledger entries. Rights:
  * visits.view/add/edit/close/reopen/print/export (+delete/restore
- * soft-delete standard); Owner management view/print/export only.
+ * soft-delete standard); Owner portal has no Customer Visits page
+ * at all (owner, 16 Dec 2026) — every action is an operation.
  * Tenant isolation explicit on every query.
  */
 const VISIT_SELECT = `
@@ -45,15 +46,11 @@ export class VisitsService {
     };
   }
 
-  /** visits.<action> gate. view/print/export stand with the Owner
-   *  (management rights in rights.ts); the rest are operations.
+  /** visits.<action> gate. Every action is an operation (owner,
+   *  16 Dec 2026: no Customer Visits in the Owner portal).
    *  visits.manage implies every action; an individual revoke of the
    *  action itself still wins. */
   requireVisitRight(user: AuthedUser, action: string): void {
-    if (['view', 'print', 'export'].includes(action)) {
-      requireRight(user, `visits.${action}`);
-      return;
-    }
     if (isManagementOnlyAccount(user)) {
       throw new ForbiddenException('Company Admin accounts manage the company and do not run operations. Use an employee account for operations.');
     }
@@ -61,7 +58,7 @@ export class VisitsService {
       throw new ForbiddenException(`Missing right: visits.${action}`);
     }
     if (hasRight(user, `visits.${action}`) || hasRight(user, 'visits.manage')) return;
-    throw new ForbiddenException(`Missing right: visits.${action}`);
+    requireRight(user, `visits.${action}`); // package / missing-right message
   }
 
   private isoDay(v: any): string | null {
@@ -102,8 +99,7 @@ export class VisitsService {
   }) {
     this.requireVisitRight(user, 'view');
     // Single branch (owner, 16 Dec 2026): branch staff list only their
-    // one branch (a different named branch is refused 403); Owner /
-    // management view across branches as before.
+    // one branch (a different named branch is refused 403).
     const branchId = branchScopeForList(user, f.branchId);
     return this.db.withTenant(user.companyId, async (client) => {
       await autoCloseStaleVisits(client, user.companyId);
@@ -540,10 +536,12 @@ export class VisitsService {
   /**
    * Optional one-time backfill (plan §6): group unlinked posted party
    * documents in a date range into closed visits by party/branch/day.
-   * Reversible by unlink. Management tool — Owner or visits.edit.
+   * Reversible by unlink. Employee tool — visits.edit (a non-Owner
+   * company_admin.manage holder keeps it; Owner portal has no Visits).
    */
   async backfill(user: AuthedUser, dto: { from: string; to: string; branchId?: string }) {
-    if (!hasRight(user, 'company_admin.manage')) this.requireVisitRight(user, 'edit');
+    if (isManagementOnlyAccount(user)) this.requireVisitRight(user, 'edit');
+    else if (!hasRight(user, 'company_admin.manage')) this.requireVisitRight(user, 'edit');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(dto.from ?? '') || !/^\d{4}-\d{2}-\d{2}$/.test(dto.to ?? '')
         || dto.from > dto.to) {
       throw new BadRequestException('Choose a valid date range');

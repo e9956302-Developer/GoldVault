@@ -10,6 +10,7 @@ Last updated: 16 Dec 2026.
 
 1. Tola = **11.664 g** everywhere. Labour is **per gram** everywhere. Jewellery Order's ItemWt/12 polish/labour chain is different by design and stays exactly as analysed.
 2. GCJ net weight truncates to 2dp; the desktop +0.01 bump is **not** carried over (7.4433 → 7.44).
+2a. **Gold Cast net weight (owner, 16 Dec 2026):** Waste = Round(Cast/10 × WastePerTen, 3); Total = Round(Cast + Waste, 3); **Net = Round(Total × (96 − Impurity factor) / 96, 3)**; Impurity weight = Total − Net. Gold Cast chain rounds **half-up** at 3dp (10.0625 → 10.063). The Impurity factor is **true impurity out of 96**, a whole number 0–96 (0 = pure, net = total; 96 = fully impure, net = 0), on the product and editable per line. Migration `0069` converted stored product values from the old purity-out-of-96 meaning (new = 96 − old; NULL stays NULL; values outside 0–96 left unchanged for manual correction). Historical Gold Cast lines keep their stored factor/net exactly; Returns invert stored figures.
 3. Gold conversion exists only in Gold/Cash Receive & Payment, web only.
 4. Exact decimals only: NUMERIC in the database, decimal arithmetic in TypeScript, no binary floating point in any calculation path.
 5. **Numeric rule:** weights/gold and calculation factors max **3 decimal places**; money **integers only, no paisa**; calculated money rounds to the **nearest rupee**. Every numeric field is validated in the form and on the server by field class; all errors are shown together; nothing is partially saved.

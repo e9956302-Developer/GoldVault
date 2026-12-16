@@ -92,18 +92,21 @@ export class ModulesService {
           usable_by_me: isDashboard
             ? hasRight(user, 'dashboard.view')
             : granted &&
-              // Any right in the module's family (templates hold
-              // .create/.manage, rarely .use), not only <module>.use.
-              (user.rights.some((k) => {
+              // Owner portal is management-only (owner, 16 Dec 2026):
+              // no operation module (Counters/Visits/transactions) is
+              // usable by the Owner, even with an explicit right held;
+              // reports alone stand with the Owner (D3).
+              (isOwner(user) && !user.isPlatform
+                ? row.module_key === 'reports'
+                : user.rights.some((k) => {
                 const fam: Record<string, string[]> = {
                   party_accounts: ['parties'], crm_reminders: ['crm'],
                   photos_attachments: ['attachments'],
                 };
-                return (fam[row.module_key] ?? [row.module_key])
-                  .some((f) => k === f || k.startsWith(`${f}.`));
-              })
-                || (user.rights.includes('*')
-                  && (user.isPlatform || !isOwner(user) || row.module_key === 'reports'))),
+                  return (fam[row.module_key] ?? [row.module_key])
+                    .some((f) => k === f || k.startsWith(`${f}.`));
+                })
+                  || (user.rights.includes('*') && (user.isPlatform || !isOwner(user)))),
           pages: pagesForModule(row.module_key).map((page) => ({
             ...page,
             granted_to_company: alwaysGranted ? true : pageGated ? grantedPages.has(page.page_key) : granted,

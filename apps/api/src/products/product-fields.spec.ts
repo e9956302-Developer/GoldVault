@@ -34,11 +34,11 @@ const createDb = () => fakeDb((sql) => {
 describe('product integer factors + div default 96', () => {
   it('create defaults div factor to 96 and ignores jeweller labour', async () => {
     const db = createDb();
-    await svc(db).create(user, { name: 'Ring', impurity: '92', mul_factor: '4', per_gram_lab: '250', labour_jeweller: '999' });
+    await svc(db).create(user, { name: 'Ring', impurity: '4', mul_factor: '4', per_gram_lab: '250', labour_jeweller: '999' });
     const insert = db.calls.find((c) => c.sql.startsWith('INSERT INTO products'))!;
     expect(insert.sql).not.toContain('labour_jeweller');
     // company, name, sku, sku_no, branch, waste, impurity, div, mul, labour/g
-    expect(insert.params.slice(5, 10)).toEqual(['0', '92', '96', '4', '250']);
+    expect(insert.params.slice(5, 10)).toEqual(['0', '4', '96', '4', '250']);
     expect(insert.params).not.toContain('999');
   });
 
@@ -74,7 +74,7 @@ describe('product integer factors + div default 96', () => {
   });
 
   it('decimal impurity/div/multiplication/labour-per-gram refused by name', async () => {
-    await expect(svc(createDb()).create(user, { name: 'Ring', impurity: '92.5' }))
+    await expect(svc(createDb()).create(user, { name: 'Ring', impurity: '4.5' }))
       .rejects.toThrow('Impurity factor must be a whole number');
     await expect(svc(createDb()).create(user, { name: 'Ring', div_factor: '96.5' }))
       .rejects.toThrow('Div factor must be a whole number');
@@ -84,6 +84,9 @@ describe('product integer factors + div default 96', () => {
       .rejects.toThrow('Labour per gram must be a whole number (no paisa)');
     await expect(svc(createDb()).create(user, { name: 'Ring', div_factor: '0' }))
       .rejects.toThrow('Div factor must be greater than 0');
+    // True impurity out of 96 (owner, 16 Dec 2026): above 96 refused.
+    await expect(svc(createDb()).create(user, { name: 'Ring', impurity: '97' }))
+      .rejects.toThrow('Impurity factor cannot be more than 96');
   });
 
   it('list and picker no longer return jeweller labour', async () => {

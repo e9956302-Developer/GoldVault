@@ -131,6 +131,10 @@ export const vWholeFactor = (value: unknown, field: string, opts: { positive?: b
   vDec(value, field, {
     min: '0', minExclusive: !!opts.positive, max: NUMERIC_LIMITS.factor, maxDecimals: 0,
   });
+/** Impurity factor (owner, 16 Dec 2026): true impurity out of 96 —
+ *  whole number 0..96 (0 = pure, 96 = fully impure, net weight 0). */
+export const vImpurityFactor = (value: unknown, field: string) =>
+  vDec(value, field, { min: '0', max: '96', maxDecimals: 0 });
 
 export function vInt(
   value: unknown,
@@ -358,7 +362,7 @@ export function vDocDate(value: unknown, field = 'Date') {
 /** Human label for a DTO field name: castWeight -> "Cast weight", per_gram_lab -> "Per gram lab". */
 export function numericFieldLabel(key: string): string {
   const special: Record<string, string> = {
-    impurity: 'Impurity factor', purityfactor: 'Impurity factor', purity_factor: 'Impurity factor',
+    impurity: 'Impurity factor', purityfactor: 'Impurity factor', purity_factor: 'Impurity factor', impurityfactor: 'Impurity factor', impurity_factor: 'Impurity factor',
     mul_factor: 'Multiplication factor', mulfactor: 'Multiplication factor',
     multiplicationfactor: 'Multiplication factor', multiplication_factor: 'Multiplication factor',
     div_factor: 'Div factor', divfactor: 'Div factor',
@@ -373,7 +377,7 @@ export function numericFieldLabel(key: string): string {
   return words ? words[0].toUpperCase() + words.slice(1) : key;
 }
 
-type NumericClass = 'weight' | 'gold' | 'amount' | 'rate' | 'factor' | 'wholeFactor' | 'divFactor' | 'pct' | 'purity' | 'count' | 'qty' | 'signedGold' | 'signedAmount';
+type NumericClass = 'weight' | 'gold' | 'amount' | 'rate' | 'factor' | 'wholeFactor' | 'impurityFactor' | 'divFactor' | 'pct' | 'purity' | 'count' | 'qty' | 'signedGold' | 'signedAmount';
 
 /** Classify a field name into a numeric class, or null when the field is not
  *  a number the guard owns (ids, codes, phones, dates, free text, ambiguous
@@ -390,9 +394,11 @@ export function numericClassFor(key: string, urlPath = ''): NumericClass | null 
   if (/(percent|percentage)$/.test(k)) return 'pct';
   if (k === 'purity') return 'purity';
   if (k.startsWith('div') && k.includes('factor')) return 'divFactor';
-  // Impurity / multiplication factors are whole numbers (owner, 16 Dec 2026).
+  // Impurity factor: whole number 0..96 (owner, 16 Dec 2026).
+  // Multiplication factor: whole number.
   if (k === 'impurity' || k === 'purityfactor' || k === 'purity_factor' ||
-      k === 'mul_factor' || k === 'mulfactor' || k === 'multiplicationfactor' || k === 'multiplication_factor') return 'wholeFactor';
+      k === 'impurityfactor' || k === 'impurity_factor') return 'impurityFactor';
+  if (k === 'mul_factor' || k === 'mulfactor' || k === 'multiplicationfactor' || k === 'multiplication_factor') return 'wholeFactor';
   if (k.includes('factor') || k === 'waste' || k === 'wasteperten' || k === 'waste_per_ten' ||
       k === 'labourrate' || k === 'labour_rate' || k === 'polishrate' || k === 'polish_rate' ||
       k === 'workshopwastagerate' || k === 'workshop_wastage_rate') return 'factor';
@@ -422,6 +428,7 @@ function checkNumericClass(cls: NumericClass, value: unknown, label: string): st
     case 'rate': return vRate(value, label);
     case 'factor': return vFactor(value, label);
     case 'wholeFactor': return vWholeFactor(value, label);
+    case 'impurityFactor': return vImpurityFactor(value, label);
     case 'divFactor': return vWholeFactor(value, label, { positive: true });
     case 'pct': return vDec(value, label, { min: '0', max: '100', maxDecimals: 3 });
     case 'purity': return vDec(value, label, { min: '0', max: '96', maxDecimals: 3 });

@@ -8,7 +8,9 @@ import { SAMPLE_TEMPLATES, seedBranchSampleTemplates } from './sample-templates'
  * the seeding function must be idempotent under the skip rule. The current
  * copy lives in 0060 (professional print frame replaced the sample's own
  * head/foot, 16 Dec 2026); 0035 holds the superseded original the 0060
- * upgrade matches on.
+ * upgrade matches on. Migration 0069 relabels the Gold Cast sample's
+ * Purity column to Impurity (true impurity factor, owner 16 Dec 2026),
+ * so the 0060 copy differs from the constant by that one label.
  */
 describe('sample templates (REQ-138)', () => {
   const sql = readFileSync(join(__dirname, '../../../../db/migrations/0060_contact_fields.sql'), 'utf8');
@@ -16,7 +18,7 @@ describe('sample templates (REQ-138)', () => {
   it('migration SQL copy is byte-identical to the service constant', () => {
     const html = sql.split('$gvhtml$')[1];
     const css = sql.split('$gvcss$')[1];
-    expect(html).toBe(SAMPLE_TEMPLATES.gold_cast.htmlBody);
+    expect(html.replace('<th class="r">Purity</th>', '<th class="r">Impurity</th>')).toBe(SAMPLE_TEMPLATES.gold_cast.htmlBody);
     expect(css).toBe(SAMPLE_TEMPLATES.gold_cast.css);
     expect(SAMPLE_TEMPLATES.gold_cast.name).toBe('Gold Cast Receipt — Sample');
     expect(SAMPLE_TEMPLATES.gold_cast.paperSize).toBe('A5');

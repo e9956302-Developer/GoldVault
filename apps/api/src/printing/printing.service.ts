@@ -409,7 +409,7 @@ export class PrintingService {
    *  page view. Payslip rides payroll prepare. */
   private assertPrintRight(user: AuthedUser, docType: string) {
     if (docType === 'payslip') { requireRight(user, 'hr_payroll.prepare'); return; }
-    // Visit Summary stands with the Owner (visits.print management right).
+    // Visit Summary: visits.print is an operation right (no Owner portal page).
     if (docType === 'visit_summary') { requireRight(user, 'visits.print'); return; }
     const cfg = VOUCHER_TABLES[docType];
     if (!cfg) throw new BadRequestException(`Unknown voucher type: ${docType}`);

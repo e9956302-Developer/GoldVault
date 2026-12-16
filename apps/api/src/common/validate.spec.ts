@@ -69,8 +69,9 @@ describe('numeric field checks (owner, 16 Dec 2026)', () => {
     expect(numericClassFor('div_factor')).toBe('divFactor');
     expect(numericClassFor('mulFactor')).toBe('wholeFactor');
     expect(numericClassFor('waste_per_ten')).toBe('factor');
-    expect(numericClassFor('purityFactor')).toBe('wholeFactor');
-    expect(numericClassFor('impurity')).toBe('wholeFactor');
+    expect(numericClassFor('purityFactor')).toBe('impurityFactor');
+    expect(numericClassFor('impurityFactor')).toBe('impurityFactor');
+    expect(numericClassFor('impurity')).toBe('impurityFactor');
     expect(numericClassFor('labour_jeweller')).toBeNull(); // retired field, ignored
     expect(numericClassFor('labourRate')).toBe('factor'); // JO rate, not money
     expect(numericClassFor('polish_rate')).toBe('factor');

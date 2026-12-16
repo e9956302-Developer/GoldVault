@@ -9,8 +9,9 @@
  * This module is the single source of truth for sample content. Migration
  * 0060 carries a SQL copy of the gold_cast entry (the professional print
  * frame replaced the sample's own head/foot, owner 16 Dec 2026; 0035
- * carries the superseded original); a spec test asserts the 0060 copy and
- * this constant are byte-identical so they cannot drift. The injected
+ * carries the superseded original; 0069 relabels its Purity column to
+ * Impurity); a spec test asserts the 0060 copy and this constant match
+ * apart from that label, so they cannot drift. The injected
  * frame (print-frame.ts) supplies company/branch/title header and the
  * GoldVault footer, so samples carry neither.
  */
@@ -27,7 +28,7 @@ const GOLD_CAST_HTML = `<table class="meta">
   <tr><td><strong>Party:</strong> {{party_name}} · {{party_mobile}}</td><td class="r"><strong>Date:</strong> {{doc_date}} · <strong>Rate:</strong> Rs {{gold_rate}} / g</td></tr>
 </table>
 <table class="lines">
-  <thead><tr><th>Product</th><th class="r">Cast Wt (g)</th><th class="r">Waste (g)</th><th class="r">Total Wt (g)</th><th class="r">Purity</th><th class="r">Net Wt (g)</th></tr></thead>
+  <thead><tr><th>Product</th><th class="r">Cast Wt (g)</th><th class="r">Waste (g)</th><th class="r">Total Wt (g)</th><th class="r">Impurity</th><th class="r">Net Wt (g)</th></tr></thead>
   <tbody>
     {{#each lines}}<tr><td>{{product_name}}</td><td class="r">{{cast_weight}}</td><td class="r">{{waste}}</td><td class="r">{{tot_weight}}</td><td class="r">{{purity_factor}}</td><td class="r">{{net_weight}}</td></tr>{{/each}}
     <tr class="tot"><td>Total</td><td class="r">{{total_cast_weight}}</td><td class="r">{{total_waste}}</td><td class="r">{{total_weight}}</td><td></td><td class="r">{{total_net_weight}}</td></tr>

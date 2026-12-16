@@ -30,8 +30,9 @@ import { VaultWheel, WaitState } from '@/components/vault-wheel';
 // right (sticky): the party's live updated balances, settlement and Save
 // Transaction (save AND post in one action).
 // Line chain (posting/gold-cast.formula.ts, server recomputes everything):
-//   Waste = Round(CastWt/10 * WastePerTen, 4); TotWt = Round(CastWt + Waste, 4);
-//   NetWt = Round(TotWt/96 * Purity, 4); Impurity = Round(TotWt - NetExact, 4).
+//   Waste = Round(CastWt/10 * WastePerTen, 3); TotWt = Round(CastWt + Waste, 3);
+//   NetWt = Round(TotWt * (96 - ImpurityFactor) / 96, 3); Impurity = TotWt - NetWt.
+//   (Owner ruling 16 Dec 2026: Impurity factor is true impurity out of 96.)
 // Gold Cast charges NO labour and never moves the party's amount balance.
 // Amount received converts to gold at the header rate: converted =
 // Round(Amount / Rate, 3); Gold received displays physical + converted; only
@@ -114,10 +115,10 @@ interface CartLine {
   productId: string;
   castWeight: string;
   wastePerTen: string;
-  purityFactor: string;
+  impurityFactor: string;
 }
-interface EntryState { productId: string; castWeight: string; wastePerTen: string; purityFactor: string }
-const EMPTY_ENTRY: EntryState = { productId: '', castWeight: '', wastePerTen: '', purityFactor: '' };
+interface EntryState { productId: string; castWeight: string; wastePerTen: string; impurityFactor: string }
+const EMPTY_ENTRY: EntryState = { productId: '', castWeight: '', wastePerTen: '', impurityFactor: '' };
 
 // SearchSelect invalid-text tracking (owner, 16 Dec 2026): typed text that
 // was not selected from the list blocks saving. Keys are namespaced by
@@ -197,6 +198,11 @@ function roundHalfEven(v: number, dp: number): number {
   else r = floor % 2 === 0 ? floor : floor + 1;
   return r / f;
 }
+/** Half-up rounding for the Gold Cast chain (owner example: 10.0625 -> 10.063). */
+function roundHalfUp(v: number, dp: number): number {
+  const f = 10 ** dp;
+  return Math.floor(v * f + 0.5) / f;
+}
 
 interface LinePreview { waste: number; tot: number; net: number; impurity: number }
 
@@ -257,7 +263,7 @@ export default function GoldCastPage() {
   const productRef = useRef<HTMLInputElement>(null);
   const castRef = useRef<HTMLInputElement>(null);
   const wasteRef = useRef<HTMLInputElement>(null);
-  const purityRef = useRef<HTMLInputElement>(null);
+  const impurityRef = useRef<HTMLInputElement>(null);
   const amountRef = useRef<HTMLInputElement>(null);
   const goldRef = useRef<HTMLInputElement>(null);
   const descRef = useRef<HTMLInputElement>(null);
@@ -328,13 +334,12 @@ export default function GoldCastPage() {
     const cast = parseNum(l.castWeight);
     if (cast === null || Number.isNaN(cast)) return null;
     const wpt = eff(l.wastePerTen, prod.waste);
-    const purity = eff(l.purityFactor, prod.impurity);
-    if (wpt === null || purity === null || Number.isNaN(wpt) || Number.isNaN(purity)) return null;
-    const waste = roundHalfEven((cast / 10) * wpt, 4);
-    const tot = roundHalfEven(cast + waste, 4);
-    const netExact = (tot * purity) / 96;
-    const net = roundHalfEven(netExact, 4);
-    const impurity = roundHalfEven(tot - netExact, 4);
+    const impFactor = eff(l.impurityFactor, prod.impurity);
+    if (wpt === null || impFactor === null || Number.isNaN(wpt) || Number.isNaN(impFactor)) return null;
+    const waste = roundHalfUp((cast / 10) * wpt, 3);
+    const tot = roundHalfUp(cast + waste, 3);
+    const net = roundHalfUp((tot * (96 - impFactor)) / 96, 3);
+    const impurity = roundHalfUp(tot - net, 3);
     return { waste, tot, net, impurity };
   }, [productById, eff]);
 
@@ -458,7 +463,7 @@ export default function GoldCastPage() {
       ...cur,
       productId,
       wastePerTen: prod?.waste ?? '',
-      purityFactor: prod?.impurity ?? '',
+      impurityFactor: prod?.impurity ?? '',
     }));
   }
 
@@ -473,14 +478,14 @@ export default function GoldCastPage() {
     }
     const wpt = eff(entry.wastePerTen, prod.waste);
     if (wpt === null || Number.isNaN(wpt) || wpt < 0) { fail('Waste (per 10 g) must be a number 0 or greater.'); wasteRef.current?.focus(); return false; }
-    const purity = eff(entry.purityFactor, prod.impurity);
-    if (purity === null || Number.isNaN(purity) || purity < 0) { fail('Purity factor must be a number 0 or greater.'); purityRef.current?.focus(); return false; }
+    const impFactor = eff(entry.impurityFactor, prod.impurity);
+    if (impFactor === null || Number.isNaN(impFactor) || impFactor < 0 || impFactor > 96 || !Number.isInteger(impFactor)) { fail('Impurity factor must be a whole number from 0 to 96.'); impurityRef.current?.focus(); return false; }
     fail('');
     setCart((cur) => [{
       productId: entry.productId,
       castWeight: entry.castWeight.trim(),
       wastePerTen: entry.wastePerTen.trim(),
-      purityFactor: entry.purityFactor.trim(),
+      impurityFactor: entry.impurityFactor.trim(),
     }, ...cur]);
     setEntry({ ...EMPTY_ENTRY });
     requestAnimationFrame(() => { productRef.current?.focus(); productRef.current?.select(); });
@@ -490,7 +495,7 @@ export default function GoldCastPage() {
   function editCartLine(i: number) {
     const l = cart[i];
     setCart((cur) => cur.filter((_, idx) => idx !== i));
-    setEntry({ productId: l.productId, castWeight: l.castWeight, wastePerTen: l.wastePerTen, purityFactor: l.purityFactor });
+    setEntry({ productId: l.productId, castWeight: l.castWeight, wastePerTen: l.wastePerTen, impurityFactor: l.impurityFactor });
     requestAnimationFrame(() => { productRef.current?.focus(); productRef.current?.select(); });
   }
 
@@ -523,7 +528,7 @@ export default function GoldCastPage() {
         productId: l.product_id,
         castWeight: String(l.cast_weight),
         wastePerTen: String(l.waste_per_ten),
-        purityFactor: String(l.purity_factor),
+        impurityFactor: String(l.purity_factor),
       })));
       setEntry({ ...EMPTY_ENTRY });
       setFAmount(Number(d.receive_amount) !== 0 ? String(d.receive_amount) : '');
@@ -562,7 +567,7 @@ export default function GoldCastPage() {
     const outLines = cart.map((l) => {
       const out: Record<string, unknown> = { productId: l.productId, castWeight: l.castWeight };
       if (l.wastePerTen !== '') out.wastePerTen = l.wastePerTen;
-      if (l.purityFactor !== '') out.purityFactor = l.purityFactor;
+      if (l.impurityFactor !== '') out.impurityFactor = l.impurityFactor;
       return out;
     });
     const body: Record<string, unknown> = {
@@ -836,12 +841,6 @@ export default function GoldCastPage() {
                   />
                 </div>
               </div>
-              {selectedParty && balanceView && (
-                <div className="gv-gc-balcompact" aria-live="polite">
-                  <div><strong>Prev</strong><span style={{ color: balanceColor(balanceView.curGold) }}>{fmtGold(balanceView.curGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(balanceView.curAmount) }}>Rs {fmtRs(balanceView.curAmount)}</span></div>
-                  <div><strong>Expected</strong><span style={{ color: balanceColor(balanceView.updGold) }}>{fmtGold(balanceView.updGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(balanceView.updAmount) }}>Rs {fmtRs(balanceView.updAmount)}</span></div>
-                </div>
-              )}
               <div className="gv-field" style={{ flex: '0 1 9.5rem', minWidth: 'min(8.5rem, 100%)' }}>
                 <label>Date</label>
                 <input ref={dateRef} type="date" value={fDate} onChange={(e) => onDateChange(e.target.value)}
@@ -894,12 +893,12 @@ export default function GoldCastPage() {
                 <label>Waste/10g</label>
                 <NumericInput kind="waste" label="Waste/10g" ref={wasteRef} value={entry.wastePerTen}
                   onChange={(e) => setEntry((cur) => ({ ...cur, wastePerTen: e.target.value }))}
-                  onKeyDown={enterTo(purityRef)} placeholder="Product default" />
+                  onKeyDown={enterTo(impurityRef)} placeholder="Product default" />
               </div>
               <div className="gv-field gv-gc-f-narrow">
                 <label>Impurity</label>
-                <NumericInput kind="purity96" label="Impurity" ref={purityRef} value={entry.purityFactor}
-                  onChange={(e) => setEntry((cur) => ({ ...cur, purityFactor: e.target.value }))}
+                <NumericInput kind="integerFactorOrZero" maxValue={96} label="Impurity" ref={impurityRef} value={entry.impurityFactor}
+                  onChange={(e) => setEntry((cur) => ({ ...cur, impurityFactor: e.target.value }))}
                   onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addToCart(); } }}
                   placeholder="Product default" />
               </div>
@@ -932,7 +931,7 @@ export default function GoldCastPage() {
                           <td>{prod?.name ?? l.productId}{prod?.sku ? <span className="gv-muted"> — {prod.sku}</span> : ''}</td>
                           <td className="gv-num">{fmtGold(l.castWeight)}</td>
                           <td className="gv-num">{l.wastePerTen !== '' ? l.wastePerTen : (prod?.waste ?? '0')}</td>
-                          <td className="gv-num">{l.purityFactor !== '' ? l.purityFactor : (prod?.impurity ?? '0')}</td>
+                          <td className="gv-num">{l.impurityFactor !== '' ? l.impurityFactor : (prod?.impurity ?? '0')}</td>
                           <td className="gv-num">{p ? fmtGold4(p.net) : '—'}</td>
                           <td style={{ whiteSpace: 'nowrap' }}>
                             <button type="button" data-gv-no-edit-focus="" className="gv-btn-secondary" onClick={() => editCartLine(i)}>Edit</button>{' '}
@@ -956,6 +955,12 @@ export default function GoldCastPage() {
           {/* ---------- right panel ---------- */}
           <div className="gv-gc-right">
             <div className="gv-gc-settle">
+              {selectedParty && balanceView && (
+                <div className="gv-gc-balcompact" aria-live="polite">
+                  <div><strong>Previous Balance</strong><span style={{ color: balanceColor(balanceView.curGold) }}>{fmtGold(balanceView.curGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(balanceView.curAmount) }}>{fmtRs(balanceView.curAmount)} PKR</span></div>
+                  <div><strong>Expected Balance</strong><span style={{ color: balanceColor(balanceView.updGold) }}>{fmtGold(balanceView.updGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(balanceView.updAmount) }}>{fmtRs(balanceView.updAmount)} PKR</span></div>
+                </div>
+              )}
               <div className="gv-field">
                 <label>Amount (Rs)</label>
                 <NumericInput kind="amount" label="Amount (Rs)" ref={amountRef} value={fAmount} onChange={(e) => setFAmount(e.target.value)}
@@ -1180,7 +1185,7 @@ export default function GoldCastPage() {
                         <div className="gv-table-wrap">
                           <table className="gv-table">
             <thead>
-              <tr><th>Product</th><th className="gv-num">Cast (g)</th><th className="gv-num">Waste /10 g</th><th className="gv-num">Waste (g)</th><th className="gv-num">Total (g)</th><th className="gv-num">Purity /96</th><th className="gv-num">Impurity (g)</th><th className="gv-num">Net (g)</th></tr>
+              <tr><th>Product</th><th className="gv-num">Cast (g)</th><th className="gv-num">Waste /10 g</th><th className="gv-num">Waste (g)</th><th className="gv-num">Total (g)</th><th className="gv-num">Impurity factor</th><th className="gv-num">Impurity (g)</th><th className="gv-num">Net (g)</th></tr>
             </thead>
             <tbody>
               {view.lines.map((l) => (
@@ -1190,7 +1195,7 @@ export default function GoldCastPage() {
                   <td className="gv-num">{fmtGold4(l.waste_per_ten)}</td>
                   <td className="gv-num">{fmtGold4(l.waste)}</td>
                   <td className="gv-num">{fmtGold4(l.tot_weight)}</td>
-                  <td className="gv-num">{fmtGold4(l.purity_factor)}</td>
+                  <td className="gv-num">{fmtRs0(Number(l.purity_factor))}</td>
                   <td className="gv-num">{fmtGold4(l.impurity_weight)}</td>
                   <td className="gv-num">{fmtGold4(l.net_weight)}</td>
                 </tr>

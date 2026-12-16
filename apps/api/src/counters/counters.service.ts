@@ -39,9 +39,23 @@ export class CountersService {
     resolveAccountBranch(user, branchId); // 403 when not their branch
   }
 
+  /** Who may open a counter session (owner, 16 Dec 2026): an employee
+   *  assigned to that counter, OR a counters.manage holder (Manager) —
+   *  manage already lets them assign themselves to any branch counter
+   *  and then open it, so requiring the assignment step first only hid
+   *  the Open Counter link from the very Manager who runs the branch.
+   *  A '*' employee account likewise; Company Admin (Owner) accounts
+   *  never operate. Revokes win via hasRight. */
+  private mayOpenAnyCounter(user: AuthedUser): boolean {
+    if (isManagementOnlyAccount(user)) return false;
+    return hasRight(user, 'counters.manage') || user.rights.includes('*');
+  }
+
   async list(user: AuthedUser, deleted = false, picker = false) {
     const branchId = branchScopeForList(user);
     if (picker) {
+      // No Counters in the Owner portal (owner, 16 Dec 2026), picker included.
+      if (isManagementOnlyAccount(user)) throw new ForbiddenException('Company Admin accounts manage the company and do not run operations. Use an employee account for operations.');
       if (!canUsePicker(user, 'counters.view')) throw new ForbiddenException('Missing right: counters.view');
       return this.db.withTenant(user.companyId, async (client) => {
         const res = await client.query(
@@ -52,11 +66,12 @@ export class CountersService {
              LEFT JOIN counter_sessions os ON os.counter_id=c.id AND os.company_id=c.company_id AND os.closed_at IS NULL
             WHERE c.company_id=$1 AND c.deleted_at IS NULL
               AND ($2::uuid IS NULL OR c.branch_id = $2) ORDER BY c.name`,
-          [user.companyId, branchId, user.employeeId, hasRight(user, '*')]);
+          [user.companyId, branchId, user.employeeId, this.mayOpenAnyCounter(user)]);
         return res.rows;
       });
     }
-    if (!user.isPlatform && !isManagementOnlyAccount(user) && !hasRight(user, 'counters.view')) throw new ForbiddenException('Missing right: counters.view');
+    if (isManagementOnlyAccount(user)) throw new ForbiddenException('Company Admin accounts manage the company and do not run operations. Use an employee account for operations.');
+    if (!user.isPlatform && !hasRight(user, 'counters.view')) throw new ForbiddenException('Missing right: counters.view');
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT c.id, c.branch_id, c.name, c.deleted_at, c.delete_reason,
@@ -77,7 +92,7 @@ export class CountersService {
             AND (CASE WHEN $3 THEN c.deleted_at IS NOT NULL ELSE c.deleted_at IS NULL END)
             AND ($5::uuid IS NULL OR c.branch_id = $5)
           ORDER BY c.name`,
-        [user.employeeId, hasRight(user, '*'), deleted, user.companyId, branchId],
+        [user.employeeId, this.mayOpenAnyCounter(user), deleted, user.companyId, branchId],
       );
       return res.rows;
     });
@@ -108,6 +123,7 @@ export class CountersService {
   /** Session history for the company (newest first), each row carrying its
    *  derived `state` plus the names of who opened / closed / verified it. */
   async sessions(user: AuthedUser) {
+    if (isManagementOnlyAccount(user)) throw new ForbiddenException('Company Admin accounts manage the company and do not run operations. Use an employee account for operations.');
     const branchId = branchScopeForList(user);
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
@@ -266,6 +282,7 @@ export class CountersService {
   }
 
   async open(user: AuthedUser, counterId: string, dto: { openingGold: string; openingCash: string }) {
+    if (isManagementOnlyAccount(user)) throw new ForbiddenException('Company Admin accounts manage the company and do not run operations. Use an employee account for operations.');
     // REQ-125: opening position cannot be negative.
     dto.openingGold = vNonNeg(dto.openingGold, 'Opening gold');
     dto.openingCash = vNonNeg(dto.openingCash, 'Opening cash');
@@ -277,7 +294,7 @@ export class CountersService {
           JOIN branches b ON b.id = c.branch_id AND b.company_id = c.company_id
           LEFT JOIN employee_counters ec ON ec.counter_id = c.id AND ec.employee_id = $2
           WHERE c.id = $1 AND c.company_id = $4 AND c.deleted_at IS NULL AND (ec.employee_id IS NOT NULL OR $3)`,
-        [counterId, user.employeeId, hasRight(user, '*'), user.companyId],
+        [counterId, user.employeeId, this.mayOpenAnyCounter(user), user.companyId],
       );
       if (!access.rows[0]) throw new NotFoundException('Counter not found or not assigned to you');
       this.assertCounterBranch(user, access.rows[0].branch_id);
@@ -392,8 +409,8 @@ export class CountersService {
   }
 
   /** Manager verification of a closed session (right: counters.verify).
-   *  The employee who closed the session cannot verify their own close —
-   *  except the Owner ('*' right), so a one-manager shop is never stuck. */
+   *  The employee who closed the session cannot verify their own close
+   *  (a '*' employee account may; the Owner portal has no Counters). */
   async verify(user: AuthedUser, sessionId: string, note?: string) {
     requireRight(user, 'counters.verify');
     return this.db.withTenant(user.companyId, async (client) => {
@@ -408,7 +425,7 @@ export class CountersService {
       }
       if (s.closed_by === user.employeeId && !hasRight(user, '*')) {
         throw new BadRequestException(
-          'You closed this session, so you cannot verify it — another manager must verify it (the Owner can verify their own close)',
+          'You closed this session, so you cannot verify it — another manager must verify it',
         );
       }
       const cleanNote = note?.trim() ? note.trim() : null;
