@@ -17,10 +17,11 @@ export interface NumericInputProps extends Omit<React.InputHTMLAttributes<HTMLIn
 }
 
 export const NumericInput = forwardRef<HTMLInputElement, NumericInputProps>(function NumericInput(
-  { kind = 'decimal', label, minValue, maxValue, decimals, value, onChange, onBlur, required, min, max, ...rest },
+  { kind = 'decimal', label, minValue, maxValue, decimals, value, onChange, onBlur, onFocus, required, min, max, ...rest },
   forwardedRef,
 ) {
   const innerRef = useRef<HTMLInputElement | null>(null);
+  const dotRejectedRef = useRef(false);
   const [touched, setTouched] = useState(false);
   const [rejected, setRejected] = useState<string | null>(null);
   const opts = {
@@ -38,6 +39,31 @@ export const NumericInput = forwardRef<HTMLInputElement, NumericInputProps>(func
   const guardError = valueError ?? (rejected && String(value ?? '').trim() === '' ? rejected : null);
   const showError = Boolean(error) && (touched || rejected !== null);
 
+  // Stale-error rule (owner, 16 Dec 2026): a field message must not
+  // outlive its cause. The rejected-keystroke message clears when the
+  // operator moves away (onBlur below) and when the value is set from
+  // outside this field (form reset, cart edit, rate prefill) — it must
+  // never sit under a field whose current value is fine, nor appear
+  // because another field changed. A genuine value error is derived
+  // from the current value on every render, so it clears itself the
+  // moment the value becomes valid.
+  const focusedRef = useRef(false);
+  const lastEmittedRef = useRef<string | null>(null);
+  const prevValueRef = useRef(String(value ?? ''));
+  useEffect(() => {
+    const cur = String(value ?? '');
+    if (cur === prevValueRef.current) return;
+    const external = cur !== lastEmittedRef.current;
+    prevValueRef.current = cur;
+    if (!external) return;
+    setRejected(null);
+    dotRejectedRef.current = false;
+    // A reset/edit load while the operator is elsewhere is a fresh
+    // field: do not shout a required/range error before interaction
+    // (the save guard still blocks and reveals it on save).
+    if (!focusedRef.current) setTouched(false);
+  }, [value]);
+
   useEffect(() => {
     const el = innerRef.current;
     if (!el) return;
@@ -48,7 +74,6 @@ export const NumericInput = forwardRef<HTMLInputElement, NumericInputProps>(func
     return () => el.removeEventListener('gv-numeric-show', show);
   }, [error]);
 
-  const dotRejectedRef = useRef(false);
   function handleChange(e: React.ChangeEvent<HTMLInputElement>) {
     const next = e.target.value;
     const current = String(value ?? '');
@@ -71,6 +96,7 @@ export const NumericInput = forwardRef<HTMLInputElement, NumericInputProps>(func
     setTouched(true);
     // Commas are accepted and normalised before the form sees the value.
     if (next.includes(',')) e.target.value = next.replace(/,/g, '');
+    lastEmittedRef.current = e.target.value;
     onChange?.(e);
   }
 
@@ -92,7 +118,14 @@ export const NumericInput = forwardRef<HTMLInputElement, NumericInputProps>(func
         data-numeric-error={guardError ?? undefined}
         className={`${rest.className ?? ''}${showError ? ' gv-num-invalid' : ''}`.trim() || undefined}
         onChange={handleChange}
+        onFocus={(e) => { focusedRef.current = true; onFocus?.(e); }}
         onBlur={(e) => {
+          focusedRef.current = false;
+          // Moving away resolves a rejected-keystroke message: the
+          // value in the field is what counts now. A genuine value
+          // error (range/required) still shows via touched.
+          setRejected(null);
+          dotRejectedRef.current = false;
           setTouched(true);
           // Leading-dot decimals display normalised: .500 -> 0.500
           // (owner bug, 16 Dec 2026); trailing dot dropped.
@@ -100,7 +133,7 @@ export const NumericInput = forwardRef<HTMLInputElement, NumericInputProps>(func
           const normalized = v.startsWith('-.') ? `-0${v.slice(1)}`
             : v.startsWith('.') ? `0${v}`
             : v.endsWith('.') && v.length > 1 ? v.slice(0, -1) : v;
-          if (normalized !== e.target.value) { e.target.value = normalized; onChange?.(e); }
+          if (normalized !== e.target.value) { e.target.value = normalized; lastEmittedRef.current = normalized; onChange?.(e); }
           onBlur?.(e);
         }}
       />

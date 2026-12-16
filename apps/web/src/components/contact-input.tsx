@@ -18,7 +18,7 @@ export interface ContactInputProps extends Omit<React.InputHTMLAttributes<HTMLIn
 }
 
 export const ContactInput = forwardRef<HTMLInputElement, ContactInputProps>(function ContactInput(
-  { kind, label, value, onChange, onBlur, required, placeholder, ...rest },
+  { kind, label, value, onChange, onBlur, onFocus, required, placeholder, ...rest },
   forwardedRef,
 ) {
   const innerRef = useRef<HTMLInputElement | null>(null);
@@ -28,6 +28,21 @@ export const ContactInput = forwardRef<HTMLInputElement, ContactInputProps>(func
   const display = formatContact(kind, String(value ?? ''));
   const error = validateContact(kind, display, { label: fieldLabel, required: Boolean(required) });
   const showError = Boolean(error) && touched;
+
+  // Stale-error rule (owner, 16 Dec 2026): the error is derived from
+  // the current value, so it clears itself once resolved; a value set
+  // from outside (form reset/edit load) while the operator is
+  // elsewhere is a fresh field and must not show a leftover message.
+  const focusedRef = useRef(false);
+  const lastEmittedRef = useRef<string | null>(null);
+  const prevValueRef = useRef(String(value ?? ''));
+  useEffect(() => {
+    const cur = String(value ?? '');
+    if (cur === prevValueRef.current) return;
+    const external = cur !== lastEmittedRef.current;
+    prevValueRef.current = cur;
+    if (external && !focusedRef.current) setTouched(false);
+  }, [value]);
 
   useEffect(() => {
     const el = innerRef.current;
@@ -63,12 +78,15 @@ export const ContactInput = forwardRef<HTMLInputElement, ContactInputProps>(func
           // Clean + auto-format before the form sees the value, so
           // stored data is always 03XX-XXXXXXX / XXXXX-XXXXXXX-X.
           e.target.value = formatContact(kind, e.target.value);
+          lastEmittedRef.current = e.target.value;
           onChange?.(e);
         }}
+        onFocus={(e) => { focusedRef.current = true; onFocus?.(e); }}
         onBlur={(e) => {
+          focusedRef.current = false;
           setTouched(true);
           const v = formatContact(kind, e.target.value);
-          if (v !== e.target.value) { e.target.value = v; onChange?.(e); }
+          if (v !== e.target.value) { e.target.value = v; lastEmittedRef.current = v; onChange?.(e); }
           onBlur?.(e);
         }}
       />
