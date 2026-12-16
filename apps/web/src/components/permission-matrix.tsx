@@ -475,11 +475,11 @@ export function PermissionMatrix(props: Props) {
 // `<module>.use`/`.manage` (no action rights at all for the module)
 // keep seeing buttons — action rights narrow, they do not break
 // existing roles. Owner `*` sees everything management-side.
-let rightsCache: Promise<{ rights: string[]; revoked: string[] } | null> | null = null;
+let rightsCache: Promise<{ rights: string[]; revoked: string[]; roles: string[] } | null> | null = null;
 function loadMyRights() {
   if (!rightsCache) {
-    rightsCache = api<{ rights?: string[]; revokedRights?: string[] }>('/auth/me')
-      .then((me) => ({ rights: me.rights ?? [], revoked: me.revokedRights ?? [] }))
+    rightsCache = api<{ rights?: string[]; revokedRights?: string[]; roles?: string[] }>('/auth/me')
+      .then((me) => ({ rights: me.rights ?? [], revoked: me.revokedRights ?? [], roles: me.roles ?? [] }))
       .catch(() => null);
   }
   return rightsCache;
@@ -503,6 +503,17 @@ export function useMyRevokedRights(): string[] {
     return () => { alive = false; };
   }, []);
   return revoked;
+}
+/** Role names of the signed-in account (null until loaded) — e.g. to
+ *  keep operation links out of the Owner (Company Admin) portal. */
+export function useMyRoles(): string[] | null {
+  const [roles, setRoles] = useState<string[] | null>(null);
+  useEffect(() => {
+    let alive = true;
+    loadMyRights().then((r) => { if (alive) setRoles(r?.roles ?? null); });
+    return () => { alive = false; };
+  }, []);
+  return roles;
 }
 
 export function hasActionRight(

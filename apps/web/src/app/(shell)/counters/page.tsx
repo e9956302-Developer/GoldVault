@@ -124,11 +124,20 @@ export default function CountersPage() {
 
   useEffect(() => { load(showDeleted); }, [load, showDeleted]);
   // Arriving to open a counter: pop the open-session panel for the
-  // employee's assigned closed counter straight away.
+  // employee's assigned closed counter straight away. With no counter
+  // they may open (branch has none yet), land on Create New Counter —
+  // after creating, the reload pops the open panel and opening returns
+  // to the transaction.
+  const returnTabSet = useRef(false);
   useEffect(() => {
     if (!returnTo || !liveCounters || panelId) return;
     const mine = liveCounters.filter((c) => !c.open_session_id && c.i_may_open);
     if (mine.length === 1) setPanelId(mine[0].id);
+    else if (mine.length === 0 && !returnTabSet.current) {
+      returnTabSet.current = true;
+      setTab('create');
+      setTimeout(() => focusField(nameRef), 80);
+    }
   }, [returnTo, liveCounters, panelId]);
 
   async function create(e: React.FormEvent) {
@@ -140,7 +149,11 @@ export default function CountersPage() {
     setBusy(true); setError(''); setNotice('');
     try {
       await api('/counters', { method: 'POST', body: JSON.stringify({ branchId: newBranch, name: newName }) });
-      setNewName(''); setNotice('Counter created.'); load(showDeleted);
+      setNewName(''); setNotice('Counter created.');
+      // Arriving from a transaction to open a counter: show the new
+      // counter's open-session panel next (returnTo effect above).
+      if (returnTo) setTab('existing');
+      load(showDeleted);
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
