@@ -41,7 +41,7 @@ Last updated: 16 Dec 2026.
 ## UI rules
 
 27. **Clean forms:** no explanatory/helper prose on screens — labels, values, errors, confirmations with real figures, and mistake-preventing warnings only. Sole exception: the shortcut-key guide line where it applies (not on Dashboard).
-28. **Shortcut keys app-wide, all panels:** **F2** = Existing tab → Create tab + first field, on a form Save; **F8** = Search focus; **Enter** = Next field; **Esc** = Close pop-up / Clear.
+28. **Shortcut keys app-wide, all panels:** **F2** = Existing tab → Create tab + first field, on a form Save; **F8** = Search focus; **Enter** = Next field; **Esc** = Close pop-up / Clear. **Edit focus:** clicking Edit of any record, wherever it opens (tab, page or pop-up), lands focus on the first editable field after the record loads — read-only/disabled/hidden fields skipped, existing text selected; pop-up close/cancel returns focus to the Edit button.
 29. Every record page has **Create New \<thing\> / Existing \<things\> (count)** tabs (masters open on Existing, transactions on Create; view-only pages get no tabs). Lists share one tabular layout: pager bar (search + 10/20/50/100) over a table in a wrap, actions in the last cell, SVG icons + text, never emoji.
 30. Action buttons: 2 per row by default (single row where the owner directed, e.g. Product Categories, Products, Party Types), wrapping only on narrow screens. Each distinct action has its own colour + icon from one registry; same action = same colour everywhere.
 31. **Confirmations and Details are centred pop-ups** in all portals; Details footer carries the record's actions; pop-up footers are one right-aligned row of text-sized buttons, never stretched or truncated. **Save confirmation pop-up on all forms.**

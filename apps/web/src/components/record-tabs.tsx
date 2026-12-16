@@ -21,24 +21,17 @@
 // (e.g. unsaved-changes guard). Page-load focus stays with
 // AutoFocusFirst; F2 keeps its own wiring to the same targets.
 import { useEffect, useRef } from 'react';
+import { EDITABLE_SELECTOR, isEditableField } from '@/lib/edit-focus';
 
 export type RecordTabKey = 'create' | 'existing';
 
-const FIELD_SELECTOR = [
-  'input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="button"]):not([type="submit"])',
-  'select',
-  'textarea',
-].join(', ');
 const SEARCH_SELECTOR =
   'input[data-hotkey="search"], input[type="search"], input[placeholder^="Search"]';
 
-function isFocusableField(el: HTMLElement): boolean {
-  if (el.hasAttribute('disabled')) return false;
-  if ((el as HTMLInputElement).readOnly) return false;
-  const style = window.getComputedStyle(el);
-  if (style.display === 'none' || style.visibility === 'hidden') return false;
-  return el.getClientRects().length > 0;
-}
+// Same editable-field definition as Edit focus (lib/edit-focus):
+// read-only/disabled/hidden skipped, checkbox/radio/date/select and
+// search dropdowns count as the first editable control.
+const isFocusableField = isEditableField;
 
 /** Elements of `selector` inside this tablist's segment of the page. */
 function segmentElements(root: HTMLElement, selector: string): HTMLElement[] {
@@ -71,7 +64,7 @@ function pickTabTarget(root: HTMLElement, tab: RecordTabKey): HTMLElement | null
     if (defined) return defined;
   }
   return (
-    segmentElements(root, FIELD_SELECTOR)
+    segmentElements(root, EDITABLE_SELECTOR)
       .filter((el) => !(el instanceof HTMLInputElement && el.type === 'search'))
       .find(isFocusableField) ?? null
   );

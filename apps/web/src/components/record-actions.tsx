@@ -12,6 +12,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { hasActionRight, useMyRevokedRights, useMyRights } from './permission-matrix';
 import { VaultWheel, WaitState } from '@/components/vault-wheel';
+import { firstEditableField, focusEditableField } from '@/lib/edit-focus';
 
 // Distinct colour + icon per action (owner, 11 Dec 2026): every
 // distinct action in the application has its own registry entry —
@@ -288,7 +289,10 @@ function useDialogShell(onClose: () => void, pickInitialFocus: (box: HTMLElement
     const box = boxRef.current;
     const focusables = () =>
       box ? Array.from(box.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])')) : [];
-    if (box) (pickRef.current(box) ?? focusables()[0])?.focus();
+    if (box) {
+      const initial = pickRef.current(box) ?? focusables()[0];
+      if (initial) focusEditableField(initial);
+    }
     const isTop = () => dialogStack[dialogStack.length - 1] === id;
     const handler = (event: KeyboardEvent) => {
       if (!isTop()) return;
@@ -318,7 +322,7 @@ function useDialogShell(onClose: () => void, pickInitialFocus: (box: HTMLElement
         document.body.style.overflow = savedBodyOverflow;
         savedBodyOverflow = null;
       }
-      previouslyFocused?.focus?.();
+      if (previouslyFocused?.isConnected) previouslyFocused.focus?.();
     };
     // Mount-only: onClose/pickInitialFocus are read through refs so a
     // re-render never re-traps focus or loses the invoking button.
@@ -345,7 +349,10 @@ export function ConfirmDialog({ title, onCancel, initialFocus, children }: {
     if (initialFocus === 'confirm') {
       return items.find((el) => el.textContent?.trim() === 'Confirm') ?? items[items.length - 1];
     }
-    return items.find((el) => el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') ??
+    // First EDITABLE field (owner, 16 Dec 2026): read-only/disabled/
+    // hidden skipped, checkbox/select/date focused as-is — so an edit
+    // form opened as a pop-up follows the same rule as a tab/page.
+    return firstEditableField(box, { excludeSearch: true }) ??
       items.find((el) => el.textContent?.trim() === 'Cancel') ??
       items[0];
   });
