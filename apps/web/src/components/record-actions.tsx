@@ -329,15 +329,19 @@ function useDialogShell(onClose: () => void, pickInitialFocus: (box: HTMLElement
 // action — Delete, Status Active/Inactive, Restore, Reject, Reverse,
 // Post/Issue, Cancel — opens this centred pop-up window instead of an
 // inline panel.
-export function ConfirmDialog({ title, onCancel, children }: {
+export function ConfirmDialog({ title, onCancel, initialFocus, children }: {
   title: string;
   onCancel: () => void;
+  /** 'confirm' for non-destructive saves (Enter confirms). Default:
+   *  first field, else Cancel — safe for destructive actions. */
+  initialFocus?: 'confirm';
   children: React.ReactNode;
 }) {
   const { boxRef, zIndex } = useDialogShell(onCancel, (box) => {
     const items = Array.from(box.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled])'));
-    // Focus the first field when there is one (e.g. the reason), else
-    // the Cancel button — the safe choice for a destructive action.
+    if (initialFocus === 'confirm') {
+      return items.find((el) => el.textContent?.trim() === 'Confirm') ?? items[items.length - 1];
+    }
     return items.find((el) => el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') ??
       items.find((el) => el.textContent?.trim() === 'Cancel') ??
       items[0];

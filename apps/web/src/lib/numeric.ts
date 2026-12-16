@@ -7,7 +7,7 @@ export type NumericKind =
   | 'weight' | 'gold' | 'signedWeight' | 'signedGold' | 'qty'
   | 'amount' | 'signedAmount' | 'rate'
   | 'percent' | 'purity96' | 'count'
-  | 'factor' | 'factorOrZero' | 'waste' | 'decimal';
+  | 'factor' | 'factorOrZero' | 'waste' | 'decimal' | 'integerFactor' | 'integerFactorOrZero';
 
 export interface NumericRules {
   decimals: number;
@@ -34,6 +34,9 @@ export const NUMERIC_RULES: Record<NumericKind, NumericRules> = {
   factorOrZero: { decimals: 3, min: 0, max: 10_000 },
   waste:        { decimals: 3, min: 0, max: 100 },
   decimal:      { decimals: 3, min: 0, max: 999_999_999_999 },
+  // Product factors (owner, 16 Dec 2026): integer only, no decimal.
+  integerFactor:       { decimals: 0, min: 0, minExclusive: true, max: 10_000, whole: true },
+  integerFactorOrZero: { decimals: 0, min: 0, max: 10_000, whole: true },
 };
 
 export interface NumericOptions {

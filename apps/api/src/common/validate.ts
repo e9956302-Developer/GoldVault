@@ -35,6 +35,8 @@ export interface VDecOpts {
   required?: boolean;
   /** Maximum decimal places (stored scale); excess is refused, never rounded silently. */
   maxDecimals?: number;
+  /** Message suffix when maxDecimals is 0 (money: ' (no paisa)'). */
+  wholeSuffix?: string;
 }
 
 export function vDec(value: unknown, field: string, opts: VDecOpts = {}): string {
@@ -48,7 +50,7 @@ export function vDec(value: unknown, field: string, opts: VDecOpts = {}): string
     const decimals = s.includes('.') ? s.split('.')[1].length : 0;
     if (decimals > opts.maxDecimals) {
       throw new BadRequestException(
-        opts.maxDecimals === 0 ? `${field} must be a whole number (no paisa)` : `${field} can have at most ${opts.maxDecimals} decimal place${opts.maxDecimals === 1 ? '' : 's'}`,
+        opts.maxDecimals === 0 ? `${field} must be a whole number${opts.wholeSuffix ?? ''}` : `${field} can have at most ${opts.maxDecimals} decimal place${opts.maxDecimals === 1 ? '' : 's'}`,
       );
     }
   }
@@ -108,15 +110,21 @@ export const vGold = (value: unknown, field: string, opts: { positive?: boolean;
 export const vAmount = (value: unknown, field: string, opts: { positive?: boolean; required?: boolean } = {}) =>
   vDec(value, field, {
     min: '0', minExclusive: !!opts.positive, required: opts.required,
-    max: NUMERIC_LIMITS.amount, maxDecimals: 0,
+    max: NUMERIC_LIMITS.amount, maxDecimals: 0, wholeSuffix: ' (no paisa)',
   });
 /** Gold/conversion rate: integer rupees, > 0. */
 export const vRate = (value: unknown, field: string) =>
-  vDec(value, field, { min: '0', minExclusive: true, required: true, max: NUMERIC_LIMITS.rate, maxDecimals: 0 });
-/** Factor (div/mul, waste, impurity, purity factor, labour/polish/workshop rates): max 3 decimals (owner rule); div factors > 0. */
+  vDec(value, field, { min: '0', minExclusive: true, required: true, max: NUMERIC_LIMITS.rate, maxDecimals: 0, wholeSuffix: ' (no paisa)' });
+/** Factor (waste, labour/polish/workshop rates): max 3 decimals (owner rule). */
 export const vFactor = (value: unknown, field: string, opts: { positive?: boolean } = {}) =>
   vDec(value, field, {
     min: '0', minExclusive: !!opts.positive, max: NUMERIC_LIMITS.factor, maxDecimals: 3,
+  });
+/** Whole-number factor (owner, 16 Dec 2026): impurity factor, div factor
+ *  and multiplication factor are integers — no decimal places. */
+export const vWholeFactor = (value: unknown, field: string, opts: { positive?: boolean } = {}) =>
+  vDec(value, field, {
+    min: '0', minExclusive: !!opts.positive, max: NUMERIC_LIMITS.factor, maxDecimals: 0,
   });
 
 export function vInt(
@@ -176,6 +184,14 @@ export function vDocDate(value: unknown, field = 'Date') {
 
 /** Human label for a DTO field name: castWeight -> "Cast weight", per_gram_lab -> "Per gram lab". */
 export function numericFieldLabel(key: string): string {
+  const special: Record<string, string> = {
+    impurity: 'Impurity factor', purityfactor: 'Impurity factor', purity_factor: 'Impurity factor',
+    mul_factor: 'Multiplication factor', mulfactor: 'Multiplication factor',
+    multiplicationfactor: 'Multiplication factor', multiplication_factor: 'Multiplication factor',
+    div_factor: 'Div factor', divfactor: 'Div factor',
+    per_gram_lab: 'Labour per gram', pergramlab: 'Labour per gram', labourpergram: 'Labour per gram',
+  };
+  if (special[key.toLowerCase()]) return special[key.toLowerCase()];
   const words = key
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
     .replace(/[_-]+/g, ' ')
@@ -184,7 +200,7 @@ export function numericFieldLabel(key: string): string {
   return words ? words[0].toUpperCase() + words.slice(1) : key;
 }
 
-type NumericClass = 'weight' | 'gold' | 'amount' | 'rate' | 'factor' | 'divFactor' | 'pct' | 'purity' | 'count' | 'qty' | 'signedGold' | 'signedAmount';
+type NumericClass = 'weight' | 'gold' | 'amount' | 'rate' | 'factor' | 'wholeFactor' | 'divFactor' | 'pct' | 'purity' | 'count' | 'qty' | 'signedGold' | 'signedAmount';
 
 /** Classify a field name into a numeric class, or null when the field is not
  *  a number the guard owns (ids, codes, phones, dates, free text, ambiguous
@@ -201,7 +217,10 @@ export function numericClassFor(key: string, urlPath = ''): NumericClass | null 
   if (/(percent|percentage)$/.test(k)) return 'pct';
   if (k === 'purity') return 'purity';
   if (k.startsWith('div') && k.includes('factor')) return 'divFactor';
-  if (k.includes('factor') || k === 'waste' || k === 'wasteperten' || k === 'waste_per_ten' || k === 'impurity' ||
+  // Impurity / multiplication factors are whole numbers (owner, 16 Dec 2026).
+  if (k === 'impurity' || k === 'purityfactor' || k === 'purity_factor' ||
+      k === 'mul_factor' || k === 'mulfactor' || k === 'multiplicationfactor' || k === 'multiplication_factor') return 'wholeFactor';
+  if (k.includes('factor') || k === 'waste' || k === 'wasteperten' || k === 'waste_per_ten' ||
       k === 'labourrate' || k === 'labour_rate' || k === 'polishrate' || k === 'polish_rate' ||
       k === 'workshopwastagerate' || k === 'workshop_wastage_rate') return 'factor';
   if (/(days|months|pieces|count|limit|offset|page|brancheswanted|qtyup)$/.test(k) || k === 'noofpieces') return 'count';
@@ -216,7 +235,7 @@ export function numericClassFor(key: string, urlPath = ''): NumericClass | null 
   ) return 'gold';
   if (
     /(amount|cash|price|salary|charges|charge|discount|bonus|advance|deduction|labour)$/.test(k) ||
-    k === 'per_gram_lab' || k === 'labour_jeweller' || k === 'amountconvert' || k === 'convamount' ||
+    k === 'per_gram_lab' || k === 'amountconvert' || k === 'convamount' ||
     k === 'pergramlab' || k === 'labourpergram'
   ) return 'amount';
   return null;
@@ -229,7 +248,8 @@ function checkNumericClass(cls: NumericClass, value: unknown, label: string): st
     case 'amount': return vAmount(value, label);
     case 'rate': return vRate(value, label);
     case 'factor': return vFactor(value, label);
-    case 'divFactor': return vFactor(value, label, { positive: true });
+    case 'wholeFactor': return vWholeFactor(value, label);
+    case 'divFactor': return vWholeFactor(value, label, { positive: true });
     case 'pct': return vDec(value, label, { min: '0', max: '100', maxDecimals: 3 });
     case 'purity': return vDec(value, label, { min: '0', max: '96', maxDecimals: 3 });
     case 'qty': return vDec(value, label, { min: '0', max: String(NUMERIC_LIMITS.count), maxDecimals: 3 });
@@ -237,7 +257,7 @@ function checkNumericClass(cls: NumericClass, value: unknown, label: string): st
     case 'signedGold':
       return vDec(value, label, { min: `-${NUMERIC_LIMITS.weight}`, max: NUMERIC_LIMITS.weight, maxDecimals: 3 });
     case 'signedAmount':
-      return vDec(value, label, { min: `-${NUMERIC_LIMITS.amount}`, max: NUMERIC_LIMITS.amount, maxDecimals: 0 });
+      return vDec(value, label, { min: `-${NUMERIC_LIMITS.amount}`, max: NUMERIC_LIMITS.amount, maxDecimals: 0, wholeSuffix: ' (no paisa)' });
   }
 }
 

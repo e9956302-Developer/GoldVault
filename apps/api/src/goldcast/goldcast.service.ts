@@ -5,7 +5,7 @@ import { NumberingService } from '../numbering/numbering.service';
 import { PostingService } from '../posting/posting.service';
 import { computeGoldCastLine, goldCastDeltas, GoldCastLineComputed } from '../posting/gold-cast.formula';
 import { dAdd, dDiv, dNeg, dRound, dSub, GOLD_SCALE, MONEY_SCALE } from '../posting/dec';
-import { vDocDate, vFactor, vNonNeg, vPositive } from '../common/validate';
+import { vDocDate, vFactor, vNonNeg, vPositive, vWholeFactor } from '../common/validate';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
 import { assertCounterSessionLive, assertReferencesLive, lineReferences, ref, refs } from '../posting/deleted-reference.guard';
@@ -128,7 +128,7 @@ export class GoldCastService {
       // product default it falls back to) before they feed the formula.
       const castWeight = vPositive(line.castWeight, 'Cast weight');
       const wastePerTen = vFactor(line.wastePerTen ?? String(prod.rows[0].waste ?? '0'), 'Waste per 10 g');
-      const purityFactor = vFactor(line.purityFactor ?? String(prod.rows[0].impurity ?? '0'), 'Purity factor');
+      const purityFactor = vWholeFactor(line.purityFactor ?? String(prod.rows[0].impurity ?? '0'), 'Impurity factor');
       const computed = computeGoldCastLine({
         productId: line.productId,
         castWeight,

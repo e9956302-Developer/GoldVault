@@ -22,18 +22,20 @@ describe('numeric rule: gold 3dp, money integer, .5 up (owner 16 Dec 2026)', () 
       .toEqual(['Line 1 Amount must be a whole number (no paisa)']);
     expect(validateNumericPayload({ gold: '1.2345' }, '/api/gold-cash')).toEqual(['Gold can have at most 3 decimal places']);
   });
-  it('guard: factors capped 3dp (div/mul, waste, impurity, purity, labour/polish/workshop rates)', () => {
-    expect(validateNumericPayload({ div_factor: '96.1234', mulFactor: '1.2345', waste: '0.1234', impurity: '92.1234' }, '/api/products'))
+  it('guard: impurity/div/multiplication factors integer; other factors capped 3dp', () => {
+    expect(validateNumericPayload({ div_factor: '96.5', mulFactor: '1.5', waste: '0.1234', impurity: '92.5', per_gram_lab: '10.5' }, '/api/products'))
       .toEqual(expect.arrayContaining([
-        'Div factor can have at most 3 decimal places',
-        'Mul factor can have at most 3 decimal places',
+        'Div factor must be a whole number',
+        'Multiplication factor must be a whole number',
         'Waste can have at most 3 decimal places',
-        'Impurity can have at most 3 decimal places',
+        'Impurity factor must be a whole number',
+        'Labour per gram must be a whole number (no paisa)',
       ]));
-    expect(validateNumericPayload({ lines: [{ labourRate: '3.123', polishRate: '6.1234', purityFactor: '92.1234', wastePerTen: '0.5' }] }, '/api/jewellery-order'))
+    expect(validateNumericPayload({ div_factor: '96', mul_factor: '4', impurity: '92', per_gram_lab: '250' }, '/api/products')).toEqual([]);
+    expect(validateNumericPayload({ lines: [{ labourRate: '3.123', polishRate: '6.1234', purityFactor: '92.5', wastePerTen: '0.5' }] }, '/api/jewellery-order'))
       .toEqual([
         'Line 1 Polish rate can have at most 3 decimal places',
-        'Line 1 Purity factor can have at most 3 decimal places',
+        'Line 1 Impurity factor must be a whole number',
       ]);
     expect(validateNumericPayload({ workshop_wastage_rate: '1.2345' }, '/api/companies'))
       .toEqual(['Workshop wastage rate can have at most 3 decimal places']);

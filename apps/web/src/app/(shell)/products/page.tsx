@@ -42,9 +42,9 @@ interface ProductSummary { products: number; categories: number; stock_qty: stri
 interface Category { id: string; name: string; code?: string | null; product_count: number; delete_reason?: string | null }
 const categoryLabel = (c: { code?: string | null; name: string }) => (c.code ? `${c.code} - ${c.name}` : c.name);
 
-const EMPTY = { name: '', sku: '', waste: '', impurity: '', div_factor: '', mul_factor: '', per_gram_lab: '', labour_jeweller: '', is_scrap: false, category_id: '' };
+const EMPTY = { name: '', sku: '', waste: '', impurity: '', div_factor: '96', mul_factor: '', per_gram_lab: '', is_scrap: false, category_id: '' };
 const skuOf = (p: { sku?: string | null; sku_no?: number | string | null }) => p.sku ?? (p.sku_no != null ? String(p.sku_no) : null);
-const NUMS = ['waste', 'impurity', 'div_factor', 'mul_factor', 'per_gram_lab', 'labour_jeweller'] as const;
+const NUMS = ['waste', 'impurity', 'div_factor', 'mul_factor', 'per_gram_lab'] as const;
 const selectStyle: React.CSSProperties = { padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%' };
 
 // Products — the product master and the calculation factors the
@@ -163,7 +163,7 @@ export default function ProductsPage() {
             name: form.name, sku: skuOf(created ?? {}),
             waste: form.waste || null, impurity: form.impurity || null,
             div_factor: form.div_factor || null, mul_factor: form.mul_factor || null,
-            per_gram_lab: form.per_gram_lab || null, labour_jeweller: form.labour_jeweller || null,
+            per_gram_lab: form.per_gram_lab || null, labour_jeweller: null,
             is_scrap: form.is_scrap,
             category_id: form.category_id === '' ? null : form.category_id,
             category_name: null,
@@ -181,8 +181,11 @@ export default function ProductsPage() {
     setProdDetailsId(null);
     setEditingId(p.id);
     setForm({
-      name: p.name, sku: skuOf(p) ?? '', waste: p.waste ?? '', impurity: p.impurity ?? '', div_factor: p.div_factor ?? '',
-      mul_factor: p.mul_factor ?? '', per_gram_lab: p.per_gram_lab ?? '', labour_jeweller: p.labour_jeweller ?? '',
+      name: p.name, sku: skuOf(p) ?? '', waste: p.waste ?? '',
+      impurity: p.impurity == null ? '' : String(Math.round(Number(p.impurity))),
+      div_factor: p.div_factor == null || p.div_factor === '' ? '96' : String(Math.round(Number(p.div_factor))),
+      mul_factor: p.mul_factor == null ? '' : String(Math.round(Number(p.mul_factor))),
+      per_gram_lab: p.per_gram_lab == null ? '' : String(Math.round(Number(p.per_gram_lab))),
       is_scrap: p.is_scrap, category_id: p.category_id ?? '',
     });
     setProdTab('create');
@@ -226,7 +229,7 @@ export default function ProductsPage() {
     onNew: () => { setProdTab('create'); setTimeout(() => focusField(nameRef), 80); },
   });
 
-  const num = (v: string | null, dp = 2) => (v === null || v === undefined ? '—' : Number(v).toFixed(dp));
+  const num = (v: string | null, dp = 0) => (v === null || v === undefined ? '—' : Number(v).toFixed(dp));
 
   // Each record's action set (Details excluded), rendered identically
   // in the table row and in the Details pop-up footer. Rename opens the
@@ -324,18 +327,18 @@ export default function ProductsPage() {
               />
             </div>
             <div className="gv-field"><label>Wastage (per 10 g)</label><NumericInput kind="waste" label="Wastage (per 10 g)" value={form.waste} onChange={(e) => set('waste', e.target.value)} /></div>
-            <div className="gv-field"><label>Purity factor (of 96)</label><NumericInput kind="purity96" label="Purity factor (of 96)" value={form.impurity} onChange={(e) => set('impurity', e.target.value)} /></div>
-            <div className="gv-field"><label>Div factor (GCJ)</label><NumericInput kind="factor" label="Div factor (GCJ)" value={form.div_factor} onChange={(e) => set('div_factor', e.target.value)} /></div>
-            <div className="gv-field"><label>Mul factor (GCJ)</label><NumericInput kind="factorOrZero" label="Mul factor (GCJ)" value={form.mul_factor} onChange={(e) => set('mul_factor', e.target.value)} /></div>
+            <div className="gv-field"><label>Impurity factor</label><NumericInput kind="integerFactorOrZero" maxValue={96} label="Impurity factor" value={form.impurity} onChange={(e) => set('impurity', e.target.value)} /></div>
+            <div className="gv-field"><label>Div factor</label><NumericInput kind="integerFactor" label="Div factor" value={form.div_factor} onChange={(e) => set('div_factor', e.target.value)} /></div>
+            <div className="gv-field"><label>Multiplication factor</label><NumericInput kind="integerFactorOrZero" label="Multiplication factor" value={form.mul_factor} onChange={(e) => set('mul_factor', e.target.value)} /></div>
             <div className="gv-field"><label>Labour per gram (Rs)</label><NumericInput kind="amount" label="Labour per gram (Rs)" value={form.per_gram_lab} onChange={(e) => set('per_gram_lab', e.target.value)} /></div>
-            <div className="gv-field"><label>Jeweller labour (Rs)</label><NumericInput kind="amount" label="Jeweller labour (Rs)" value={form.labour_jeweller} onChange={(e) => set('labour_jeweller', e.target.value)} /></div>
           </div>
           <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer', marginBottom: '0.75rem' }}>
-            <input type="checkbox" checked={form.is_scrap} onChange={(e) => set('is_scrap', e.target.checked)} />
+            <input type="checkbox" checked={form.is_scrap} onChange={(e) => set('is_scrap', e.target.checked)}
+              onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); document.querySelector<HTMLButtonElement>('[data-gv-save]')?.focus(); } }} />
             Scrap product (old-gold purchases land in this product’s stock — exactly one product should have this on)
           </label>
           <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-            <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? 'Saving…' : editingId ? 'Save changes' : 'Add product'}</button>
+            <button className="gv-btn" type="submit" data-gv-save disabled={busy} style={{ width: 'auto' }}>{busy ? 'Saving…' : editingId ? 'Save changes' : 'Add product'}</button>
             {editingId && <button type="button" className="gv-btn-secondary" onClick={cancelEdit}>Cancel edit</button>}
           </div>
         </form>
@@ -375,7 +378,7 @@ export default function ProductsPage() {
         <RecordPagerBar pager={pager} noun="products" />
         <div className="gv-table-wrap">
         <table className="gv-table" style={{ width: '100%' }}>
-          <thead><tr><th>Product</th><th className="gv-num">Purity</th><th className="gv-num">Waste /10g</th><th className="gv-num">Labour /g</th><th className="gv-num">Stock</th><th>Action</th></tr></thead>
+          <thead><tr><th>Product</th><th className="gv-num">Impurity</th><th className="gv-num">Waste /10g</th><th className="gv-num">Labour /g</th><th className="gv-num">Stock</th><th>Action</th></tr></thead>
           <tbody>
             {pager.pageRows.map((p) => (
               <Fragment key={p.id}>
@@ -385,8 +388,8 @@ export default function ProductsPage() {
                   <div className="gv-muted">{[skuOf(p) ? `SKU ${skuOf(p)}` : null, p.category_name ? categoryLabel({ code: categories.find((c) => c.id === p.category_id)?.code, name: p.category_name }) : null].filter(Boolean).join(' · ') || '—'}</div>
                   {showDeleted && <div><DeletedBadge /></div>}
                 </td>
-                <td className="gv-num">{num(p.impurity, 4)}</td>
-                <td className="gv-num">{num(p.waste, 4)}</td>
+                <td className="gv-num">{num(p.impurity)}</td>
+                <td className="gv-num">{num(p.waste, 3)}</td>
                 <td className="gv-num">{num(p.per_gram_lab)}</td>
                 <td className="gv-num">
                   {num(p.stock_qty, 3)}
@@ -435,12 +438,11 @@ export default function ProductsPage() {
             <span><span className="gv-muted">Product: </span>{detailsProd.name}{detailsProd.is_scrap ? ' (scrap)' : ''}</span>
             <span><span className="gv-muted">SKU: </span>{skuOf(detailsProd) ?? '—'}</span>
             <span><span className="gv-muted">Category: </span>{detailsProd.category_name ? categoryLabel({ code: categories.find((c) => c.id === detailsProd.category_id)?.code, name: detailsProd.category_name }) : '—'}</span>
-            <span><span className="gv-muted">Wastage /10g: </span>{num(detailsProd.waste, 4)}</span>
-            <span><span className="gv-muted">Purity factor: </span>{num(detailsProd.impurity, 4)}</span>
-            <span><span className="gv-muted">Div factor: </span>{num(detailsProd.div_factor, 4)}</span>
-            <span><span className="gv-muted">Mul factor: </span>{num(detailsProd.mul_factor, 4)}</span>
+            <span><span className="gv-muted">Wastage /10g: </span>{num(detailsProd.waste, 3)}</span>
+            <span><span className="gv-muted">Impurity factor: </span>{num(detailsProd.impurity)}</span>
+            <span><span className="gv-muted">Div factor: </span>{num(detailsProd.div_factor)}</span>
+            <span><span className="gv-muted">Multiplication factor: </span>{num(detailsProd.mul_factor)}</span>
             <span><span className="gv-muted">Labour /g: </span>{num(detailsProd.per_gram_lab)}</span>
-            <span><span className="gv-muted">Jeweller labour: </span>{num(detailsProd.labour_jeweller)}</span>
             <span><span className="gv-muted">Stock: </span>{num(detailsProd.stock_qty, 3)} qty / {num(detailsProd.stock_weight, 3)} g</span>
             {showDeleted && detailsProd.delete_reason && <span><span className="gv-muted">Delete reason: </span>{detailsProd.delete_reason}</span>}
           </div>

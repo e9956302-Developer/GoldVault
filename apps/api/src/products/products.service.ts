@@ -3,7 +3,7 @@ import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthedUser } from '../auth/auth.types';
 import { canUsePicker, hasRight, isManagementOnlyAccount, requireRight } from '../auth/rights';
-import { vAmount, vFactor, vText } from '../common/validate';
+import { vAmount, vFactor, vText, vWholeFactor } from '../common/validate';
 import { allocateProductSku } from './product-sku';
 import { assertReferencesLive, ref } from '../posting/deleted-reference.guard';
 import {
@@ -15,7 +15,9 @@ export { STANDARD_CATEGORY_CODES };
 
 // sku is system-assigned (auto 1, 2, 3 per home branch, migration
 // 0052) and immutable — never in EDITABLE, ignored if sent.
-const EDITABLE = ['name', 'waste', 'impurity', 'div_factor', 'mul_factor', 'per_gram_lab', 'labour_jeweller', 'is_scrap'];
+// labour_jeweller removed (owner, 16 Dec 2026): column retained for
+// history, no longer entered, returned or used in any calculation.
+const EDITABLE = ['name', 'waste', 'impurity', 'div_factor', 'mul_factor', 'per_gram_lab', 'is_scrap'];
 
 /** Standard starter categories for a jewellery business (seeded on
  *  demand), each with its fixed 2-letters+digit code (owner,
@@ -58,7 +60,7 @@ export class ProductsService {
       if (!canUsePicker(user, 'products.view')) throw new ForbiddenException('Missing right: products.view');
       return this.db.withTenant(user.companyId, async (client) => {
         const res = await client.query(
-          `SELECT p.id, p.name, p.sku, p.sku_no, p.home_branch_id, p.category_id, p.mul_factor, p.div_factor, p.per_gram_lab, p.labour_jeweller, p.waste, p.impurity
+          `SELECT p.id, p.name, p.sku, p.sku_no, p.home_branch_id, p.category_id, p.mul_factor, p.div_factor, p.per_gram_lab, p.waste, p.impurity
              FROM products p
             WHERE p.company_id=$5 AND p.deleted_at IS NULL
               AND ($1='' OR p.name ILIKE '%'||$1||'%' OR p.sku LIKE $1||'%')
@@ -72,7 +74,7 @@ export class ProductsService {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT p.id, p.name, p.sku, p.sku_no, p.home_branch_id, hb.name AS home_branch_name, hb.code AS home_branch_code, p.waste, p.impurity, p.div_factor, p.mul_factor,
-                p.per_gram_lab, p.labour_jeweller, p.is_scrap, p.category_id,
+                p.per_gram_lab, p.is_scrap, p.category_id,
                 p.share_within, p.share_cross,
                 p.deleted_at, p.delete_reason,
                 c.name AS category_name,
@@ -133,16 +135,20 @@ export class ProductsService {
     return res.rows[0].name as string;
   }
 
-  /** REQ-125 master checks: name required/<=80; default factors sane when
-   *  set (waste/impurity/mul/labour >= 0, div factor > 0 — it divides). */
+  /** Master checks: name required/<=80. Impurity factor, div factor,
+   *  multiplication factor and labour per gram are integers (owner,
+   *  16 Dec 2026); div factor defaults to 96 when blank and must be
+   *  > 0 (it divides). Jeweller labour is gone — ignored if sent. */
   private validateProduct(dto: Record<string, any>, partial: boolean) {
+    delete dto.labour_jeweller;
     if (!partial || dto.name !== undefined) vText(dto.name, 'Name', { required: true, max: 80 });
-    if (dto.waste !== undefined && dto.waste !== null) dto.waste = vFactor(dto.waste, 'Waste');
-    if (dto.impurity !== undefined && dto.impurity !== null) dto.impurity = vFactor(dto.impurity, 'Impurity');
-    if (dto.mul_factor !== undefined && dto.mul_factor !== null) dto.mul_factor = vFactor(dto.mul_factor, 'Mul factor');
-    if (dto.div_factor !== undefined && dto.div_factor !== null) dto.div_factor = vFactor(dto.div_factor, 'Div factor', { positive: true });
-    if (dto.per_gram_lab !== undefined && dto.per_gram_lab !== null) dto.per_gram_lab = vAmount(dto.per_gram_lab, 'Labour per gram');
-    if (dto.labour_jeweller !== undefined && dto.labour_jeweller !== null) dto.labour_jeweller = vAmount(dto.labour_jeweller, 'Labour (jeweller)');
+    if (dto.waste !== undefined && dto.waste !== null && dto.waste !== '') dto.waste = vFactor(dto.waste, 'Waste');
+    if (dto.impurity !== undefined && dto.impurity !== null && dto.impurity !== '') dto.impurity = vWholeFactor(dto.impurity, 'Impurity factor');
+    if (dto.mul_factor !== undefined && dto.mul_factor !== null && dto.mul_factor !== '') dto.mul_factor = vWholeFactor(dto.mul_factor, 'Multiplication factor');
+    if (!partial && (dto.div_factor === undefined || dto.div_factor === null || dto.div_factor === '')) dto.div_factor = '96';
+    if (partial && 'div_factor' in dto && (dto.div_factor === null || dto.div_factor === '')) dto.div_factor = '96';
+    if (dto.div_factor !== undefined && dto.div_factor !== null && dto.div_factor !== '') dto.div_factor = vWholeFactor(dto.div_factor, 'Div factor', { positive: true });
+    if (dto.per_gram_lab !== undefined && dto.per_gram_lab !== null && dto.per_gram_lab !== '') dto.per_gram_lab = vAmount(dto.per_gram_lab, 'Labour per gram');
   }
 
   async create(user: AuthedUser, dto: Record<string, any>) {
@@ -154,12 +160,12 @@ export class ProductsService {
       // any sku sent by the client is ignored.
       const { homeBranchId, skuNo, sku } = await allocateProductSku(client, user.companyId, user.branchId);
       const res = await client.query(
-        `INSERT INTO products (company_id, name, sku, sku_no, home_branch_id, waste, impurity, div_factor, mul_factor, per_gram_lab, labour_jeweller, is_scrap, category_id, category)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
+        `INSERT INTO products (company_id, name, sku, sku_no, home_branch_id, waste, impurity, div_factor, mul_factor, per_gram_lab, is_scrap, category_id, category)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
         [
-          user.companyId, dto.name, sku, skuNo, homeBranchId, dto.waste ?? null, dto.impurity ?? null,
-          dto.div_factor ?? null, dto.mul_factor ?? null, dto.per_gram_lab ?? null,
-          dto.labour_jeweller ?? null, !!dto.is_scrap, dto.category_id ?? null, categoryName,
+          user.companyId, dto.name, sku, skuNo, homeBranchId, dto.waste || null, dto.impurity || null,
+          dto.div_factor ?? '96', dto.mul_factor || null, dto.per_gram_lab || null,
+          !!dto.is_scrap, dto.category_id ?? null, categoryName,
         ],
       );
       const id: string = res.rows[0].id;

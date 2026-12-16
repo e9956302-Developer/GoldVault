@@ -7,6 +7,7 @@ import NotificationBell from '@/components/notification-bell';
 import { CompanyLogoMark } from '@/components/company-logo';
 import { ProfileMenu, SidebarIdentity, type ProfileAction, type ShellIdentity } from '@/components/profile-menu';
 import { ShortcutKeysHost } from '@/components/shortcut-keys';
+import { SaveConfirmHost } from '@/components/save-confirm';
 import { VisitBar } from '@/components/visit-bar';
 
 // Separate report pages under Insights (owner, 15 Dec 2026): one page
@@ -932,6 +933,7 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
           })()}
           <main className="gv-main">
             {!routeDenied && !reportPending && pathname !== '/home' && <ShortcutKeysHost />}
+            <SaveConfirmHost />
             {!routeDenied && ['/gold-cash/receive', '/gold-cash/payment', '/gold-cast', '/gold-cast-jewellery', '/jewellery-order', '/jewellery-receive', '/old-gold-purchase', '/sales'].includes(pathname) && <VisitBar />}
             {pathname === '/home' ? (
               !homeReady ? (

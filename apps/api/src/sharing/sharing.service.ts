@@ -24,7 +24,7 @@ import { allocateProductSku } from '../products/product-sku';
  * activity reads are SaaS-admin-only (requirePlatform).
  */
 const VISIBILITY_SQL = `
-  SELECT p.id, p.company_id, p.name, p.category, p.waste, p.impurity, p.per_gram_lab,
+  SELECT p.id, p.company_id, p.name, p.category, p.waste, p.impurity, p.div_factor, p.mul_factor, p.per_gram_lab,
          c.name AS source_company_name, c.share_watermark,
          (SELECT a.id FROM attachments a WHERE a.entity_table = 'products' AND a.entity_id = p.id
             AND a.company_id = p.company_id
@@ -139,9 +139,9 @@ export class SharingService {
       // Imported copy gets the next auto SKU in the importer's branch.
       const { homeBranchId, skuNo, sku } = await allocateProductSku(client, user.companyId, user.branchId);
       const res = await client.query(
-        `INSERT INTO products (company_id, name, sku, sku_no, home_branch_id, waste, impurity, per_gram_lab, category, source_company_name, imported_from_product_id, is_active)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,true) RETURNING id`,
-        [user.companyId, card.name, sku, skuNo, homeBranchId, card.waste, card.impurity, card.per_gram_lab, card.category,
+        `INSERT INTO products (company_id, name, sku, sku_no, home_branch_id, waste, impurity, div_factor, mul_factor, per_gram_lab, category, source_company_name, imported_from_product_id, is_active)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,true) RETURNING id`,
+        [user.companyId, card.name, sku, skuNo, homeBranchId, card.waste, card.impurity, card.div_factor ?? 96, card.mul_factor, card.per_gram_lab, card.category,
          card.source_company_name, productId]);
       const newId = res.rows[0].id;
       for (let i = 0; i < photos.length; i++) {

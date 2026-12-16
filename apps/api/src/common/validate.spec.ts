@@ -51,9 +51,11 @@ describe('numeric field checks (owner, 16 Dec 2026)', () => {
     expect(numericClassFor('discountPercent')).toBe('pct');
     expect(numericClassFor('purity')).toBe('purity');
     expect(numericClassFor('div_factor')).toBe('divFactor');
-    expect(numericClassFor('mulFactor')).toBe('factor');
+    expect(numericClassFor('mulFactor')).toBe('wholeFactor');
     expect(numericClassFor('waste_per_ten')).toBe('factor');
-    expect(numericClassFor('purityFactor')).toBe('factor');
+    expect(numericClassFor('purityFactor')).toBe('wholeFactor');
+    expect(numericClassFor('impurity')).toBe('wholeFactor');
+    expect(numericClassFor('labour_jeweller')).toBeNull(); // retired field, ignored
     expect(numericClassFor('labourRate')).toBe('factor'); // JO rate, not money
     expect(numericClassFor('polish_rate')).toBe('factor');
     expect(numericClassFor('workshop_wastage_rate')).toBe('factor');
@@ -73,7 +75,7 @@ describe('numeric field checks (owner, 16 Dec 2026)', () => {
     const errors = validateNumericPayload(body, '/api/products');
     expect(errors).toEqual(expect.arrayContaining([
       'Waste cannot be less than 0',
-      'Per gram lab must be a whole number (no paisa)',
+      'Labour per gram must be a whole number (no paisa)',
       'Div factor must be greater than 0',
       'Line 1 Cast weight must be a number',
       'Line 2 Cast weight can have at most 3 decimal places',

@@ -84,7 +84,7 @@ export const NumericInput = forwardRef<HTMLInputElement, NumericInputProps>(func
           else if (forwardedRef) (forwardedRef as React.MutableRefObject<HTMLInputElement | null>).current = el;
         }}
         type="text"
-        inputMode={kind === 'count' || kind === 'amount' || kind === 'signedAmount' || kind === 'rate' ? 'numeric' : 'decimal'}
+        inputMode={kind === 'count' || kind === 'amount' || kind === 'signedAmount' || kind === 'rate' || kind === 'integerFactor' || kind === 'integerFactorOrZero' ? 'numeric' : 'decimal'}
         value={value}
         required={required}
         aria-invalid={showError || undefined}

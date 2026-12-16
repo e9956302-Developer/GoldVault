@@ -24,6 +24,7 @@
 // the active registration — applicable keys only, never a key that
 // does nothing in the current view.
 import { useEffect, useRef, useState } from 'react';
+import { findSaveButton } from '@/components/save-confirm';
 
 export interface GuideKey {
   kbd: string;
@@ -236,9 +237,15 @@ function enterNextField(e: KeyboardEvent, opts: ShortcutKeysOptions): boolean {
     next.focus();
     if (next instanceof HTMLInputElement) next.select?.();
   } else if (opts.enterLastField === 'save') {
-    if (opts.onSave && opts.saveEnabled !== false) opts.onSave();
+    // Route through the Save button so the save-confirmation pop-up
+    // (owner, 16 Dec 2026) applies exactly as on click.
+    if (opts.saveEnabled !== false) {
+      const btn = findSaveButton();
+      if (btn) btn.click();
+      else if (opts.onSave) opts.onSave();
+    }
   } else if (opts.enterLastField !== 'none') {
-    document.querySelector<HTMLElement>('[data-gv-save]')?.focus();
+    (document.querySelector<HTMLElement>('[data-gv-save]') ?? findSaveButton())?.focus();
   }
   return true;
 }
@@ -301,7 +308,10 @@ export function ShortcutKeysHost() {
           if (o.tab === 'existing' && o.onNew) { e.preventDefault(); o.onNew(); return; }
           if (o.onSave) {
             e.preventDefault();
-            if (o.saveEnabled !== false) o.onSave();
+            if (o.saveEnabled !== false) {
+              const btn = findSaveButton();
+              if (btn) btn.click(); else o.onSave();
+            }
             return;
           }
         } else if (e.key === 'F8' && o.onSearch) {

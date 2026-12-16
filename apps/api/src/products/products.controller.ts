@@ -14,7 +14,7 @@ class ProductDto {
   @IsOptional() @IsNumberString() div_factor?: string;
   @IsOptional() @IsNumberString() mul_factor?: string;
   @IsOptional() @IsNumberString() per_gram_lab?: string;
-  @IsOptional() @IsNumberString() labour_jeweller?: string;
+  // labour_jeweller removed (owner, 16 Dec 2026) — whitelist strips it if sent.
   @IsOptional() @IsBoolean() is_scrap?: boolean;
   @IsOptional() @IsUUID() category_id?: string | null;
 }
