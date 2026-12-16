@@ -1,8 +1,8 @@
 'use client';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
+import { NoCounterSessionText } from '@/components/no-counter-session';
 import { NO_BRANCH_MESSAGE, preferredBranchId, type MeBranchInfo } from '@/lib/assigned-branch';
-import { BranchReadOnlyInput } from '@/components/branch-selector';
 import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
 import { ListExportButtons } from '@/components/list-export-buttons';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
@@ -40,7 +40,7 @@ import { VaultWheel, WaitState } from '@/components/vault-wheel';
 
 interface Branch { id: string; name: string; code: string; is_opened: boolean }
 interface ProductOpt { id: string; name: string; sku: string | null }
-interface CounterRow { id: string; branch_id: string; name: string; open_session_id: string | null; opened_at: string | null }
+interface CounterRow { id: string; branch_id: string; name: string; open_session_id: string | null; opened_at: string | null; i_may_open?: boolean }
 
 interface TransferRow {
   id: string;
@@ -302,7 +302,7 @@ export default function TransfersPage() {
       setLines(d.lines.map((l) => ({ key: ++lineKey, productId: l.product_id, qty: String(l.qty), weight: String(l.weight) })));
       setView(null); setDispatchConfirm(null); setReceiveFor(null); setReturnFor(null);
       setTrTab('create');
-      setTimeout(() => fromBranchRef.current?.focus(), 60);
+      setTimeout(() => toBranchRef.current?.focus(), 60);
     } catch (err: any) { fail(err.message); }
   }
   async function toggleDetails(doc: TransferRow) {
@@ -470,7 +470,7 @@ export default function TransfersPage() {
     setCtCorrectsNo('');
     setCtView(null); setCtPostConfirm(null);
     setCtTab('create');
-    setTimeout(() => ctBranchRef.current?.focus(), 60);
+    setTimeout(() => ctDateRef.current?.focus(), 60);
   }
   function openTransferBack(doc: CTRow) {
     setCtDetailsId(null);
@@ -482,7 +482,7 @@ export default function TransfersPage() {
     setCtCorrectsId(doc.id); setCtCorrectsNo(doc.company_doc_no ?? '');
     setCtView(null); setCtPostConfirm(null);
     setCtTab('create');
-    setTimeout(() => ctBranchRef.current?.focus(), 60);
+    setTimeout(() => ctDateRef.current?.focus(), 60);
     notify('New counter transfer pre-filled as the reverse of the original — check the sessions are still open, then save the draft and post it.');
   }
 
@@ -561,12 +561,10 @@ export default function TransfersPage() {
   }
 
   // ---------- keyboard scheme (REQ-139, shared hook + strip) ----------
-  const fromBranchRef = useRef<HTMLElement | null>(null);
   const toBranchRef = useRef<HTMLElement | null>(null);
   const trDateRef = useRef<HTMLElement | null>(null);
   const trNarrationRef = useRef<HTMLElement | null>(null);
   const rowRefs = useRef<{ product: HTMLElement | null; qty: HTMLElement | null; weight: HTMLElement | null }[]>([]);
-  const ctBranchRef = useRef<HTMLElement | null>(null);
   const ctDateRef = useRef<HTMLElement | null>(null);
   const ctFromRef = useRef<HTMLElement | null>(null);
   const ctToRef = useRef<HTMLElement | null>(null);
@@ -623,9 +621,9 @@ export default function TransfersPage() {
     onF8: confirmOpen
       ? undefined
       : trFormOpen
-        ? () => { fromBranchRef.current?.focus(); }
+        ? () => { toBranchRef.current?.focus(); }
         : ctFormOpen
-          ? () => { ctBranchRef.current?.focus(); }
+          ? () => { ctDateRef.current?.focus(); }
           : undefined,
     // No F9/F10 (no discount or payment area on this page) and no Esc: the
     // line rows ARE the cart here — there is no separate entry row to clear.
@@ -644,15 +642,15 @@ export default function TransfersPage() {
   useExistingShortcuts({
     active: trTab === 'existing' && ctTab === 'existing' && !confirmOpen && !receiveFor && !returnFor && !view && !ctView,
     onNew: () => {
-      if (newTarget === 'ct') { setCtTab('create'); setTimeout(() => ctBranchRef.current?.focus(), 80); }
-      else { setTrTab('create'); setTimeout(() => fromBranchRef.current?.focus(), 80); }
+      if (newTarget === 'ct') { setCtTab('create'); setTimeout(() => ctDateRef.current?.focus(), 80); }
+      else { setTrTab('create'); setTimeout(() => toBranchRef.current?.focus(), 80); }
     },
   });
 
   const trStripKeys: StripKey[] = [
     { kbd: 'Enter', label: 'Next field · on the last line field, adds the line' },
     { kbd: 'F2', label: 'Save Transaction' },
-    { kbd: 'F8', label: 'From branch' },
+    { kbd: 'F8', label: 'To branch' },
   ];
   // Each record's action set (Details excluded), rendered identically
   // in the table row and in the Details pop-up footer.
@@ -732,7 +730,7 @@ export default function TransfersPage() {
   const ctStripKeys: StripKey[] = [
     { kbd: 'Enter', label: 'Next field' },
     { kbd: 'F2', label: 'Save Transaction' },
-    { kbd: 'F8', label: 'Branch' },
+    { kbd: 'F8', label: 'Date' },
   ];
 
   return (
@@ -753,12 +751,6 @@ export default function TransfersPage() {
           <h3 style={{ marginTop: 0 }}>{editingId ? 'Edit draft transfer' : 'New Inter-Branch Transfer'}</h3>
           <ShortcutStrip keys={trStripKeys} />
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
-            <div className="gv-field">
-              <label>From branch</label>
-              <div ref={(el) => { fromBranchRef.current = el?.querySelector('input') ?? null; }} onKeyDown={enterTo(toBranchRef)}>
-                <BranchReadOnlyInput branches={branches} value={fFromBranchId} ariaLabel="From branch" />
-              </div>
-            </div>
             <div className="gv-field">
               <label>To branch</label>
               <div ref={(el) => { toBranchRef.current = el?.querySelector('input') ?? null; }} onKeyDown={enterTo(trDateRef)}>
@@ -1147,12 +1139,6 @@ export default function TransfersPage() {
           )}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field">
-              <label>Branch</label>
-              <div ref={(el) => { ctBranchRef.current = el?.querySelector('input') ?? null; }} onKeyDown={enterTo(ctDateRef)}>
-                <BranchReadOnlyInput branches={branches} value={ctBranchId} ariaLabel="Branch" />
-              </div>
-            </div>
-            <div className="gv-field">
               <label>Date</label>
               <input type="date" required ref={(el) => { ctDateRef.current = el; }} value={ctDate} onChange={(e) => setCtDate(e.target.value)} onKeyDown={enterTo(ctFromRef, ctGoldRef)} />
             </div>
@@ -1173,7 +1159,7 @@ export default function TransfersPage() {
               ) : (
                 <>
                   <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
-                  <span className="gv-muted" style={{ fontSize: '0.85rem' }}>No counter session is open for this branch.</span>
+                  <span className="gv-muted" style={{ fontSize: '0.85rem' }}><NoCounterSessionText counters={counters} branchId={ctBranchId} /></span>
                 </>
               )}
             </div>
@@ -1194,7 +1180,7 @@ export default function TransfersPage() {
               ) : (
                 <>
                   <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
-                  <span className="gv-muted" style={{ fontSize: '0.85rem' }}>No counter session is open for this branch.</span>
+                  <span className="gv-muted" style={{ fontSize: '0.85rem' }}><NoCounterSessionText counters={counters} branchId={ctBranchId} /></span>
                 </>
               )}
             </div>

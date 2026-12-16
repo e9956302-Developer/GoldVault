@@ -1,9 +1,9 @@
 'use client';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
+import { NoCounterSessionText } from '@/components/no-counter-session';
 import { NO_BRANCH_MESSAGE, preferredBranchId, type MeBranchInfo } from '@/lib/assigned-branch';
 import { useBranchGoldRatePrefill } from '@/lib/branch-gold-rate';
-import { BranchReadOnlyInput } from '@/components/branch-selector';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { ListExportButtons } from '@/components/list-export-buttons';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
@@ -36,7 +36,7 @@ import { VaultWheel, WaitState } from '@/components/vault-wheel';
 // show-deleted + restore — the same pattern as product categories.
 
 interface Branch { id: string; name: string; code: string; is_opened: boolean }
-interface CounterRow { id: string; branch_id: string; name: string; open_session_id: string | null; opened_at: string | null }
+interface CounterRow { id: string; branch_id: string; name: string; open_session_id: string | null; opened_at: string | null; i_may_open?: boolean }
 interface ExpenseType { id: string; name: string; deleted_at?: string | null; delete_reason?: string | null }
 
 interface DocRow {
@@ -593,7 +593,6 @@ export default function ExpensesPage() {
 
   // ---------- keyboard scheme (REQ-139, shared hook + strip) ----------
   const formRef = useRef<HTMLFormElement>(null);
-  const branchRef = useRef<HTMLInputElement>(null);
   const dateRef = useRef<HTMLInputElement>(null);
   const typeRef = useRef<HTMLInputElement>(null);
   const sessionRef = useRef<HTMLInputElement>(null);
@@ -612,7 +611,7 @@ export default function ExpensesPage() {
     // while the discard pop-up is open, F2/F8 must not act on the form behind it
     onSave: tab === 'create' && !discardConfirm ? () => formRef.current?.requestSubmit() : undefined,
     saveEnabled: !busy && !discardConfirm,
-    onF8: tab === 'create' && !discardConfirm ? () => { (editingId ? dateRef : branchRef).current?.focus(); } : undefined,
+    onF8: tab === 'create' && !discardConfirm ? () => { dateRef.current?.focus(); } : undefined,
   });
   // Existing-tab keys (owner scheme): F2 New, F8 Search, Esc Clear search.
   // Inactive while the inline Return panel is open; modal pop-ups stand aside in the helper.
@@ -658,20 +657,6 @@ export default function ExpensesPage() {
           <h3 style={{ marginTop: 0 }}>{editingId ? `Edit draft — ${KIND_LABEL[kind]}` : `New ${KIND_LABEL[kind]}`}</h3>
           <ShortcutStrip keys={entryStripKeys({ saveLabel: 'Save', f8Label: 'First field', enterLabel: 'Next field', escLabel: null })} />
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
-            {!editingId && (
-              <div className="gv-field">
-                <label>Branch</label>
-                <div ref={(el) => { branchRef.current = el?.querySelector('input') ?? null; }} onKeyDown={enterTo(dateRef)}>
-                  <BranchReadOnlyInput branches={branches} value={fBranchId} ariaLabel="Branch" />
-                </div>
-              </div>
-            )}
-            {editingId && (
-              <div className="gv-field">
-                <label>Branch</label>
-                <p style={{ margin: '0.35rem 0' }}>{branchName(editBranchId)} — the branch cannot change on a draft.</p>
-              </div>
-            )}
             <div className="gv-field">
               <label>Date</label>
               <input ref={dateRef} type="date" required value={fDate} onChange={(e) => setFDate(e.target.value)}
@@ -709,7 +694,7 @@ export default function ExpensesPage() {
                 <>
                   <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
                   <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
-                    No counter session is open for this branch.
+                    <NoCounterSessionText counters={counters} branchId={effectiveBranchId} />
                   </span>
                 </>
               )}
@@ -932,7 +917,7 @@ export default function ExpensesPage() {
                 <>
                   <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
                   <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
-                    No counter session is open for this branch.
+                    <NoCounterSessionText counters={counters} branchId={returnFor?.branch_id} />
                   </span>
                 </>
               )}
@@ -980,7 +965,7 @@ export default function ExpensesPage() {
                 ]}
               />
             </div>
-            <div className="gv-table-wrap">
+            <div className="gv-table-wrap gv-actions-single-row">
               <table className="gv-table" style={{ width: '100%', marginBottom: '0.75rem' }}>
                 <thead>
                   <tr><th>Type</th><th>Status</th><th>Action</th></tr>

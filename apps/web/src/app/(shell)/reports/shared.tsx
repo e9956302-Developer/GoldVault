@@ -67,7 +67,7 @@ export interface TemplateRow {
 
 export const VOUCHER_TYPES: { value: string; label: string }[] = [
   { value: 'gold_cast', label: 'Gold Cast' },
-  { value: 'gold_cast_jewellery', label: 'Gold Cast Jewellery' },
+  { value: 'gold_cast_jewellery', label: 'Wholesale' },
   { value: 'jewellery_order', label: 'Jewellery Order' },
   { value: 'jewellery_receive', label: 'Jewellery Receive' },
   { value: 'gold_cash', label: 'Gold / Cash' },

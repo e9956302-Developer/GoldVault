@@ -295,7 +295,7 @@ export default function CompanyRolesPage() {
                 ]}
               />
             </div>
-            <div className="gv-table-wrap">
+            <div className="gv-table-wrap gv-actions-single-row">
             <table className="gv-table" style={{ width: '100%' }}>
               <thead><tr><th>Role</th><th className="gv-num">Holders</th><th>Modules</th><th>Action</th></tr></thead>
               <tbody>

@@ -1,6 +1,7 @@
 'use client';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
+import { NoCounterSessionText } from '@/components/no-counter-session';
 import { adoptVisitFromQuery } from '@/components/visit-bar';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { ListExportButtons } from '@/components/list-export-buttons';
@@ -17,7 +18,7 @@ import {
 } from '@/components/record-actions';
 import { NumericInput } from '@/components/numeric-input';
 import { SearchSelect } from '@/components/search-select';
-import { BranchLabel, NoBranchGuidance, useAssignedBranch, NO_BRANCH_MESSAGE } from '@/components/branch-selector';
+import { NoBranchGuidance, useAssignedBranch, NO_BRANCH_MESSAGE } from '@/components/branch-selector';
 import { validBranchGoldRate } from '@/lib/branch-gold-rate';
 import { numericFieldErrors } from '@/lib/numeric';
 import { usePartyBalance } from '@/components/use-party-balance';
@@ -29,7 +30,7 @@ import { VaultWheel, WaitState } from '@/components/vault-wheel';
 // gold-rate row (Div 1) and the order lines worked as a single entry row +
 // cart (Div 2); right (sticky): the party's live updated balances, Total
 // bill / Payable read-outs, Discount / Other charges / Amount received,
-// Comments, the counter-session control and Save Transaction (save AND post
+// Notes, the counter-session control and Save Transaction (save AND post
 // in one action). The branch comes from the signed-in account; the gold rate
 // prefills from the branch gold rate register.
 // The ORDER chain is DISTINCT BY DESIGN (decision 8 — never unified with
@@ -58,7 +59,7 @@ interface ProductOpt {
   id: string; name: string; sku: string | null;
   waste: string | null; impurity: string | null;
 }
-interface CounterRow { id: string; branch_id: string; name: string; open_session_id: string | null; opened_at: string | null }
+interface CounterRow { id: string; branch_id: string; name: string; open_session_id: string | null; opened_at: string | null; i_may_open?: boolean }
 
 interface DocRow {
   id: string;
@@ -186,13 +187,6 @@ function fmtGold4(v: string | number): string {
 function fmtRs(v: string | number): string {
   return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
 }
-function fmtSetAt(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  const date = d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
-  const time = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
-  return `${date}, ${time}`;
-}
 function today(): string {
   return new Date().toLocaleDateString('en-CA');
 }
@@ -221,7 +215,7 @@ export default function JewelleryOrderPage() {
   const [me, setMe] = useState<MeInfo | null>(null);
   // Working branch from the ASSIGNED branches (not the home branch
   // alone): drives counter sessions, list query and save bodies.
-  const { branches: assignedBranches, branchId, noBranch } = useAssignedBranch(me);
+  const { branchId, noBranch } = useAssignedBranch(me);
   const [parties, setParties] = useState<PartyOpt[]>([]);
   const [products, setProducts] = useState<ProductOpt[]>([]);
   const [counters, setCounters] = useState<CounterRow[]>([]);
@@ -253,8 +247,6 @@ export default function JewelleryOrderPage() {
   const [rateEntry, setRateEntry] = useState<RateEntry | null>(null);
   const [currentRate, setCurrentRate] = useState<RateEntry | null>(null);
   const [ratePristine, setRatePristine] = useState(true);
-  const [rateHistoryOpen, setRateHistoryOpen] = useState(false);
-  const [rateHistory, setRateHistory] = useState<RateEntry[] | null>(null);
 
   // view / confirm state (History)
   const [view, setView] = useState<DocDetail | null>(null);
@@ -402,16 +394,21 @@ export default function JewelleryOrderPage() {
     if (!selectedParty || !partyBalance) return null;
     const curGold = Number(partyBalance.gold_balance);
     const curAmount = Number(partyBalance.amount_balance);
-    // An order never moves gold; the amount balance rises once by Remaining.
-    const updAmount = roundHalfEven(curAmount + (headPreview ? headPreview.remaining : 0), 2);
+    // An order never moves gold; the amount balance rises once by Remaining
+    // (Payable − Received), over cart + the un-added entry line, as in Gold Cast.
+    const other = parseNum(fOtherAmount);
+    const pct = parseNum(fDiscountPercent);
+    const receive = parseNum(fReceiveAmount);
+    const valid = cartPreviews.every((cp) => cp !== null)
+      && [other, pct, receive].every((v) => v === null || !Number.isNaN(v));
+    const totalBill = totals.totalBill + (entryPreview ? entryPreview.totalAmount : 0);
+    const remaining = valid && (cart.length > 0 || entryPreview)
+      ? roundHalfEven(totalBill + (other ?? 0) - roundHalfEven((totalBill * (pct ?? 0)) / 100, 0), 0) - (receive ?? 0)
+      : 0;
+    const updAmount = roundHalfEven(curAmount + remaining, 2);
     return { curGold, curAmount, updGold: curGold, updAmount };
-  }, [selectedParty, partyBalance, headPreview]);
+  }, [selectedParty, partyBalance, totals, cart, cartPreviews, entryPreview, fOtherAmount, fDiscountPercent, fReceiveAmount]);
 
-  function balanceTag(v: number): { text: string; color: string } {
-    if (v > 0) return { text: 'owes', color: 'var(--gv-danger)' };
-    if (v < 0) return { text: 'in credit', color: 'var(--gv-ok)' };
-    return { text: 'clear', color: 'var(--gv-ink)' };
-  }
   function balanceColor(v: number): string {
     if (v > 0) return 'var(--gv-danger)';
     if (v < 0) return 'var(--gv-ok)';
@@ -460,24 +457,6 @@ export default function JewelleryOrderPage() {
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
   }
 
-  useEffect(() => {
-    if (!rateHistoryOpen) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setRateHistoryOpen(false); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [rateHistoryOpen]);
-
-  async function toggleRateHistory() {
-    if (rateHistoryOpen) { setRateHistoryOpen(false); return; }
-    try {
-      setRateHistory(await api<RateEntry[]>(`/gold-rates?branchId=${encodeURIComponent(effectiveBranchId)}&limit=5`));
-    } catch { setRateHistory([]); }
-    setRateHistoryOpen(true);
-  }
-
-  const rateStaleDays = rateEntry
-    ? Math.floor((Date.now() - new Date(rateEntry.effective_at).getTime()) / 86400000)
-    : 0;
   const typedRateDiffers = (() => {
     const v = parseNum(fGoldRate);
     if (v === null || Number.isNaN(v)) return false;
@@ -605,7 +584,7 @@ export default function JewelleryOrderPage() {
     if (disc !== null && Number.isNaN(disc)) return bad('Discount (%) is not a number.', discountRef.current);
     if (disc !== null && (disc < 0 || disc > 100)) return bad('Discount % must be between 0 and 100.', discountRef.current);
     const headerRate = parseNum(fGoldRate);
-    if (headerRate === null || Number.isNaN(headerRate)) return bad('Enter the gold rate (Rs per gram) for the document — every line is priced at this one rate.', rateRef.current);
+    if (headerRate === null || Number.isNaN(headerRate)) return bad('Enter the rate (Rs/g) for the document — every line is priced at this one rate.', rateRef.current);
     if (headerRate <= 0) return bad('Gold rate must be greater than 0.', rateRef.current);
     if (cart.length === 0) return bad('Add at least one order line to the cart.', productRef.current);
     const outLines = cart.map((l) => {
@@ -829,8 +808,6 @@ export default function JewelleryOrderPage() {
     onF9: tab === 'create' ? () => { discountRef.current?.focus(); discountRef.current?.select(); } : undefined,
   });
 
-  const updGoldTag = balanceView ? balanceTag(balanceView.updGold) : null;
-  const updAmtTag = balanceView ? balanceTag(balanceView.updAmount) : null;
   // Existing-tab keys (owner scheme): F2 New, F8 Search, Esc Clear search.
   // Inactive while the inline Return panel is open; modal pop-ups stand aside in the helper.
   useExistingShortcuts({
@@ -853,9 +830,6 @@ export default function JewelleryOrderPage() {
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
       {noBranch && <NoBranchGuidance />}
-      {!noBranch && (
-        <BranchLabel branches={assignedBranches} value={editingId ? (editBranchId || branchId) : branchId} />
-      )}
 
       {/* ================= CREATE TAB ================= */}
       {!noBranch && (
@@ -865,8 +839,8 @@ export default function JewelleryOrderPage() {
           <div className="gv-gc-left">
             <div className="gv-gc-card">
             <div className="gv-gc-hrow">
-              <div className="gv-field">
-                <label>Party (customer)</label>
+              <div className="gv-field" style={{ flex: '1 1 min(15rem, 100%)', minWidth: 'min(13rem, 100%)' }}>
+                <label>Party</label>
                 <div ref={(el) => { partyRef.current = el?.querySelector('input') ?? null; }} onKeyDown={enterTo(dateRef)}>
                   <SearchSelect
                     ariaLabel="Party"
@@ -878,52 +852,28 @@ export default function JewelleryOrderPage() {
                     onInvalidChange={markPickerInvalid('form:party')}
                   />
                 </div>
-                {selectedParty && partyBalance && (
-                  <div className="gv-gc-prevline">
-                    Previous — Gold: <span style={{ color: balanceColor(Number(partyBalance.gold_balance)), fontWeight: 600 }}>{fmtGold(partyBalance.gold_balance)} g</span>
-                    {' · '}Amount: <span style={{ color: balanceColor(Number(partyBalance.amount_balance)), fontWeight: 600 }}>Rs {fmtRs(partyBalance.amount_balance)}</span>
-                  </div>
-                )}
               </div>
-              <div className="gv-field">
+              {selectedParty && balanceView && (
+                <div className="gv-gc-balcompact" aria-live="polite">
+                  <div><strong>Prev</strong><span style={{ color: balanceColor(balanceView.curGold) }}>{fmtGold(balanceView.curGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(balanceView.curAmount) }}>Rs {fmtRs(balanceView.curAmount)}</span></div>
+                  <div><strong>Expected</strong><span style={{ color: balanceColor(balanceView.updGold) }}>{fmtGold(balanceView.updGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(balanceView.updAmount) }}>Rs {fmtRs(balanceView.updAmount)}</span></div>
+                </div>
+              )}
+              <div className="gv-field" style={{ flex: '0 1 9.5rem', minWidth: 'min(8.5rem, 100%)' }}>
                 <label>Date</label>
                 <input ref={dateRef} type="date" value={fDate} onChange={(e) => onDateChange(e.target.value)}
                   onKeyDown={enterTo(rateRef)} />
               </div>
-              <div className="gv-field">
-                <label>Gold rate (Rs per gram)</label>
-                <NumericInput kind="rate" label="Gold rate (Rs per gram)" ref={rateRef} value={fGoldRate}
+              <div className="gv-field" style={{ flex: '0 1 8rem', minWidth: 'min(7rem, 100%)' }}>
+                <label>Rate (Rs/g)</label>
+                <NumericInput kind="rate" label="Rate (Rs/g)" ref={rateRef} value={fGoldRate}
                   onChange={(e) => { setFGoldRate(e.target.value); setRatePristine(false); }}
                   onKeyDown={enterTo(productRef)} placeholder="0" />
                 {!currentRate && !rateEntry ? (
                   <div className="gv-gc-since">No gold rate set for your branch yet.</div>
-                ) : rateEntry ? (
-                  <div className="gv-gc-popwrap">
-                    <div className={rateStaleDays >= 1 ? 'gv-gc-since warn' : 'gv-gc-since'}>
-                      <span>
-                        Branch rate · set {fmtSetAt(rateEntry.effective_at)}
-                        {rateEntry.source === 'seeded-from-document' ? ' · from a saved document' : rateEntry.set_by_name ? ` · by ${rateEntry.set_by_name}` : ''}
-                        {rateStaleDays >= 1 ? ` · unchanged for ${rateStaleDays} day${rateStaleDays === 1 ? '' : 's'}` : ''}
-                      </span>
-                      <button type="button" className="gv-gc-textbtn" onClick={() => void toggleRateHistory()}>History</button>
-                      {canSetRate && typedRateDiffers && (
-                        <button type="button" className="gv-gc-textbtn" disabled={busy} onClick={() => void setAsBranchRate()}>Set as branch rate</button>
-                      )}
-                    </div>
-                    {rateHistoryOpen && (
-                      <>
-                        <div style={{ position: 'fixed', inset: 0, zIndex: 29 }} onClick={() => setRateHistoryOpen(false)} />
-                        <div className="gv-gc-popover" role="dialog" aria-label="Branch rate history">
-                          {(rateHistory ?? []).length === 0 && <p className="gv-muted" style={{ margin: 0 }}>No rates recorded yet.</p>}
-                          {(rateHistory ?? []).map((h) => (
-                            <div key={h.id} style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', padding: '0.25rem 0', fontVariantNumeric: 'tabular-nums' }}>
-                              <span style={{ fontFamily: 'var(--gv-font-mono)' }}>Rs {fmtRs(h.rate)}</span>
-                              <span className="gv-muted">{fmtSetAt(h.effective_at)} · {h.source === 'seeded-from-document' ? 'Saved document' : (h.set_by_name ?? '')}</span>
-                            </div>
-                          ))}
-                        </div>
-                      </>
-                    )}
+                ) : canSetRate && typedRateDiffers ? (
+                  <div className="gv-gc-since">
+                    <button type="button" className="gv-gc-textbtn" disabled={busy} onClick={() => void setAsBranchRate()}>Set as branch rate</button>
                   </div>
                 ) : null}
               </div>
@@ -952,20 +902,20 @@ export default function JewelleryOrderPage() {
                 </div>
               </div>
               <div className="gv-field gv-gc-f-narrow">
-                <label>Item weight (g)</label>
-                <NumericInput kind="weight" label="Item weight (g)" ref={itemWtRef} value={entry.itemWeight}
+                <label>Item (g)</label>
+                <NumericInput kind="weight" label="Item (g)" ref={itemWtRef} value={entry.itemWeight}
                   onChange={(e) => setEntry((cur) => ({ ...cur, itemWeight: e.target.value }))}
                   onKeyDown={enterTo(polishRef)} placeholder="0.000" />
               </div>
               <div className="gv-field gv-gc-f-narrow">
-                <label>Polish rate (per 12 g)</label>
-                <NumericInput kind="waste" label="Polish rate (per 12 g)" ref={polishRef} value={entry.polishRate}
+                <label>Polish/12g</label>
+                <NumericInput kind="waste" label="Polish/12g" ref={polishRef} value={entry.polishRate}
                   onChange={(e) => setEntry((cur) => ({ ...cur, polishRate: e.target.value }))}
                   onKeyDown={enterTo(labourRef)} placeholder="Product default" />
               </div>
               <div className="gv-field gv-gc-f-narrow">
-                <label>Labour rate (per 12 g, Rs)</label>
-                <NumericInput kind="amount" label="Labour rate (per 12 g, Rs)" ref={labourRef} value={entry.labourRate}
+                <label>Labour (Rs/12g)</label>
+                <NumericInput kind="amount" label="Labour (Rs/12g)" ref={labourRef} value={entry.labourRate}
                   onChange={(e) => setEntry((cur) => ({ ...cur, labourRate: e.target.value }))}
                   onKeyDown={enterTo(piecesRef)} placeholder="Product default" />
               </div>
@@ -977,24 +927,24 @@ export default function JewelleryOrderPage() {
                   placeholder="0" />
               </div>
               <div className="gv-field gv-gc-f-narrow">
-                <label>Line total (Rs)</label>
-                <div className="gv-gc-netfield" aria-label="Line total">{entryPreview ? fmtRs(entryPreview.totalAmount) : '—'}</div>
+                <label>Total (Rs)</label>
+                <div className="gv-gc-netfield" aria-label="Total (Rs)">{entryPreview ? fmtRs(entryPreview.totalAmount) : '—'}</div>
               </div>
               <div className="gv-field" style={{ flex: '0 0 auto', minWidth: 'auto' }}>
                 <label>&nbsp;</label>
-                <button type="button" data-gv-no-save-confirm="" className="gv-btn-secondary" style={{ width: 'auto' }} onClick={() => addToCart()}>Add to cart</button>
+                <button type="button" data-gv-no-save-confirm="" className="gv-btn-secondary" style={{ width: 'auto' }} onClick={() => addToCart()}>Add</button>
               </div>
             </div>
             </div>
 
             {/* ---------- cart ---------- */}
             {cart.length === 0 ? (
-              <p className="gv-muted" style={{ margin: '1rem 0 0' }}>No lines yet</p>
+              <p className="gv-muted" style={{ margin: '0.5rem 0 0' }}>No lines yet</p>
             ) : (
-              <div className="gv-table-wrap" style={{ marginTop: '0.75rem' }}>
+              <div className="gv-table-wrap" style={{ marginTop: '0.5rem' }}>
                 <table className="gv-table">
                   <thead>
-                    <tr><th>Product</th><th className="gv-num">Item wt (g)</th><th className="gv-num">Polish rate</th><th className="gv-num">Labour rate</th><th className="gv-num">Pieces</th><th className="gv-num">Line total (Rs)</th><th></th></tr>
+                    <tr><th>Product</th><th className="gv-num">Item (g)</th><th className="gv-num">Polish rate</th><th className="gv-num">Labour rate</th><th className="gv-num">Pieces</th><th className="gv-num">Total (Rs)</th><th></th></tr>
                   </thead>
                   <tbody>
                     {cart.map((l, i) => {
@@ -1020,80 +970,50 @@ export default function JewelleryOrderPage() {
               </div>
             )}
 
-            <div className="gv-gc-totals">
-              <span>Total item weight: {fmtGold(totals.itemWeight)} g</span>
-              <span>Total bill: Rs {fmtRs(totals.totalBill)}</span>
+            <div className="gv-gc-totals" style={{ marginTop: '0.5rem', paddingTop: '0.5rem', gap: '0.5rem 1.5rem' }}>
+              <span>Total item: {fmtGold(totals.itemWeight)} g</span>
+              <span>Bill: Rs {fmtRs(totals.totalBill)}</span>
             </div>
             </div>
           </div>
 
           {/* ---------- right panel ---------- */}
           <div className="gv-gc-right">
-            <div className="gv-gc-balances">
-              <h3>Party balance after this order</h3>
-              {!selectedParty || !balanceView ? (
-                <p className="gv-muted" style={{ margin: 0 }}>Select a party</p>
-              ) : (
-                <>
-                  <div className="gv-gc-bal-row">
-                    <span className="gv-gc-bal-label">Gold</span>
-                    <span>
-                      <span className="gv-gc-bal-cur">Previous {fmtGold(balanceView.curGold)} g</span>
-                      {' → '}
-                      <span className="gv-gc-bal-cur">After this order</span>{' '}
-                      <span className="gv-gc-bal-fig" style={{ color: updGoldTag!.color }}>{fmtGold(balanceView.updGold)} g</span>
-                      <span className="gv-gc-bal-tag" style={{ color: updGoldTag!.color }}>{updGoldTag!.text}</span>
-                    </span>
-                  </div>
-                  <div className="gv-gc-bal-row">
-                    <span className="gv-gc-bal-label">Amount</span>
-                    <span>
-                      <span className="gv-gc-bal-cur">Previous Rs {fmtRs(balanceView.curAmount)}</span>
-                      {' → '}
-                      <span className="gv-gc-bal-cur">After this order</span>{' '}
-                      <span className="gv-gc-bal-fig" style={{ color: updAmtTag!.color }}>Rs {fmtRs(balanceView.updAmount)}</span>
-                      <span className="gv-gc-bal-tag" style={{ color: updAmtTag!.color }}>{updAmtTag!.text}</span>
-                    </span>
-                  </div>
-                </>
-              )}
-            </div>
-
-            <div className="gv-gc-settle">
-              <div className="gv-field">
-                <label>Total bill (Rs)</label>
-                <div className="gv-gc-netfield" aria-label="Total bill">{headPreview ? fmtRs(headPreview.totalBill) : '—'}</div>
+            <div className="gv-gc-settle" style={{ padding: '0.75rem 1rem', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(9rem, 100%), 1fr))', gap: '0 0.75rem' }}>
+              <div className="gv-field" style={{ marginBottom: '0.5rem' }}>
+                <label>Bill (Rs)</label>
+                <div className="gv-gc-netfield" aria-label="Bill (Rs)">{headPreview ? fmtRs(headPreview.totalBill) : '—'}</div>
               </div>
-              <div className="gv-field">
+              <div className="gv-field" style={{ marginBottom: '0.5rem' }}>
                 <label>Payable (Rs)</label>
                 <div className="gv-gc-netfield" aria-label="Payable">{headPreview ? fmtRs(headPreview.payable) : '—'}</div>
               </div>
-              <div className="gv-field">
+              <div className="gv-field" style={{ marginBottom: '0.5rem' }}>
                 <label>Discount (%)</label>
                 <NumericInput kind="percent" label="Discount (%)" ref={discountRef} value={fDiscountPercent} onChange={(e) => setFDiscountPercent(e.target.value)}
                   onKeyDown={enterTo(otherRef)} placeholder="0" />
               </div>
-              <div className="gv-field">
-                <label>Other charges (Rs)</label>
-                <NumericInput kind="amount" label="Other charges (Rs)" ref={otherRef} value={fOtherAmount} onChange={(e) => setFOtherAmount(e.target.value)}
+              <div className="gv-field" style={{ marginBottom: '0.5rem' }}>
+                <label>Other (Rs)</label>
+                <NumericInput kind="amount" label="Other (Rs)" ref={otherRef} value={fOtherAmount} onChange={(e) => setFOtherAmount(e.target.value)}
                   onKeyDown={enterTo(receiveRef)} placeholder="0" />
               </div>
-              <div className="gv-field">
-                <label>Amount received (Rs)</label>
-                <NumericInput kind="amount" label="Amount received (Rs)" ref={receiveRef} value={fReceiveAmount} onChange={(e) => setFReceiveAmount(e.target.value)}
+              <div className="gv-field" style={{ marginBottom: '0.5rem' }}>
+                <label>Received (Rs)</label>
+                <NumericInput kind="amount" label="Received (Rs)" ref={receiveRef} value={fReceiveAmount} onChange={(e) => setFReceiveAmount(e.target.value)}
                   onKeyDown={enterTo(commentsRef)} placeholder="0" />
               </div>
-              <div className="gv-field">
-                <label>Comments</label>
+              <div className="gv-field" style={{ marginBottom: '0.5rem' }}>
+                <label>Notes</label>
                 <input ref={commentsRef} value={fComments} onChange={(e) => setFComments(e.target.value)}
                   onKeyDown={enterTo(saveRef)} placeholder="Optional note on this order" />
               </div>
               {effectiveSessions.length > 0 ? (
-                <div className="gv-field" style={{ marginBottom: 0 }}>
-                  <label>Counter session</label>
+                <div className="gv-field" style={{ marginBottom: 0, gridColumn: '1 / -1' }}>
+                  <label>Counter</label>
                   <div onKeyDown={pickerEnterNext}>
                     <SearchSelect
-                      ariaLabel="Counter session"
+                      ariaLabel="Counter"
                       placeholder="No counter movement"
                       emptyText="No counter found"
                       value={fSessionId}
@@ -1104,9 +1024,9 @@ export default function JewelleryOrderPage() {
                   </div>
                 </div>
               ) : (
-                <p className="gv-gc-warnline" style={{ marginBottom: 0 }}>
+                <p className="gv-gc-warnline" style={{ marginBottom: 0, gridColumn: '1 / -1' }}>
                   <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" style={{ flex: '0 0 auto' }}><path d="M8 1.5 15 14H1Z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round"/><path d="M8 6v3.4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/><circle cx="8" cy="11.8" r="0.9" fill="currentColor"/></svg>
-                  No counter session is open for your branch.
+                  <NoCounterSessionText counters={counters} branchId={effectiveBranchId} />
                 </p>
               )}
             </div>
@@ -1148,8 +1068,7 @@ export default function JewelleryOrderPage() {
             ...(showDeleted && deletedDocs?.length ? [{ label: 'Deleted', value: deletedDocs.length, tone: 'delete' as const }] : []),
           ]} />;
         })()}
-        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
-          <h3 style={{ margin: 0 }}>{showDeleted ? 'Deleted Jewellery Order documents' : 'Existing Jewellery Order documents'}</h3>
+        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '0.5rem' }}>
           <span style={{ flex: 1 }} />
           {!showDeleted && (
             <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }} aria-label="Status filter">
@@ -1285,7 +1204,7 @@ export default function JewelleryOrderPage() {
             <div className="gv-table-wrap">
               <table className="gv-table">
                 <thead>
-                  <tr><th>Product</th><th className="gv-num">Item wt (g)</th><th className="gv-num">Polish rate</th><th className="gv-num">Polish (g)</th><th className="gv-num">Total wt (g)</th><th className="gv-num">Pieces</th><th className="gv-num">Labour rate</th><th className="gv-num">Labour (Rs)</th><th className="gv-num">Gold price (Rs)</th><th className="gv-num">Line total (Rs)</th></tr>
+                  <tr><th>Product</th><th className="gv-num">Item (g)</th><th className="gv-num">Polish rate</th><th className="gv-num">Polish (g)</th><th className="gv-num">Total wt (g)</th><th className="gv-num">Pieces</th><th className="gv-num">Labour rate</th><th className="gv-num">Labour (Rs)</th><th className="gv-num">Gold price (Rs)</th><th className="gv-num">Total (Rs)</th></tr>
                 </thead>
                 <tbody>
                   {view.lines.map((l) => (
@@ -1325,7 +1244,7 @@ export default function JewelleryOrderPage() {
                 Posted effect on the party&apos;s balance — Cash: Rs {fmtRs(view.posted_amount_delta)}.
               </p>
             )}
-            {view.comments && <p style={{ margin: '0.5rem 0 0' }}>Comments: {view.comments}</p>}
+            {view.comments && <p style={{ margin: '0.5rem 0 0' }}>Notes: {view.comments}</p>}
                             </>
                           ) : (
                             <WaitState size="md" />
@@ -1338,7 +1257,7 @@ export default function JewelleryOrderPage() {
           <ConfirmDialog title="Post this Jewellery Order?" onCancel={() => setPostConfirm(null)}>
             <p style={{ margin: '0.25rem 0' }}>
               Party: <strong>{postConfirm.party_name}</strong> · Date: <strong>{fmtDate(postConfirm.doc_date)}</strong> ·{' '}
-              Total bill: <strong>Rs {fmtRs(postConfirm.total_bill)}</strong>
+              Bill: <strong>Rs {fmtRs(postConfirm.total_bill)}</strong>
               {Number(postConfirm.discount_amount) !== 0 && <> · Discount: <strong>Rs {fmtRs(postConfirm.discount_amount)}</strong> ({fmtGold4(postConfirm.discount_percent)}%)</>}
               {Number(postConfirm.other_amount) !== 0 && <> · Other charges: <strong>Rs {fmtRs(postConfirm.other_amount)}</strong></>} ·{' '}
               Payable: <strong>Rs {fmtRs(postConfirm.payable_amount)}</strong> · Received: <strong>Rs {fmtRs(postConfirm.receive_amount)}</strong> ·{' '}
@@ -1368,24 +1287,24 @@ export default function JewelleryOrderPage() {
 
         {/* ---------- return panel ---------- */}
         {returnFor && (
-          <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
-            <h4 style={{ marginTop: 0 }}>Create the Return for {returnFor.company_doc_no ?? 'this document'}?</h4>
+          <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '0.75rem 1rem', marginTop: '0.75rem' }}>
+            <h4 style={{ margin: '0 0 0.25rem' }}>Create the Return for {returnFor.company_doc_no ?? 'this document'}?</h4>
             <p style={{ margin: '0.25rem 0' }}>
               The Return (JOR) <strong>fully reverses</strong> this Jewellery Order — recorded effect
               {returnFor.posted_amount_delta !== null && <> (cash Rs {fmtRs(returnFor.posted_amount_delta)})</>}
               . The original stays posted.
             </p>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem', marginTop: '0.5rem' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(12rem, 100%), 1fr))', gap: '0 0.75rem', marginTop: '0.5rem' }}>
               <div className="gv-field">
                 <label>Return date</label>
                 <input type="date" required value={returnDate} onChange={(e) => setReturnDate(e.target.value)} />
               </div>
               <div className="gv-field">
-                <label>Counter session (hands the received amount back)</label>
+                <label>Counter</label>
                 {returnSessions.length > 0 ? (
                   <div onKeyDown={pickerEnterNext}>
                     <SearchSelect
-                      ariaLabel="Counter session"
+                      ariaLabel="Counter"
                       placeholder="No counter movement"
                       emptyText="No counter found"
                       value={returnSessionId}
@@ -1398,13 +1317,13 @@ export default function JewelleryOrderPage() {
                   <>
                     <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
                     <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
-                      No counter session is open for this branch.
+                      <NoCounterSessionText counters={counters} branchId={returnFor?.branch_id} />
                     </span>
                   </>
                 )}
               </div>
               <div className="gv-field">
-                <label>Note (stored as the Return&apos;s comments)</label>
+                <label>Notes</label>
                 <input value={returnNarration} onChange={(e) => setReturnNarration(e.target.value)} placeholder={`Blank = "Return of ${returnFor.company_doc_no ?? ''}"`} />
               </div>
             </div>

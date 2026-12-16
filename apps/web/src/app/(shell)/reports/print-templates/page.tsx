@@ -13,7 +13,6 @@ import {
 import { ListExportButtons } from '@/components/list-export-buttons';
 import { VaultWheel, WaitState } from '@/components/vault-wheel';
 import { PrintPopup, type PrintPaper } from '@/components/print-popup';
-import { BranchReadOnlyInput } from '@/components/branch-selector';
 import { NO_BRANCH_MESSAGE } from '../shared';
 
 // Print Templates page (split from /reports, 15 Dec 2026; D1 own
@@ -217,11 +216,11 @@ export default function PrintTemplatesPage() {
           { label: 'Platform samples', value: all.filter((t) => t.company_id === null).length, tone: 'print' },
         ]}
       />
-      <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
-        <p className="gv-muted" style={{ marginTop: 0 }}>
+      <div className="gv-card" style={{ padding: '0.75rem 1rem', marginBottom: '0.75rem' }}>
+        <p className="gv-muted" style={{ margin: '0 0 0.5rem' }}>
           Platform defaults cannot be edited or deleted — copy one to make it yours.
         </p>
-        <div data-enter-chain style={{ ...filterGrid, marginBottom: '0.75rem' }}>
+        <div data-enter-chain style={{ ...filterGrid, marginBottom: '0.5rem' }}>
           <div className="gv-field">
             <label>Document type</label>
             <SearchSelect
@@ -234,22 +233,20 @@ export default function PrintTemplatesPage() {
               onInvalidChange={setFilterInvalid}
             />
           </div>
-          <div className="gv-field">
-            <label>Branch</label>
-            {isManagement ? (
-<SearchSelect
-              ariaLabel="Branch"
-              placeholder="All scopes"
-              emptyText="No branch found"
-              value={branchFilter}
-              options={branches.map((b) => ({ id: b.id, label: b.code ? `${b.code} - ${b.name}` : b.name, searchText: `${b.code ?? ''} ${b.name}` }))}
-              onChange={(id) => { setBranchFilter(id); void load(filter, id); }}
-              onInvalidChange={setBranchFilterInvalid}
-            />
-) : (
-<BranchReadOnlyInput branches={branches} value={branchFilter} ariaLabel="Branch" />
-)}
-          </div>
+          {isManagement && (
+            <div className="gv-field">
+              <label>Branch</label>
+              <SearchSelect
+                ariaLabel="Branch"
+                placeholder="All scopes"
+                emptyText="No branch found"
+                value={branchFilter}
+                options={branches.map((b) => ({ id: b.id, label: b.code ? `${b.code} - ${b.name}` : b.name, searchText: `${b.code ?? ''} ${b.name}` }))}
+                onChange={(id) => { setBranchFilter(id); void load(filter, id); }}
+                onInvalidChange={setBranchFilterInvalid}
+              />
+            </div>
+          )}
           <div>
             <button
               type="button" className="gv-btn" style={{ width: 'auto' }}
@@ -264,7 +261,10 @@ export default function PrintTemplatesPage() {
         {templates && templates.length === 0 && <p className="gv-muted">No templates for this filter.</p>}
         {templates && templates.length > 0 && (
           <>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', justifyContent: 'flex-end', marginBottom: '0.5rem' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+              <div style={{ flex: '1 1 20rem', minWidth: 0 }}>
+                <RecordPagerBar pager={pager} noun="templates" />
+              </div>
               <ListExportButtons
                 title="Print Templates"
                 pageKey="reports.print_templates"
@@ -281,8 +281,7 @@ export default function PrintTemplatesPage() {
                 ]}
               />
             </div>
-            <RecordPagerBar pager={pager} noun="templates" />
-            <div className="gv-table-wrap" style={{ marginBottom: form ? '1rem' : 0 }}>
+            <div className="gv-table-wrap" style={{ marginBottom: form ? '0.75rem' : 0 }}>
               <table className="gv-table" style={{ width: '100%' }}>
                 <thead><tr><th>Document type</th><th>Name</th><th>Owner</th><th>Branch</th><th>Paper</th><th>Active</th><th>Updated</th><th></th></tr></thead>
                 <tbody>
@@ -342,7 +341,7 @@ export default function PrintTemplatesPage() {
           </>
         )}
 
-        <p>
+        <p style={{ margin: '0.5rem 0' }}>
           <label style={{ display: 'inline-flex', gap: '0.4rem', alignItems: 'center' }}>
             <input type="checkbox" checked={showDeleted} onChange={(e) => setShowDeleted(e.target.checked)} /> Show deleted templates
           </label>
@@ -352,7 +351,10 @@ export default function PrintTemplatesPage() {
             ? <p className="gv-muted">No deleted templates.</p>
             : (
               <>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', justifyContent: 'flex-end', marginBottom: '0.5rem' }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+                  <div style={{ flex: '1 1 20rem', minWidth: 0 }}>
+                    <RecordPagerBar pager={delPager} noun="deleted templates" />
+                  </div>
                   <ListExportButtons
                     title="Deleted Print Templates"
                     pageKey="reports.print_templates"
@@ -365,8 +367,7 @@ export default function PrintTemplatesPage() {
                     ]}
                   />
                 </div>
-                <RecordPagerBar pager={delPager} noun="deleted templates" />
-                <div className="gv-table-wrap" style={{ marginBottom: '1rem' }}>
+                <div className="gv-table-wrap" style={{ marginBottom: '0.75rem' }}>
                   <table className="gv-table" style={{ width: '100%' }}>
                     <thead><tr><th>Document type</th><th>Name</th><th>Delete reason</th><th></th></tr></thead>
                     <tbody>
@@ -392,8 +393,8 @@ export default function PrintTemplatesPage() {
         )}
 
         {form && (
-          <div data-enter-chain style={{ borderTop: '1px solid var(--gv-line)', paddingTop: '0.75rem' }}>
-            <h4 style={{ marginTop: 0 }}>{form.id ? `Edit template — ${form.name}` : 'New company template'}</h4>
+          <div data-enter-chain style={{ borderTop: '1px solid var(--gv-line)', paddingTop: '0.5rem' }}>
+            <h4 style={{ margin: '0 0 0.5rem' }}>{form.id ? `Edit template — ${form.name}` : 'New company template'}</h4>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(13rem, 100%), 1fr))', gap: '0 1rem' }}>
               <div className="gv-field">
                 <label>Document type</label>
@@ -405,22 +406,20 @@ export default function PrintTemplatesPage() {
                 <label>Name</label>
                 <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
               </div>
-              <div className="gv-field">
-                <label>Scope</label>
-                {isManagement ? (
-<SearchSelect
-                  ariaLabel="Scope"
-                  placeholder="Company-wide"
-                  emptyText="No branch found"
-                  value={form.branchId}
-                  options={branches.map((b) => ({ id: b.id, label: b.code ? `${b.code} - ${b.name}` : b.name, searchText: `${b.code ?? ''} ${b.name}` }))}
-                  onChange={(id) => setForm({ ...form, branchId: id })}
-                  onInvalidChange={setFormBranchInvalid}
-                />
-) : (
-<BranchReadOnlyInput branches={branches} value={form.branchId} ariaLabel="Scope" placeholder="Company-wide" />
-)}
-              </div>
+              {isManagement && (
+                <div className="gv-field">
+                  <label>Scope</label>
+                  <SearchSelect
+                    ariaLabel="Scope"
+                    placeholder="Company-wide"
+                    emptyText="No branch found"
+                    value={form.branchId}
+                    options={branches.map((b) => ({ id: b.id, label: b.code ? `${b.code} - ${b.name}` : b.name, searchText: `${b.code ?? ''} ${b.name}` }))}
+                    onChange={(id) => setForm({ ...form, branchId: id })}
+                    onInvalidChange={setFormBranchInvalid}
+                  />
+                </div>
+              )}
               <div className="gv-field">
                 <label>Paper size</label>
                 <select value={form.paperSize} onChange={(e) => setForm({ ...form, paperSize: e.target.value })} style={selectStyle}>
@@ -458,8 +457,8 @@ export default function PrintTemplatesPage() {
       </div>
 
       {voucherGrant.granted && (
-        <div className="gv-card" style={{ padding: '1rem' }}>
-          <h3 style={{ marginTop: 0 }}>Print Voucher</h3>
+        <div className="gv-card" style={{ padding: '0.75rem 1rem' }}>
+          <h3 style={{ margin: '0 0 0.5rem' }}>Print Voucher</h3>
           <div data-enter-chain style={{ ...filterGrid, marginBottom: '0.25rem' }}>
             <div className="gv-field">
               <label>Document type</label>

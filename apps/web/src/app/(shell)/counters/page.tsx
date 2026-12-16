@@ -1,5 +1,7 @@
 'use client';
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { api } from '@/lib/api';
 import { focusField, formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
 import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
@@ -16,7 +18,6 @@ import { NumericInput } from '@/components/numeric-input';
 import { numericFieldErrors } from '@/lib/numeric';
 import { VaultWheel } from '@/components/vault-wheel';
 import { NO_BRANCH_MESSAGE, preferredBranchId, type MeBranchInfo } from '@/lib/assigned-branch';
-import { BranchReadOnlyInput } from '@/components/branch-selector';
 
 interface Counter {
   id: string;
@@ -59,6 +60,15 @@ interface Session {
 // verifies it or rejects the close (re-opening the session). A branch can
 // run several counters at once.
 export default function CountersPage() {
+  const router = useRouter();
+  // Return flow (owner, 16 Dec 2026): arriving from a transaction
+  // form's "Open Counter" link carries returnTo; after opening a
+  // session the employee goes straight back to that form.
+  const [returnTo, setReturnTo] = useState<string | null>(null);
+  useEffect(() => {
+    const r = new URLSearchParams(window.location.search).get('returnTo');
+    if (r && /^\/[a-z0-9][a-z0-9\/-]*$/.test(r) && r !== '/counters') setReturnTo(r);
+  }, []);
   const [rows, setRows] = useState<Counter[] | null>(null);
   // Summary strip figures always describe the live counters, even while
   // the table shows deleted ones, so both lists are kept from each load.
@@ -113,6 +123,13 @@ export default function CountersPage() {
   }, []);
 
   useEffect(() => { load(showDeleted); }, [load, showDeleted]);
+  // Arriving to open a counter: pop the open-session panel for the
+  // employee's assigned closed counter straight away.
+  useEffect(() => {
+    if (!returnTo || !liveCounters || panelId) return;
+    const mine = liveCounters.filter((c) => !c.open_session_id && c.i_may_open);
+    if (mine.length === 1) setPanelId(mine[0].id);
+  }, [returnTo, liveCounters, panelId]);
 
   async function create(e: React.FormEvent) {
     e.preventDefault();
@@ -139,7 +156,7 @@ export default function CountersPage() {
     setBusy(true); setError(''); setNotice('');
     try {
       await api(`/counters/${c.id}/open`, { method: 'POST', body: JSON.stringify({ openingGold: f.gold || '0', openingCash: f.cash || '0' }) });
-      setNotice(`Session opened for ${c.name}.`); setPanelId(null); setDetailsId(null); load(showDeleted);
+      setNotice(`Session opened for ${c.name}.`); setPanelId(null); setDetailsId(null); if (returnTo) { router.push(returnTo); return; } load(showDeleted);
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
@@ -384,6 +401,7 @@ export default function CountersPage() {
   return (
     <div>
       <EmployeeGuide mode={tab === 'create' ? 'create' : 'existing'} />
+      {returnTo && <p style={{ margin: '0 0 0.75rem' }}><Link href={returnTo} style={{ fontWeight: 600 }}>← Back to transaction</Link></p>}
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
@@ -397,10 +415,6 @@ export default function CountersPage() {
       {tab === 'create' && (
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
         <form onSubmit={create} onKeyDown={formEnterChain} data-enter-chain style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'end' }}>
-          <div className="gv-field" style={{ marginBottom: 0, flex: '1 1 16rem', maxWidth: '24rem' }}>
-            <label>Branch</label>
-            <BranchReadOnlyInput branches={branches} value={newBranch} ariaLabel="Branch" />
-          </div>
           <div className="gv-field" style={{ marginBottom: 0 }}>
             <label>Counter name</label>
             <input ref={nameRef} required value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="e.g. Counter 1" />
@@ -446,7 +460,7 @@ export default function CountersPage() {
           ]}
         />
         </div>
-        <div className="gv-table-wrap">
+        <div className="gv-table-wrap gv-actions-single-row">
         <table className="gv-table" style={{ width: '100%' }}>
           <thead><tr><th>Counter</th><th>Session</th><th className="gv-num">Gold in hand (g)</th><th className="gv-num">Cash in hand (Rs)</th><th>Action</th></tr></thead>
           <tbody>

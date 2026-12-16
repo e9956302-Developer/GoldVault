@@ -10,7 +10,6 @@ import {
   useReportMessages, ReportMessages, useReportGrant, ReportGate, useReportShortcuts,
 } from '../shared';
 import { ListExportButtons } from '@/components/list-export-buttons';
-import { BranchReadOnlyInput } from '@/components/branch-selector';
 import { NO_BRANCH_MESSAGE } from '../shared';
 import { VaultWheel } from '@/components/vault-wheel';
 
@@ -83,24 +82,22 @@ export default function StockReportPage() {
           { label: 'Products with stock', value: rows.filter((r) => Number(r.qty) !== 0 || Number(r.weight) !== 0).length },
         ]}
       />
-      <div className="gv-card" style={{ padding: '1rem' }}>
-        <div data-enter-chain style={{ ...filterGrid, marginBottom: '0.75rem' }}>
-          <div className="gv-field">
-            <label>Branch</label>
-            {isManagement ? (
-<SearchSelect
-              ariaLabel="Branch"
-              placeholder="Choose a branch…"
-              emptyText="No branch found"
-              value={branchId}
-              options={branches.map((b) => ({ id: b.id, label: b.code ? `${b.code} - ${b.name}` : b.name, searchText: `${b.code ?? ''} ${b.name}` }))}
-              onChange={setBranchId}
-              onInvalidChange={setBranchInvalid}
-            />
-) : (
-<BranchReadOnlyInput branches={branches} value={branchId} ariaLabel="Branch" />
-)}
-          </div>
+      <div className="gv-card" style={{ padding: '0.75rem 1rem' }}>
+        <div data-enter-chain style={{ ...filterGrid, marginBottom: '0.5rem' }}>
+          {isManagement && (
+            <div className="gv-field">
+              <label>Branch</label>
+              <SearchSelect
+                ariaLabel="Branch"
+                placeholder="Choose a branch…"
+                emptyText="No branch found"
+                value={branchId}
+                options={branches.map((b) => ({ id: b.id, label: b.code ? `${b.code} - ${b.name}` : b.name, searchText: `${b.code ?? ''} ${b.name}` }))}
+                onChange={setBranchId}
+                onInvalidChange={setBranchInvalid}
+              />
+            </div>
+          )}
           <div>
             <button type="button" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={() => { if (branchInvalid) { fail(new Error('Select a branch from the list.')); return; } void load(branchId); }}>
               {busy ? <><VaultWheel size="sm" /> Loading…</> : 'Show stock'}
@@ -110,7 +107,10 @@ export default function StockReportPage() {
         {stock && rows.length === 0 && <p className="gv-muted">No stock recorded for this branch.</p>}
         {rows.length > 0 && (
           <>
-<div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', justifyContent: 'flex-end', marginBottom: '0.5rem' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+              <div style={{ flex: '1 1 20rem', minWidth: 0 }}>
+                <RecordPagerBar pager={pager} noun="products" />
+              </div>
               <ListExportButtons
                 title="Stock Report"
                 pageKey="reports.stock_report"
@@ -119,7 +119,6 @@ export default function StockReportPage() {
                 columns={stockColumns}
               />
             </div>
-            <RecordPagerBar pager={pager} noun="products" />
             <div className="gv-table-wrap">
               <table className="gv-table" style={{ width: '100%' }}>
                 <thead><tr><th>Product</th><th className="gv-num">Qty</th><th className="gv-num">Weight (g)</th></tr></thead>
@@ -139,8 +138,11 @@ export default function StockReportPage() {
         )}
         {transit.length > 0 && (
           <>
-            <h4 style={{ marginBottom: '0.25rem' }}>In transit (all branches)</h4>
-<div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', justifyContent: 'flex-end', marginBottom: '0.5rem' }}>
+            <h4 style={{ margin: '0.5rem 0 0.25rem' }}>In transit (all branches)</h4>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+              <div style={{ flex: '1 1 20rem', minWidth: 0 }}>
+                <RecordPagerBar pager={transitPager} noun="products" />
+              </div>
               <ListExportButtons
                 title="Stock Report — In Transit (All Branches)"
                 pageKey="reports.stock_report"
@@ -149,7 +151,6 @@ export default function StockReportPage() {
                 columns={stockColumns}
               />
             </div>
-            <RecordPagerBar pager={transitPager} noun="products" />
             <div className="gv-table-wrap">
               <table className="gv-table" style={{ width: '100%' }}>
                 <thead><tr><th>Product</th><th className="gv-num">Qty</th><th className="gv-num">Weight (g)</th></tr></thead>

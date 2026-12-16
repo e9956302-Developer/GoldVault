@@ -3,7 +3,6 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { api } from '@/lib/api';
 import { NO_BRANCH_MESSAGE, preferredBranchId, type MeBranchInfo } from '@/lib/assigned-branch';
 import { useBranchGoldRatePrefill } from '@/lib/branch-gold-rate';
-import { BranchReadOnlyInput } from '@/components/branch-selector';
 import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
 import { ListExportButtons } from '@/components/list-export-buttons';
 import {
@@ -402,7 +401,6 @@ export default function GoldConversionsPage() {
 
   // ---------- keyboard scheme (REQ-139, shared hook + strip) ----------
   const formRef = useRef<HTMLFormElement>(null);
-  const branchRef = useRef<HTMLInputElement>(null);
   const partyRef = useRef<HTMLInputElement>(null);
   const dateRef = useRef<HTMLInputElement>(null);
   const givenRef = useRef<HTMLInputElement>(null);
@@ -418,12 +416,12 @@ export default function GoldConversionsPage() {
   usePageShortcuts({
     onSave: tab === 'create' ? () => formRef.current?.requestSubmit() : undefined,
     saveEnabled: !busy,
-    onF8: tab === 'create' ? () => { (editingId ? partyRef : branchRef).current?.focus(); } : undefined,
+    onF8: tab === 'create' ? () => { partyRef.current?.focus(); } : undefined,
   });
 
   function changeTab(next: RecordTabKey) {
     setTab(next);
-    if (next === 'create') setTimeout(() => { (editingId ? partyRef : branchRef).current?.focus(); }, 60);
+    if (next === 'create') setTimeout(() => { partyRef.current?.focus(); }, 60);
   }
   // Existing-tab keys (owner scheme): F2 New, F8 Search, Esc Clear search.
   // Inactive while the inline Return panel is open; modal pop-ups stand aside in the helper.
@@ -488,20 +486,6 @@ export default function GoldConversionsPage() {
           {editingId && <h3 style={{ marginTop: 0 }}>Edit draft — Gold Conversion</h3>}
           <ShortcutStrip keys={entryStripKeys({ saveLabel: 'Save', f8Label: 'First field', enterLabel: 'Next field', escLabel: null })} />
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
-            {!editingId && (
-              <div className="gv-field">
-                <label>Branch</label>
-              <div ref={(el) => { branchRef.current = el?.querySelector('input') ?? null; }} onKeyDown={enterTo(partyRef)}>
-                <BranchReadOnlyInput branches={branches} value={fBranchId} ariaLabel="Branch" />
-              </div>
-              </div>
-            )}
-            {editingId && (
-              <div className="gv-field">
-                <label>Branch</label>
-                <p style={{ margin: '0.35rem 0' }}>{branchName(editBranchId)} — the branch cannot change on a draft.</p>
-              </div>
-            )}
             <div className="gv-field">
               <label>Party</label>
               <div ref={(el) => { partyRef.current = el?.querySelector('input') ?? null; }} onKeyDown={enterTo(dateRef)}>

@@ -1,11 +1,12 @@
 // Single-branch employee harness (owner ruling, 16 Dec 2026): each
 // employee belongs to ONE branch; the Manager/Employee portal has no
 // branch selection anywhere — the branch is fixed from /auth/me and
-// shown as a label. Company Admin/Owner keeps branch selection.
+// its name is shown in the side menu only, never as a page label
+// (owner, 16 Dec 2026). Company Admin/Owner keeps branch selection.
 //
 // Covers, with mocked me payloads (no API, no browser):
 //   1. Manager, home null, assigned Main only -> branch resolves to Main,
-//      no guidance error, branch shown as a read-only label.
+//      no guidance error, no branch label on the page.
 //   2. Legacy multiple assigned branches -> still no selector; the
 //      resolved/primary branch is the fixed branch.
 //   3. Truly no branch assigned -> guidance error text; branch staff
@@ -107,25 +108,12 @@ try {
     mkdirSync(dirname(join(tmp, to)), { recursive: true });
     writeFileSync(join(tmp, to), out);
   }
-  const { BranchLabel, BranchReadOnlyInput, NoBranchGuidance } = require(join(tmp, 'components', 'branch-selector.js'));
+  const branchSelector = require(join(tmp, 'components', 'branch-selector.js'));
+  const { NoBranchGuidance } = branchSelector;
   const render = (el) => renderToStaticMarkup(el);
 
-  const single = render(React.createElement(BranchLabel,
-    { branches: [MAIN], value: MAIN.id }));
-  check('single branch renders read-only code–name label, no dropdown',
-    single.includes('>Branch<') && single.includes('value="MB-001 - Main Branch"')
-    && single.includes('readonly') && !single.includes('Select branch'), single.slice(0, 200));
-
-  const multiHtml = render(React.createElement(BranchLabel,
-    { branches: [MAIN, SECOND], value: MAIN.id }));
-  check('legacy multiple assigned still renders only the fixed branch label',
-    multiHtml.includes('value="MB-001 - Main Branch"') && !multiHtml.includes('SB-002')
-    && !multiHtml.includes('Select branch'), multiHtml.slice(0, 200));
-
-  const inline = render(React.createElement(BranchReadOnlyInput,
-    { branches: [MAIN, SECOND], value: MAIN.id, ariaLabel: 'Branch' }));
-  check('inline branch field is a read-only label input',
-    inline.includes('value="MB-001 - Main Branch"') && inline.includes('readonly'));
+  check('no branch label components remain (menu shows the branch name)',
+    branchSelector.BranchLabel === undefined && branchSelector.BranchReadOnlyInput === undefined);
 
   const guidance = render(React.createElement(NoBranchGuidance));
   check('no-branch guidance renders the exact message',
@@ -140,7 +128,7 @@ for (const page of fixedPages) {
   const t = readFileSync(join(src, 'app', '(shell)', page, 'page.tsx'), 'utf8');
   const ok =
     t.includes('useAssignedBranch(me)')
-    && t.includes('<BranchLabel') && !t.includes('BranchSelector')
+    && !t.includes('BranchLabel') && !t.includes('BranchReadOnlyInput') && !t.includes('<label>Branch</label>') && !t.includes('BranchSelector')
     && t.includes('<NoBranchGuidance />')
     && !t.includes('not linked to a branch')
     && !t.includes('me?.branchId') && !t.includes('!me.branchId')
@@ -150,7 +138,7 @@ for (const page of fixedPages) {
     && t.includes('branchId: returnFor.branch_id,')                 // return body
     && t.includes('openSessionsFor(effectiveBranchId)')             // counter sessions
     && t.includes('gold-rates/current?branchId=');                  // branch rate register
-  check(`${page}: fixed-branch label/hook/list/body/return/sessions wired, no selector, no home-branch gate`, ok);
+  check(`${page}: fixed-branch hook/list/body/return/sessions wired, no selector or branch label, no home-branch gate`, ok);
 }
 
 // ---- static wiring: other transaction pages default to assigned ----
@@ -168,9 +156,10 @@ const audited = {
 };
 for (const [name, rel] of Object.entries(audited)) {
   const t = readFileSync(join(src, rel), 'utf8');
-  check(`${name}: no branch picker, fixed branch label from assigned branch`,
+  check(`${name}: no branch picker or branch label, fixed branch from assigned branch`,
     t.includes('preferredBranchId(me,') && !t.includes('not linked to a branch')
-    && t.includes('BranchReadOnlyInput')
+    && !t.includes('BranchReadOnlyInput')
+    && (!t.includes('<label>Branch</label>') || (name === 'visits' && t.includes('isOwner && (')))
     && !/ariaLabel="Branch"[\s\S]{0,200}options=\{branches\.map/.test(t));
 }
 
@@ -179,14 +168,14 @@ for (const [name, rel] of Object.entries(audited)) {
 const read = (rel) => readFileSync(join(src, rel), 'utf8');
 {
   const dash = read('app/(shell)/company/page.tsx');
-  check('dashboard: employee own branch label, Owner branch checkboxes retained',
+  check('dashboard: no employee branch label, Owner branch checkboxes retained',
     dash.includes('isManagement ? (') && dash.includes('All branches')
-    && dash.includes('branchLabel(ownBranch)') && dash.includes('NO_BRANCH_MESSAGE')
+    && !dash.includes('branchLabel(ownBranch)') && dash.includes('NO_BRANCH_MESSAGE')
     && dash.includes("branchIds: isManagement && selected === 'all' ? 'all' : selectedIds.join(',')"));
   for (const page of ['stock', 'cash-in-hand', 'daily-summary', 'registers', 'print-templates']) {
     const t = read(`app/(shell)/reports/${page}/page.tsx`);
-    check(`reports/${page}: employee branch label, Owner picker retained`,
-      t.includes('isManagement ? (') && t.includes('BranchReadOnlyInput'));
+    check(`reports/${page}: no employee branch label, Owner picker retained`,
+      t.includes('isManagement && (') && !t.includes('BranchReadOnlyInput'));
   }
   const staff = read('app/(shell)/company/staff/page.tsx');
   check('staff form: single Branch dropdown, no multi-select, required unless Owner, single payload',
@@ -198,17 +187,17 @@ const read = (rel) => readFileSync(join(src, rel), 'utf8');
     && staff.includes('branchIds: form.homeBranchId ? [form.homeBranchId] : []')
     && staff.includes('branchIds: editing.home_branch_id ? [editing.home_branch_id] : []'));
   const hr = read('app/(shell)/hr/page.tsx');
-  check('hr: employee sections fixed branch label, Owner salary filter retained',
-    (hr.match(/BranchReadOnlyInput/g) ?? []).length >= 5
-    && hr.includes('isOwner ? (') && hr.includes('ariaLabel="Filter by branch"'));
+  check('hr: employee sections no branch label, Owner salary filter retained',
+    !hr.includes('BranchReadOnlyInput')
+    && hr.includes('isOwner && (') && hr.includes('ariaLabel="Filter by branch"'));
   for (const [name, rel] of Object.entries({
     counters: 'app/(shell)/counters/page.tsx',
     openings: 'app/(shell)/openings/page.tsx',
     crm: 'app/(shell)/crm/page.tsx',
   })) {
     const t = read(rel);
-    check(`${name}: fixed branch label, no branch picker`,
-      t.includes('BranchReadOnlyInput') && t.includes('preferredBranchId(me,')
+    check(`${name}: no branch label or branch picker`,
+      !t.includes('BranchReadOnlyInput') && !t.includes('<label>Branch</label>') && t.includes('preferredBranchId(me,')
       && !/ariaLabel="Branch"[\s\S]{0,200}options=\{branches/.test(t));
   }
   const audit = read('app/(shell)/company/audit-log/page.tsx');

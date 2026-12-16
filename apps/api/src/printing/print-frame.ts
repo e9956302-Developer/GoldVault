@@ -33,7 +33,7 @@ export const GOLDVAULT_ICON_SVG =
 
 const DOC_TITLES: Record<string, string> = {
   gold_cast: 'Gold Cast Receipt',
-  gold_cast_jewellery: 'Gold Cast Jewellery Receipt',
+  gold_cast_jewellery: 'Wholesale Receipt',
   jewellery_order: 'Jewellery Order',
   jewellery_receive: 'Jewellery Receive Receipt',
   gold_cash: 'Gold / Cash Receipt',

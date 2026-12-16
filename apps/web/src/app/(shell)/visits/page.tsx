@@ -9,7 +9,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { NO_BRANCH_MESSAGE, preferredBranchId, type MeBranchInfo } from '@/lib/assigned-branch';
-import { BranchReadOnlyInput } from '@/components/branch-selector';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { ListExportButtons } from '@/components/list-export-buttons';
@@ -39,7 +38,7 @@ interface Summary {
 // family present; Owner '*' is management-only and gets none).
 const ENTRY_TYPES: { href: string; label: string; family: string }[] = [
   { href: '/gold-cast', label: 'Gold Cast', family: 'gold_cast' },
-  { href: '/gold-cast-jewellery', label: 'Gold Cast Jewellery', family: 'gold_cast_jewellery' },
+  { href: '/gold-cast-jewellery', label: 'Wholesale', family: 'gold_cast_jewellery' },
   { href: '/jewellery-order', label: 'Jewellery Order', family: 'jewellery_order' },
   { href: '/jewellery-receive', label: 'Jewellery Receive', family: 'jewellery_receive' },
   { href: '/gold-cash/receive', label: 'Gold/Cash Receive', family: 'gold_cash.receive' },
@@ -332,12 +331,6 @@ export default function VisitsPage() {
               </div>
             </div>
             <div className="gv-field">
-              <label>Branch</label>
-              <div onKeyDown={pickerEnterNext}>
-                  <BranchReadOnlyInput branches={branches} value={fBranchId} ariaLabel="Branch" />
-              </div>
-            </div>
-            <div className="gv-field">
               <label>Note</label>
               <input value={fNote} onChange={(e) => setFNote(e.target.value)} placeholder="Optional" />
             </div>
@@ -398,24 +391,22 @@ export default function VisitsPage() {
                   />
                 </div>
               </div>
-              <div className="gv-field">
-                <label>Branch</label>
-              <div onKeyDown={pickerEnterNext}>
-                  {isOwner ? (
-<SearchSelect
-                    ariaLabel="Branch filter"
-                    placeholder="All branches"
-                    emptyText="No branch found"
-                    value={fBranchFilter}
-                    options={branches.map((b) => ({ id: b.id, label: b.code ? `${b.code} - ${b.name}` : b.name, searchText: `${b.code ?? ''} ${b.name}` }))}
-                    onChange={(id) => setFBranchFilter(id)}
-                    onInvalidChange={markPickerInvalid('filter:party')}
-                  />
-) : (
-<BranchReadOnlyInput branches={branches} value={fBranchFilter} ariaLabel="Branch filter" />
-)}
+              {isOwner && (
+                <div className="gv-field">
+                  <label>Branch</label>
+                  <div onKeyDown={pickerEnterNext}>
+                    <SearchSelect
+                      ariaLabel="Branch filter"
+                      placeholder="All branches"
+                      emptyText="No branch found"
+                      value={fBranchFilter}
+                      options={branches.map((b) => ({ id: b.id, label: b.code ? `${b.code} - ${b.name}` : b.name, searchText: `${b.code ?? ''} ${b.name}` }))}
+                      onChange={(id) => setFBranchFilter(id)}
+                      onInvalidChange={markPickerInvalid('filter:party')}
+                    />
+                  </div>
                 </div>
-              </div>
+              )}
               <ShowDeletedToggle showDeleted={showDeleted} onToggle={() => setShowDeleted(!showDeleted)} noun="visits" />
             </div>
             {visits === null ? <ListLoading /> : visits.length === 0 ? (

@@ -1,6 +1,7 @@
 'use client';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
+import { NoCounterSessionText } from '@/components/no-counter-session';
 import { adoptVisitFromQuery } from '@/components/visit-bar';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { ListExportButtons } from '@/components/list-export-buttons';
@@ -17,7 +18,7 @@ import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
 import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
 import { NumericInput } from '@/components/numeric-input';
 import { SearchSelect } from '@/components/search-select';
-import { BranchLabel, NoBranchGuidance, useAssignedBranch, NO_BRANCH_MESSAGE } from '@/components/branch-selector';
+import { NoBranchGuidance, useAssignedBranch, NO_BRANCH_MESSAGE } from '@/components/branch-selector';
 import { numericFieldErrors } from '@/lib/numeric';
 import { usePartyBalance } from '@/components/use-party-balance';
 import { VaultWheel, WaitState } from '@/components/vault-wheel';
@@ -43,7 +44,7 @@ interface ProductOpt {
   id: string; name: string; sku: string | null;
   waste: string | null; impurity: string | null; per_gram_lab: string | null;
 }
-interface CounterRow { id: string; branch_id: string; name: string; open_session_id: string | null; opened_at: string | null }
+interface CounterRow { id: string; branch_id: string; name: string; open_session_id: string | null; opened_at: string | null; i_may_open?: boolean }
 
 interface DocRow {
   id: string;
@@ -169,13 +170,6 @@ function fmtGold4(v: string | number): string {
 function fmtRs(v: string | number): string {
   const n = Number(v); return Number.isFinite(n) ? n.toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 0 }) : '—';
 }
-function fmtSetAt(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  const date = d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
-  const time = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
-  return `${date}, ${time}`;
-}
 function fmtRs0(v: number): string {
   return Math.round(v).toLocaleString('en-PK', { maximumFractionDigits: 0 });
 }
@@ -211,7 +205,7 @@ export default function GoldCastPage() {
   const [me, setMe] = useState<MeInfo | null>(null);
   // Working branch from the ASSIGNED branches (not the home branch
   // alone): drives counter sessions, list query and save bodies.
-  const { branches: assignedBranches, branchId, noBranch } = useAssignedBranch(me);
+  const { branchId, noBranch } = useAssignedBranch(me);
   const [parties, setParties] = useState<PartyOpt[]>([]);
   const [products, setProducts] = useState<ProductOpt[]>([]);
   const [counters, setCounters] = useState<CounterRow[]>([]);
@@ -244,8 +238,6 @@ export default function GoldCastPage() {
   const [rateEntry, setRateEntry] = useState<RateEntry | null>(null);
   const [currentRate, setCurrentRate] = useState<RateEntry | null>(null);
   const [ratePristine, setRatePristine] = useState(true);
-  const [rateHistoryOpen, setRateHistoryOpen] = useState(false);
-  const [rateHistory, setRateHistory] = useState<RateEntry[] | null>(null);
 
   // view / confirm state (Existing tab)
   const [view, setView] = useState<DocDetail | null>(null);
@@ -452,24 +444,6 @@ export default function GoldCastPage() {
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
   }
 
-  useEffect(() => {
-    if (!rateHistoryOpen) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setRateHistoryOpen(false); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [rateHistoryOpen]);
-
-  async function toggleRateHistory() {
-    if (rateHistoryOpen) { setRateHistoryOpen(false); return; }
-    try {
-      setRateHistory(await api<RateEntry[]>(`/gold-rates?branchId=${encodeURIComponent(effectiveBranchId)}&limit=5`));
-    } catch { setRateHistory([]); }
-    setRateHistoryOpen(true);
-  }
-
-  const rateStaleDays = rateEntry
-    ? Math.floor((Date.now() - new Date(rateEntry.effective_at).getTime()) / 86400000)
-    : 0;
   const typedRateDiffers = (() => {
     const v = parseNum(fGoldRate);
     if (v === null || Number.isNaN(v)) return false;
@@ -828,9 +802,6 @@ export default function GoldCastPage() {
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
       {noBranch && <NoBranchGuidance />}
-      {!noBranch && (
-        <BranchLabel branches={assignedBranches} value={editingId ? (editBranchId || branchId) : branchId} />
-      )}
 
       <RecordTabs
         createLabel="Create New Gold Cast"
@@ -851,7 +822,7 @@ export default function GoldCastPage() {
           <div className="gv-gc-left">
             <div className="gv-gc-card">
             <div className="gv-gc-hrow">
-              <div className="gv-field">
+              <div className="gv-field" style={{ flex: '1 1 min(15rem, 100%)', minWidth: 'min(13rem, 100%)' }}>
                 <label>Party</label>
                 <div ref={(el) => { partyRef.current = el?.querySelector('input') ?? null; }} onKeyDown={enterTo(dateRef)}>
                   <SearchSelect
@@ -867,49 +838,25 @@ export default function GoldCastPage() {
               </div>
               {selectedParty && balanceView && (
                 <div className="gv-gc-balcompact" aria-live="polite">
-                  <div><strong>Previous Balance</strong><span style={{ color: balanceColor(balanceView.curGold) }}>{fmtGold(balanceView.curGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(balanceView.curAmount) }}>{fmtRs(balanceView.curAmount)} PKR</span></div>
-                  <div><strong>Expected Balance</strong><span style={{ color: balanceColor(balanceView.updGold) }}>{fmtGold(balanceView.updGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(balanceView.updAmount) }}>{fmtRs(balanceView.updAmount)} PKR</span></div>
+                  <div><strong>Prev</strong><span style={{ color: balanceColor(balanceView.curGold) }}>{fmtGold(balanceView.curGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(balanceView.curAmount) }}>Rs {fmtRs(balanceView.curAmount)}</span></div>
+                  <div><strong>Expected</strong><span style={{ color: balanceColor(balanceView.updGold) }}>{fmtGold(balanceView.updGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(balanceView.updAmount) }}>Rs {fmtRs(balanceView.updAmount)}</span></div>
                 </div>
               )}
-              <div className="gv-field">
+              <div className="gv-field" style={{ flex: '0 1 9.5rem', minWidth: 'min(8.5rem, 100%)' }}>
                 <label>Date</label>
                 <input ref={dateRef} type="date" value={fDate} onChange={(e) => onDateChange(e.target.value)}
                   onKeyDown={enterTo(rateRef)} />
               </div>
-              <div className="gv-field">
+              <div className="gv-field" style={{ flex: '0 1 8rem', minWidth: 'min(7rem, 100%)' }}>
                 <label>Rate (Rs/g)</label>
                 <NumericInput kind="rate" label="Rate (Rs/g)" ref={rateRef} value={fGoldRate}
                   onChange={(e) => { setFGoldRate(e.target.value); setRatePristine(false); }}
                   onKeyDown={enterTo(productRef)} placeholder="0" />
                 {!currentRate && !rateEntry ? (
                   <div className="gv-gc-since">No gold rate set for your branch yet.</div>
-                ) : rateEntry ? (
-                  <div className="gv-gc-popwrap">
-                    <div className={rateStaleDays >= 1 ? 'gv-gc-since warn' : 'gv-gc-since'}>
-                      <span>
-                        Branch rate · set {fmtSetAt(rateEntry.effective_at)}
-                        {rateEntry.source === 'seeded-from-document' ? ' · from a saved document' : rateEntry.set_by_name ? ` · by ${rateEntry.set_by_name}` : ''}
-                        {rateStaleDays >= 1 ? ` · unchanged for ${rateStaleDays} day${rateStaleDays === 1 ? '' : 's'}` : ''}
-                      </span>
-                      <button type="button" className="gv-gc-textbtn" onClick={() => void toggleRateHistory()}>History</button>
-                      {canSetRate && typedRateDiffers && (
-                        <button type="button" className="gv-gc-textbtn" disabled={busy} onClick={() => void setAsBranchRate()}>Set as branch rate</button>
-                      )}
-                    </div>
-                    {rateHistoryOpen && (
-                      <>
-                        <div style={{ position: 'fixed', inset: 0, zIndex: 29 }} onClick={() => setRateHistoryOpen(false)} />
-                        <div className="gv-gc-popover" role="dialog" aria-label="Branch rate history">
-                          {(rateHistory ?? []).length === 0 && <p className="gv-muted" style={{ margin: 0 }}>No rates recorded yet.</p>}
-                          {(rateHistory ?? []).map((h) => (
-                            <div key={h.id} style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', padding: '0.25rem 0', fontVariantNumeric: 'tabular-nums' }}>
-                              <span style={{ fontFamily: 'var(--gv-font-mono)' }}>Rs {fmtRs(h.rate)}</span>
-                              <span className="gv-muted">{fmtSetAt(h.effective_at)} · {h.source === 'seeded-from-document' ? 'Saved document' : (h.set_by_name ?? '')}</span>
-                            </div>
-                          ))}
-                        </div>
-                      </>
-                    )}
+                ) : canSetRate && typedRateDiffers ? (
+                  <div className="gv-gc-since">
+                    <button type="button" className="gv-gc-textbtn" disabled={busy} onClick={() => void setAsBranchRate()}>Set as branch rate</button>
                   </div>
                 ) : null}
               </div>
@@ -1052,7 +999,7 @@ export default function GoldCastPage() {
               ) : (
                 <p className="gv-gc-warnline" style={{ marginBottom: 0 }}>
                   <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" style={{ flex: '0 0 auto' }}><path d="M8 1.5 15 14H1Z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round"/><path d="M8 6v3.4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/><circle cx="8" cy="11.8" r="0.9" fill="currentColor"/></svg>
-                  No counter session is open for your branch.
+                  <NoCounterSessionText counters={counters} branchId={effectiveBranchId} />
                 </p>
               )}
             </div>
@@ -1341,7 +1288,7 @@ export default function GoldCastPage() {
                   <>
                     <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
                     <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
-                      No counter session is open for this branch.
+                      <NoCounterSessionText counters={counters} branchId={returnFor?.branch_id} />
                     </span>
                   </>
                 )}

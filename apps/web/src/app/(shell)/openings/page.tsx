@@ -16,7 +16,6 @@ import { SearchSelect } from '@/components/search-select';
 import { numericFieldErrors } from '@/lib/numeric';
 import { VaultWheel, WaitState } from '@/components/vault-wheel';
 import { NO_BRANCH_MESSAGE, preferredBranchId, type MeBranchInfo } from '@/lib/assigned-branch';
-import { BranchReadOnlyInput } from '@/components/branch-selector';
 
 // Openings (spec 9.11, Gate 0): load a branch's starting position — party
 // gold/cash balances (Opening Balance, OB) and product stock (Opening Stock,
@@ -64,26 +63,6 @@ function usePickerInvalid() {
     Object.entries(pickerInvalid).some(([k, v]) => v && k.startsWith(prefix));
   const pickerErrorKeys = (keys: string[]) => keys.some((k) => pickerInvalid[k]);
   return { markPickerInvalid, pickerError, pickerErrorKeys };
-}
-
-/** Enter on a closed, valid SearchSelect with no page Enter chain of its
- *  own: move to the next field/button in DOM order (never submit). The
- *  component itself stopPropagation()s Enter while its list is open or
- *  the text is unselected, so this only fires for a settled value. */
-function pickerEnterNext(e: React.KeyboardEvent) {
-  if (e.key !== 'Enter') return;
-  e.preventDefault();
-  e.stopPropagation();
-  const wrap = e.currentTarget as HTMLElement;
-  const fields = Array.from(
-    document.body.querySelectorAll<HTMLElement>(
-      'input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])',
-    ),
-  ).filter((el) => el.tabIndex >= 0 && el.offsetParent !== null);
-  const cur = wrap.querySelector('input');
-  const idx = cur ? fields.indexOf(cur) : -1;
-  const next = fields[idx + 1];
-  if (next) { next.focus(); if (next instanceof HTMLInputElement) next.select(); }
 }
 
 const selectStyle: React.CSSProperties = { padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%', background: 'var(--gv-surface)' };
@@ -156,7 +135,6 @@ export default function OpeningsPage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
-  const branchSelectRef = useRef<HTMLInputElement | null>(null);
   const [openForms, setOpenForms] = useState(0);
   // Owner shortcut scheme: Opening Balances and Opening Stock stack on
   // this page, so F2-new is single-target — it fires only while BOTH
@@ -170,13 +148,6 @@ export default function OpeningsPage() {
   const reportFormOpen = useCallback((delta: number) => {
     setOpenForms((n) => Math.max(0, n + delta));
   }, []);
-
-  // REQ-139: this page has no search box; its only filter control is the
-  // branch picker, so F8 focuses it — but only while no section draft
-  // form is open (the open form's own F8 binding wins then).
-  usePageShortcuts({
-    onF8: openForms === 0 ? () => focusField(branchSelectRef) : undefined,
-  });
 
   const branch = useMemo(() => branches?.find((b) => b.id === branchId) ?? null, [branches, branchId]);
   const balDocs = useMemo(() => allBal.filter((d) => d.branch_id === branchId), [allBal, branchId]);
@@ -249,12 +220,6 @@ export default function OpeningsPage() {
 
       {branch && shared && (
         <>
-          <div className="gv-field" style={{ maxWidth: '28rem' }}>
-            <label>Branch</label>
-            <div ref={(el) => { branchSelectRef.current = el?.querySelector('input') ?? null; }} onKeyDown={pickerEnterNext}>
-              <BranchReadOnlyInput branches={branches ?? []} value={branchId} ariaLabel="Branch" />
-            </div>
-          </div>
 
           <div className="gv-card" style={{ padding: '1rem 1.25rem', marginBottom: '1.25rem', borderLeft: '0.25rem solid var(--gv-accent)' }}>
             {!opened && !hasPostedBal && !hasPostedStock && (

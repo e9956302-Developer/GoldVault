@@ -377,7 +377,7 @@ export default function PartyTypesPage() {
                 they fit, 2-per-row when narrow (owner, 16 Dec 2026). */}
             {/* Standard 2-per-row actions (owner): single-row is
                 approved for Categories + Products only. */}
-            <div className="gv-table-wrap">
+            <div className="gv-table-wrap gv-actions-single-row">
               <table className="gv-table" style={{ width: '100%' }}>
                 <thead><tr><th>Code</th><th>Party Type</th><th>Type</th><th className="gv-num">Parties</th><th>Action</th></tr></thead>
                 <tbody>

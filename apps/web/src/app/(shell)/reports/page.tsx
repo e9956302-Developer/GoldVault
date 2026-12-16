@@ -151,17 +151,17 @@ export default function ReportsOverviewPage() {
     <div>
       <ReportMessages error={error} notice={notice} />
       {cards.length === 0 && <p className="gv-muted">Access not granted.</p>}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '1rem' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0.75rem' }}>
         {cards.map((card) => (
           <Link
             key={card.key}
             href={card.href}
             className="gv-card"
-            style={{ padding: '1rem', display: 'block', color: 'inherit', textDecoration: 'none' }}
+            style={{ padding: '0.75rem 1rem', display: 'block', color: 'inherit', textDecoration: 'none' }}
           >
-            <h3 style={{ marginTop: 0 }}>{card.title}</h3>
+            <h3 style={{ margin: '0 0 0.5rem' }}>{card.title}</h3>
             {card.lines.map(([label, value]) => (
-              <p key={label} style={{ margin: '0.25rem 0', display: 'flex', justifyContent: 'space-between', gap: '1rem' }}>
+              <p key={label} style={{ margin: '0.25rem 0', display: 'flex', justifyContent: 'space-between', gap: '0.75rem' }}>
                 <span className="gv-muted">{label}</span>
                 <strong>{value}</strong>
               </p>

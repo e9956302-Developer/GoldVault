@@ -1,6 +1,7 @@
 'use client';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
+import { NoCounterSessionText } from '@/components/no-counter-session';
 import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
 import { ListExportButtons } from '@/components/list-export-buttons';
 import { formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
@@ -19,7 +20,6 @@ import { SearchSelect } from '@/components/search-select';
 import { numericFieldErrors } from '@/lib/numeric';
 import { VaultWheel, WaitState } from '@/components/vault-wheel';
 import { NO_BRANCH_MESSAGE, preferredBranchId, type MeBranchInfo } from '@/lib/assigned-branch';
-import { BranchReadOnlyInput } from '@/components/branch-selector';
 
 // HR & Payroll (spec sections 6.1-6.5). Employee accounts themselves are
 // managed under Company Admin -> Staff; this screen is the money side:
@@ -49,7 +49,7 @@ interface StaffOpt {
   pay_method?: string | null; employee_code?: string | null;
   roles?: { id: string; name: string }[];
 }
-interface CounterRow { id: string; branch_id: string; name: string; open_session_id: string | null; opened_at: string | null }
+interface CounterRow { id: string; branch_id: string; name: string; open_session_id: string | null; opened_at: string | null; i_may_open?: boolean }
 
 interface SalaryRow {
   id: string; monthly_salary: string; effective_from: string; note: string | null; created_at: string;
@@ -183,14 +183,11 @@ export default function HrPage() {
   const [activeForm, setActiveForm] = useState<HrForm>('attendance');
   const salEmpRef = useRef<HTMLDivElement>(null);
   const attEmpRef = useRef<HTMLDivElement>(null);
-  const advBranchRef = useRef<HTMLDivElement>(null);
   const advEmpRef = useRef<HTMLDivElement>(null);
-  const bonusBranchRef = useRef<HTMLDivElement>(null);
   const bonusEmpRef = useRef<HTMLDivElement>(null);
   const payMonthRef = useRef<HTMLInputElement>(null);
   const bonusDateRef = useRef<HTMLInputElement>(null);
   const salAmountRef = useRef<HTMLInputElement>(null);
-  const payBranchRef = useRef<HTMLDivElement>(null);
   const focusPicker = (ref: React.RefObject<HTMLDivElement | null>) => ref.current?.querySelector('input')?.focus();
 
   const fail = useCallback((msg: string) => { setNotice(''); setError(msg); }, []);
@@ -1335,22 +1332,20 @@ export default function HrPage() {
       <div className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
         <SummaryStrip items={salSummaryItems} loading={salOverview === null} />
         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'end', flexWrap: 'wrap', marginBottom: '1rem' }}>
-          <div className="gv-field" style={{ minWidth: 'min(14rem, 100%)', marginBottom: 0 }}>
-            <label>Branch</label>
-            {isOwner ? (
-<SearchSelect
-              ariaLabel="Filter by branch"
-              placeholder="All branches"
-              emptyText="No branch found"
-              value={salBranchFilter}
-              options={branches.map(branchOption)}
-              onChange={setSalBranchFilter}
-              onInvalidChange={setSalBranchInvalid}
-            />
-) : (
-<BranchReadOnlyInput branches={branches} value={salBranchFilter} ariaLabel="Filter by branch" />
-)}
-          </div>
+          {isOwner && (
+            <div className="gv-field" style={{ minWidth: 'min(14rem, 100%)', marginBottom: 0 }}>
+              <label>Branch</label>
+              <SearchSelect
+                ariaLabel="Filter by branch"
+                placeholder="All branches"
+                emptyText="No branch found"
+                value={salBranchFilter}
+                options={branches.map(branchOption)}
+                onChange={setSalBranchFilter}
+                onInvalidChange={setSalBranchInvalid}
+              />
+            </div>
+          )}
           <div className="gv-field" style={{ minWidth: 'min(12rem, 100%)', marginBottom: 0 }}>
             <label>Sort</label>
             <select value={salSort} onChange={(e) => setSalSort(e.target.value as typeof salSort)} style={selectStyle} aria-label="Sort employees">
@@ -1723,10 +1718,6 @@ export default function HrPage() {
         A locked month refuses all edits.
       </p>
       <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'end', flexWrap: 'wrap', marginBottom: '1rem' }}>
-        <div className="gv-field" style={{ minWidth: 'min(16rem, 100%)' }}>
-          <label>Branch</label>
-          <BranchReadOnlyInput branches={branches} value={attBranchId} ariaLabel="Branch" />
-        </div>
         <div className="gv-field" style={{ minWidth: 'min(12rem, 100%)' }}>
           <label>Month</label>
           <input type="month" value={attMonth} onChange={(e) => setAttMonth(e.target.value)} style={inputStyle} />
@@ -1983,20 +1974,6 @@ export default function HrPage() {
       {advTab === 'create' && (
         <form onSubmit={saveAdvance} onFocus={() => setActiveForm('advance')} onKeyDown={formEnterChain} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
-            {!advEditingId && (
-              <div className="gv-field">
-                <label>Branch</label>
-                <div ref={advBranchRef}>
-                  <BranchReadOnlyInput branches={branches} value={advBranchId} ariaLabel="Branch" />
-                </div>
-              </div>
-            )}
-            {advEditingId && (
-              <div className="gv-field">
-                <label>Branch</label>
-                <p style={{ margin: '0.35rem 0' }}>{branchName(advBranchId)} — the branch cannot change on a draft.</p>
-              </div>
-            )}
             <div className="gv-field">
               <label>Employee</label>
               <div ref={advEmpRef}>
@@ -2189,12 +2166,6 @@ export default function HrPage() {
             {!bonusEditingId && (
               <>
                 <div className="gv-field">
-                  <label>Branch</label>
-                  <div ref={bonusBranchRef}>
-                    <BranchReadOnlyInput branches={branches} value={bonusBranchId} ariaLabel="Branch" />
-                  </div>
-                </div>
-                <div className="gv-field">
                   <label>Employee</label>
                   <div ref={bonusEmpRef}>
                   <SearchSelect
@@ -2367,12 +2338,6 @@ export default function HrPage() {
       />
       {payTab === 'create' && (
       <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'end', flexWrap: 'wrap', marginBottom: '1rem' }}>
-        <div className="gv-field" style={{ minWidth: 'min(16rem, 100%)' }}>
-          <label>Branch</label>
-          <div ref={payBranchRef}>
-            <BranchReadOnlyInput branches={branches} value={payBranchId} ariaLabel="Branch" />
-          </div>
-        </div>
         <div className="gv-field" style={{ minWidth: 'min(12rem, 100%)' }}>
           <label>Month</label>
           <input ref={payMonthRef} type="month" value={payMonth} onChange={(e) => setPayMonth(e.target.value)} style={inputStyle} />
@@ -2623,7 +2588,7 @@ export default function HrPage() {
                     ) : (
                       <>
                         <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
-                        <span className="gv-muted" style={{ fontSize: '0.85rem' }}>No counter session is open for this branch — a payroll cannot finalise without one.</span>
+                        <span className="gv-muted" style={{ fontSize: '0.85rem' }}><NoCounterSessionText counters={counters} branchId={payDetail?.branch_id} message="No counter session is open for this branch — a payroll cannot finalise without one." /></span>
                       </>
                     )}
                   </div>

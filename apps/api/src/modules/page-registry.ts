@@ -32,7 +32,7 @@ export const MODULE_PAGES: Record<string, ModulePage[]> = {
   // right decides who sees it.
   dashboard: [{ page_key: 'dashboard', display_name: 'Dashboard' }],
   gold_cast: [{ page_key: 'gold_cast', display_name: 'Gold Cast' }],
-  gold_cast_jewellery: [{ page_key: 'gold_cast_jewellery', display_name: 'Gold Cast Jewellery' }],
+  gold_cast_jewellery: [{ page_key: 'gold_cast_jewellery', display_name: 'Wholesale' }],
   jewellery_order: [{ page_key: 'jewellery_order', display_name: 'Jewellery Order' }],
   jewellery_receive: [{ page_key: 'jewellery_receive', display_name: 'Jewellery Receive' }],
   // Gold/Cash Receive and Payment are separate pages/grants (owner,

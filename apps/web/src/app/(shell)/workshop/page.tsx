@@ -3,7 +3,6 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { api } from '@/lib/api';
 import { NO_BRANCH_MESSAGE, preferredBranchId, type MeBranchInfo } from '@/lib/assigned-branch';
 import { useBranchGoldRatePrefill } from '@/lib/branch-gold-rate';
-import { BranchReadOnlyInput } from '@/components/branch-selector';
 import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
 import { ListExportButtons } from '@/components/list-export-buttons';
 import { formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
@@ -206,7 +205,6 @@ export default function WorkshopPage() {
   const [fOrderRef, setFOrderRef] = useState('');
   const [fNarration, setFNarration] = useState('');
   const [lines, setLines] = useState<EditLine[]>([newIssueLine()]);
-  const branchRef = useRef<HTMLInputElement>(null);
   const karigarTypeRef = useRef<HTMLSelectElement>(null);
   const jobFormRef = useRef<HTMLFormElement>(null);
   const [view, setView] = useState<JobDetail | null>(null);
@@ -664,7 +662,7 @@ export default function WorkshopPage() {
   usePageShortcuts({
     onSave: jobFormActive ? () => { void saveDraft(); } : undefined,
     saveEnabled: !busy,
-    onF8: jobFormActive ? () => { (branchRef.current ?? karigarTypeRef.current)?.focus(); } : undefined,
+    onF8: jobFormActive ? () => { karigarTypeRef.current?.focus(); } : undefined,
     onEsc: jobFormActive ? clearLastLine : undefined,
   });
 
@@ -712,7 +710,7 @@ export default function WorkshopPage() {
   const existingJobCount = showDeleted ? deletedJobs?.length : jobs?.length;
   function changeJobTab(next: RecordTabKey) {
     setTab(next);
-    if (next === 'create') setTimeout(() => (branchRef.current ?? karigarTypeRef.current)?.focus(), 60);
+    if (next === 'create') setTimeout(() => karigarTypeRef.current?.focus(), 60);
   }
 
   // Existing-tab keys (owner scheme): F2 New / F8 Search / Esc Clear
@@ -744,20 +742,6 @@ export default function WorkshopPage() {
       {(
         <form ref={jobFormRef} onSubmit={saveDraft} onKeyDown={formEnterChain} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
-            {!editingId && (
-              <div className="gv-field">
-                <label>Branch</label>
-                <div ref={(el) => { branchRef.current = el?.querySelector('input') ?? null; }}>
-                  <BranchReadOnlyInput branches={branches} value={fBranchId} ariaLabel="Branch" />
-                </div>
-              </div>
-            )}
-            {editingId && (
-              <div className="gv-field">
-                <label>Branch</label>
-                <p style={{ margin: '0.35rem 0' }}>The branch cannot change on a draft.</p>
-              </div>
-            )}
             <div className="gv-field">
               <label>Karigar type</label>
               <select ref={karigarTypeRef} value={fKarigarType} onChange={(e) => { setFKarigarType(e.target.value as 'employee' | 'party'); setFKarigarId(''); }} style={selectStyle}>

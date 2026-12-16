@@ -2,6 +2,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ContactInput } from '@/components/contact-input';
 import { api } from '@/lib/api';
+import { NoCounterSessionText } from '@/components/no-counter-session';
 import { adoptVisitFromQuery } from '@/components/visit-bar';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { ListExportButtons } from '@/components/list-export-buttons';
@@ -18,7 +19,7 @@ import {
 } from '@/components/record-actions';
 import { NumericInput } from '@/components/numeric-input';
 import { SearchSelect } from '@/components/search-select';
-import { BranchLabel, NoBranchGuidance, useAssignedBranch, NO_BRANCH_MESSAGE } from '@/components/branch-selector';
+import { NoBranchGuidance, useAssignedBranch, NO_BRANCH_MESSAGE } from '@/components/branch-selector';
 import { validBranchGoldRate } from '@/lib/branch-gold-rate';
 import { numericFieldErrors } from '@/lib/numeric';
 import { usePartyBalance } from '@/components/use-party-balance';
@@ -45,7 +46,7 @@ import { VaultWheel, WaitState } from '@/components/vault-wheel';
 // Posted documents are never edited; correction is the paired Return (OPR).
 
 interface PartyOpt { id: string; name: string; mobile: string | null }
-interface CounterRow { id: string; branch_id: string; name: string; open_session_id: string | null; opened_at: string | null }
+interface CounterRow { id: string; branch_id: string; name: string; open_session_id: string | null; opened_at: string | null; i_may_open?: boolean }
 
 interface DocRow {
   id: string;
@@ -161,13 +162,6 @@ function fmtGold4(v: string | number): string {
 function fmtRs(v: string | number): string {
   return Number(v).toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
 }
-function fmtSetAt(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  const date = d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
-  const time = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
-  return `${date}, ${time}`;
-}
 function today(): string {
   return new Date().toLocaleDateString('en-CA');
 }
@@ -196,7 +190,7 @@ export default function OldGoldPurchasePage() {
   const [me, setMe] = useState<MeInfo | null>(null);
   // Working branch from the ASSIGNED branches (not the home branch
   // alone): drives counter sessions, list query and save bodies.
-  const { branches: assignedBranches, branchId, noBranch } = useAssignedBranch(me);
+  const { branchId, noBranch } = useAssignedBranch(me);
   const [cnicThreshold, setCnicThreshold] = useState<string | null>(null);
   const [parties, setParties] = useState<PartyOpt[]>([]);
   const [counters, setCounters] = useState<CounterRow[]>([]);
@@ -234,8 +228,6 @@ export default function OldGoldPurchasePage() {
   const [rateEntry, setRateEntry] = useState<RateEntry | null>(null);
   const [currentRate, setCurrentRate] = useState<RateEntry | null>(null);
   const [ratePristine, setRatePristine] = useState(true);
-  const [rateHistoryOpen, setRateHistoryOpen] = useState(false);
-  const [rateHistory, setRateHistory] = useState<RateEntry[] | null>(null);
 
   // view / confirm state (Existing tab)
   const [view, setView] = useState<DocDetail | null>(null);
@@ -357,19 +349,15 @@ export default function OldGoldPurchasePage() {
 
   // ---------- balances ----------
   const balanceView = useMemo(() => {
-    if (sellerMode !== 'party' || !selectedParty || !partyBalance) return null;
+    if ((sellerMode !== 'party' && !editingId) || !selectedParty || !partyBalance) return null;
     const curGold = Number(partyBalance.gold_balance);
     const curAmount = Number(partyBalance.amount_balance);
     const paid = paidNum !== null && !Number.isNaN(paidNum) ? paidNum : 0;
-    const updAmount = roundHalfEven(curAmount + paid - totals.amount, 2);
+    const entryAmount = entryPreview?.amount ?? 0;
+    const updAmount = roundHalfEven(curAmount + paid - totals.amount - entryAmount, 2);
     return { curGold, curAmount, updGold: curGold, updAmount };
-  }, [sellerMode, selectedParty, partyBalance, paidNum, totals]);
+  }, [sellerMode, editingId, selectedParty, partyBalance, paidNum, totals, entryPreview]);
 
-  function balanceTag(v: number): { text: string; color: string } {
-    if (v > 0) return { text: 'owes', color: 'var(--gv-danger)' };
-    if (v < 0) return { text: 'in credit', color: 'var(--gv-ok)' };
-    return { text: 'clear', color: 'var(--gv-ink)' };
-  }
   function balanceColor(v: number): string {
     if (v > 0) return 'var(--gv-danger)';
     if (v < 0) return 'var(--gv-ok)';
@@ -418,24 +406,6 @@ export default function OldGoldPurchasePage() {
     } catch (err: any) { fail(err.message); } finally { setBusy(false); }
   }
 
-  useEffect(() => {
-    if (!rateHistoryOpen) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setRateHistoryOpen(false); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [rateHistoryOpen]);
-
-  async function toggleRateHistory() {
-    if (rateHistoryOpen) { setRateHistoryOpen(false); return; }
-    try {
-      setRateHistory(await api<RateEntry[]>(`/gold-rates?branchId=${encodeURIComponent(effectiveBranchId)}&limit=5`));
-    } catch { setRateHistory([]); }
-    setRateHistoryOpen(true);
-  }
-
-  const rateStaleDays = rateEntry
-    ? Math.floor((Date.now() - new Date(rateEntry.effective_at).getTime()) / 86400000)
-    : 0;
   const typedRateDiffers = (() => {
     const v = parseNum(fGoldRate);
     if (v === null || Number.isNaN(v)) return false;
@@ -536,18 +506,18 @@ export default function OldGoldPurchasePage() {
     };
     if (!editingId) {
       if (sellerMode === 'party' && !fPartyId) return bad('Seller: choose the seller, or switch to Walk-in.', sellerRef.current);
-      if (sellerMode === 'walkin' && walkName.trim() === '') return bad('Walk-in seller name: enter the walk-in seller\u2019s name.', walkNameRef.current);
+      if (sellerMode === 'walkin' && walkName.trim() === '') return bad('Walk-in name: enter the walk-in seller\u2019s name.', walkNameRef.current);
     }
     if (!fDate) return bad('Date: choose the document date.', dateRef.current);
     if (fDate > today()) return bad('The document date cannot be in the future.', dateRef.current);
     if (cart.length === 0) return bad('Add at least one purchase line to the cart.', descRef.current);
     const paid = parseNum(fPaidAmount);
-    if (paid !== null && Number.isNaN(paid)) return bad('Paid to the seller now is not a number.', paidRef.current);
-    if (paid !== null && paid < 0) return bad('Paid to the seller now cannot be negative.', paidRef.current);
+    if (paid !== null && Number.isNaN(paid)) return bad('Paid now is not a number.', paidRef.current);
+    if (paid !== null && paid < 0) return bad('Paid now cannot be negative.', paidRef.current);
     const headerRate = parseNum(fGoldRate);
     if (headerRate !== null && Number.isNaN(headerRate)) return bad('Gold rate is not a number.', rateRef.current);
     if (headerRate !== null && headerRate <= 0) return bad('Gold rate must be greater than 0.', rateRef.current);
-    if (!editingId && (headerRate === null || headerRate === 0)) return bad('Gold rate: enter the gold rate (Rs per gram) for the document — every line is priced at this one rate.', rateRef.current);
+    if (!editingId && (headerRate === null || headerRate === 0)) return bad('Gold rate: enter the rate (Rs/g) for the document — every line is priced at this one rate.', rateRef.current);
     const sellerCnic = !editingId && sellerMode === 'walkin' ? walkCnic : editingId ? snapCnic : '';
     const sellerPhone = !editingId && sellerMode === 'walkin' ? walkPhone : editingId ? snapPhone : '';
     if (sellerCnic.trim() !== '' && !/^\d{13}$/.test(sellerCnic.trim()) && !/^\d{5}-\d{7}-\d$/.test(sellerCnic.trim())) {
@@ -793,8 +763,6 @@ export default function OldGoldPurchasePage() {
     onF8: tab === 'create' ? () => { grossRef.current?.focus(); } : undefined,
   });
 
-  const updGoldTag = balanceView ? balanceTag(balanceView.updGold) : null;
-  const updAmtTag = balanceView ? balanceTag(balanceView.updAmount) : null;
   // Existing-tab keys (owner scheme): F2 New, F8 Search, Esc Clear search.
   // Inactive while the inline Return panel is open; modal pop-ups stand aside in the helper.
   useExistingShortcuts({
@@ -820,9 +788,6 @@ export default function OldGoldPurchasePage() {
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
       {noBranch && <NoBranchGuidance />}
-      {!noBranch && (
-        <BranchLabel branches={assignedBranches} value={editingId ? (editBranchId || branchId) : branchId} />
-      )}
 
       {/* ================= CREATE TAB ================= */}
       {!noBranch && (
@@ -833,7 +798,7 @@ export default function OldGoldPurchasePage() {
             <div className="gv-gc-card">
             <div className="gv-gc-hrow">
               {!editingId ? (
-                <div className="gv-field">
+                <div className="gv-field" style={{ flex: '1 1 min(15rem, 100%)', minWidth: 'min(13rem, 100%)' }}>
                   <label>Seller</label>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', marginBottom: '0.5rem' }}>
                     <button type="button" className={sellerMode === 'party' ? 'gv-btn' : 'gv-btn-secondary'} style={{ width: 'auto' }} onClick={() => setSellerMode('party')}>Existing party</button>
@@ -852,82 +817,52 @@ export default function OldGoldPurchasePage() {
                           onInvalidChange={markPickerInvalid('form:seller')}
                         />
                       </div>
-                      {selectedParty && partyBalance && (
-                        <div className="gv-gc-prevline">
-                          Previous — Gold: <span style={{ color: balanceColor(Number(partyBalance.gold_balance)), fontWeight: 600 }}>{fmtGold(partyBalance.gold_balance)} g</span>
-                          {' · '}Amount: <span style={{ color: balanceColor(Number(partyBalance.amount_balance)), fontWeight: 600 }}>Rs {fmtRs(partyBalance.amount_balance)}</span>
-                        </div>
-                      )}
                     </>
                   ) : (
                     <input ref={walkNameRef} data-autofocus value={walkName} onChange={(e) => setWalkName(e.target.value)}
-                      onKeyDown={enterTo(walkPhoneRef)} placeholder="Walk-in seller name" />
+                      onKeyDown={enterTo(walkPhoneRef)} placeholder="Walk-in name" />
                   )}
                 </div>
               ) : (
-                <div className="gv-field">
-                  <label>Seller name (as captured)</label>
+                <div className="gv-field" style={{ flex: '1 1 min(15rem, 100%)', minWidth: 'min(13rem, 100%)' }}>
+                  <label>Seller name</label>
                   <input ref={snapNameRef} value={snapName} onChange={(e) => setSnapName(e.target.value)}
                     onKeyDown={enterTo(snapCnicRef)} />
-                  {selectedParty && partyBalance && (
-                    <div className="gv-gc-prevline">
-                      Previous — Gold: <span style={{ color: balanceColor(Number(partyBalance.gold_balance)), fontWeight: 600 }}>{fmtGold(partyBalance.gold_balance)} g</span>
-                      {' · '}Amount: <span style={{ color: balanceColor(Number(partyBalance.amount_balance)), fontWeight: 600 }}>Rs {fmtRs(partyBalance.amount_balance)}</span>
-                    </div>
-                  )}
                 </div>
               )}
-              <div className="gv-field">
+              {selectedParty && balanceView && (
+                <div className="gv-gc-balcompact" aria-live="polite">
+                  <div><strong>Prev</strong><span style={{ color: balanceColor(balanceView.curGold) }}>{fmtGold(balanceView.curGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(balanceView.curAmount) }}>Rs {fmtRs(balanceView.curAmount)}</span></div>
+                  <div><strong>Expected</strong><span style={{ color: balanceColor(balanceView.updGold) }}>{fmtGold(balanceView.updGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(balanceView.updAmount) }}>Rs {fmtRs(balanceView.updAmount)}</span></div>
+                </div>
+              )}
+              <div className="gv-field" style={{ flex: '0 1 9.5rem', minWidth: 'min(8.5rem, 100%)' }}>
                 <label>Date</label>
                 <input ref={dateRef} type="date" value={fDate} onChange={(e) => onDateChange(e.target.value)}
                   onKeyDown={enterTo(rateRef)} />
               </div>
-              <div className="gv-field">
-                <label>Gold rate (Rs per gram)</label>
-                <NumericInput kind="rate" label="Gold rate (Rs per gram)" ref={rateRef} value={fGoldRate}
+              <div className="gv-field" style={{ flex: '0 1 8rem', minWidth: 'min(7rem, 100%)' }}>
+                <label>Rate (Rs/g)</label>
+                <NumericInput kind="rate" label="Rate (Rs/g)" ref={rateRef} value={fGoldRate}
                   onChange={(e) => { setFGoldRate(e.target.value); setRatePristine(false); }}
                   onKeyDown={enterTo(descRef)} placeholder="0" />
                 {!currentRate && !rateEntry ? (
                   <div className="gv-gc-since">No gold rate set for your branch yet.</div>
-                ) : rateEntry ? (
-                  <div className="gv-gc-popwrap">
-                    <div className={rateStaleDays >= 1 ? 'gv-gc-since warn' : 'gv-gc-since'}>
-                      <span>
-                        Branch rate · set {fmtSetAt(rateEntry.effective_at)}
-                        {rateEntry.source === 'seeded-from-document' ? ' · from a saved document' : rateEntry.set_by_name ? ` · by ${rateEntry.set_by_name}` : ''}
-                        {rateStaleDays >= 1 ? ` · unchanged for ${rateStaleDays} day${rateStaleDays === 1 ? '' : 's'}` : ''}
-                      </span>
-                      <button type="button" className="gv-gc-textbtn" onClick={() => void toggleRateHistory()}>History</button>
-                      {canSetRate && typedRateDiffers && (
-                        <button type="button" className="gv-gc-textbtn" disabled={busy} onClick={() => void setAsBranchRate()}>Set as branch rate</button>
-                      )}
-                    </div>
-                    {rateHistoryOpen && (
-                      <>
-                        <div style={{ position: 'fixed', inset: 0, zIndex: 29 }} onClick={() => setRateHistoryOpen(false)} />
-                        <div className="gv-gc-popover" role="dialog" aria-label="Branch rate history">
-                          {(rateHistory ?? []).length === 0 && <p className="gv-muted" style={{ margin: 0 }}>No rates recorded yet.</p>}
-                          {(rateHistory ?? []).map((h) => (
-                            <div key={h.id} style={{ display: 'flex', justifyContent: 'space-between', gap: '1rem', padding: '0.25rem 0', fontVariantNumeric: 'tabular-nums' }}>
-                              <span style={{ fontFamily: 'var(--gv-font-mono)' }}>Rs {fmtRs(h.rate)}</span>
-                              <span className="gv-muted">{fmtSetAt(h.effective_at)} · {h.source === 'seeded-from-document' ? 'Saved document' : (h.set_by_name ?? '')}</span>
-                            </div>
-                          ))}
-                        </div>
-                      </>
-                    )}
+                ) : canSetRate && typedRateDiffers ? (
+                  <div className="gv-gc-since">
+                    <button type="button" className="gv-gc-textbtn" disabled={busy} onClick={() => void setAsBranchRate()}>Set as branch rate</button>
                   </div>
                 ) : null}
               </div>
             </div>
             {!editingId && sellerMode === 'walkin' && (
               <div className="gv-gc-hrow" style={{ marginTop: '0.25rem' }}>
-                <div className="gv-field">
+                <div className="gv-field" style={{ flex: '1 1 min(11rem, 100%)', minWidth: 'min(10rem, 100%)' }}>
                   <label>Phone</label>
                   <ContactInput kind="phone" label="Phone" ref={walkPhoneRef} value={walkPhone} onChange={(e) => setWalkPhone(e.target.value)}
                     onKeyDown={enterTo(walkCnicRef)} />
                 </div>
-                <div className="gv-field">
+                <div className="gv-field" style={{ flex: '1 1 min(13rem, 100%)', minWidth: 'min(11rem, 100%)' }}>
                   <label>CNIC</label>
                   <ContactInput kind="cnic" label="CNIC" ref={walkCnicRef} value={walkCnic} onChange={(e) => setWalkCnic(e.target.value)}
                     onKeyDown={enterTo(dateRef)} />
@@ -937,15 +872,15 @@ export default function OldGoldPurchasePage() {
             )}
             {editingId && (
               <div className="gv-gc-hrow" style={{ marginTop: '0.25rem' }}>
-                <div className="gv-field">
-                  <label>Seller CNIC (as captured)</label>
-                  <ContactInput kind="cnic" label="Seller CNIC" ref={snapCnicRef} value={snapCnic} onChange={(e) => setSnapCnic(e.target.value)}
+                <div className="gv-field" style={{ flex: '1 1 min(13rem, 100%)', minWidth: 'min(11rem, 100%)' }}>
+                  <label>CNIC</label>
+                  <ContactInput kind="cnic" label="CNIC" ref={snapCnicRef} value={snapCnic} onChange={(e) => setSnapCnic(e.target.value)}
                     onKeyDown={enterTo(snapPhoneRef)} />
                   <span className="gv-muted" style={{ fontSize: '0.85rem' }}>{cnicHint}</span>
                 </div>
-                <div className="gv-field">
-                  <label>Seller phone (as captured)</label>
-                  <ContactInput kind="phone" label="Seller phone" ref={snapPhoneRef} value={snapPhone} onChange={(e) => setSnapPhone(e.target.value)}
+                <div className="gv-field" style={{ flex: '1 1 min(11rem, 100%)', minWidth: 'min(10rem, 100%)' }}>
+                  <label>Phone</label>
+                  <ContactInput kind="phone" label="Phone" ref={snapPhoneRef} value={snapPhone} onChange={(e) => setSnapPhone(e.target.value)}
                     onKeyDown={enterTo(dateRef)} />
                 </div>
               </div>
@@ -966,13 +901,13 @@ export default function OldGoldPurchasePage() {
                   onKeyDown={enterTo(grossRef)} placeholder="e.g. Bangle, worn" />
               </div>
               <div className="gv-field gv-gc-f-narrow">
-                <label>Gross weight (g)</label>
-                <NumericInput kind="weight" label="Gross weight (g)" ref={grossRef} data-hotkey="search" value={entry.grossWeight}
+                <label>Gross (g)</label>
+                <NumericInput kind="weight" label="Gross (g)" ref={grossRef} data-hotkey="search" value={entry.grossWeight}
                   onChange={(e) => setEntry((cur) => ({ ...cur, grossWeight: e.target.value }))}
                   onKeyDown={enterTo(dedModeRef)} placeholder="0.000" />
               </div>
               <div className="gv-field gv-gc-f-narrow">
-                <label>Deduction mode</label>
+                <label>Ded. mode</label>
                 <div style={{ display: 'inline-flex', gap: '0.25rem', background: 'var(--gv-surface-2)', border: '1px solid var(--gv-line)', borderRadius: '999px', padding: '0.2rem' }}>
                   <button ref={dedModeRef} type="button" aria-pressed={entry.deductionMode === 'percent'}
                     onClick={() => setEntry((cur) => ({ ...cur, deductionMode: 'percent' }))}
@@ -998,8 +933,8 @@ export default function OldGoldPurchasePage() {
                   placeholder="e.g. 88 for 22k" />
               </div>
               <div className="gv-field gv-gc-f-narrow">
-                <label>Pure weight (g)</label>
-                <div className="gv-gc-netfield" aria-label="Pure weight">{entryPreview?.pure != null ? fmtGold4(entryPreview.pure) : '—'}</div>
+                <label>Pure (g)</label>
+                <div className="gv-gc-netfield" aria-label="Pure (g)">{entryPreview?.pure != null ? fmtGold4(entryPreview.pure) : '—'}</div>
               </div>
               <div className="gv-field gv-gc-f-narrow">
                 <label>Amount (Rs)</label>
@@ -1007,16 +942,16 @@ export default function OldGoldPurchasePage() {
               </div>
               <div className="gv-field" style={{ flex: '0 0 auto', minWidth: 'auto' }}>
                 <label>&nbsp;</label>
-                <button type="button" data-gv-no-save-confirm="" className="gv-btn-secondary" style={{ width: 'auto' }} onClick={() => addToCart()}>Add to cart</button>
+                <button type="button" data-gv-no-save-confirm="" className="gv-btn-secondary" style={{ width: 'auto' }} onClick={() => addToCart()}>Add</button>
               </div>
             </div>
             </div>
 
             {/* ---------- cart ---------- */}
             {cart.length === 0 ? (
-              <p className="gv-muted" style={{ margin: '1rem 0 0' }}>No lines yet</p>
+              <p className="gv-muted" style={{ margin: '0.5rem 0 0' }}>No lines yet</p>
             ) : (
-              <div className="gv-table-wrap" style={{ marginTop: '0.75rem' }}>
+              <div className="gv-table-wrap" style={{ marginTop: '0.5rem' }}>
                 <table className="gv-table">
                   <thead>
                     <tr><th>Description</th><th className="gv-num">Gross (g)</th><th className="gv-num">Deduction</th><th className="gv-num">Purity</th><th className="gv-num">Net (g)</th><th className="gv-num">Pure (g)</th><th className="gv-num">Amount (Rs)</th><th></th></tr>
@@ -1045,78 +980,37 @@ export default function OldGoldPurchasePage() {
               </div>
             )}
 
-            <div className="gv-gc-totals">
-              <span>Total gross weight: {fmtGold(totals.gross)} g</span>
-              <span>Total pure weight: {fmtGold4(totals.pure)} g</span>
-              <span>Total amount: Rs {fmtRs(totals.amount)}</span>
+            <div className="gv-gc-totals" style={{ marginTop: '0.5rem', paddingTop: '0.5rem', gap: '0.5rem 1.5rem' }}>
+              <span>Total gross: {fmtGold(totals.gross)} g</span>
+              <span>Total pure: {fmtGold4(totals.pure)} g</span>
+              <span>Total: Rs {fmtRs(totals.amount)}</span>
             </div>
             </div>
           </div>
 
           {/* ---------- right panel ---------- */}
           <div className="gv-gc-right">
-            <div className="gv-gc-balances">
-              <h3>Seller balance after this purchase</h3>
-              {!editingId && sellerMode === 'walkin' ? (
-                <>
-                  <div className="gv-gc-bal-row">
-                    <span className="gv-gc-bal-label">Total payable</span>
-                    <span className="gv-gc-bal-fig" style={{ color: 'var(--gv-ink)' }}>Rs {fmtRs(totals.amount)}</span>
-                  </div>
-                  <div className="gv-gc-bal-row">
-                    <span className="gv-gc-bal-label">Paid</span>
-                    <span className="gv-gc-bal-fig" style={{ color: 'var(--gv-ink)' }}>Rs {fmtRs(paidNum !== null && !Number.isNaN(paidNum) ? paidNum : 0)}</span>
-                  </div>
-                </>
-              ) : !selectedParty || !balanceView ? (
-                <p className="gv-muted" style={{ margin: 0 }}>Select a party</p>
-              ) : (
-                <>
-                  <div className="gv-gc-bal-row">
-                    <span className="gv-gc-bal-label">Gold</span>
-                    <span>
-                      <span className="gv-gc-bal-cur">Previous {fmtGold(balanceView.curGold)} g</span>
-                      {' → '}
-                      <span className="gv-gc-bal-cur">After this order</span>{' '}
-                      <span className="gv-gc-bal-fig" style={{ color: updGoldTag!.color }}>{fmtGold(balanceView.updGold)} g</span>
-                      <span className="gv-gc-bal-tag" style={{ color: updGoldTag!.color }}>{updGoldTag!.text}</span>
-                    </span>
-                  </div>
-                  <div className="gv-gc-bal-row">
-                    <span className="gv-gc-bal-label">Amount</span>
-                    <span>
-                      <span className="gv-gc-bal-cur">Previous Rs {fmtRs(balanceView.curAmount)}</span>
-                      {' → '}
-                      <span className="gv-gc-bal-cur">After this order</span>{' '}
-                      <span className="gv-gc-bal-fig" style={{ color: updAmtTag!.color }}>Rs {fmtRs(balanceView.updAmount)}</span>
-                      <span className="gv-gc-bal-tag" style={{ color: updAmtTag!.color }}>{updAmtTag!.text}</span>
-                    </span>
-                  </div>
-                </>
-              )}
-            </div>
-
-            <div className="gv-gc-settle">
-              <div className="gv-field">
-                <label>Total payable (Rs)</label>
-                <div className="gv-gc-netfield" aria-label="Total payable">{fmtRs(totals.amount)}</div>
+            <div className="gv-gc-settle" style={{ padding: '0.75rem 1rem', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(9rem, 100%), 1fr))', gap: '0 0.75rem' }}>
+              <div className="gv-field" style={{ marginBottom: '0.5rem' }}>
+                <label>Payable (Rs)</label>
+                <div className="gv-gc-netfield" aria-label="Payable (Rs)">{fmtRs(totals.amount)}</div>
               </div>
-              <div className="gv-field">
-                <label>Paid to the seller now (Rs)</label>
-                <NumericInput kind="amount" label="Paid to the seller now (Rs)" ref={paidRef} data-hotkey="received" value={fPaidAmount} onChange={(e) => setFPaidAmount(e.target.value)}
+              <div className="gv-field" style={{ marginBottom: '0.5rem' }}>
+                <label>Paid now (Rs)</label>
+                <NumericInput kind="amount" label="Paid now (Rs)" ref={paidRef} data-hotkey="received" value={fPaidAmount} onChange={(e) => setFPaidAmount(e.target.value)}
                   onKeyDown={enterTo(narrationRef)} placeholder="0" />
               </div>
-              <div className="gv-field">
-                <label>Narration</label>
+              <div className="gv-field" style={{ marginBottom: '0.5rem' }}>
+                <label>Notes</label>
                 <input ref={narrationRef} value={fNarration} onChange={(e) => setFNarration(e.target.value)}
                   onKeyDown={enterTo(saveRef)} placeholder="Optional note on this document" />
               </div>
               {effectiveSessions.length > 0 ? (
                 <div className="gv-field" style={{ marginBottom: 0 }}>
-                  <label>Counter session</label>
+                  <label>Counter</label>
                   <div onKeyDown={pickerEnterNext}>
                     <SearchSelect
-                      ariaLabel="Counter session"
+                      ariaLabel="Counter"
                       placeholder="No counter movement"
                       emptyText="No counter found"
                       value={fSessionId}
@@ -1127,9 +1021,9 @@ export default function OldGoldPurchasePage() {
                   </div>
                 </div>
               ) : (
-                <p className="gv-gc-warnline" style={{ marginBottom: 0 }}>
+                <p className="gv-gc-warnline" style={{ marginBottom: 0, gridColumn: '1 / -1' }}>
                   <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" style={{ flex: '0 0 auto' }}><path d="M8 1.5 15 14H1Z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round"/><path d="M8 6v3.4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/><circle cx="8" cy="11.8" r="0.9" fill="currentColor"/></svg>
-                  No counter session is open for your branch.
+                  <NoCounterSessionText counters={counters} branchId={effectiveBranchId} />
                 </p>
               )}
             </div>
@@ -1171,8 +1065,7 @@ export default function OldGoldPurchasePage() {
             ...(showDeleted && deletedDocs?.length ? [{ label: 'Deleted', value: deletedDocs.length, tone: 'delete' as const }] : []),
           ]} />;
         })()}
-        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
-          <h3 style={{ margin: 0 }}>{showDeleted ? 'Deleted Old Gold Purchase documents' : 'Existing Old Gold Purchase documents'}</h3>
+        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '0.5rem' }}>
           <span style={{ flex: 1 }} />
           {!showDeleted && (
             <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }} aria-label="Status filter">
@@ -1352,7 +1245,7 @@ export default function OldGoldPurchasePage() {
                 Posted effect on the seller&apos;s cash balance: Rs {fmtRs(view.posted_amount_delta)}.
               </p>
             )}
-            {view.narration && <p style={{ margin: '0.5rem 0 0' }}>Narration: {view.narration}</p>}
+            {view.narration && <p style={{ margin: '0.5rem 0 0' }}>Notes: {view.narration}</p>}
                             </>
                           ) : (
                             <WaitState size="md" />
@@ -1395,24 +1288,24 @@ export default function OldGoldPurchasePage() {
 
         {/* ---------- return panel ---------- */}
         {returnFor && (
-          <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
-            <h4 style={{ marginTop: 0 }}>Create the Return for {returnFor.company_doc_no ?? 'this document'}?</h4>
+          <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '0.75rem 1rem', marginTop: '0.75rem' }}>
+            <h4 style={{ margin: '0 0 0.25rem' }}>Create the Return for {returnFor.company_doc_no ?? 'this document'}?</h4>
             <p style={{ margin: '0.25rem 0' }}>
               The Return (OPR) <strong>fully reverses</strong> this purchase — recorded effect
               {returnFor.posted_amount_delta !== null && <> (cash Rs {fmtRs(returnFor.posted_amount_delta)})</>}
               . The original stays posted.
             </p>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem', marginTop: '0.5rem' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(12rem, 100%), 1fr))', gap: '0 0.75rem', marginTop: '0.5rem' }}>
               <div className="gv-field">
                 <label>Return date</label>
                 <input type="date" required value={returnDate} onChange={(e) => setReturnDate(e.target.value)} />
               </div>
               <div className="gv-field">
-                <label>Counter session (returns the cash paid out)</label>
+                <label>Counter</label>
                 {returnSessions.length > 0 ? (
                   <div onKeyDown={pickerEnterNext}>
                     <SearchSelect
-                      ariaLabel="Counter session"
+                      ariaLabel="Counter"
                       placeholder="No counter movement"
                       emptyText="No counter found"
                       value={returnSessionId}
@@ -1425,13 +1318,13 @@ export default function OldGoldPurchasePage() {
                   <>
                     <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
                     <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
-                      No counter session is open for this branch.
+                      <NoCounterSessionText counters={counters} branchId={returnFor?.branch_id} />
                     </span>
                   </>
                 )}
               </div>
               <div className="gv-field">
-                <label>Narration</label>
+                <label>Notes</label>
                 <input value={returnNarration} onChange={(e) => setReturnNarration(e.target.value)} placeholder={`Blank = "Return of ${returnFor.company_doc_no ?? ''}"`} />
               </div>
             </div>

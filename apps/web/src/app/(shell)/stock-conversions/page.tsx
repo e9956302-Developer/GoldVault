@@ -2,7 +2,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { NO_BRANCH_MESSAGE, preferredBranchId, type MeBranchInfo } from '@/lib/assigned-branch';
-import { BranchReadOnlyInput } from '@/components/branch-selector';
 import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
 import { ListExportButtons } from '@/components/list-export-buttons';
 import {
@@ -429,7 +428,6 @@ export default function StockConversionsPage() {
 
   // ---------- keyboard scheme (REQ-139, shared hook + strip) ----------
   const formRef = useRef<HTMLFormElement>(null);
-  const branchRef = useRef<HTMLInputElement>(null);
   const dateRef = useRef<HTMLInputElement>(null);
   const narrationRef = useRef<HTMLInputElement>(null);
   const firstOutProductRef = useRef<HTMLElement | null>(null);
@@ -468,7 +466,7 @@ export default function StockConversionsPage() {
 
   function changeTab(next: RecordTabKey) {
     setTab(next);
-    if (next === 'create') setTimeout(() => (branchRef.current ?? dateRef.current)?.focus(), 60);
+    if (next === 'create') setTimeout(() => dateRef.current?.focus(), 60);
   }
   // Existing-tab keys (owner scheme): F2 New, F8 Search, Esc Clear search.
   // Inactive while the inline Return panel is open; modal pop-ups stand aside in the helper.
@@ -614,20 +612,6 @@ export default function StockConversionsPage() {
         <form ref={formRef} onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
           <ShortcutStrip keys={entryStripKeys({ saveLabel: 'Save', f8Label: 'Product field', escLabel: null })} />
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
-            {!editingId && (
-              <div className="gv-field">
-                <label>Branch</label>
-                <div ref={(el) => { branchRef.current = el?.querySelector('input') ?? null; }} onKeyDown={enterTo(dateRef)}>
-                  <BranchReadOnlyInput branches={branches} value={fBranchId} ariaLabel="Branch" />
-                </div>
-              </div>
-            )}
-            {editingId && (
-              <div className="gv-field">
-                <label>Branch</label>
-                <p style={{ margin: '0.35rem 0' }}>{branchName(editBranchId)} — the branch cannot change on a draft.</p>
-              </div>
-            )}
             <div className="gv-field">
               <label>Date</label>
               <input ref={dateRef} type="date" required value={fDate} onChange={(e) => setFDate(e.target.value)}

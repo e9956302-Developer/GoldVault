@@ -133,7 +133,7 @@ export class ReportsService {
       const families: [string, string, boolean][] = [
         ['Gold/Cash', 'gold_cash_documents', true],
         ['Gold Cast', 'gold_cast_documents', true],
-        ['Gold Cast Jewellery', 'gold_cast_jewellery_documents', true],
+        ['Wholesale', 'gold_cast_jewellery_documents', true],
         ['Jewellery Order', 'jewellery_order_documents', false],
         ['Jewellery Receive', 'jewellery_receive_documents', true],
         ['Old Gold Purchase', 'old_gold_purchase_documents', false],

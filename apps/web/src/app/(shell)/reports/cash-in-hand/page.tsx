@@ -10,7 +10,6 @@ import {
   useReportMessages, ReportMessages, useReportGrant, ReportGate, useReportShortcuts,
 } from '../shared';
 import { ListExportButtons } from '@/components/list-export-buttons';
-import { BranchReadOnlyInput } from '@/components/branch-selector';
 import { NO_BRANCH_MESSAGE } from '../shared';
 import { VaultWheel } from '@/components/vault-wheel';
 
@@ -72,24 +71,22 @@ export default function CashInHandPage() {
           },
         ]}
       />
-      <div className="gv-card" style={{ padding: '1rem' }}>
-        <div data-enter-chain style={{ ...filterGrid, marginBottom: '0.75rem' }}>
-          <div className="gv-field">
-            <label>Branch</label>
-            {isManagement ? (
-<SearchSelect
-              ariaLabel="Branch"
-              placeholder="Choose a branch…"
-              emptyText="No branch found"
-              value={branchId}
-              options={branches.map((b) => ({ id: b.id, label: b.code ? `${b.code} - ${b.name}` : b.name, searchText: `${b.code ?? ''} ${b.name}` }))}
-              onChange={setBranchId}
-              onInvalidChange={setBranchInvalid}
-            />
-) : (
-<BranchReadOnlyInput branches={branches} value={branchId} ariaLabel="Branch" />
-)}
-          </div>
+      <div className="gv-card" style={{ padding: '0.75rem 1rem' }}>
+        <div data-enter-chain style={{ ...filterGrid, marginBottom: '0.5rem' }}>
+          {isManagement && (
+            <div className="gv-field">
+              <label>Branch</label>
+              <SearchSelect
+                ariaLabel="Branch"
+                placeholder="Choose a branch…"
+                emptyText="No branch found"
+                value={branchId}
+                options={branches.map((b) => ({ id: b.id, label: b.code ? `${b.code} - ${b.name}` : b.name, searchText: `${b.code ?? ''} ${b.name}` }))}
+                onChange={setBranchId}
+                onInvalidChange={setBranchInvalid}
+              />
+            </div>
+          )}
           <div>
             <button type="button" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={() => { if (branchInvalid) { fail(new Error('Select a branch from the list.')); return; } void load(branchId); }}>
               {busy ? <><VaultWheel size="sm" /> Loading…</> : 'Show cash in hand'}
@@ -99,7 +96,10 @@ export default function CashInHandPage() {
         {cash && counters.length === 0 && <p className="gv-muted">No counter session is open at this branch.</p>}
         {counters.length > 0 && (
           <>
-<div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', justifyContent: 'flex-end', marginBottom: '0.5rem' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+              <div style={{ flex: '1 1 20rem', minWidth: 0 }}>
+                <RecordPagerBar pager={pager} noun="counters" />
+              </div>
               <ListExportButtons
                 title="Cash in Hand"
                 pageKey="reports.cash_in_hand"
@@ -117,7 +117,6 @@ export default function CashInHandPage() {
                 ]}
               />
             </div>
-            <RecordPagerBar pager={pager} noun="counters" />
             <div className="gv-table-wrap">
               <table className="gv-table" style={{ width: '100%' }}>
                 <thead><tr><th>Counter</th><th>Opened</th><th className="gv-num">Opening gold (g)</th><th className="gv-num">Opening cash (Rs)</th><th className="gv-num">Movements gold (g)</th><th className="gv-num">Movements cash (Rs)</th><th className="gv-num">Expected gold (g)</th><th className="gv-num">Expected cash (Rs)</th></tr></thead>

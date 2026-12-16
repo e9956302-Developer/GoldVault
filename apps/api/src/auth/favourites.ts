@@ -35,7 +35,7 @@ export const FAVOURITE_PAGES: FavouritePage[] = [
   { href: '/gold-cash/payment', label: 'Gold/Cash Payment', page_key: 'gold_cash.payment' },
   { href: '/visits', label: 'Customer Visits', page_key: 'visits' },
   { href: '/gold-cast', label: 'Gold Cast', page_key: 'gold_cast' },
-  { href: '/gold-cast-jewellery', label: 'Gold Cast Jewellery', page_key: 'gold_cast_jewellery' },
+  { href: '/gold-cast-jewellery', label: 'Wholesale', page_key: 'gold_cast_jewellery' },
   { href: '/jewellery-order', label: 'Jewellery Order', page_key: 'jewellery_order' },
   { href: '/jewellery-receive', label: 'Jewellery Receive', page_key: 'jewellery_receive' },
   { href: '/old-gold-purchase', label: 'Old Gold Purchase', page_key: 'old_gold_purchase' },

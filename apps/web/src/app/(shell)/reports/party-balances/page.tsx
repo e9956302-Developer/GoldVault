@@ -79,7 +79,7 @@ export default function PartyBalancesPage() {
 
   return (
     <ReportGate ready={ready} granted={granted}>
-      <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
+      <p className="gv-muted" style={{ margin: '-0.5rem 0 0.5rem' }}>
         Positive balances mean the party owes the shop.
       </p>
       <ReportMessages error={error} notice={notice} />
@@ -108,8 +108,8 @@ export default function PartyBalancesPage() {
           },
         ]}
       />
-      <div className="gv-card" style={{ padding: '1rem' }}>
-        <div data-enter-chain style={{ ...filterGrid, marginBottom: '0.75rem' }}>
+      <div className="gv-card" style={{ padding: '0.75rem 1rem' }}>
+        <div data-enter-chain style={{ ...filterGrid, marginBottom: '0.5rem' }}>
           <div className="gv-field">
             <label>Role</label>
             <select value={role} onChange={(e) => setRole(e.target.value)} style={selectStyle}>
@@ -131,7 +131,10 @@ export default function PartyBalancesPage() {
         {balances && balances.length > 0 && shown.length === 0 && <p className="gv-muted">No parties match this filter.</p>}
         {shown.length > 0 && (
           <>
-<div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', justifyContent: 'flex-end', marginBottom: '0.5rem' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+              <div style={{ flex: '1 1 20rem', minWidth: 0 }}>
+                <RecordPagerBar pager={pager} noun="parties" />
+              </div>
               <ListExportButtons
                 title="Party Balances"
                 pageKey="reports.party_balances"
@@ -146,7 +149,6 @@ export default function PartyBalancesPage() {
                 ]}
               />
             </div>
-            <RecordPagerBar pager={pager} noun="parties" />
             <div className="gv-table-wrap">
               <table className="gv-table" style={{ width: '100%' }}>
                 <thead><tr><th>Party</th><th>Roles</th><th>Mobile</th><th className="gv-num">Gold (g)</th><th className="gv-num">Cash (Rs)</th></tr></thead>

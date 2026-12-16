@@ -745,7 +745,7 @@ export default function AdminPlansPage() {
               ]}
             />
           </div>
-          <div className="gv-table-wrap">
+          <div className="gv-table-wrap gv-actions-single-row">
             <table className="gv-table" style={{ width: '100%' }}>
               <thead>
                 <tr>

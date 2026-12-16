@@ -85,8 +85,8 @@ export default function PartyLedgerPage() {
           { label: 'Total credit', value: ledger ? fmtPair(Math.abs(credit.gold), Math.abs(credit.cash)) : '—', tone: 'pay' },
         ]}
       />
-      <div className="gv-card" style={{ padding: '1rem' }}>
-        <div data-enter-chain style={{ ...filterGrid, marginBottom: '0.75rem' }}>
+      <div className="gv-card" style={{ padding: '0.75rem 1rem' }}>
+        <div data-enter-chain style={{ ...filterGrid, marginBottom: '0.5rem' }}>
           <div className="gv-field">
             <label>Party</label>
             <SearchSelect
@@ -123,7 +123,10 @@ export default function PartyLedgerPage() {
             {entries.length === 0 && <p className="gv-muted">No movements in this period.</p>}
             {entries.length > 0 && (
               <>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', justifyContent: 'flex-end', marginBottom: '0.5rem' }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+                  <div style={{ flex: '1 1 20rem', minWidth: 0 }}>
+                    <RecordPagerBar pager={pager} noun="entries" />
+                  </div>
                   <ListExportButtons
                     title="Party Ledger"
                     pageKey="reports.party_ledger"
@@ -140,7 +143,6 @@ export default function PartyLedgerPage() {
                     ]}
                   />
                 </div>
-                <RecordPagerBar pager={pager} noun="entries" />
                 <div className="gv-table-wrap">
                   <table className="gv-table" style={{ width: '100%' }}>
                     <thead><tr><th>Date</th><th>Document</th><th>Visit</th><th className="gv-num">Gold Δ (g)</th><th className="gv-num">Amount Δ (Rs)</th><th className="gv-num">Balance gold (g)</th><th className="gv-num">Balance cash (Rs)</th></tr></thead>

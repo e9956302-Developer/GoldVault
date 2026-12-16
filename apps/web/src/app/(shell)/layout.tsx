@@ -377,7 +377,7 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
       links: [
         ['/visits', 'Customer Visits'],
         ['/gold-cast', 'Gold Cast'],
-        ['/gold-cast-jewellery', 'Gold Cast Jewellery'],
+        ['/gold-cast-jewellery', 'Wholesale'],
         ['/jewellery-order', 'Jewellery Order'],
         ['/jewellery-receive', 'Jewellery Receive'],
         ['/gold-cash/receive', 'Gold/Cash Receive'],

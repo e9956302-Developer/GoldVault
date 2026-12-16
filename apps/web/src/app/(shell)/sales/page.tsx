@@ -1,9 +1,9 @@
 'use client';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
+import { NoCounterSessionText } from '@/components/no-counter-session';
 import { NO_BRANCH_MESSAGE, preferredBranchId, type MeBranchInfo } from '@/lib/assigned-branch';
 import { useBranchGoldRatePrefill } from '@/lib/branch-gold-rate';
-import { BranchReadOnlyInput } from '@/components/branch-selector';
 import { adoptVisitFromQuery } from '@/components/visit-bar';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { ListExportButtons } from '@/components/list-export-buttons';
@@ -41,7 +41,7 @@ import { VaultWheel, WaitState } from '@/components/vault-wheel';
 interface Branch { id: string; name: string; code: string; is_opened: boolean }
 interface PartyOpt { id: string; name: string; mobile: string | null }
 interface ProductOpt { id: string; name: string; sku: string | null }
-interface CounterRow { id: string; branch_id: string; name: string; open_session_id: string | null; opened_at: string | null }
+interface CounterRow { id: string; branch_id: string; name: string; open_session_id: string | null; opened_at: string | null; i_may_open?: boolean }
 
 interface StockItem {
   id: string;
@@ -728,7 +728,6 @@ export default function SalesPage() {
 
 
   // ---------- keyboard scheme (REQ-139, shared hook + strip) ----------
-  const branchRef = useRef<HTMLElement | null>(null);
   const customerRef = useRef<HTMLElement | null>(null);
   const dateRef = useRef<HTMLElement | null>(null);
   const sessionRef = useRef<HTMLElement | null>(null);
@@ -793,12 +792,6 @@ export default function SalesPage() {
       <div style={{ display: itemTab === 'create' ? undefined : 'none' }}>
         <form onSubmit={saveTag} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
-            <div className="gv-field">
-              <label>Branch</label>
-              <div onKeyDown={pickerEnterNext}>
-                <BranchReadOnlyInput branches={branches} value={tBranchId} ariaLabel="Branch" />
-              </div>
-            </div>
             <div className="gv-field">
               <label>Product</label>
               <div onKeyDown={pickerEnterNext}>
@@ -1004,20 +997,6 @@ export default function SalesPage() {
           <h3 style={{ marginTop: 0 }}>{editingId ? 'Edit draft — Ready-made Sale (SL)' : 'New Ready-made Sale (SL)'}</h3>
           <ShortcutStrip keys={entryStripKeys({ saveLabel: 'Save', f8Label: 'Tag number', f9Label: 'Discount', f10Label: 'Payment' })} />
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
-            {!editingId && (
-              <div className="gv-field">
-                <label>Branch</label>
-                <div ref={(el) => { branchRef.current = el?.querySelector('input') ?? null; }} onKeyDown={enterTo(customerRef)}>
-                  <BranchReadOnlyInput branches={branches} value={fBranchId} ariaLabel="Branch" />
-                </div>
-              </div>
-            )}
-            {editingId && (
-              <div className="gv-field">
-                <label>Branch</label>
-                <p style={{ margin: '0.35rem 0' }}>The branch cannot change on a draft.</p>
-              </div>
-            )}
             <div className="gv-field">
               <label>Customer</label>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', marginBottom: '0.5rem' }}>
@@ -1072,7 +1051,7 @@ export default function SalesPage() {
                 <>
                   <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
                   <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
-                    No counter session is open for this branch.
+                    <NoCounterSessionText counters={counters} branchId={effectiveBranchId} />
                   </span>
                 </>
               )}
@@ -1439,7 +1418,7 @@ export default function SalesPage() {
                 <>
                   <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
                   <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
-                    No counter session is open for this branch.
+                    <NoCounterSessionText counters={counters} branchId={returnFor?.branch_id} />
                   </span>
                 </>
               )}

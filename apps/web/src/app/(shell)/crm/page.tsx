@@ -19,7 +19,6 @@ import { NumericInput } from '@/components/numeric-input';
 import { numericFieldErrors } from '@/lib/numeric';
 import { VaultWheel } from '@/components/vault-wheel';
 import { NO_BRANCH_MESSAGE, preferredBranchId, type MeBranchInfo } from '@/lib/assigned-branch';
-import { BranchReadOnlyInput } from '@/components/branch-selector';
 
 // CRM — Reminders & Messages (spec 9.9). Everything is generated from data
 // the system already holds. Until the company connects its own WhatsApp/SMS
@@ -786,10 +785,6 @@ export default function CrmPage() {
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
         <h3 style={{ marginTop: 0 }}>Owner daily summary</h3>
         <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'end', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
-          <div className="gv-field" style={{ marginBottom: 0, flex: '1 1 14rem', maxWidth: '20rem' }}>
-            <label>Branch</label>
-            <BranchReadOnlyInput branches={branches} value={sumBranch} ariaLabel="Branch" />
-          </div>
           <div className="gv-field" style={{ marginBottom: 0, width: '12rem' }}>
             <label>Date</label>
             <input type="date" value={sumDate} onChange={(e) => setSumDate(e.target.value)} />

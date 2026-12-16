@@ -45,12 +45,14 @@ export class CountersService {
       if (!canUsePicker(user, 'counters.view')) throw new ForbiddenException('Missing right: counters.view');
       return this.db.withTenant(user.companyId, async (client) => {
         const res = await client.query(
-          `SELECT c.id, c.branch_id, c.name, os.id AS open_session_id, os.opened_at
+          `SELECT c.id, c.branch_id, c.name, os.id AS open_session_id, os.opened_at,
+                  (ec.employee_id IS NOT NULL OR $4) AS i_may_open
              FROM cash_counters c
+             LEFT JOIN employee_counters ec ON ec.counter_id = c.id AND ec.employee_id = $3
              LEFT JOIN counter_sessions os ON os.counter_id=c.id AND os.company_id=c.company_id AND os.closed_at IS NULL
             WHERE c.company_id=$1 AND c.deleted_at IS NULL
               AND ($2::uuid IS NULL OR c.branch_id = $2) ORDER BY c.name`,
-          [user.companyId, branchId]);
+          [user.companyId, branchId, user.employeeId, hasRight(user, '*')]);
         return res.rows;
       });
     }

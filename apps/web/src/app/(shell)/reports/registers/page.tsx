@@ -12,7 +12,6 @@ import {
 } from '../shared';
 import { ListExportButtons } from '@/components/list-export-buttons';
 import { VaultWheel } from '@/components/vault-wheel';
-import { BranchReadOnlyInput } from '@/components/branch-selector';
 import { NO_BRANCH_MESSAGE } from '../shared';
 
 // Registers report page (split from /reports, 15 Dec 2026). Same six
@@ -164,8 +163,8 @@ export default function RegistersPage() {
       <ReportMessages error={error} notice={notice} />
       {noBranch && <p className="gv-error">{NO_BRANCH_MESSAGE}</p>}
       <SummaryStrip loading={!loaded} items={summaryItems} />
-      <div className="gv-card" style={{ padding: '1rem' }}>
-        <div data-enter-chain style={{ ...filterGrid, marginBottom: '0.75rem' }}>
+      <div className="gv-card" style={{ padding: '0.75rem 1rem' }}>
+        <div data-enter-chain style={{ ...filterGrid, marginBottom: '0.5rem' }}>
           <div className="gv-field">
             <label>Register</label>
             <SearchSelect
@@ -191,22 +190,20 @@ export default function RegistersPage() {
           )}
           {register === 'repairs' && (
             <>
-              <div className="gv-field">
-                <label>Branch</label>
-                {isManagement ? (
-<SearchSelect
-                  ariaLabel="Branch"
-                  placeholder="All branches"
-                  emptyText="No branch found"
-                  value={branchId}
-                  options={branches.map((b) => ({ id: b.id, label: b.code ? `${b.code} - ${b.name}` : b.name, searchText: `${b.code ?? ''} ${b.name}` }))}
-                  onChange={setBranchId}
-                  onInvalidChange={setBranchInvalid}
-                />
-) : (
-<BranchReadOnlyInput branches={branches} value={branchId} ariaLabel="Branch" />
-)}
-              </div>
+              {isManagement && (
+                <div className="gv-field">
+                  <label>Branch</label>
+                  <SearchSelect
+                    ariaLabel="Branch"
+                    placeholder="All branches"
+                    emptyText="No branch found"
+                    value={branchId}
+                    options={branches.map((b) => ({ id: b.id, label: b.code ? `${b.code} - ${b.name}` : b.name, searchText: `${b.code ?? ''} ${b.name}` }))}
+                    onChange={setBranchId}
+                    onInvalidChange={setBranchInvalid}
+                  />
+                </div>
+              )}
               <div className="gv-field">
                 <label>Status</label>
                 <select value={status} onChange={(e) => setStatus(e.target.value)} style={selectStyle}>
@@ -230,7 +227,10 @@ export default function RegistersPage() {
 
         {register === 'old-gold' && rows && rows.length > 0 && (
           <>
-<div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', justifyContent: 'flex-end', marginBottom: '0.5rem' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+              <div style={{ flex: '1 1 20rem', minWidth: 0 }}>
+                <RecordPagerBar pager={pager} noun="rows" />
+              </div>
               <ListExportButtons
                 title="Registers — Old Gold Purchases"
                 pageKey="reports.registers"
@@ -247,7 +247,6 @@ export default function RegistersPage() {
                 ]}
               />
             </div>
-            <RecordPagerBar pager={pager} noun="rows" />
             <div className="gv-table-wrap">
               <table className="gv-table" style={{ width: '100%' }}>
                 <thead><tr><th>Date</th><th>Doc no.</th><th>Seller</th><th>Status</th><th className="gv-num">Pure weight (g)</th><th className="gv-num">Total (Rs)</th><th className="gv-num">Paid (Rs)</th></tr></thead>
@@ -271,7 +270,10 @@ export default function RegistersPage() {
 
         {register === 'sales' && rows && rows.length > 0 && (
           <>
-<div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', justifyContent: 'flex-end', marginBottom: '0.5rem' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+              <div style={{ flex: '1 1 20rem', minWidth: 0 }}>
+                <RecordPagerBar pager={pager} noun="rows" />
+              </div>
               <ListExportButtons
                 title="Registers — Sales"
                 pageKey="reports.registers"
@@ -289,7 +291,6 @@ export default function RegistersPage() {
                 ]}
               />
             </div>
-            <RecordPagerBar pager={pager} noun="rows" />
             <div className="gv-table-wrap">
               <table className="gv-table" style={{ width: '100%' }}>
                 <thead><tr><th>Date</th><th>Doc no.</th><th>Customer</th><th>Status</th><th className="gv-num">Total (Rs)</th><th className="gv-num">Discount (Rs)</th><th className="gv-num">Received (Rs)</th><th className="gv-num">Balance (Rs)</th></tr></thead>
@@ -314,7 +315,10 @@ export default function RegistersPage() {
 
         {register === 'transfers' && rows && rows.length > 0 && (
           <>
-<div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', justifyContent: 'flex-end', marginBottom: '0.5rem' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+              <div style={{ flex: '1 1 20rem', minWidth: 0 }}>
+                <RecordPagerBar pager={pager} noun="rows" />
+              </div>
               <ListExportButtons
                 title="Registers — Inter-Branch Transfers"
                 pageKey="reports.registers"
@@ -335,7 +339,6 @@ export default function RegistersPage() {
                 ]}
               />
             </div>
-            <RecordPagerBar pager={pager} noun="rows" />
             <div className="gv-table-wrap">
               <table className="gv-table" style={{ width: '100%' }}>
                 <thead><tr><th>Date</th><th>Doc no.</th><th>From</th><th>To</th><th>Status</th><th className="gv-num">Sent qty</th><th className="gv-num">Sent wt (g)</th><th className="gv-num">Received qty</th><th className="gv-num">Received wt (g)</th><th className="gv-num">Shortage qty</th><th className="gv-num">Shortage wt (g)</th></tr></thead>
@@ -363,7 +366,10 @@ export default function RegistersPage() {
 
         {register === 'melting' && rows && rows.length > 0 && (
           <>
-<div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', justifyContent: 'flex-end', marginBottom: '0.5rem' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+              <div style={{ flex: '1 1 20rem', minWidth: 0 }}>
+                <RecordPagerBar pager={pager} noun="rows" />
+              </div>
               <ListExportButtons
                 title="Registers — Melting & Refining (by refiner)"
                 pageKey="reports.registers"
@@ -380,7 +386,6 @@ export default function RegistersPage() {
                 ]}
               />
             </div>
-            <RecordPagerBar pager={pager} noun="rows" />
             <div className="gv-table-wrap">
               <table className="gv-table" style={{ width: '100%' }}>
                 <thead><tr><th>Refiner</th><th className="gv-num">Jobs</th><th className="gv-num">Issued pure (g)</th><th className="gv-num">Returned pure (g)</th><th className="gv-num">Charges gold (g)</th><th className="gv-num">Charges cash (Rs)</th><th className="gv-num">Loss (g)</th></tr></thead>
@@ -404,7 +409,10 @@ export default function RegistersPage() {
 
         {register === 'repairs' && repairRows && repairRows.length > 0 && (
           <>
-<div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', justifyContent: 'flex-end', marginBottom: '0.5rem' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+              <div style={{ flex: '1 1 20rem', minWidth: 0 }}>
+                <RecordPagerBar pager={repairPager} noun="repair jobs" />
+              </div>
               <ListExportButtons
                 title="Registers — Repair Jobs"
                 pageKey="reports.registers"
@@ -423,7 +431,6 @@ export default function RegistersPage() {
                 ]}
               />
             </div>
-            <RecordPagerBar pager={repairPager} noun="repair jobs" />
             <div className="gv-table-wrap">
               <table className="gv-table" style={{ width: '100%' }}>
                 <thead><tr><th>Claim no.</th><th>Date</th><th>Customer</th><th>Item</th><th>Status</th><th>Promised</th><th className="gv-num">Est. charges (Rs)</th><th className="gv-num">Final charges (Rs)</th><th className="gv-num">Paid (Rs)</th></tr></thead>
@@ -454,8 +461,11 @@ export default function RegistersPage() {
           <>
             {expenses.summary.length > 0 && (
               <>
-                <h4 style={{ marginBottom: '0.25rem' }}>By type</h4>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', justifyContent: 'flex-end', marginBottom: '0.5rem' }}>
+                <h4 style={{ margin: '0 0 0.25rem' }}>By type</h4>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+                  <div style={{ flex: '1 1 20rem', minWidth: 0 }}>
+                    <RecordPagerBar pager={expSummaryPager} noun="expense types" />
+                  </div>
                   <ListExportButtons
                     title="Registers — Expenses by Type"
                     pageKey="reports.registers"
@@ -469,8 +479,7 @@ export default function RegistersPage() {
                     ]}
                   />
                 </div>
-                <RecordPagerBar pager={expSummaryPager} noun="expense types" />
-                <div className="gv-table-wrap" style={{ marginBottom: '0.75rem' }}>
+                <div className="gv-table-wrap" style={{ marginBottom: '0.25rem' }}>
                   <table className="gv-table" style={{ width: '100%' }}>
                     <thead><tr><th>Expense type</th><th className="gv-num">Count</th><th className="gv-num">Total amount (Rs)</th><th className="gv-num">Total gold (g)</th></tr></thead>
                     <tbody>
@@ -490,8 +499,11 @@ export default function RegistersPage() {
             {expenses.detail.length === 0 && <p className="gv-muted">No posted expenses in this period.</p>}
             {expenses.detail.length > 0 && (
               <>
-                <h4 style={{ marginBottom: '0.25rem' }}>Detail</h4>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', justifyContent: 'flex-end', marginBottom: '0.5rem' }}>
+                <h4 style={{ margin: '0.5rem 0 0.25rem' }}>Detail</h4>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+                  <div style={{ flex: '1 1 20rem', minWidth: 0 }}>
+                    <RecordPagerBar pager={expDetailPager} noun="expenses" />
+                  </div>
                   <ListExportButtons
                     title="Registers — Expenses Detail"
                     pageKey="reports.registers"
@@ -507,7 +519,6 @@ export default function RegistersPage() {
                     ]}
                   />
                 </div>
-                <RecordPagerBar pager={expDetailPager} noun="expenses" />
                 <div className="gv-table-wrap">
                   <table className="gv-table" style={{ width: '100%' }}>
                     <thead><tr><th>Date</th><th>Doc no.</th><th>Type</th><th>Description</th><th className="gv-num">Amount (Rs)</th><th className="gv-num">Gold (g)</th></tr></thead>

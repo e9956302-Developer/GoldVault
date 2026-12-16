@@ -3,7 +3,6 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { api } from '@/lib/api';
 import { NO_BRANCH_MESSAGE, preferredBranchId, type MeBranchInfo } from '@/lib/assigned-branch';
 import { useBranchGoldRatePrefill } from '@/lib/branch-gold-rate';
-import { BranchReadOnlyInput } from '@/components/branch-selector';
 import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
 import { ListExportButtons } from '@/components/list-export-buttons';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
@@ -503,7 +502,6 @@ export default function MeltingPage() {
   const viewLoss = view ? Number(view.current_loss) : 0;
 
   // ---------- keyboard scheme (REQ-139, shared hook + strip) ----------
-  const branchRef = useRef<HTMLElement | null>(null);
   const refinerRef = useRef<HTMLElement | null>(null);
   const dateRef = useRef<HTMLElement | null>(null);
   const expectedRef = useRef<HTMLElement | null>(null);
@@ -548,9 +546,8 @@ export default function MeltingPage() {
         ? () => { void saveDraft({ preventDefault: () => undefined } as unknown as React.FormEvent); }
         : undefined,
     saveEnabled: !busy,
-    // The Branch select only exists on a new job; on a draft the first
-    // editable field is the Refiner.
-    onF8: formOpen ? () => { (branchRef.current ?? refinerRef.current)?.focus(); } : undefined,
+    // First editable field is the Refiner (branch is fixed, unlabelled).
+    onF8: formOpen ? () => { refinerRef.current?.focus(); } : undefined,
     // No F9/F10 (no discount or payment area on this page) and no Esc: the
     // line rows ARE the cart here — there is no separate entry row to clear.
   });
@@ -568,7 +565,7 @@ export default function MeltingPage() {
     // tab; an open one (mid-entry or mid-edit) is preserved as-is.
     if (next === 'create' && !panelOpen) openCreate();
     setTab(next);
-    if (next === 'create') setTimeout(() => (branchRef.current ?? refinerRef.current)?.focus(), 60);
+    if (next === 'create') setTimeout(() => refinerRef.current?.focus(), 60);
   }
   // The record's action set (Details excluded), rendered identically
   // in the table row and in the Details pop-up footer.
@@ -610,7 +607,7 @@ export default function MeltingPage() {
   const mlStripKeys: StripKey[] = [
     { kbd: 'Enter', label: 'Next field · on the last line field, adds the line' },
     { kbd: 'F2', label: 'Save Transaction' },
-    { kbd: 'F8', label: 'Branch' },
+    { kbd: 'F8', label: 'Refiner' },
   ];
 
   return (
@@ -634,19 +631,6 @@ export default function MeltingPage() {
           <h3 style={{ marginTop: 0 }}>{editingId ? 'Edit draft melting job' : 'New Melting Job'}</h3>
           <ShortcutStrip keys={mlStripKeys} />
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
-            {!editingId ? (
-              <div className="gv-field">
-                <label>Branch</label>
-                <div ref={(el) => { branchRef.current = el?.querySelector('input') ?? null; }} onKeyDown={enterTo(refinerRef)}>
-                  <BranchReadOnlyInput branches={branches} value={fBranchId} ariaLabel="Branch" />
-                </div>
-              </div>
-            ) : (
-              <div className="gv-field">
-                <label>Branch</label>
-                <p style={{ margin: '0.35rem 0' }}>{branches.find((b) => b.id === editBranchId)?.name ?? '—'} — the branch cannot change on a draft.</p>
-              </div>
-            )}
             <div className="gv-field">
               <label>Refiner (party)</label>
               <div ref={(el) => { refinerRef.current = el?.querySelector('input') ?? null; }} onKeyDown={enterTo(dateRef)}>
@@ -771,9 +755,6 @@ export default function MeltingPage() {
         <span style={{ flex: 1 }} />
         {!showDeleted && (
           <>
-            <div className="gv-field" style={{ flex: '0 1 14rem', marginBottom: 0 }} onKeyDown={pickerEnterNext}>
-              <BranchReadOnlyInput branches={branches} value={branchFilter} ariaLabel="Branch filter" />
-            </div>
             <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }} aria-label="Status filter">
               <option value="">All statuses</option>
               <option value="draft">Draft</option>

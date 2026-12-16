@@ -13,7 +13,7 @@ import { requireRight } from '../auth/rights';
 import { assertCounterSessionLive, assertReferencesLive, lineReferences, ref, refs } from '../posting/deleted-reference.guard';
 
 /**
- * Gold Cast Jewellery (spec section 4) + Return (section 5A).
+ * Wholesale (spec section 4) + Return (section 5A).
  * Its calculation chain stays distinct from Gold Cast by design (decision 8
  * principle): NetWt = CastWt * (96 - Mul_Factor) / Div_Factor with the
  * desktop's custom rounding; labour is PER GRAM (decision 7).
@@ -354,7 +354,7 @@ export class GoldCastJewelleryService {
     const res = await client.query('SELECT * FROM gold_cast_jewellery_documents WHERE id = $1 AND company_id = $2 FOR UPDATE', [id, companyId]);
     if (!res.rows[0] || res.rows[0].deleted_at) throw new NotFoundException('Document not found');
     if (res.rows[0].status !== 'draft') {
-      throw new BadRequestException('Only a draft can be changed — a posted Gold Cast Jewellery document is corrected with its paired Return document (GCJR)');
+      throw new BadRequestException('Only a draft can be changed — a posted Wholesale document is corrected with its paired Return document (GCJR)');
     }
     return res.rows[0];
   }

@@ -525,7 +525,7 @@ export default function PartiesPage() {
           ]}
         />
         </div>
-        <div className="gv-table-wrap">
+        <div className="gv-table-wrap gv-actions-single-row">
         <table className="gv-table" style={{ width: '100%' }}>
           <thead><tr><th>Party</th><th>Type</th><th className="gv-num">Gold balance (g)</th><th className="gv-num">Amount balance (Rs)</th><th>Action</th></tr></thead>
           <tbody>

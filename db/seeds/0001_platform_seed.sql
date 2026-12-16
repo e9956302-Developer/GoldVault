@@ -17,7 +17,7 @@ ON CONFLICT DO NOTHING;
 INSERT INTO module_registry (module_key, display_name, sort_order) VALUES
   ('dashboard',            'Dashboard',                 5),
   ('gold_cast',            'Gold Cast',                 10),
-  ('gold_cast_jewellery',  'Gold Cast Jewellery',       20),
+  ('gold_cast_jewellery',  'Wholesale',       20),
   ('jewellery_order',      'Jewellery Order',           30),
   ('jewellery_receive',    'Jewellery Receive',         40),
   ('gold_cash',            'Gold/Cash',                   50),

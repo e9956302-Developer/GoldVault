@@ -10,7 +10,6 @@ import {
   useReportMessages, ReportMessages, useReportGrant, ReportGate, useReportShortcuts,
 } from '../shared';
 import { ListExportButtons } from '@/components/list-export-buttons';
-import { BranchReadOnlyInput } from '@/components/branch-selector';
 import { NO_BRANCH_MESSAGE } from '../shared';
 import { VaultWheel } from '@/components/vault-wheel';
 
@@ -75,24 +74,22 @@ export default function DailySummaryPage() {
           { label: 'Cash out', value: `Rs ${fmtRs(Math.abs(cashOut))}`, tone: 'pay' },
         ]}
       />
-      <div className="gv-card" style={{ padding: '1rem' }}>
-        <div data-enter-chain style={{ ...filterGrid, marginBottom: '0.75rem' }}>
-          <div className="gv-field">
-            <label>Branch</label>
-            {isManagement ? (
-<SearchSelect
-              ariaLabel="Branch"
-              placeholder="Choose a branch…"
-              emptyText="No branch found"
-              value={branchId}
-              options={branches.map((b) => ({ id: b.id, label: b.code ? `${b.code} - ${b.name}` : b.name, searchText: `${b.code ?? ''} ${b.name}` }))}
-              onChange={setBranchId}
-              onInvalidChange={setBranchInvalid}
-            />
-) : (
-<BranchReadOnlyInput branches={branches} value={branchId} ariaLabel="Branch" />
-)}
-          </div>
+      <div className="gv-card" style={{ padding: '0.75rem 1rem' }}>
+        <div data-enter-chain style={{ ...filterGrid, marginBottom: '0.5rem' }}>
+          {isManagement && (
+            <div className="gv-field">
+              <label>Branch</label>
+              <SearchSelect
+                ariaLabel="Branch"
+                placeholder="Choose a branch…"
+                emptyText="No branch found"
+                value={branchId}
+                options={branches.map((b) => ({ id: b.id, label: b.code ? `${b.code} - ${b.name}` : b.name, searchText: `${b.code ?? ''} ${b.name}` }))}
+                onChange={setBranchId}
+                onInvalidChange={setBranchInvalid}
+              />
+            </div>
+          )}
           <div className="gv-field">
             <label>Date</label>
             <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
@@ -106,7 +103,10 @@ export default function DailySummaryPage() {
         {daily && families.length === 0 && <p className="gv-muted">Nothing was posted at this branch on {fmtDate(daily.date)}.</p>}
         {families.length > 0 && (
           <>
-<div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', justifyContent: 'flex-end', marginBottom: '0.5rem' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+              <div style={{ flex: '1 1 20rem', minWidth: 0 }}>
+                <RecordPagerBar pager={pager} noun="families" />
+              </div>
               <ListExportButtons
                 title="Daily Summary"
                 pageKey="reports.daily_summary"
@@ -120,7 +120,6 @@ export default function DailySummaryPage() {
                 ]}
               />
             </div>
-            <RecordPagerBar pager={pager} noun="families" />
             <div className="gv-table-wrap">
               <table className="gv-table" style={{ width: '100%' }}>
                 <thead><tr><th>Family</th><th className="gv-num">Documents</th><th className="gv-num">Gold Δ (g)</th><th className="gv-num">Amount Δ (Rs)</th></tr></thead>

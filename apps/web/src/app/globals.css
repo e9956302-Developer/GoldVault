@@ -40,11 +40,11 @@ button, input, select, textarea { font-family: inherit; }
   padding: 1rem;
   box-shadow: 0 1px 2px rgba(31, 36, 48, 0.05);
 }
-.gv-field { display: flex; flex-direction: column; gap: 0.3rem; margin-bottom: 0.85rem; }
-.gv-field label { font-size: 0.85rem; color: var(--gv-muted); font-weight: 500; }
+.gv-field { display: flex; flex-direction: column; gap: 0.15rem; margin-bottom: 0.5rem; }
+.gv-field label { font-size: 0.8rem; line-height: 1.2; color: var(--gv-muted); font-weight: 500; }
 .gv-field input, .gv-field select, .gv-field textarea {
-  padding: 0.5rem 0.65rem; border: 1px solid var(--gv-line); border-radius: var(--gv-radius);
-  font-size: 1rem; width: 100%; background: var(--gv-surface); color: var(--gv-ink);
+  padding: 0.35rem 0.6rem; min-height: 2.25rem; border: 1px solid var(--gv-line); border-radius: var(--gv-radius);
+  font-size: 1rem; line-height: 1.3; width: 100%; background: var(--gv-surface); color: var(--gv-ink);
   transition: border-color 150ms ease, box-shadow 150ms ease;
 }
 .gv-field input:focus, .gv-field select:focus, .gv-field textarea:focus {
@@ -80,7 +80,7 @@ button, input, select, textarea { font-family: inherit; }
   --gv-topbar-h: clamp(2.15rem, 5vh, 2.35rem);
   display: flex; align-items: center; gap: clamp(0.4rem, 1vw, 0.7rem); flex-wrap: wrap;
   background: var(--gv-surface); border-bottom: 1px solid var(--gv-line);
-  padding: 0.4rem 0.9rem 0.4rem 0; position: sticky; top: 0; z-index: 20;
+  padding: 0.28rem 0.9rem 0.28rem 0; position: sticky; top: 0; z-index: 20;
 }
 .gv-header .gv-brand { font-weight: 700; font-size: 1.15rem; color: var(--gv-accent-strong); letter-spacing: 0.01em; flex: none; white-space: nowrap; }
 /* GoldVault icon + name above the menu (owner, 15 Dec 2026): the brand
@@ -96,7 +96,7 @@ button, input, select, textarea { font-family: inherit; }
   transition: flex-basis 220ms ease, width 220ms ease;
 }
 .gv-header-brand-icon {
-  width: clamp(2rem, 3vw, 2.25rem); height: clamp(2rem, 3vw, 2.25rem);
+  width: clamp(1.9rem, 3vw, 2.1rem); height: clamp(1.9rem, 3vw, 2.1rem);
   border-radius: 50%; flex: none; display: block; object-fit: cover;
 }
 .gv-header-brand-name {
@@ -132,7 +132,7 @@ button, input, select, textarea { font-family: inherit; }
   .gv-header-brand .gv-tagline { display: none; }
   .gv-header-roles { display: none; }
 }
-.gv-shell { display: flex; align-items: stretch; min-height: calc(100vh - 3.2rem); }
+.gv-shell { display: flex; align-items: stretch; min-height: calc(100vh - 3rem); }
 /* ——— Interactive sidebar (build-standards Rule 13, owner 10 Dec 2026):
    complete states, accordion groups (Company/Employee) with hover-open
    retained, SaaS Admin flat, collapsible icon rail with tooltips and
@@ -149,9 +149,9 @@ button, input, select, textarea { font-family: inherit; }
 .gv-sidebar {
   flex: 0 0 13.5rem; width: 13.5rem; background: var(--gv-surface);
   border-right: 1px solid var(--gv-line);
-  padding: 0.85rem 0.6rem 0.6rem; display: flex; flex-direction: column;
-  position: sticky; top: 3.2rem; align-self: flex-start;
-  height: calc(100dvh - 3.2rem);
+  padding: 0.55rem 0.6rem 0.45rem; display: flex; flex-direction: column;
+  position: sticky; top: 3rem; align-self: flex-start;
+  height: calc(100dvh - 3rem);
   transition: flex-basis 220ms ease, width 220ms ease;
 }
 .gv-nav-drawer-head { display: none; }
@@ -161,11 +161,11 @@ button, input, select, textarea { font-family: inherit; }
    the same size. Collapsed rail: icon/placeholder only + tooltip. */
 .gv-nav-company {
   flex: none; display: flex; align-items: center; gap: 0.55rem;
-  padding: 0.15rem 0.5rem 0.65rem; margin-bottom: 0.45rem;
+  padding: 0.1rem 0.5rem 0.45rem; margin-bottom: 0.3rem;
   border-bottom: 1px solid var(--gv-line); min-width: 0;
 }
 .gv-company-logo {
-  width: clamp(2.1rem, 4vw, 2.35rem); height: clamp(2.1rem, 4vw, 2.35rem);
+  width: clamp(1.9rem, 4vw, 2.1rem); height: clamp(1.9rem, 4vw, 2.1rem);
   border-radius: 0.6rem; flex: none; display: block; object-fit: cover;
   background: var(--gv-surface-2);
 }
@@ -191,12 +191,12 @@ button, input, select, textarea { font-family: inherit; }
 .gv-nav-drawer-brand .gv-nav-brand-icon { width: 2.3rem; height: 2.3rem; border-radius: 50%; object-fit: cover; display: block; flex: none; }
 .gv-nav-scroll {
   flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden;
-  display: flex; flex-direction: column; gap: 0.35rem;
+  display: flex; flex-direction: column; gap: 0.22rem;
   scrollbar-width: thin;
 }
 .gv-nav-heading {
   display: flex; align-items: center; justify-content: space-between; width: 100%;
-  margin: 0 0 0.2rem; padding: 0.3rem 0.5rem; background: none; border: 0; cursor: pointer;
+  margin: 0 0 0.12rem; padding: 0.22rem 0.5rem; background: none; border: 0; cursor: pointer;
   font-size: 0.72rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
   color: var(--gv-muted); border-radius: var(--gv-radius); text-align: left;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -218,8 +218,8 @@ button, input, select, textarea { font-family: inherit; }
 .gv-nav-links-inner { overflow: hidden; min-height: 0; display: flex; flex-direction: column; }
 .gv-nav-link {
   display: flex; align-items: center; gap: 0.55rem;
-  padding: 0.38rem 0.6rem; border-radius: var(--gv-radius);
-  color: var(--gv-ink); text-decoration: none; font-size: 0.93rem; line-height: 1.3;
+  padding: 0.3rem 0.6rem; border-radius: var(--gv-radius);
+  color: var(--gv-ink); text-decoration: none; font-size: 0.93rem; line-height: 1.25;
   white-space: nowrap; cursor: pointer;
   transition: background 150ms ease;
 }
@@ -232,14 +232,14 @@ button, input, select, textarea { font-family: inherit; }
   outline: 2px solid var(--gv-accent); outline-offset: 1px;
 }
 .gv-sidebar-foot {
-  flex: none; margin-top: 0.5rem; padding-top: 0.5rem;
+  flex: none; margin-top: 0.35rem; padding-top: 0.35rem;
   border-top: 1px solid var(--gv-line);
 }
 .gv-nav-collapse {
   display: flex; align-items: center; gap: 0.55rem; width: 100%;
-  padding: 0.38rem 0.6rem; background: none; border: 0; cursor: pointer;
+  padding: 0.3rem 0.6rem; background: none; border: 0; cursor: pointer;
   border-radius: var(--gv-radius); color: var(--gv-muted);
-  font-size: 0.93rem; line-height: 1.3; text-align: left; white-space: nowrap;
+  font-size: 0.93rem; line-height: 1.25; text-align: left; white-space: nowrap;
   transition: background 150ms ease, color 150ms ease;
 }
 .gv-nav-collapse:hover { background: var(--gv-surface-2); color: var(--gv-ink); }
@@ -260,12 +260,12 @@ button, input, select, textarea { font-family: inherit; }
 .gv-sidebar.is-rail .gv-nav-group + .gv-nav-group {
   border-top: 1px solid var(--gv-line); padding-top: 0.35rem; margin-top: 0.1rem;
 }
-.gv-sidebar.is-rail .gv-nav-link { justify-content: center; padding: 0.45rem 0; }
+.gv-sidebar.is-rail .gv-nav-link { justify-content: center; padding: 0.38rem 0; }
 .gv-sidebar.is-rail .gv-nav-label { display: none; }
-.gv-sidebar.is-rail .gv-nav-collapse { justify-content: center; padding: 0.45rem 0; }
+.gv-sidebar.is-rail .gv-nav-collapse { justify-content: center; padding: 0.38rem 0; }
 .gv-nav-backdrop { display: none; }
 .gv-content { flex: 1 1 auto; min-width: 0; }
-.gv-main { max-width: 76rem; min-width: 0; margin: 0 auto; padding: 1.1rem 1.25rem 2rem; }
+.gv-main { max-width: 92rem; min-width: 0; margin: 0 auto; padding: 0.65rem 1.25rem 1.75rem; }
 @media (max-width: 64rem) {
   .gv-shell { flex-direction: column; }
   .gv-menu-btn { display: inline-flex; margin-left: 0.75rem; }
@@ -285,7 +285,7 @@ button, input, select, textarea { font-family: inherit; }
   .gv-sidebar, .gv-sidebar.is-rail {
     position: fixed; left: 0; top: 0; z-index: 60;
     flex: none; width: min(17rem, 85vw); height: 100dvh;
-    padding: 0.85rem 0.6rem 0.6rem;
+    padding: 0.55rem 0.6rem 0.45rem;
     box-shadow: 0 0 2rem rgba(0, 0, 0, 0.25);
     transform: translateX(-105%); visibility: hidden;
     transition: transform 240ms ease, visibility 240ms;
@@ -295,7 +295,7 @@ button, input, select, textarea { font-family: inherit; }
   .gv-sidebar.is-rail .gv-nav-links { grid-template-rows: 0fr; visibility: hidden; }
   .gv-sidebar.is-rail .gv-nav-links.open { grid-template-rows: 1fr; visibility: visible; }
   .gv-sidebar.is-rail .gv-nav-group + .gv-nav-group { border-top: 0; padding-top: 0; margin-top: 0; }
-  .gv-sidebar.is-rail .gv-nav-link { justify-content: flex-start; padding: 0.38rem 0.6rem; }
+  .gv-sidebar.is-rail .gv-nav-link { justify-content: flex-start; padding: 0.3rem 0.6rem; }
   .gv-sidebar.is-rail .gv-nav-label { display: inline; }
   .gv-sidebar.is-rail .gv-nav-company { justify-content: flex-start; padding-inline: 0.5rem; }
   .gv-sidebar.is-rail .gv-nav-company-text { display: flex; }
@@ -322,8 +322,8 @@ button, input, select, textarea { font-family: inherit; }
 .gv-module { padding: 1rem; transition: border-color 150ms ease, box-shadow 150ms ease; }
 .gv-module:hover { border-color: var(--gv-accent); box-shadow: 0 2px 8px rgba(31, 36, 48, 0.08); }
 .gv-module h3 { margin: 0 0 0.35rem; font-size: 1rem; }
-.gv-table { width: 100%; border-collapse: collapse; font-size: 0.94rem; }
-.gv-table th, .gv-table td { text-align: left; padding: 0.45rem 0.6rem; border-bottom: 1px solid var(--gv-line); vertical-align: top; }
+.gv-table { width: 100%; border-collapse: collapse; font-size: 0.94rem; line-height: 1.3; }
+.gv-table th, .gv-table td { text-align: left; padding: 0.3rem 0.55rem; border-bottom: 1px solid var(--gv-line); vertical-align: top; }
 .gv-table th { color: var(--gv-muted); font-weight: 600; font-size: 0.82rem; text-transform: uppercase; letter-spacing: 0.04em; background: var(--gv-surface-2); }
 .gv-table tbody tr { transition: background 150ms ease; }
 .gv-table tbody tr:hover { background: var(--gv-accent-soft); }
@@ -507,8 +507,8 @@ html[data-gv-mode="light"] .gv-auth-pane .gv-field input:-webkit-autofill {
    classes so the whole app responds at the same widths. */
 .gv-table-wrap { overflow-x: auto; max-width: 100%; }
 .gv-table-wrap .gv-table { min-width: max-content; }
-.gv-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem 1rem; }
-.gv-form-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.75rem 1rem; }
+.gv-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem 0.85rem; }
+.gv-form-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5rem 0.85rem; }
 .gv-form-grid > *, .gv-form-grid-3 > * { min-width: 0; }
 .gv-hero-row { display: flex; gap: 1.25rem; align-items: stretch; }
 .gv-hero-row > * { min-width: 0; }
@@ -519,9 +519,9 @@ html[data-gv-mode="light"] .gv-auth-pane .gv-field input:-webkit-autofill {
 }
 @media (max-width: 48rem) {
   .gv-form-grid, .gv-form-grid-3 { grid-template-columns: minmax(0, 1fr); }
-  .gv-main { padding: 0.9rem 0.75rem 1.5rem; }
+  .gv-main { padding: 0.65rem 0.75rem 1.5rem; }
   .gv-header { flex-wrap: wrap; height: auto; row-gap: 0.35rem; padding-top: 0.45rem; padding-bottom: 0.45rem; }
-  .gv-table th, .gv-table td { padding: 0.4rem 0.45rem; }
+  .gv-table th, .gv-table td { padding: 0.3rem 0.4rem; }
   .gv-hero-row { flex-direction: column; }
   .gv-hero-row > * { flex: none; width: 100%; }
 }
@@ -873,7 +873,7 @@ html { scroll-behavior: smooth; }
 /* ---- Gold Cast refinements (REQ-136) ---- */
 .gv-gc-title-row { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; }
 .gv-gc-title-row .gv-gc-modes { margin-bottom: 0; }
-.gv-gc-strip { font-size: 0.8rem; color: var(--gv-muted); margin: 0.4rem 0 0.9rem; line-height: 1.9; }
+.gv-gc-strip { font-size: 0.8rem; color: var(--gv-muted); margin: 0.25rem 0 0.5rem; line-height: 1.4; }
 .gv-gc-strip kbd { font-family: var(--gv-font-mono); background: var(--gv-surface-2); border: 1px solid var(--gv-line); border-radius: var(--gv-radius); padding: 0.05rem 0.35rem; font-size: 0.78rem; color: var(--gv-ink); }
 .gv-gc-left { background: none; border: 0; padding: 0; display: flex; flex-direction: column; gap: 0.75rem; }
 .gv-gc-card { background: var(--gv-surface); border: 1px solid var(--gv-line); border-radius: var(--gv-radius); padding: 0.75rem 1rem; }
@@ -896,18 +896,15 @@ html { scroll-behavior: smooth; }
 @media (max-width: 36rem) { .gv-gc-balcompact { white-space: normal; } }
 .gv-gc-prevline { font-size: 0.9rem; margin-top: 0.3rem; font-variant-numeric: tabular-nums; }
 .gv-gc-since { font-size: 0.85rem; color: var(--gv-muted); margin-top: 0.3rem; display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
-.gv-gc-since.warn { color: var(--gv-warn); }
 .gv-gc-textbtn { background: none; border: 0; padding: 0; color: var(--gv-accent-strong); font: inherit; font-size: 0.85rem; font-weight: 600; cursor: pointer; text-decoration: underline; }
-.gv-gc-popwrap { position: relative; }
-.gv-gc-popover { position: absolute; z-index: 30; top: 100%; left: 0; margin-top: 0.35rem; min-width: min(22rem, 90vw); background: var(--gv-surface); border: 1px solid var(--gv-line); border-radius: var(--gv-radius); box-shadow: 0 0.5rem 1.5rem rgba(0,0,0,0.12); padding: 0.75rem 1rem; }
 .gv-gc-warnline { display: flex; gap: 0.45rem; align-items: center; color: var(--gv-warn); font-size: 0.92rem; margin: 0.25rem 0 0.75rem; }
 
 /* RecordPager (REQ-151): one bar above every records list — universal
    search, count, page-size select and page navigation. */
-.gv-pager { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; margin: 0.5rem 0; }
+.gv-pager { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; margin: 0.3rem 0; }
 .gv-pager-search {
   flex: 1 1 12rem; max-width: 22rem;
-  padding: 0.5rem 0.65rem; border: 1px solid var(--gv-line);
+  padding: 0.35rem 0.6rem; min-height: 2.25rem; border: 1px solid var(--gv-line);
   border-radius: var(--gv-radius); font-size: 1rem;
   background: var(--gv-surface); color: var(--gv-ink);
 }
@@ -1408,8 +1405,8 @@ html[data-landing-mode="night"] .gv-lp-mode-icon-moon { display: flex; }
   gap: 0.75rem; margin-top: 0.55rem; padding-top: 0.5rem;
   border-top: 1px solid var(--gv-line); padding-bottom: 0.45rem; border-bottom: 1px solid var(--gv-border); }
 .gv-mod-tile-modname { font-size: 1.02rem; font-weight: 700; color: var(--gv-accent-strong); }
-.gv-record-tabs { display: flex; gap: 0.25rem; border-bottom: 1px solid var(--gv-line); margin-bottom: 1rem; }
-.gv-record-tab { appearance: none; background: none; border: 0; border-bottom: 3px solid transparent; margin-bottom: -1px; padding: 0.55rem 0.9rem; font: inherit; font-weight: 600; color: var(--gv-muted); cursor: pointer; }
+.gv-record-tabs { display: flex; gap: 0.25rem; border-bottom: 1px solid var(--gv-line); margin-bottom: 0.6rem; }
+.gv-record-tab { appearance: none; background: none; border: 0; border-bottom: 3px solid transparent; margin-bottom: -1px; padding: 0.38rem 0.85rem; font: inherit; line-height: 1.3; font-weight: 600; color: var(--gv-muted); cursor: pointer; }
 .gv-record-tab:hover { color: var(--gv-ink); }
 .gv-record-tab.is-active { color: var(--gv-accent-strong); border-bottom-color: var(--gv-accent); }
 .gv-mod-bands { display: flex; flex-direction: column; gap: 0.6rem; }
@@ -1475,26 +1472,39 @@ html[data-landing-mode="night"] .gv-lp-mode-icon-moon { display: flex; }
 }
 
 /* ——— Opt-in single-row action column (owner, 16 Dec 2026, Product
-   Categories): a table wrap carrying .gv-actions-single-row puts the
-   last cell's buttons in ONE row (natural label widths, never
-   clipped) instead of the 2-per-row grid — for few-column tables
-   where the row fits. The wrap is the size container: when it gets
-   narrow (small viewport / zoom / Windows scaling) the buttons fall
-   back to the standard 2-per-row grid, odd last spanning full width,
-   so the page itself never scrolls horizontally (Rule 12). ——— */
+   Categories; extended same day to master tables with at most 4 row
+   actions — Parties, Party Types, Counters, Roles, SaaS Admin
+   Companies/Plans/Accounts, Expense Types, plus Products/Categories):
+   a table wrap carrying .gv-actions-single-row puts the last cell's
+   buttons in ONE row (natural label widths, never clipped) instead
+   of the 2-per-row grid. Both renderings are covered: buttons direct
+   in the cell and buttons wrapped in .gv-action-stack. The wrap is
+   the size container with a HIGHER threshold than the original
+   Categories-only 40rem: below 64rem container width (small
+   viewport / zoom / Windows scaling / expanded sidebar on a narrow
+   screen) the buttons fall back to the standard 2-per-row grid, odd
+   last spanning full width, so the action column never squeezes the
+   data columns and the page itself never scrolls horizontally
+   (Rule 12; any residual table overflow stays inside the wrap).
+   Transaction lists (5-6 actions) and >4-action masters keep the
+   2-per-row grid — they never carry this class. ——— */
 .gv-table-wrap.gv-actions-single-row { container-type: inline-size; }
-.gv-table-wrap.gv-actions-single-row .gv-table tbody td:last-child:has(> button) {
+.gv-table-wrap.gv-actions-single-row .gv-table tbody td:last-child:has(> button),
+.gv-table-wrap.gv-actions-single-row .gv-table tbody .gv-action-stack {
   display: flex; flex-wrap: nowrap; gap: 0.25rem; align-items: stretch;
 }
-.gv-table-wrap.gv-actions-single-row .gv-table tbody td:last-child > button {
+.gv-table-wrap.gv-actions-single-row .gv-table tbody td:last-child > button,
+.gv-table-wrap.gv-actions-single-row .gv-table tbody .gv-action-stack > button {
   flex: 0 0 auto;
 }
-@container (max-width: 40rem) {
-  .gv-table-wrap.gv-actions-single-row .gv-table tbody td:last-child:has(> button) {
+@container (max-width: 64rem) {
+  .gv-table-wrap.gv-actions-single-row .gv-table tbody td:last-child:has(> button),
+  .gv-table-wrap.gv-actions-single-row .gv-table tbody .gv-action-stack {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .gv-table-wrap.gv-actions-single-row .gv-table tbody td:last-child > button:last-of-type:nth-of-type(odd) {
+  .gv-table-wrap.gv-actions-single-row .gv-table tbody td:last-child > button:last-of-type:nth-of-type(odd),
+  .gv-table-wrap.gv-actions-single-row .gv-table tbody .gv-action-stack > button:last-of-type:nth-of-type(odd) {
     grid-column: 1 / -1;
   }
 }
@@ -1540,7 +1550,7 @@ html[data-landing-mode="night"] .gv-lp-mode-icon-moon { display: flex; }
 /* ——— SaaS Admin dashboard, dense redesign (owner, 9 Dec 2026) ——— */
 .gv-dash-band-title {
   font-size: 0.8rem; font-weight: 600; letter-spacing: 0.06em;
-  text-transform: uppercase; color: var(--gv-muted); margin-bottom: 0.5rem;
+  text-transform: uppercase; color: var(--gv-muted); margin-bottom: 0.35rem;
 }
 .gv-dash-groups { display: grid; grid-template-columns: 0.95fr 1.6fr 0.95fr; gap: 0.75rem 0; }
 .gv-dash-groups > section { padding: 0 1rem; }
@@ -1549,14 +1559,14 @@ html[data-landing-mode="night"] .gv-lp-mode-icon-moon { display: flex; }
 .gv-dash-groups > section + section { border-left: 1px solid var(--gv-line); }
 .gv-dash-group-title {
   font-size: 0.8rem; font-weight: 600; letter-spacing: 0.06em;
-  text-transform: uppercase; color: var(--gv-muted); margin: 0 0 0.5rem;
+  text-transform: uppercase; color: var(--gv-muted); margin: 0 0 0.35rem;
 }
 .gv-dash-stats {
-  display: grid; gap: 0.5rem 1rem;
+  display: grid; gap: 0.4rem 1rem;
   grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr));
 }
 .gv-dash-stat-label { font-size: 0.78rem; color: var(--gv-muted); }
-.gv-dash-stat-value { font-size: 1.2rem; font-weight: 500; font-variant-numeric: tabular-nums; line-height: 1.25; }
+.gv-dash-stat-value { font-size: 1.2rem; font-weight: 500; font-variant-numeric: tabular-nums; line-height: 1.2; }
 .gv-dash-stat-sub { font-size: 0.8rem; color: var(--gv-muted); }
 .gv-health-bar {
   display: flex; height: 0.85rem; border-radius: 999px; overflow: hidden;
@@ -1571,7 +1581,7 @@ html[data-landing-mode="night"] .gv-lp-mode-icon-moon { display: flex; }
 }
 .gv-attn-row:last-child { border-bottom: 0; }
 .gv-attn-row strong { margin-left: auto; font-variant-numeric: tabular-nums; }
-.gv-table-compact th, .gv-table-compact td { padding-top: 0.35rem; padding-bottom: 0.35rem; }
+.gv-table-compact th, .gv-table-compact td { padding-top: 0.25rem; padding-bottom: 0.25rem; }
 .gv-dash-stats-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .gv-dash-stats-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 @media (max-width: 64rem) {
@@ -1708,26 +1718,26 @@ html[data-gv-mode="dark"] .gv-action-btn:not(.gv-action-btn-confirm):hover:not(:
    filter shortcuts: hover deepens the tint, the applied filter
    (.is-active) carries a ring in the tone colour. ——— */
 .gv-summary-strip {
-  display: flex; flex-wrap: wrap; gap: 0.6rem;
-  margin-bottom: 0.75rem;
+  display: flex; flex-wrap: wrap; gap: 0.5rem;
+  margin-bottom: 0.45rem;
 }
 .gv-summary-card {
   --gv-summary: var(--gv-accent);
   flex: 1 1 9rem; min-width: min(9rem, 100%);
-  display: flex; flex-direction: column; gap: 0.1rem;
+  display: flex; flex-direction: column; gap: 0.05rem;
   background: var(--gv-surface);
   border: 1px solid var(--gv-line);
   border-top: 2px solid var(--gv-summary);
   border-radius: var(--gv-radius);
-  padding: 0.55rem 0.75rem;
+  padding: 0.38rem 0.65rem;
   box-shadow: 0 1px 2px rgba(31, 36, 48, 0.05);
 }
 .gv-summary-label {
   font-size: 0.78rem; font-weight: 600; letter-spacing: 0.02em;
-  color: var(--gv-muted); line-height: 1.25;
+  color: var(--gv-muted); line-height: 1.2;
 }
 .gv-summary-value {
-  font-size: 1.25rem; font-weight: 600; line-height: 1.2;
+  font-size: 1.15rem; font-weight: 600; line-height: 1.15;
   font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
   color: color-mix(in srgb, var(--gv-summary) 80%, black);
 }
@@ -1752,7 +1762,7 @@ html[data-gv-mode="dark"] .gv-summary-value {
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--gv-summary) 35%, transparent);
 }
 .gv-summary-placeholder {
-  display: block; width: 3.5rem; max-width: 100%; height: 1.25rem;
+  display: block; width: 3.5rem; max-width: 100%; height: 1.15rem;
   border-radius: var(--gv-radius); background: var(--gv-surface-2);
   animation: gv-summary-pulse 1.2s ease-in-out infinite;
 }
@@ -1777,7 +1787,7 @@ html[data-gv-mode="dark"] .gv-summary-value {
    the page tabs — F2 New/Save · F8 Search · Enter Next field · Esc
    Close/Clear, applicable keys only. Owner-ordered exception to the
    clean-forms rule, this line only. Wraps within page width. */
-.gv-guide-line { font-size: 0.8rem; color: var(--gv-muted); margin: 0 0 0.75rem; line-height: 1.9; overflow-wrap: anywhere; }
+.gv-guide-line { font-size: 0.8rem; color: var(--gv-muted); margin: 0 0 0.4rem; line-height: 1.4; overflow-wrap: anywhere; }
 .gv-guide-line kbd { font-family: var(--gv-font-mono); background: var(--gv-surface-2); border: 1px solid var(--gv-line); border-radius: var(--gv-radius); padding: 0.05rem 0.35rem; font-size: 0.78rem; color: var(--gv-ink); white-space: nowrap; }
 
 /* ——— User identity + profile menu (owner, 15 Dec 2026): name and
@@ -1798,7 +1808,7 @@ html[data-gv-mode="dark"] .gv-summary-value {
 .gv-avatar-lg { width: 2.9rem; height: 2.9rem; font-size: 1.02rem; }
 .gv-nav-identity {
   display: flex; align-items: center; gap: 0.6rem; width: 100%;
-  padding: 0.5rem 0.55rem; margin-bottom: 0.35rem;
+  padding: 0.38rem 0.55rem; margin-bottom: 0.25rem;
   background: none; border: 1px solid transparent; border-radius: calc(var(--gv-radius) * 1.6);
   cursor: pointer; text-align: left; color: var(--gv-ink); min-width: 0;
   transition: background 150ms ease, border-color 150ms ease;
@@ -2111,4 +2121,79 @@ td .gv-num-error { white-space: normal; }
 }
 @media print {
   .gv-vault-wheel, .gv-wait-state, .gv-wait-overlay { display: none !important; }
+}
+
+/* ——— Compact pass (owner-approved space-saving, 16 Dec 2026: items
+   A1/A2/A3/A8/A9/A10 + B12/B13 of the space-saving inspection).
+   Most values live at their original rules above; this block carries
+   only what must override inline styles in shared components/pages
+   this lane does not own (ActionButton padding, dialog chrome,
+   dashboard box internals — hence the scoped !important) plus the
+   coarse-pointer guard. Relative sizing only; no horizontal page
+   scroll (Rule 12). ——— */
+/* A1: duplicate Existing/section <h3> heading row (UA margins made it
+   ~58px). Inline-margin headings keep their margin; size/leading
+   still compact. Landing/auth headings are outside .gv-main. */
+.gv-main h3 { margin: 0 0 0.4rem; font-size: 1.02rem; line-height: 1.3; }
+/* A2: grid gap already spaces field rows — drop the field margin
+   inside the shared form grids so rows are not double-spaced.
+   Inline-style grids keep the margin: most use row-gap 0 and rely
+   on it for row spacing (pitch is the same 3.86rem either way). */
+.gv-form-grid > .gv-field, .gv-form-grid-3 > .gv-field { margin-bottom: 0; }
+/* A3: action buttons 0.38rem -> 0.25rem block padding with a hard
+   28px (1.75rem) target floor — never lower. Applies in table rows
+   and pop-up footers alike (same component). */
+.gv-action-btn { padding: 0.25rem 0.55rem !important; min-height: 1.75rem; }
+.gv-table tbody td:last-child > button,
+.gv-table tbody .gv-action-stack > button { min-height: 1.75rem; }
+/* A1: pager/export row buttons match the trimmed search field. */
+.gv-pager .gv-btn-secondary, .gv-pager .gv-btn-primary,
+.gv-list-export .gv-btn-secondary, .gv-list-export .gv-action-btn {
+  padding-block: 0.3rem; min-height: 2rem;
+}
+/* A8: dashboard 3 boxes (company page Box, inline styles): tighter
+   padding, value line-height 1.45 -> 1.2, asset split lines tighter.
+   Gold/Amount split and figures untouched. */
+.gv-main section.gv-card[aria-label="Net Business Position"],
+.gv-main section.gv-card[aria-label="Assets"],
+.gv-main section.gv-card[aria-label="Liabilities"] { padding: 0.65rem 0.25rem !important; }
+.gv-main section.gv-card[aria-label="Net Business Position"] > h4,
+.gv-main section.gv-card[aria-label="Assets"] > h4,
+.gv-main section.gv-card[aria-label="Liabilities"] > h4 { margin-bottom: 0.35rem !important; line-height: 1.3; }
+.gv-main section.gv-card[aria-label="Net Business Position"] > div > div,
+.gv-main section.gv-card[aria-label="Assets"] > div > div,
+.gv-main section.gv-card[aria-label="Liabilities"] > div > div { padding-block: 0.15rem !important; }
+.gv-main section.gv-card[aria-label="Net Business Position"] > div > div > div,
+.gv-main section.gv-card[aria-label="Assets"] > div > div > div,
+.gv-main section.gv-card[aria-label="Liabilities"] > div > div > div { line-height: 1.2; }
+.gv-main section.gv-card[aria-label="Assets"] > div:last-child { margin-top: 0.35rem !important; }
+.gv-main section.gv-card[aria-label="Assets"] > div:last-child > div > div { padding-block: 0.22rem !important; line-height: 1.3; }
+/* A9: pop-up chrome. Confirm/save-confirm dialogs carry a direct
+   <h3>; Details carries .gv-details-shell; print pop-up excluded.
+   Centred pop-ups, single-row right-aligned footers and Enter/Esc
+   behaviour untouched. */
+[role="dialog"][aria-modal="true"]:has(> h3) { padding: 0.8rem 1rem 0.9rem !important; }
+[role="dialog"][aria-modal="true"]:has(> h3) > h3 { margin-bottom: 0.4rem !important; line-height: 1.25; }
+[role="dialog"][aria-modal="true"]:has(> h3) > p { margin-bottom: 0.55rem !important; }
+[role="dialog"][aria-modal="true"]:has(> h3) > div[style*="display: grid"] {
+  gap: 0.15rem 0.85rem !important; margin-bottom: 0.6rem !important; line-height: 1.3;
+}
+[role="dialog"][aria-modal="true"]:has(> .gv-details-shell) > div:first-child { padding: 0.65rem 1rem 0.5rem !important; }
+[role="dialog"][aria-modal="true"] > .gv-details-shell { padding: 0.65rem 1rem !important; }
+[role="dialog"][aria-modal="true"] > .gv-dialog-actions { padding: 0.6rem 1rem 0.7rem !important; }
+/* Touch guard: coarse pointers keep comfortable targets — fields,
+   tabs, pager and action buttons grow back; the compact density is
+   for fine pointers (mouse/trackpad) only. */
+@media (pointer: coarse) {
+  .gv-field input, .gv-field select, .gv-pager-search {
+    min-height: 2.75rem; padding-block: 0.5rem;
+  }
+  .gv-action-btn,
+  .gv-table tbody td:last-child > button,
+  .gv-table tbody .gv-action-stack > button { min-height: 2.75rem; }
+  .gv-record-tab { padding-block: 0.55rem; }
+  .gv-pager .gv-btn-secondary, .gv-pager .gv-btn-primary,
+  .gv-list-export .gv-btn-secondary { min-height: 2.75rem; }
+  .gv-nav-link, .gv-nav-collapse { padding-block: 0.5rem; }
+  .gv-summary-card-btn { min-height: 2.75rem; }
 }

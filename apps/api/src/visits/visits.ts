@@ -20,7 +20,7 @@ export interface VisitFamily {
 
 export const VISIT_FAMILIES: Record<string, VisitFamily> = {
   gold_cast_documents: { docType: 'gold_cast', label: 'Gold Cast', counterSession: true },
-  gold_cast_jewellery_documents: { docType: 'gold_cast_jewellery', label: 'Gold Cast Jewellery', counterSession: true },
+  gold_cast_jewellery_documents: { docType: 'gold_cast_jewellery', label: 'Wholesale', counterSession: true },
   jewellery_order_documents: { docType: 'jewellery_order', label: 'Jewellery Order', counterSession: true },
   jewellery_receive_documents: { docType: 'jewellery_receive', label: 'Jewellery Receive', counterSession: true },
   gold_cash_documents: { docType: 'gold_cash', label: 'Gold/Cash', counterSession: true },

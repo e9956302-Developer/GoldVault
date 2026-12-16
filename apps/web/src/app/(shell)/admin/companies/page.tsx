@@ -711,7 +711,7 @@ export default function AdminCompaniesPage() {
               ]}
             />
           </div>
-          <div className="gv-table-wrap">
+          <div className="gv-table-wrap gv-actions-single-row">
             <table className="gv-table" style={{ width: '100%' }}>
               <thead>
                 <tr><th>Company</th><th>Status</th><th className="gv-num">Branches</th><th>Created</th><th>Action</th></tr>

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { WaitState } from '@/components/vault-wheel';
 import {
-  NO_BRANCH_MESSAGE, assignedBranchesOf, branchLabel, isManagementAccount,
+  NO_BRANCH_MESSAGE, isManagementAccount,
   singleBranchIdOf, type MeBranchInfo,
 } from '@/lib/assigned-branch';
 
@@ -150,10 +150,10 @@ const PERIODS: [Period, string][] = [
 export default function CompanyDashboardPage() {
   const [branches, setBranches] = useState<Branch[]>([]);
   // Single-branch employee (owner ruling, 16 Dec 2026): branch staff see
-  // their own branch only, with no branch picker; Company Admin/Owner
+  // their own branch only, with no branch picker or branch label
+  // (branch name lives in the side menu); Company Admin/Owner
   // keeps one/many/all branch selection. null until /auth/me answers.
   const [isManagement, setIsManagement] = useState<boolean | null>(null);
-  const [ownBranch, setOwnBranch] = useState<{ id: string; name: string; code?: string | null } | null>(null);
   const [noBranch, setNoBranch] = useState(false);
   const [selected, setSelected] = useState<string[] | 'all'>('all');
   const [period, setPeriod] = useState<Period>('today');
@@ -181,9 +181,6 @@ export default function CompanyDashboardPage() {
         setIsManagement(management);
         if (!management) {
           const ownId = singleBranchIdOf(me as MeBranchInfo | null);
-          const assigned = assignedBranchesOf(me as MeBranchInfo | null).find((b) => b.id === ownId);
-          const profileBranch = profile.branches.find((b) => b.id === ownId);
-          setOwnBranch(ownId ? (profileBranch ?? assigned ?? { id: ownId, name: '', code: null }) : null);
           setNoBranch(!ownId);
           setSelected(ownId ? [ownId] : []);
         }
@@ -318,11 +315,6 @@ export default function CompanyDashboardPage() {
             </label>
           ))}
         </div>
-        ) : isManagement === false && ownBranch ? (
-          <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', marginLeft: 'auto' }}>
-            <span className="gv-muted" style={{ fontSize: '0.85rem', fontWeight: 500 }}>Branch</span>
-            <strong>{branchLabel(ownBranch)}</strong>
-          </div>
         ) : null}
       </div>
 

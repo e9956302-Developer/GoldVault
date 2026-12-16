@@ -149,8 +149,8 @@ await evaluate(`localStorage.setItem('gv-token', 'mock-token'); localStorage.set
 persona = 'manager';
 await goto('/gold-cast');
 let fields = await branchFields();
-check('manager gold-cast: branch is read-only Main label, no selector',
-  fields.length >= 1 && fields.every((f) => f.readOnly) && fields[0].value === 'MB-001 - Main Branch',
+check('manager gold-cast: no branch label or selector on page',
+  fields.length === 0,
   JSON.stringify(fields));
 check('manager gold-cast: no Second Branch option anywhere',
   !(await bodyText()).includes('SB-002'));
@@ -159,8 +159,8 @@ await shot('manager-gold-cast');
 // Manager: Gold/Cash Receive
 await goto('/gold-cash/receive');
 fields = await branchFields();
-check('manager gold-cash receive: branch read-only Main label',
-  fields.length >= 1 && fields.every((f) => f.readOnly) && fields[0].value === 'MB-001 - Main Branch',
+check('manager gold-cash receive: no branch label or selector on page',
+  fields.length === 0,
   JSON.stringify(fields));
 await shot('manager-gold-cash-receive');
 
@@ -168,8 +168,8 @@ await shot('manager-gold-cash-receive');
 seen.length = 0;
 await goto('/company');
 let text = await bodyText();
-check('manager dashboard: own branch label, no All branches picker',
-  text.includes('MB-001 - Main Branch') && !text.includes('All branches'));
+check('manager dashboard: no branch label on page (menu only), no All branches picker',
+  !text.includes('MB-001 - Main Branch') && !text.includes('All branches'));
 check('manager dashboard: summary requested for own branch only',
   seen.some((s) => s.includes('/dashboard/business-summary') && s.includes('branchIds=branch-main')),
   seen.filter((s) => s.includes('dashboard')).join(' | '));
@@ -178,8 +178,8 @@ await shot('manager-dashboard');
 // Manager: stock report
 await goto('/reports/stock');
 fields = await branchFields();
-check('manager stock report: branch read-only Main label',
-  fields.length >= 1 && fields.every((f) => f.readOnly) && fields[0].value === 'MB-001 - Main Branch',
+check('manager stock report: no branch label or selector on page',
+  fields.length === 0,
   JSON.stringify(fields));
 await shot('manager-stock-report');
 

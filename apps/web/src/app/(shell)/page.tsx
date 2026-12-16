@@ -303,7 +303,7 @@ const MATRIX: { group: string; rows: { name: string; cells: [Cell, Cell, Cell, C
     rows: [
       { name: 'Gold/Cash Receive & Payment', cells: [true, true, true, true] },
       { name: 'Gold Cast', cells: [true, false, true, true] },
-      { name: 'Gold Cast Jewellery', cells: [false, true, true, true] },
+      { name: 'Wholesale', cells: [false, true, true, true] },
       { name: 'Jewellery Order', cells: [false, true, true, true] },
       { name: 'Jewellery Receive', cells: [true, true, true, true] },
       { name: 'Melting & Refining', cells: [false, false, true, true] },
@@ -664,7 +664,7 @@ function ShotPanel({ label, rows }: { label: string; rows: [string, string][] })
 // in-picture animation; arrows and drag still step the track.
 const MODULE_CARDS: { title: string; bullets: string[] }[] = [
   { title: 'Counter & Sales', bullets: ['Tag sales — a tag never sells twice', 'Multiple counters per branch', 'Old Gold Purchase'] },
-  { title: 'Gold Work', bullets: ['Gold/Cash Receive & Payment', 'Gold Cast and Gold Cast Jewellery', 'Jewellery Orders, Melting & Refining'] },
+  { title: 'Gold Work', bullets: ['Gold/Cash Receive & Payment', 'Gold Cast and Wholesale', 'Jewellery Orders, Melting & Refining'] },
   { title: 'Workshop & Repairs', bullets: ['Karigar job cards, partial returns', 'Wastage settled by authorised decision', 'Repair jobs with intake photo'] },
   { title: 'Parties & Stock', bullets: ['One Party — customer, supplier, refiner', 'Dual gold + cash balances', 'Tagged stock and branch transfers'] },
   { title: 'People', bullets: ['Employees and attendance', 'Advances and bonuses', 'Monthly payroll'] },
