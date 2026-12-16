@@ -48,7 +48,7 @@ describe('CRM tenant isolation', () => {
   it('send selects the template and party only inside the caller company', async () => {
     const db = fakeDb((sql) => {
       if (sql.includes('FROM companies')) return [{ name: 'Own Jewellers' }];
-      if (sql.includes('FROM parties')) return [{ id: 'party-1', name: 'Own Party', mobile: '0300', gold_balance: 0, amount_balance: 0 }];
+      if (sql.includes('FROM parties')) return [{ id: 'party-1', name: 'Own Party', mobile: '0300-1234567', gold_balance: 0, amount_balance: 0 }];
       if (sql.includes('FROM crm_templates')) return [{ body: 'Hello' }];
       if (sql.startsWith('INSERT INTO message_log')) return [{ id: 'msg-1' }];
       return [];

@@ -1,5 +1,6 @@
 'use client';
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
+import { ContactInput } from '@/components/contact-input';
 import { api } from '@/lib/api';
 import { focusField, formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
 import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
@@ -334,7 +335,7 @@ export default function PartiesPage() {
       <>
         {!showDeleted && (
           <>
-            <ActionButton action="edit" onClick={() => edit(p)}>
+            <ActionButton action="edit" pageKey="party_accounts" onClick={() => edit(p)}>
               
               Edit
             </ActionButton>
@@ -349,7 +350,7 @@ export default function PartiesPage() {
           </>
         )}
         {showDeleted && (
-          <ActionButton action="restore" disabled={busy} onClick={() => setRestoring(p)}>
+          <ActionButton action="restore" pageKey="party_accounts" disabled={busy} onClick={() => setRestoring(p)}>
             
             Restore
           </ActionButton>
@@ -434,8 +435,8 @@ export default function PartiesPage() {
         <form onSubmit={save} onKeyDown={formEnterChain} data-enter-chain>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(15rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field"><label>Name</label><input ref={nameRef} required value={form.name} onChange={(e) => set('name', e.target.value)} /></div>
-            <div className="gv-field"><label>Mobile</label><input value={form.mobile} onChange={(e) => set('mobile', e.target.value)} /></div>
-            <div className="gv-field"><label>CNIC</label><input value={form.cnic} onChange={(e) => set('cnic', e.target.value)} /></div>
+            <div className="gv-field"><label>Mobile</label><ContactInput kind="mobile" label="Mobile" value={form.mobile} onChange={(e) => set('mobile', e.target.value)} /></div>
+            <div className="gv-field"><label>CNIC</label><ContactInput kind="cnic" label="CNIC" value={form.cnic} onChange={(e) => set('cnic', e.target.value)} /></div>
             <div className="gv-field"><label>Address</label><input value={form.address} onChange={(e) => set('address', e.target.value)} /></div>
           </div>
           {partyTypesError && (

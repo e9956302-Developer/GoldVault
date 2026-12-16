@@ -1,5 +1,7 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
+import { ContactInput } from '@/components/contact-input';
+import { contactFieldErrors } from '@/lib/contact';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { ListExportButtons } from '@/components/list-export-buttons';
@@ -254,6 +256,7 @@ export default function CrmPage() {
 
   async function sendSummary() {
     if (sumBranchInvalid) { setError('Select a branch from the list.'); return; }
+    { const errs = contactFieldErrors(); if (errs.length) { setError(errs.join(' ')); return; } }
     if (!summary) return;
     setSumBusy(true); setError('');
     try {
@@ -820,7 +823,7 @@ export default function CrmPage() {
             <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'end', flexWrap: 'wrap' }}>
               <div className="gv-field" style={{ marginBottom: 0, flex: '1 1 14rem', maxWidth: '20rem' }}>
                 <label>Send to (mobile / email)</label>
-                <input value={sumRecipient} onChange={(e) => setSumRecipient(e.target.value)} placeholder="e.g. 0300 1234567" />
+                <ContactInput kind="recipient" label="Send to" value={sumRecipient} onChange={(e) => setSumRecipient(e.target.value)} />
               </div>
               <div className="gv-field" style={{ marginBottom: 0, width: '10rem' }}>
                 <label>Channel</label>

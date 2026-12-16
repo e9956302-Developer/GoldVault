@@ -47,6 +47,16 @@ export const DELETED_ENTITIES: Record<string, DeletedEntityDef> = {
     labelSql: "CASE WHEN t.login_email IS NOT NULL THEN t.full_name || ' <' || t.login_email || '>' ELSE t.full_name END",
     companyScoped: true,
   },
+  // Full-audit Lane C: the remaining soft-deletable MASTER records were
+  // missing, so "Total deleted" understated the true total and these
+  // records had no SaaS-side restore path. Transaction documents stay
+  // out (paired Return is their correction path).
+  party_types: { table: 'party_types', labelSql: "t.name || ' (' || t.code || ')'", companyScoped: true },
+  expense_types: { table: 'expense_types', labelSql: 't.name', companyScoped: true },
+  roles: { table: 'roles', labelSql: 't.name', companyScoped: true },
+  stock_items: { table: 'stock_items', labelSql: "t.tag_no || ' (' || t.status || ')'", companyScoped: true },
+  print_templates: { table: 'print_templates', labelSql: "t.name || ' (' || t.doc_type || ')'", companyScoped: true },
+  trial_requests: { table: 'trial_requests', labelSql: "t.shop_name || ' <' || t.email || '>'", companyScoped: false },
 };
 
 @Injectable()

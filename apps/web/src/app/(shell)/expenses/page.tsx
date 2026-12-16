@@ -157,6 +157,7 @@ export default function ExpensesPage() {
   const [showDeletedTypes, setShowDeletedTypes] = useState(false);
   const [renamingType, setRenamingType] = useState<string | null>(null);
   const [renameTypeText, setRenameTypeText] = useState('');
+  const [pendingRenameType, setPendingRenameType] = useState<{ id: string; from: string; to: string } | null>(null);
   const [deletingType, setDeletingType] = useState<string | null>(null);
   const [detailsTypeId, setDetailsTypeId] = useState<string | null>(null);
   const [typeReason, setTypeReason] = useState('');
@@ -896,7 +897,7 @@ export default function ExpensesPage() {
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem', marginTop: '0.5rem' }}>
             <div className="gv-field">
               <label>Return date</label>
-              <input type="date" value={returnDate} onChange={(e) => setReturnDate(e.target.value)} />
+              <input type="date" required value={returnDate} onChange={(e) => setReturnDate(e.target.value)} />
             </div>
             <div className="gv-field">
               <label>Refund into — counter session</label>
@@ -992,7 +993,10 @@ export default function ExpensesPage() {
                             />
                           ) : renamingType === t.id ? (
                             <ActionStack>
-                              <ActionButton action="confirm" disabled={busy} onClick={() => void renameType(t.id)}>
+                              <ActionButton action="confirm" disabled={busy} onClick={() => {
+                                if (!renameTypeText.trim()) { fail('Enter the expense type name.'); return; }
+                                setPendingRenameType({ id: t.id, from: t.name, to: renameTypeText.trim() });
+                              }}>
                                 
                                 Save
                               </ActionButton>
@@ -1148,6 +1152,18 @@ export default function ExpensesPage() {
           busy={busy}
           onConfirm={() => void (async () => { await restore(restoreConfirm.id); setRestoreConfirm(null); })()}
           onCancel={() => setRestoreConfirm(null)}
+        />
+      )}
+
+      {pendingRenameType && (
+        <ConfirmAction
+          title="Save expense type name?"
+          impact={`${pendingRenameType.from} becomes “${pendingRenameType.to}”.`}
+          confirmLabel="Save"
+          busyLabel="Saving…"
+          busy={busy}
+          onConfirm={() => { const id = pendingRenameType.id; setPendingRenameType(null); void renameType(id); }}
+          onCancel={() => setPendingRenameType(null)}
         />
       )}
 

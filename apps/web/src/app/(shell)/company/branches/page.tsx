@@ -1,5 +1,6 @@
 'use client';
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
+import { ContactInput } from '@/components/contact-input';
 import { api } from '@/lib/api';
 import { formEnterChain } from '@/components/use-page-shortcuts';
 import { ShortcutGuide } from '../page-shortcuts';
@@ -89,6 +90,7 @@ export default function CompanyBranchesPage() {
   const [currentRates, setCurrentRates] = useState<Record<string, RateEntry | null>>({});
   const [rateFormBranch, setRateFormBranch] = useState<string | null>(null);
   const [rateInput, setRateInput] = useState('');
+  const [pendingRate, setPendingRate] = useState<{ id: string; name: string; rate: string } | null>(null);
   const [historyBranch, setHistoryBranch] = useState<Branch | null>(null);
   const [historyRows, setHistoryRows] = useState<RateEntry[] | null>(null);
   const [histFrom, setHistFrom] = useState('');
@@ -278,11 +280,11 @@ export default function CompanyBranchesPage() {
           </div>
           <div className="gv-field" style={{ marginBottom: 0 }}>
             <label>Phone</label>
-            <input type="tel" value={form.phone} onChange={(e) => setForm((f) => ({ ...f, phone: e.target.value }))} placeholder="e.g. 0300 1234567" />
+            <ContactInput kind="phone" label="Phone" value={form.phone} onChange={(e) => setForm((f) => ({ ...f, phone: e.target.value }))} />
           </div>
           <div className="gv-field" style={{ marginBottom: 0 }}>
             <label>Email</label>
-            <input type="email" value={form.email} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))} placeholder="e.g. branch@example.com" />
+            <ContactInput kind="email" label="Email" value={form.email} onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))} />
           </div>
           <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>{busy ? <><VaultWheel size="sm" /> Saving…</> : 'Save changes'}</button>
           <button type="button" className="gv-btn-secondary" onClick={cancelEdit}>Cancel edit</button>
@@ -383,7 +385,11 @@ export default function CompanyBranchesPage() {
                     <div style={{ minWidth: 'min(14rem, 70vw)', whiteSpace: 'normal' }}>
                       <NumericInput kind="rate" label="New gold rate (Rs per gram)" autoFocus aria-label={`New gold rate for ${b.name}, rupees per gram`} placeholder="Rs per gram" value={rateInput} onChange={(e) => setRateInput(e.target.value)} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%', marginBottom: '0.45rem' }} />
                       <ActionStack>
-                        <ActionButton action="confirm" disabled={busy} onClick={() => void saveRate(b.id)}>
+                        <ActionButton action="confirm" disabled={busy} onClick={() => {
+                          const numErrs = numericFieldErrors(); if (numErrs.length) { setError(numErrs.join(' ')); return; }
+                          if (!rateInput.trim() || Number(rateInput) <= 0) { setError('Gold rate must be greater than 0.'); return; }
+                          setPendingRate({ id: b.id, name: b.name, rate: rateInput.trim() });
+                        }}>
                           
                           {busy ? <><VaultWheel size="sm" /> Saving…</> : 'Save rate'}
                         </ActionButton>
@@ -499,6 +505,17 @@ export default function CompanyBranchesPage() {
       )}
       </>
 
+      {pendingRate && (
+        <ConfirmAction
+          title="Save gold rate?"
+          impact={`${pendingRate.name} gold rate becomes Rs ${fmtRs(pendingRate.rate)} per gram.`}
+          confirmLabel="Save rate"
+          busyLabel="Saving…"
+          busy={busy}
+          onConfirm={() => { const id = pendingRate.id; setPendingRate(null); void saveRate(id); }}
+          onCancel={() => setPendingRate(null)}
+        />
+      )}
       {confirmToggle && (
         <ConfirmAction
           title={confirmToggle.is_active ? 'Deactivate branch' : 'Activate branch'}

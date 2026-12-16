@@ -4,6 +4,7 @@ import { AuditService } from '../audit/audit.service';
 import { AuthedUser } from '../auth/auth.types';
 import { ModulesService } from '../modules/modules.service';
 import { NotificationsService, NotificationRow } from '../notifications/notifications.service';
+import { normalizeEmail, normalizePkMobile, normalizePkPhone } from '../common/validate';
 
 export interface TrialRequestDto {
   fullName: string;
@@ -17,8 +18,6 @@ export interface TrialRequestDto {
   notes?: string;
 }
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const PHONE_RE = /^[+\d][\d\s-]{6,19}$/;
 const STATUSES = ['new', 'contacted', 'converted', 'dismissed'] as const;
 
 /**
@@ -45,14 +44,14 @@ export class TrialRequestsService {
   async create(dto: TrialRequestDto) {
     const fullName = (dto.fullName ?? '').trim();
     const shopName = (dto.shopName ?? '').trim();
-    const email = (dto.email ?? '').trim().toLowerCase();
-    const phone = (dto.phone ?? '').trim();
-    const whatsapp = (dto.whatsapp ?? '').trim();
+    const email = normalizeEmail(dto.email ?? '');
+    const phone = normalizePkPhone(dto.phone ?? '');
+    const whatsapp = normalizePkMobile(dto.whatsapp ?? '');
     if (fullName.length < 2) throw new BadRequestException('fullName: enter your full name');
     if (shopName.length < 2) throw new BadRequestException('shopName: enter your shop or company name');
-    if (!EMAIL_RE.test(email)) throw new BadRequestException('email: enter a valid email address');
-    if (!PHONE_RE.test(phone)) throw new BadRequestException('phone: enter a valid phone number');
-    if (!PHONE_RE.test(whatsapp)) throw new BadRequestException('whatsapp: enter a valid WhatsApp number');
+    if (!email) throw new BadRequestException('Email must be a valid email address, e.g. name@example.com');
+    if (!phone) throw new BadRequestException('Phone must be a mobile like 0300-1234567 or a landline like 042-3578123');
+    if (!whatsapp) throw new BadRequestException('WhatsApp must be a mobile number in the form 0300-1234567');
     if (dto.branchesWanted !== undefined && dto.branchesWanted !== null) {
       if (!Number.isInteger(dto.branchesWanted) || dto.branchesWanted < 1 || dto.branchesWanted > 1000) {
         throw new BadRequestException('branchesWanted: must be a whole number between 1 and 1000');
@@ -73,6 +72,12 @@ export class TrialRequestsService {
         ],
       );
       const row = res.rows[0];
+      // Audit (full-audit Lane C): every trial-request mutation is
+      // logged in its own transaction; only convert was before.
+      await this.audit.log(client, {
+        companyId: null, entityTable: 'trial_requests', entityId: row.id,
+        action: 'create', newValue: `${shopName} (${email})`,
+      });
       noteRows = await this.notifications.notify(client, 'trial_request_received', {
         title: 'Trial request received',
         body: [shopName, city, dto.branchesWanted ? `${dto.branchesWanted} branch(es)` : null]
@@ -130,38 +135,60 @@ export class TrialRequestsService {
     if (dto.status && !(STATUSES as readonly string[]).includes(dto.status)) {
       throw new BadRequestException(`status: must be one of ${STATUSES.join(', ')}`);
     }
-    const rows = await this.db.platformQuery(
-      `UPDATE trial_requests
-          SET status = COALESCE($2, status), notes = COALESCE($3, notes), updated_at = now()
-        WHERE id = $1 AND deleted_at IS NULL
-        RETURNING id, status`,
-      [id, dto.status ?? null, dto.notes ?? null],
-    );
-    if (!rows[0]) throw new NotFoundException('Trial request not found');
-    return rows[0];
+    return this.db.withTransaction(async (client) => {
+      const before = await client.query(
+        'SELECT status, notes FROM trial_requests WHERE id = $1 AND deleted_at IS NULL FOR UPDATE', [id]);
+      if (!before.rows[0]) throw new NotFoundException('Trial request not found');
+      const res = await client.query(
+        `UPDATE trial_requests
+            SET status = COALESCE($2, status), notes = COALESCE($3, notes), updated_at = now()
+          WHERE id = $1 AND deleted_at IS NULL
+          RETURNING id, status, notes`,
+        [id, dto.status ?? null, dto.notes ?? null],
+      );
+      await this.audit.logDiff(client, {
+        companyId: null, employeeId: user.employeeId, sessionId: user.sessionId,
+        deviceId: user.deviceId, entityTable: 'trial_requests', entityId: id,
+      }, before.rows[0], res.rows[0], ['status', 'notes']);
+      return { id: res.rows[0].id, status: res.rows[0].status };
+    });
   }
 
   async remove(user: AuthedUser, id: string, reason: string) {
     this.requirePlatform(user);
     if (!reason || reason.trim().length < 3) throw new BadRequestException('reason: give a reason (min 3 characters)');
-    const rows = await this.db.platformQuery(
-      `UPDATE trial_requests SET deleted_at = now(), deleted_by = $2, delete_reason = $3, updated_at = now()
-        WHERE id = $1 AND deleted_at IS NULL RETURNING id`,
-      [id, user.employeeId, reason.trim()],
-    );
-    if (!rows[0]) throw new NotFoundException('Trial request not found');
-    return { id, deleted: true };
+    return this.db.withTransaction(async (client) => {
+      const res = await client.query(
+        `UPDATE trial_requests SET deleted_at = now(), deleted_by = $2, delete_reason = $3, updated_at = now()
+          WHERE id = $1 AND deleted_at IS NULL RETURNING id`,
+        [id, user.employeeId, reason.trim()],
+      );
+      if (!res.rows[0]) throw new NotFoundException('Trial request not found');
+      await this.audit.log(client, {
+        companyId: null, employeeId: user.employeeId, sessionId: user.sessionId,
+        deviceId: user.deviceId, entityTable: 'trial_requests', entityId: id,
+        action: 'delete', reason: reason.trim(),
+      });
+      return { id, deleted: true };
+    });
   }
 
   async restore(user: AuthedUser, id: string) {
     this.requirePlatform(user);
-    const rows = await this.db.platformQuery(
-      `UPDATE trial_requests SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL, updated_at = now()
-        WHERE id = $1 AND deleted_at IS NOT NULL RETURNING id`,
-      [id],
-    );
-    if (!rows[0]) throw new NotFoundException('Deleted trial request not found');
-    return { id, restored: true };
+    return this.db.withTransaction(async (client) => {
+      const res = await client.query(
+        `UPDATE trial_requests SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL, updated_at = now()
+          WHERE id = $1 AND deleted_at IS NOT NULL RETURNING id`,
+        [id],
+      );
+      if (!res.rows[0]) throw new NotFoundException('Deleted trial request not found');
+      await this.audit.log(client, {
+        companyId: null, employeeId: user.employeeId, sessionId: user.sessionId,
+        deviceId: user.deviceId, entityTable: 'trial_requests', entityId: id,
+        action: 'restore',
+      });
+      return { id, restored: true };
+    });
   }
 
   /**

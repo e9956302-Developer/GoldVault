@@ -799,7 +799,7 @@ export default function GoldConversionsPage() {
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem', marginTop: '0.5rem' }}>
             <div className="gv-field">
               <label>Return date</label>
-              <input type="date" value={returnDate} onChange={(e) => setReturnDate(e.target.value)} />
+              <input type="date" required value={returnDate} onChange={(e) => setReturnDate(e.target.value)} />
             </div>
             <div className="gv-field">
               <label>Narration</label>
@@ -807,7 +807,7 @@ export default function GoldConversionsPage() {
             </div>
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
-            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={() => { if (!returnDate) { fail('Choose the return date.'); return; } setReturnConfirm(true); }}>{busy ? <><VaultWheel size="sm" /> Posting return…</> : 'Post the Return'}</button>
+            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={() => { if (!returnDate) { fail('Choose the return date.'); return; } setReturnConfirm(true); }}>{busy ? <><VaultWheel size="sm" /> Posting return…</> : 'Confirm — post the Return'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => { setReturnFor(null); setReturnConfirm(false); }}>Cancel</button>
           </div>
         </div>

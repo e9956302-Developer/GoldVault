@@ -120,12 +120,17 @@ export function numericTypingError(next: string, opts: NumericOptions = {}): str
  */
 export function numericFieldErrors(): string[] {
   if (typeof document === 'undefined') return [];
-  const inputs = [...document.querySelectorAll<HTMLInputElement>('input[data-numeric-kind]')]
+  // Contact fields (mobile/CNIC/email) join the same list so every
+  // field error is shown together on save (owner, 16 Dec 2026).
+  const inputs = [...document.querySelectorAll<HTMLInputElement>('input[data-numeric-kind], input[data-contact-kind]')]
     .filter((el) => !el.readOnly && !el.disabled && el.offsetParent !== null);
-  const bad = inputs.filter((el) => el.dataset.numericError);
+  const bad = inputs.filter((el) => el.dataset.numericError || el.dataset.contactError);
   if (bad.length === 0) return [];
-  for (const el of bad) el.dispatchEvent(new CustomEvent('gv-numeric-show'));
+  for (const el of bad) {
+    el.dispatchEvent(new CustomEvent('gv-numeric-show'));
+    el.dispatchEvent(new CustomEvent('gv-contact-show'));
+  }
   bad[0].focus();
   bad[0].scrollIntoView({ block: 'center', behavior: 'smooth' });
-  return [...new Set(bad.map((el) => el.dataset.numericError as string))];
+  return [...new Set(bad.map((el) => (el.dataset.numericError || el.dataset.contactError) as string))];
 }

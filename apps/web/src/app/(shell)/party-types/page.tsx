@@ -219,21 +219,21 @@ export default function PartyTypesPage() {
         {!showDeleted && (
           <>
             {canEdit && (
-              <ActionButton action="edit" onClick={() => edit(t)}>
+              <ActionButton action="edit" pageKey="parties.types" onClick={() => edit(t)}>
                 Edit
               </ActionButton>
             )}
             {/* Standard types show no Delete — they are seeded and
                 cannot be removed; the Standard badge says why. */}
             {canDelete && !t.is_system && (
-              <ActionButton action="delete" onClick={() => askDelete(t)}>
+              <ActionButton action="delete" pageKey="parties.types" onClick={() => askDelete(t)}>
                 Delete
               </ActionButton>
             )}
           </>
         )}
         {showDeleted && canRestore && (
-          <ActionButton action="restore" disabled={busy} onClick={() => setRestoring(t)}>
+          <ActionButton action="restore" pageKey="parties.types" disabled={busy} onClick={() => setRestoring(t)}>
             Restore
           </ActionButton>
         )}
@@ -375,7 +375,9 @@ export default function PartyTypesPage() {
             </div>
             {/* 5 columns only: action buttons in a single row when
                 they fit, 2-per-row when narrow (owner, 16 Dec 2026). */}
-            <div className="gv-table-wrap gv-actions-single-row">
+            {/* Standard 2-per-row actions (owner): single-row is
+                approved for Categories + Products only. */}
+            <div className="gv-table-wrap">
               <table className="gv-table" style={{ width: '100%' }}>
                 <thead><tr><th>Code</th><th>Party Type</th><th>Type</th><th className="gv-num">Parties</th><th>Action</th></tr></thead>
                 <tbody>

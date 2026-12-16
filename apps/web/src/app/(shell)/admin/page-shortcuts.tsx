@@ -29,8 +29,10 @@ const GUIDE: Record<ShortcutGuideVariant, [string, string][]> = {
 
 /** The one guide line per page (owner-ordered exception to clean
  *  forms, guide line only): keys + actions, applicable keys only. */
-export function ShortcutGuide({ variant = 'record', ...shortcuts }: { variant?: ShortcutGuideVariant } & RecordPageShortcuts) {
+export function ShortcutGuide({ variant = 'record', hideGuide = false, ...shortcuts }: { variant?: ShortcutGuideVariant; hideGuide?: boolean } & RecordPageShortcuts) {
   useRecordPageShortcuts(shortcuts);
+  // Owner, 16 Dec 2026: Dashboard page shows no guide line.
+  if (hideGuide) return null;
   return (
     <p className="gv-gc-strip" data-shortcut-guide>
       {GUIDE[variant].map(([kbd, label], i) => (
@@ -179,10 +181,10 @@ export function useRecordPageShortcuts(opts: RecordPageShortcuts) {
           return;
         }
         if (!(target instanceof HTMLInputElement) && !(target instanceof HTMLSelectElement) && !(target instanceof HTMLTextAreaElement)) return;
-        if (target instanceof HTMLInputElement && ['checkbox', 'radio', 'file', 'button', 'submit'].includes(target.type)) return;
+        if (target instanceof HTMLInputElement && ['file', 'button', 'submit'].includes(target.type)) return;
         const scope = target.closest('form, [data-enter-chain], .gv-card') ?? document.querySelector('main') ?? document;
         const fields = fieldsIn(scope).filter(
-          (el) => !(el instanceof HTMLInputElement && ['checkbox', 'radio', 'file'].includes(el.type)),
+          (el) => !(el instanceof HTMLInputElement && el.type === 'file'),
         );
         const idx = fields.indexOf(target as Field);
         if (idx < 0) return;

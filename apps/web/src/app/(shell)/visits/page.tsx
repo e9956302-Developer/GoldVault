@@ -17,7 +17,7 @@ import {
   InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle, ToneBadge,
 } from '@/components/record-actions';
 import { printHref } from '@/components/print-button';
-import { useMyRights, hasActionRight } from '@/components/permission-matrix';
+import { useMyRights, useMyRevokedRights, hasActionRight } from '@/components/permission-matrix';
 import { focusField } from '@/components/use-page-shortcuts';
 import { SearchSelect } from '@/components/search-select';
 import { useRecordTabShortcuts } from '@/components/shortcut-keys';
@@ -101,8 +101,9 @@ function pickerEnterNext(e: React.KeyboardEvent) {
 export default function VisitsPage() {
   const { markPickerInvalid, pickerError, pickerErrorKeys } = usePickerInvalid();
   const rights = useMyRights();
+  const revoked = useMyRevokedRights();
   const isOwner = !!rights?.includes('*');
-  const can = (action: string) => !isOwner && hasActionRight(rights, 'visits', action);
+  const can = (action: string) => !isOwner && hasActionRight(rights, 'visits', action, revoked);
   const [tab, setTab] = useState<RecordTabKey>('create');
   const [visits, setVisits] = useState<Visit[] | null>(null);
   const [summary, setSummary] = useState<Summary | null>(null);
@@ -199,6 +200,7 @@ export default function VisitsPage() {
     onSave: can(editing ? 'edit' : 'add') ? () => { void startVisit(); } : undefined,
     saveEnabled: !busy,
     focusFirst: () => focusField(partyRef),
+    enterChain: true,
   });
 
   async function openDetails(v: Visit) {

@@ -37,11 +37,18 @@ function fakeDb(handler: Handler = () => undefined) {
         return { rows, rowCount: rows.length };
       },
     })),
+    // Settings/grant writes audit in-transaction (Lane C).
+    withTransaction: jest.fn(async (fn: any) => fn({
+      query: async (sql: string, params: any[] = []) => {
+        const rows = record(sql, params) ?? [];
+        return { rows, rowCount: rows.length };
+      },
+    })),
   };
 }
 
 function service(db: any, storage: any = {}) {
-  return new SharingService(db as any, { log: jest.fn() } as any, storage as any);
+  return new SharingService(db as any, { log: jest.fn(), logDiff: jest.fn() } as any, storage as any);
 }
 
 describe('sharing tenant isolation', () => {

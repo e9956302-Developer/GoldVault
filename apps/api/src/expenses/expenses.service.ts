@@ -395,13 +395,15 @@ export class ExpensesService {
   restoreExpense(user: AuthedUser, id: string) { return this.restoreDoc(user, 'expense_documents', 'expenses.create', id); }
 
   // ---- Gold Expense (GE / GER) ----
-  createGoldExpense(user: AuthedUser, dto: any) { return this.createDoc(user, 'gold_expense_documents', 'gold_expense.create', dto); }
-  postGoldExpense(user: AuthedUser, id: string) { return this.postDoc(user, 'gold_expense_documents', 'GE', 'gold_expense.post', id); }
-  returnGoldExpense(user: AuthedUser, id: string, dto: any) { return this.returnDoc(user, 'gold_expense_documents', 'GER', 'gold_expense.return', id, dto); }
+  // Gold expenses ride the one Expenses grant (audit 16 Dec 2026):
+  // templates/matrix/menu hold expenses.*, never gold_expense.*.
+  createGoldExpense(user: AuthedUser, dto: any) { return this.createDoc(user, 'gold_expense_documents', 'expenses.create', dto); }
+  postGoldExpense(user: AuthedUser, id: string) { return this.postDoc(user, 'gold_expense_documents', 'GE', 'expenses.post', id); }
+  returnGoldExpense(user: AuthedUser, id: string, dto: any) { return this.returnDoc(user, 'gold_expense_documents', 'GER', 'expenses.return', id, dto); }
   getGoldExpense(user: AuthedUser, id: string) { return this.getDoc(user, 'gold_expense_documents', id); }
-  updateGoldExpense(user: AuthedUser, id: string, dto: any) { return this.updateDoc(user, 'gold_expense_documents', 'GER', 'gold_expense.create', id, dto); }
-  deleteGoldExpense(user: AuthedUser, id: string, reason: string) { return this.deleteDoc(user, 'gold_expense_documents', 'GER', 'gold_expense.create', id, reason); }
-  restoreGoldExpense(user: AuthedUser, id: string) { return this.restoreDoc(user, 'gold_expense_documents', 'gold_expense.create', id); }
+  updateGoldExpense(user: AuthedUser, id: string, dto: any) { return this.updateDoc(user, 'gold_expense_documents', 'GER', 'expenses.create', id, dto); }
+  deleteGoldExpense(user: AuthedUser, id: string, reason: string) { return this.deleteDoc(user, 'gold_expense_documents', 'GER', 'expenses.create', id, reason); }
+  restoreGoldExpense(user: AuthedUser, id: string) { return this.restoreDoc(user, 'gold_expense_documents', 'expenses.create', id); }
 
   async list(user: AuthedUser, table: 'expense_documents' | 'gold_expense_documents', filter: { status?: string; deleted?: boolean } = {}) {
     return this.db.withTenant(user.companyId, async (client) => {

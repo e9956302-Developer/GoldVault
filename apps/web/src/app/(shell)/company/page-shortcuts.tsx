@@ -182,10 +182,10 @@ export function useRecordPageShortcuts(opts: RecordPageShortcuts) {
           return;
         }
         if (!(target instanceof HTMLInputElement) && !(target instanceof HTMLSelectElement) && !(target instanceof HTMLTextAreaElement)) return;
-        if (target instanceof HTMLInputElement && ['checkbox', 'radio', 'file', 'button', 'submit'].includes(target.type)) return;
+        if (target instanceof HTMLInputElement && ['file', 'button', 'submit'].includes(target.type)) return;
         const scope = target.closest('form, [data-enter-chain], .gv-card') ?? document.querySelector('main') ?? document;
         const fields = fieldsIn(scope).filter(
-          (el) => !(el instanceof HTMLInputElement && ['checkbox', 'radio', 'file'].includes(el.type)),
+          (el) => !(el instanceof HTMLInputElement && el.type === 'file'),
         );
         const idx = fields.indexOf(target as Field);
         if (idx < 0) return;

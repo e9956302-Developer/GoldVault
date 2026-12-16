@@ -193,6 +193,13 @@ export class PayrollService {
       await this.recomputeTotals(client, user, id);
       const totals = await client.query(
         'SELECT total_net FROM payroll_documents WHERE id = $1 AND company_id = $2', [id, user.companyId]);
+      // Audit (full-audit Lane C): deduction edits move money, so the
+      // edit is logged in the same transaction like every other
+      // payroll mutation — it was the one silent write in this module.
+      await this.audit.log(client, {
+        ...this.ctx(user), branchId: doc.branch_id, entityId: id, action: 'edit',
+        newValue: `payroll lines edited (${(dto.lines ?? []).length} line(s)); total net ${totals.rows[0].total_net}`,
+      });
       return { id, totalNet: totals.rows[0].total_net };
     });
   }

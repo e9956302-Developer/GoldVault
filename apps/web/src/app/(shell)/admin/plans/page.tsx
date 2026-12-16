@@ -2,6 +2,7 @@
 import { ShortcutGuide } from '../page-shortcuts';
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
+import { selectedWithinTotal } from '@/lib/permission-counts';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { ListExportButtons } from '@/components/list-export-buttons';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
@@ -480,7 +481,7 @@ export default function AdminPlansPage() {
   }).length;
   const fullyIncludedFor = (plan: SubscriptionPlan) => {
     const keys = plan.page_keys ?? [];
-    if (keys.length === 0) return plan.module_keys.length;
+    if (keys.length === 0) return selectedWithinTotal(plan.module_keys, registry.map((item) => item.module_key));
     return registry.filter((item) => {
       const pages = item.pages ?? [];
       return pages.length > 0 ? pages.every((page) => keys.includes(page.page_key)) : plan.module_keys.includes(item.module_key);
@@ -536,10 +537,6 @@ export default function AdminPlansPage() {
 
   return (
     <div>
-      <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
-        Editing a plan affects future assignments only — existing subscriptions keep their snapshots.
-      </p>
-
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)', margin: '0.5rem 0' }}>{notice}</p>}
 
@@ -615,7 +612,7 @@ export default function AdminPlansPage() {
           <div style={{ marginBottom: '1rem' }}>
             <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.5rem' }}>
               <strong>Pages in this plan</strong>
-              <span className="gv-muted">Pages included: {selectedPages.length} of {totalPages} · Modules fully included: {fullyIncludedCount} of {registry.length}</span>
+              <span className="gv-muted">Pages included: {selectedWithinTotal(selectedPages, allPageKeys)} of {totalPages} · Modules fully included: {fullyIncludedCount} of {registry.length}</span>
               <span style={{ flex: 1 }} />
               <button type="button" className="gv-btn-secondary" onClick={() => setSelectedPages(allPageKeys)}>
                 Select all

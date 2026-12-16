@@ -21,15 +21,39 @@ interface AuditRow {
 interface Branch { id: string; name: string; code?: string | null }
 interface Staff { id: string; full_name: string }
 
+// Full-audit Lane C: these lists must cover every entity_table /
+// action the API actually writes to audit_log (a regression spec in
+// apps/api/src/company-admin/audit-log-filters.spec.ts extracts the
+// literals from the services and fails if one is missing here). The
+// old list named two tables that do not exist
+// (gold_conversion_documents, inter_branch_documents) and missed
+// most masters, HR, visits, sharing and subscription records.
 const ENTITY_TABLES = [
-  'parties', 'products', 'branches', 'employees', 'roles', 'print_templates',
-  'gold_cash_documents', 'gold_cast_documents', 'gold_cast_jewellery_documents',
-  'jewellery_order_documents', 'jewellery_receive_documents', 'old_gold_purchase_documents',
-  'sales_documents', 'expense_documents', 'gold_conversion_documents', 'stock_conversion_documents',
-  'inter_branch_documents', 'counter_transfer_documents', 'melting_documents', 'repair_documents',
-  'workshop_documents', 'payroll_documents', 'counter_sessions', 'companies',
+  'advance_documents', 'attachments', 'attendance_records', 'bonus_entries',
+  'branch_gold_rates', 'branch_subscriptions', 'branches', 'cash_counters',
+  'companies', 'company_modules', 'company_subscriptions', 'conversion_documents',
+  'counter_sessions', 'counter_transfer_documents', 'crm_templates', 'customer_visits',
+  'devices', 'employee_favourites', 'employee_rights', 'employees',
+  'expense_documents', 'expense_types', 'gold_cash_documents', 'gold_cast_documents',
+  'gold_cast_jewellery_documents', 'gold_expense_documents', 'hr_month_locks',
+  'jewellery_order_documents', 'jewellery_receive_documents', 'melting_documents',
+  'melting_receipts', 'message_log', 'notifications', 'old_gold_purchase_documents',
+  'opening_balance_documents', 'opening_stock_documents', 'parties', 'party_types',
+  'payroll_documents', 'print_templates', 'product_categories', 'products',
+  'repair_documents', 'roles', 'salary_history', 'sales_documents', 'sharing_grants',
+  'stock_conversion_documents', 'stock_items', 'subscription_invoices',
+  'subscription_payments', 'subscription_plans', 'transfer_documents',
+  'trial_requests', 'workshop_documents', 'workshop_returns',
 ];
-const ACTIONS = ['create', 'edit', 'delete', 'restore', 'post', 'return', 'reset_password', 'reset_totp', 'restore_sample', 'login', 'finalise'];
+const ACTIONS = [
+  'approve', 'assign_counter', 'assign_plan_all', 'cancel', 'change_password',
+  'convert', 'counter_close', 'counter_open', 'create', 'delete', 'edit',
+  'extend', 'import', 'login', 'logout', 'post', 'reactivate', 'reject',
+  'reject_verification', 'reset_authenticator', 'reset_password', 'reset_totp',
+  'restore', 'restore_sample', 'return', 'reverse', 'share', 'suspend',
+  'totp_enrolled', 'totp_reset', 'unshare', 'update', 'verify',
+  'visit_backfill', 'visit_close', 'visit_link', 'visit_reopen', 'visit_unlink',
+];
 
 const inputStyle: React.CSSProperties = { width: '100%' };
 

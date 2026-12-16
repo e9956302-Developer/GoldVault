@@ -123,7 +123,8 @@ const RIGHT_FAMILIES: Record<string, string[]> = {
 const MODULES: Record<string, string[]> = {
   '/parties': ['party_accounts'], '/party-types': ['party_accounts'], '/products': ['products'],
   '/products/categories': ['products'], '/gold-cash/receive': ['gold_cash'],
-  '/gold-cash/payment': ['gold_cash'], '/visits': ['visits'],
+  '/gold-cash/payment': ['gold_cash'],
+  '/visits': ['visits', 'gold_cast', 'gold_cast_jewellery', 'gold_cash', 'jewellery_order', 'ready_made_sales'],
   '/gold-cast': ['gold_cast'], '/gold-cast-jewellery': ['gold_cast_jewellery'],
   '/jewellery-order': ['jewellery_order'], '/jewellery-receive': ['jewellery_receive'],
   '/old-gold-purchase': ['old_gold_purchase'], '/sales': ['ready_made_sales'],
@@ -162,6 +163,10 @@ export function canOpenFavourite(user: AuthedUser, rawHref: string): boolean {
     if (pages.length > 0 && !pages.includes(reportKey)) return false;
     const mods = user.modules ?? [];
     if (mods.length > 0 && !mods.includes('reports')) return false;
+    const revoked = user.revokedRights ?? [];
+    if (revoked.includes(`${reportKey}.view`) || revoked.includes(`${reportKey}.use`)
+      || revoked.includes('reports.view') || revoked.includes('reports.use')
+      || revoked.includes('reports.manage')) return false;
     if (isManagementOnlyAccount(user) || rights.includes('*')) return true;
     const reportRights = rights.filter((k) => k.startsWith('reports.'));
     if (reportRights.length === 0) return rights.length > 0;
@@ -174,14 +179,24 @@ export function canOpenFavourite(user: AuthedUser, rawHref: string): boolean {
   if (isManagementOnlyAccount(user)) {
     if (!MANAGEMENT_HREFS.has(href)) return false;
     if (reportKey) return reportVisible();
-    // HR stands with the Owner for Salary Setup only; the /hr menu page
-    // itself is in MANAGEMENT_HREFS in the shell.
+    // HR stands with the Owner for Salary Setup only, inside the
+    // package (shell mirrors this cut).
+    if (href === '/hr') {
+      const mods = user.modules ?? [];
+      return mods.length === 0 || mods.includes('hr_payroll');
+    }
     return true;
   }
 
   if (href.startsWith('/company/')) {
     if (href === '/company/sessions') return true;
-    return hasFam('company_admin');
+    const revoked = user.revokedRights ?? [];
+    const hasManage = !revoked.includes('company_admin.manage')
+      && (rights.includes('company_admin.manage') || rights.includes('*'));
+    if (href === '/company/audit-log') {
+      return hasManage || (!revoked.includes('audit.view') && rights.includes('audit.view'));
+    }
+    return hasManage;
   }
   if (reportKey) return reportVisible();
 
@@ -195,6 +210,14 @@ export function canOpenFavourite(user: AuthedUser, rawHref: string): boolean {
   } else if (href === '/products') {
     const prod = rights.filter((k) => k.startsWith('products.') && !k.startsWith('products.categories.'));
     if (prod.length === 0 && !rights.includes('*')) return false;
+  } else if (href === '/gold-cash/receive' || href === '/gold-cash/payment') {
+    const dir = href.endsWith('/receive') ? 'receive' : 'payment';
+    const revoked = user.revokedRights ?? [];
+    if (revoked.includes(`gold_cash.${dir}.use`) || revoked.includes(`gold_cash.${dir}.view`)) return false;
+    const own = rights.some((k) => k.startsWith(`gold_cash.${dir}.`));
+    const legacy = rights.some((k) => k.startsWith('gold_cash.')
+      && !k.startsWith('gold_cash.receive.') && !k.startsWith('gold_cash.payment.'));
+    if (!own && !legacy && !rights.includes('*')) return false;
   } else {
     const fams = RIGHT_FAMILIES[href];
     if (fams && !hasFam(...fams)) return false;

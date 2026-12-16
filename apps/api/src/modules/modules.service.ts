@@ -75,7 +75,11 @@ export class ModulesService {
         // even where an old snapshot/company row predates its registry
         // entry; the dashboard.view right alone decides usability.
         const isDashboard = row.module_key === 'dashboard';
-        const granted = isDashboard
+        // Visits is likewise in every package (ALWAYS_GRANTED); an
+        // older snapshot/company grant without the row must not hide
+        // its permission-matrix row or refuse its favourite pin.
+        const alwaysGranted = isDashboard || row.module_key === 'visits';
+        const granted = alwaysGranted
           ? true
           : branchModuleSet ? branchModuleSet.has(row.module_key) : row.granted_to_company;
         return {
@@ -88,12 +92,21 @@ export class ModulesService {
           usable_by_me: isDashboard
             ? hasRight(user, 'dashboard.view')
             : granted &&
-              (user.rights.includes(`${row.module_key}.use`)
+              // Any right in the module's family (templates hold
+              // .create/.manage, rarely .use), not only <module>.use.
+              (user.rights.some((k) => {
+                const fam: Record<string, string[]> = {
+                  party_accounts: ['parties'], crm_reminders: ['crm'],
+                  photos_attachments: ['attachments'],
+                };
+                return (fam[row.module_key] ?? [row.module_key])
+                  .some((f) => k === f || k.startsWith(`${f}.`));
+              })
                 || (user.rights.includes('*')
                   && (user.isPlatform || !isOwner(user) || row.module_key === 'reports'))),
           pages: pagesForModule(row.module_key).map((page) => ({
             ...page,
-            granted_to_company: isDashboard ? true : pageGated ? grantedPages.has(page.page_key) : granted,
+            granted_to_company: alwaysGranted ? true : pageGated ? grantedPages.has(page.page_key) : granted,
           })),
         };
       });

@@ -95,7 +95,7 @@ function Growth({ value }: { value: number | null }) {
   const up = value > 0;
   const flat = value === 0;
   return (
-    <span style={{ color: flat ? 'var(--gv-muted)' : up ? '#15803d' : '#b91c1c', fontWeight: 600 }}>
+    <span style={{ color: flat ? 'var(--gv-muted)' : up ? 'var(--gv-ok)' : 'var(--gv-danger)', fontWeight: 600 }}>
       {flat ? '→' : up ? '↑' : '↓'} {Math.abs(value).toLocaleString(undefined, { maximumFractionDigits: 2 })}%
     </span>
   );

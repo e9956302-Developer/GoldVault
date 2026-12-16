@@ -447,7 +447,13 @@ export class ReadyMadeSalesService {
           WHERE id = $10 AND company_id = $11`,
         [dto.partyId ?? null, dto.customerName ?? null, dto.docDate, rate, totals.totalAmount, totals.discountTotal,
          receivedAmount, dto.counterSessionId ?? null, dto.narration ?? null, id, user.companyId]);
-      await client.query('DELETE FROM sales_lines WHERE document_id = $1', [id]);
+      // Company-scoped like every other module's line delete (full-audit
+      // Lane C): this was the one line-table delete with no tenant
+      // predicate, relying only on the earlier loadDraft check.
+      await client.query(
+        `DELETE FROM sales_lines WHERE document_id = $1
+          AND EXISTS (SELECT 1 FROM sales_documents d WHERE d.id = sales_lines.document_id AND d.company_id = $2)`,
+        [id, user.companyId]);
       await this.insertLines(client, id, computed);
       await this.audit.log(client, {
         ...this.ctx(user, 'sales_documents'), branchId: doc.branch_id, entityId: id, action: 'update',

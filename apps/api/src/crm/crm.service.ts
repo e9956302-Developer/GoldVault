@@ -4,6 +4,7 @@ import { AuditService } from '../audit/audit.service';
 import { renderTemplate } from '../printing/template.util';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
+import { vEmail, vMobile } from '../common/validate';
 
 /**
  * CRM Reminders (spec section 9.9). Everything is generated from data the
@@ -88,8 +89,11 @@ export class CrmService {
         if (!res.rows[0]) throw new NotFoundException('Party not found');
         party = res.rows[0];
       }
-      const recipient = dto.recipient ?? party?.mobile;
-      if (!recipient) throw new BadRequestException('No recipient number/address');
+      const rawRecipient = dto.recipient ?? party?.mobile;
+      if (!rawRecipient) throw new BadRequestException('No recipient number/address');
+      const recipient = dto.channel === 'email'
+        ? vEmail(rawRecipient, 'Recipient email')
+        : vMobile(rawRecipient, 'Recipient mobile');
       const body = renderTemplate(await this.templateBody(client, user, dto.templateKind), {
         company_name: company.rows[0].name,
         name: party?.name, gold_balance: party?.gold_balance, amount_balance: party?.amount_balance,

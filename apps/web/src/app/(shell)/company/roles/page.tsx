@@ -6,6 +6,7 @@ import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { SummaryStrip } from '@/components/summary-strip';
 import { PermissionMatrix, type MatrixModule } from '@/components/permission-matrix';
+import { grantedModuleTotal, modulesCoveredCount } from '@/lib/permission-counts';
 import {
   ActionButton, ActionStack, ConfirmAction, DeletedBadge, DetailsDialog,
   InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle, ToneBadge,
@@ -30,6 +31,7 @@ export default function CompanyRolesPage() {
   const [modules, setModules] = useState<ModuleRow[]>([]);
   const [newName, setNewName] = useState('');
   const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [pendingRename, setPendingRename] = useState<{ id: string; from: string; to: string } | null>(null);
   const [renameText, setRenameText] = useState('');
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [confirmRestore, setConfirmRestore] = useState<Role | null>(null);
@@ -142,8 +144,11 @@ export default function CompanyRolesPage() {
     r.name, String(r.employee_count), r.rights.join(' '),
     r.rights.length === 0 ? 'no-rights' : 'has-rights', r.delete_reason ?? '',
   ].join(' '));
-  const modulesCovered = (r: Role) =>
-    new Set(r.rights.filter((k) => k !== '*').map((k) => k.split('.')[0])).size;
+  // Numerator and denominator from the SAME granted-module list
+  // (16 Dec 2026 "25 of 24" bug: parties.types.* counted as a phantom
+  // "parties" module). All-access reads equal numbers.
+  const modulesCovered = (r: Role) => modulesCoveredCount(r.rights, modules);
+  const moduleTotal = grantedModuleTotal(modules);
   const groupedRights = (r: Role): [string, string[]][] => {
     const byModule = new Map<string, string[]>();
     for (const key of r.rights) {
@@ -286,7 +291,7 @@ export default function CompanyRolesPage() {
                 columns={[
                   { header: 'Role', value: (r) => `${r.name} \u2014 ${r.rights.includes('*') ? 'All rights (*)' : r.rights.length === 0 ? 'No rights' : `${r.rights.length} right${r.rights.length === 1 ? '' : 's'}`}`, width: 32 },
                   { header: 'Holders', value: (r) => r.employee_count, kind: 'count', total: true, width: 12 },
-                  { header: 'Modules', value: (r) => (r.rights.includes('*') ? 'All' : `${modulesCovered(r)} of ${modules.filter((m) => m.granted_to_company).length}`), width: 14 },
+                  { header: 'Modules', value: (r) => (r.rights.includes('*') ? 'All' : `${modulesCovered(r)} of ${moduleTotal}`), width: 14 },
                 ]}
               />
             </div>
@@ -304,7 +309,7 @@ export default function CompanyRolesPage() {
                       <div className="gv-muted">{r.rights.includes('*') ? 'All rights (*)' : r.rights.length === 0 ? 'No rights' : `${r.rights.length} right${r.rights.length === 1 ? '' : 's'}`}</div>
                     </td>
                     <td className="gv-num">{r.employee_count}</td>
-                    <td>{r.rights.includes('*') ? 'All' : `${modulesCovered(r)} of ${modules.filter((m) => m.granted_to_company).length}`}</td>
+                    <td>{r.rights.includes('*') ? 'All' : `${modulesCovered(r)} of ${moduleTotal}`}</td>
                     <td style={{ whiteSpace: 'nowrap' }}>
                       {deletingId === r.id ? (
                         <InlineDeleteConfirm
@@ -320,7 +325,10 @@ export default function CompanyRolesPage() {
                         />
                       ) : renamingId === r.id ? (
                         <ActionStack>
-                          <ActionButton action="confirm" disabled={busy} onClick={() => void rename(r.id)}>
+                          <ActionButton action="confirm" disabled={busy} onClick={() => {
+                            if (renameText.trim() === '') { setError('Enter the role name.'); return; }
+                            setPendingRename({ id: r.id, from: r.name, to: renameText.trim() });
+                          }}>
                             
                             {busy ? <><VaultWheel size="sm" /> Saving…</> : 'Save name'}
                           </ActionButton>
@@ -376,6 +384,17 @@ export default function CompanyRolesPage() {
                     </div>
                   )}
         </DetailsDialog>
+      )}
+      {pendingRename && (
+        <ConfirmAction
+          title="Save role name?"
+          impact={`${pendingRename.from} becomes “${pendingRename.to}”.`}
+          confirmLabel="Save name"
+          busyLabel="Saving…"
+          busy={busy}
+          onConfirm={() => { const id = pendingRename.id; setPendingRename(null); void rename(id); }}
+          onCancel={() => setPendingRename(null)}
+        />
       )}
       {confirmRestore && (
         <ConfirmAction

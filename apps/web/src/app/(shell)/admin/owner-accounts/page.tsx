@@ -1,5 +1,7 @@
 'use client';
 import { ShortcutGuide } from '../page-shortcuts';
+import { ContactInput } from '@/components/contact-input';
+import { contactFieldErrors } from '@/lib/contact';
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
@@ -249,6 +251,7 @@ export default function AdminOwnerAccountsPage() {
 
   async function createOwner(e: React.FormEvent) {
     e.preventDefault();
+    { const errs = contactFieldErrors(); if (errs.length) { setError(errs.join(' ')); return; } }
     if (!createCompanyId) { setError('Select a company.'); return; }
     if (!createName.trim()) { setError('Full name is required.'); return; }
     if (!createEmail.trim()) { setError('Email is required.'); return; }
@@ -299,6 +302,7 @@ export default function AdminOwnerAccountsPage() {
 
   async function saveEdit(e: React.FormEvent) {
     e.preventDefault();
+    { const errs = contactFieldErrors(); if (errs.length) { setError(errs.join(' ')); return; } }
     if (!editing) return;
     if (!editName.trim()) { setError('Full name is required.'); return; }
     if (!editEmail.trim()) { setError('Email is required.'); return; }
@@ -381,7 +385,7 @@ export default function AdminOwnerAccountsPage() {
 
       {tab === 'create' && !editing && (
         <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
-          <form onSubmit={createOwner}>
+          <form onSubmit={createOwner} noValidate>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0.85rem 1rem' }}>
               <CompanyPicker label="Company" value={createCompanyId} options={companies} onChange={setCreateCompanyId} />
               <div className="gv-field" style={{ marginBottom: 0 }}>
@@ -390,7 +394,7 @@ export default function AdminOwnerAccountsPage() {
               </div>
               <div className="gv-field" style={{ marginBottom: 0 }}>
                 <label>Email</label>
-                <input required type="email" value={createEmail} onChange={(e) => setCreateEmail(e.target.value)} placeholder="owner@example.com" />
+                <ContactInput kind="email" label="Email" required value={createEmail} onChange={(e) => setCreateEmail(e.target.value)} />
                 {createEmailTaken && (
                   <span className="gv-error">A login account with this email already exists.</span>
                 )}
@@ -421,7 +425,7 @@ export default function AdminOwnerAccountsPage() {
 
       {tab === 'create' && editing && (
         <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
-          <form onSubmit={saveEdit}>
+          <form onSubmit={saveEdit} noValidate>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0.85rem 1rem' }}>
               <div className="gv-field" style={{ marginBottom: 0 }}>
                 <label>Company</label>
@@ -433,7 +437,7 @@ export default function AdminOwnerAccountsPage() {
               </div>
               <div className="gv-field" style={{ marginBottom: 0 }}>
                 <label>Email</label>
-                <input required type="email" value={editEmail} onChange={(e) => setEditEmail(e.target.value)} />
+                <ContactInput kind="email" label="Email" required value={editEmail} onChange={(e) => setEditEmail(e.target.value)} />
                 {editEmailTaken && (
                   <span className="gv-error">A login account with this email already exists.</span>
                 )}

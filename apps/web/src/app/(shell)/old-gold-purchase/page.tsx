@@ -1,5 +1,6 @@
 'use client';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ContactInput } from '@/components/contact-input';
 import { api } from '@/lib/api';
 import { adoptVisitFromQuery } from '@/components/visit-bar';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
@@ -895,14 +896,14 @@ export default function OldGoldPurchasePage() {
             {!editingId && sellerMode === 'walkin' && (
               <div className="gv-gc-hrow" style={{ marginTop: '0.25rem' }}>
                 <div className="gv-field">
-                  <label>Mobile</label>
-                  <input ref={walkPhoneRef} value={walkPhone} onChange={(e) => setWalkPhone(e.target.value)}
-                    onKeyDown={enterTo(walkCnicRef)} placeholder="03xx-xxxxxxx" />
+                  <label>Phone</label>
+                  <ContactInput kind="phone" label="Phone" ref={walkPhoneRef} value={walkPhone} onChange={(e) => setWalkPhone(e.target.value)}
+                    onKeyDown={enterTo(walkCnicRef)} />
                 </div>
                 <div className="gv-field">
                   <label>CNIC</label>
-                  <input ref={walkCnicRef} value={walkCnic} onChange={(e) => setWalkCnic(e.target.value)}
-                    onKeyDown={enterTo(dateRef)} placeholder="xxxxx-xxxxxxx-x" />
+                  <ContactInput kind="cnic" label="CNIC" ref={walkCnicRef} value={walkCnic} onChange={(e) => setWalkCnic(e.target.value)}
+                    onKeyDown={enterTo(dateRef)} />
                   <span className="gv-muted" style={{ fontSize: '0.85rem' }}>{cnicHint}</span>
                 </div>
               </div>
@@ -911,13 +912,13 @@ export default function OldGoldPurchasePage() {
               <div className="gv-gc-hrow" style={{ marginTop: '0.25rem' }}>
                 <div className="gv-field">
                   <label>Seller CNIC (as captured)</label>
-                  <input ref={snapCnicRef} value={snapCnic} onChange={(e) => setSnapCnic(e.target.value)}
+                  <ContactInput kind="cnic" label="Seller CNIC" ref={snapCnicRef} value={snapCnic} onChange={(e) => setSnapCnic(e.target.value)}
                     onKeyDown={enterTo(snapPhoneRef)} />
                   <span className="gv-muted" style={{ fontSize: '0.85rem' }}>{cnicHint}</span>
                 </div>
                 <div className="gv-field">
-                  <label>Seller mobile (as captured)</label>
-                  <input ref={snapPhoneRef} value={snapPhone} onChange={(e) => setSnapPhone(e.target.value)}
+                  <label>Seller phone (as captured)</label>
+                  <ContactInput kind="phone" label="Seller phone" ref={snapPhoneRef} value={snapPhone} onChange={(e) => setSnapPhone(e.target.value)}
                     onKeyDown={enterTo(dateRef)} />
                 </div>
               </div>
@@ -979,7 +980,7 @@ export default function OldGoldPurchasePage() {
               </div>
               <div className="gv-field" style={{ flex: '0 0 auto', minWidth: 'auto' }}>
                 <label>&nbsp;</label>
-                <button type="button" className="gv-btn-secondary" style={{ width: 'auto' }} onClick={() => addToCart()}>Add to cart</button>
+                <button type="button" data-gv-no-save-confirm="" className="gv-btn-secondary" style={{ width: 'auto' }} onClick={() => addToCart()}>Add to cart</button>
               </div>
             </div>
             </div>
@@ -1377,7 +1378,7 @@ export default function OldGoldPurchasePage() {
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem', marginTop: '0.5rem' }}>
               <div className="gv-field">
                 <label>Return date</label>
-                <input type="date" value={returnDate} onChange={(e) => setReturnDate(e.target.value)} />
+                <input type="date" required value={returnDate} onChange={(e) => setReturnDate(e.target.value)} />
               </div>
               <div className="gv-field">
                 <label>Counter session (returns the cash paid out)</label>
@@ -1408,7 +1409,7 @@ export default function OldGoldPurchasePage() {
               </div>
             </div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
-              <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doReturn}>{busy ? <><VaultWheel size="sm" /> Posting return…</> : 'Confirm — post the Return'}</button>
+              <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doReturn}>{busy ? <><VaultWheel size="sm" /> Posting return…</> : 'Post the Return'}</button>
               <button className="gv-btn-secondary" disabled={busy} onClick={() => setReturnFor(null)}>Cancel</button>
             </div>
           </div>

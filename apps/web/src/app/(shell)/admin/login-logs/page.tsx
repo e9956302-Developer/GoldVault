@@ -129,7 +129,7 @@ export default function LoginLogsPage() {
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(11rem, 100%), 1fr))', gap: '0 1rem' }}>
           <div className="gv-field">
             <label>Email contains</label>
-            <input value={email} onChange={(e) => setEmail(e.target.value)} style={inputStyle} />
+            <input type="email" value={email} onChange={(e) => setEmail(e.target.value.replace(/\s+/g, ''))} style={inputStyle} placeholder="name@example.com" />
           </div>
           <div className="gv-field">
             <label>Outcome</label>

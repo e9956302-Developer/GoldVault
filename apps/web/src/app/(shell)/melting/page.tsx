@@ -387,6 +387,7 @@ export default function MeltingPage() {
   async function doReceipt(e: React.FormEvent) {
     e.preventDefault();
     if (!view) return;
+    { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return; } }
     if (pickerError('receipt:')) { fail('A search field has typed text that is not selected from the list. Select it from the list, or clear it, before saving.'); return; }
     const pure = parseNum(rPureWeight);
     if (!rDate) { fail('Choose the receipt date.'); return; }
@@ -418,6 +419,7 @@ export default function MeltingPage() {
 
   async function doClose() {
     if (!view) return;
+    { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return; } }
     const loss = Number(view.current_loss);
     if (loss > 0 && closeDecision === 'charge_cash') {
       const rate = parseNum(closeGoldRate);
@@ -1165,7 +1167,7 @@ export default function MeltingPage() {
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem', marginTop: '0.5rem' }}>
             <div className="gv-field">
               <label>Return date</label>
-              <input type="date" value={returnDate} onChange={(e) => setReturnDate(e.target.value)} />
+              <input type="date" required value={returnDate} onChange={(e) => setReturnDate(e.target.value)} />
             </div>
             <div className="gv-field">
               <label>Narration</label>
@@ -1173,7 +1175,7 @@ export default function MeltingPage() {
             </div>
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
-            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doReturn}>{busy ? <><VaultWheel size="sm" /> Posting return…</> : 'Confirm — post the Return'}</button>
+            <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doReturn}>{busy ? <><VaultWheel size="sm" /> Posting return…</> : 'Post the Return'}</button>
             <button className="gv-btn-secondary" disabled={busy} onClick={() => setReturnFor(null)}>Cancel</button>
           </div>
         </div>

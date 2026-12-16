@@ -69,12 +69,27 @@ export class SharingService {
     if (dto.shareCrossCompany === true && !(await planFlagEnabled(this.db, user.companyId, 'cross_company_sharing'))) {
       throw new BadRequestException('Design-card sharing with other companies is available on the Enterprise package.');
     }
-    await this.db.platformQuery(
-      `UPDATE companies SET share_within_company = COALESCE($2, share_within_company),
-              share_cross_company = COALESCE($3, share_cross_company),
-              share_watermark = COALESCE($4, share_watermark)
-        WHERE id = $1`,
-      [user.companyId, dto.shareWithinCompany ?? null, dto.shareCrossCompany ?? null, dto.shareWatermark ?? null]);
+    // Audit (full-audit Lane C): sharing switches change what other
+    // companies can see, so the change and its audit entry commit
+    // together — this was a silent platformQuery write before.
+    await this.db.withTransaction(async (client) => {
+      const before = await client.query(
+        'SELECT share_within_company, share_cross_company, share_watermark FROM companies WHERE id = $1 FOR UPDATE',
+        [user.companyId]);
+      await client.query(
+        `UPDATE companies SET share_within_company = COALESCE($2, share_within_company),
+                share_cross_company = COALESCE($3, share_cross_company),
+                share_watermark = COALESCE($4, share_watermark)
+          WHERE id = $1`,
+        [user.companyId, dto.shareWithinCompany ?? null, dto.shareCrossCompany ?? null, dto.shareWatermark ?? null]);
+      const after = await client.query(
+        'SELECT share_within_company, share_cross_company, share_watermark FROM companies WHERE id = $1',
+        [user.companyId]);
+      await this.audit.logDiff(client, {
+        ...this.auditCtx(user, 'companies'), entityId: user.companyId,
+      }, before.rows[0] ?? {}, after.rows[0] ?? {},
+      ['share_within_company', 'share_cross_company', 'share_watermark']);
+    });
     return this.companySettings(user);
   }
 
@@ -186,12 +201,23 @@ export class SharingService {
     }
     const target = await this.db.platformQuery('SELECT id FROM companies WHERE id = $1', [dto.companyId]);
     if (!target[0]) throw new NotFoundException('Company not found');
-    await this.db.platformQuery(
-      `INSERT INTO sharing_grants (company_id, can_share_out, can_receive_in, updated_by)
-       VALUES ($1,$2,$3,$4)
-       ON CONFLICT (company_id) DO UPDATE SET can_share_out = EXCLUDED.can_share_out,
-         can_receive_in = EXCLUDED.can_receive_in, updated_by = EXCLUDED.updated_by, updated_at = now()`,
-      [dto.companyId, dto.canShareOut, dto.canReceiveIn, user.employeeId]);
+    // Audit (full-audit Lane C): a platform grant opens cross-company
+    // visibility, so it is logged against the target company in the
+    // same transaction as the grant write.
+    await this.db.withTransaction(async (client) => {
+      await client.query(
+        `INSERT INTO sharing_grants (company_id, can_share_out, can_receive_in, updated_by)
+         VALUES ($1,$2,$3,$4)
+         ON CONFLICT (company_id) DO UPDATE SET can_share_out = EXCLUDED.can_share_out,
+           can_receive_in = EXCLUDED.can_receive_in, updated_by = EXCLUDED.updated_by, updated_at = now()`,
+        [dto.companyId, dto.canShareOut, dto.canReceiveIn, user.employeeId]);
+      await this.audit.log(client, {
+        companyId: dto.companyId, employeeId: user.employeeId, sessionId: user.sessionId,
+        deviceId: user.deviceId, entityTable: 'sharing_grants', entityId: dto.companyId,
+        action: 'edit',
+        newValue: `can_share_out=${dto.canShareOut} can_receive_in=${dto.canReceiveIn}`,
+      });
+    });
     return { companyId: dto.companyId, canShareOut: dto.canShareOut, canReceiveIn: dto.canReceiveIn };
   }
 

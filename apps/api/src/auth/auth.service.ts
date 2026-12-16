@@ -6,6 +6,7 @@ import { authenticator } from 'otplib';
 import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthedUser } from './auth.types';
+import { vPhone } from '../common/validate';
 
 export interface LoginContext {
   ip: string | null;
@@ -321,12 +322,7 @@ export class AuthService {
     if (name !== undefined && (name.length < 2 || name.length > 120)) {
       throw new BadRequestException('Name must be between 2 and 120 characters');
     }
-    const phone = dto.phone === undefined
-      ? undefined
-      : (dto.phone === null || String(dto.phone).trim() === '' ? null : String(dto.phone).trim());
-    if (phone !== undefined && phone !== null && (phone.length > 30 || !/^[+0-9][0-9\s\-()]*$/.test(phone))) {
-      throw new BadRequestException('Phone number is not valid');
-    }
+    const phone = dto.phone === undefined ? undefined : vPhone(dto.phone, 'Phone');
     if (name === undefined && phone === undefined && uiMode === undefined) {
       throw new BadRequestException('Nothing to update');
     }

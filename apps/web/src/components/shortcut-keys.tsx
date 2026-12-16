@@ -220,8 +220,8 @@ export function ShortcutGuideLine({ keys }: { keys: GuideKey[] }) {
 
 function enterNextField(e: KeyboardEvent, opts: ShortcutKeysOptions): boolean {
   const target = e.target as HTMLElement;
-  if (!(target instanceof HTMLInputElement) && !(target instanceof HTMLSelectElement)) return false;
-  if (target instanceof HTMLInputElement && ['checkbox', 'radio', 'file', 'submit', 'button'].includes(target.type)) return false;
+  if (!(target instanceof HTMLInputElement) && !(target instanceof HTMLSelectElement) && !(target instanceof HTMLTextAreaElement)) return false;
+  if (target instanceof HTMLInputElement && ['file', 'submit', 'button'].includes(target.type)) return false;
   const form = target.closest('form, [data-enter-chain]') as HTMLElement | null;
   if (!form) return false;
   const fields = Array.from(
@@ -304,7 +304,7 @@ export function ShortcutKeysHost() {
 
       // 2. Page registration.
       if (o) {
-        if (e.key === 'F2' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) {
+        if (e.key === 'F2' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !(e.target instanceof HTMLTextAreaElement))) {
           if (o.tab === 'existing' && o.onNew) { e.preventDefault(); o.onNew(); return; }
           if (o.onSave) {
             e.preventDefault();
@@ -322,7 +322,7 @@ export function ShortcutKeysHost() {
           e.preventDefault(); o.onF10(); return;
         } else if (e.key === 'Escape' && o.onClear) {
           o.onClear(); return;
-        } else if (e.key === 'Enter' && o.enterChain && !e.ctrlKey && !e.metaKey) {
+        } else if (e.key === 'Enter' && o.enterChain && (!(e.ctrlKey || e.metaKey) || e.target instanceof HTMLTextAreaElement)) {
           if (enterNextField(e, o)) return;
         }
       }

@@ -47,7 +47,6 @@ const categoryLabel = (c: { code?: string | null; name: string }) => (c.code ? `
 const EMPTY = { name: '', sku: '', waste: '', impurity: '', div_factor: '96', mul_factor: '', per_gram_lab: '', is_scrap: false, category_id: '' };
 const skuOf = (p: { sku?: string | null; sku_no?: number | string | null }) => p.sku ?? (p.sku_no != null ? String(p.sku_no) : null);
 const NUMS = ['waste', 'impurity', 'div_factor', 'mul_factor', 'per_gram_lab'] as const;
-const selectStyle: React.CSSProperties = { padding: '0.55rem 0.7rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', width: '100%' };
 
 // Products — the product master and the calculation factors the
 // transaction engines use (wastage per 10 g, purity factor, GCJ div/mul
@@ -247,7 +246,7 @@ export default function ProductsPage() {
       <>
         {!showDeleted && (
           <>
-            <ActionButton action="edit" onClick={() => edit(p)}>
+            <ActionButton action="edit" pageKey="products.products" onClick={() => edit(p)}>
               
               Edit
             </ActionButton>
@@ -258,7 +257,7 @@ export default function ProductsPage() {
           </>
         )}
         {showDeleted && (
-          <ActionButton action="restore" disabled={busy} onClick={() => setRestoring(p)}>
+          <ActionButton action="restore" pageKey="products.products" disabled={busy} onClick={() => setRestoring(p)}>
             
             Restore
           </ActionButton>
@@ -359,10 +358,14 @@ export default function ProductsPage() {
       <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', alignItems: 'baseline' }}>
         <div className="gv-field" style={{ flex: '0 1 14rem' }}>
           <label>Filter by category</label>
-          <select value={catFilter} onChange={(e) => setCatFilter(e.target.value)} style={selectStyle}>
-            <option value="">All categories</option>
-            {categories.map((c) => <option key={c.id} value={c.id}>{categoryLabel(c)}</option>)}
-          </select>
+          <SearchSelect
+            ariaLabel="Filter by category"
+            placeholder="All categories"
+            emptyText="No category found"
+            value={catFilter}
+            options={categories.map((c) => ({ id: c.id, label: categoryLabel(c), searchText: `${c.code ?? ''} ${c.name}` }))}
+            onChange={setCatFilter}
+          />
         </div>
         <span style={{ flex: 1 }} />
         <ShowDeletedToggle

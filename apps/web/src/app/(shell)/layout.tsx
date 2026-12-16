@@ -454,6 +454,12 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
     if (!reportGrants.granted.has(page.pageKey)) return false;
     const mods = me?.modules ?? [];
     if (mods.length > 0 && !mods.includes('reports')) return false;
+    // Revoke wins (audit 16 Dec 2026): a revoked report page must
+    // not reappear just because the revoked key left effective rights.
+    const revoked = me?.revokedRights ?? [];
+    if (revoked.includes(`${page.pageKey}.view`) || revoked.includes(`${page.pageKey}.use`)
+      || revoked.includes('reports.view') || revoked.includes('reports.use')
+      || revoked.includes('reports.manage')) return false;
     if (isOwner || myRights.includes('*')) return true;
     const reportRights = myRights.filter((k) => k.startsWith('reports.'));
     if (reportRights.length === 0) return myRights.length > 0;
@@ -482,14 +488,31 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
       const reportPage = REPORT_PAGES.find((p) => p.href === href);
       if (reportPage) return reportPageVisible(reportPage);
       if (href === '/reports') return REPORT_PAGES.some(reportPageVisible);
+      // HR (Salary Setup) stands with the Owner only inside the
+      // package: without hr_payroll the API refuses every salary
+      // call, so the menu must not show a dead page (audit).
+      if (href === '/hr') {
+        const mods = me?.modules ?? [];
+        return mods.length === 0 || mods.includes('hr_payroll');
+      }
       return true;
     }
     if (href === '/company') return dashboardGranted;
     if (href.startsWith('/admin')) return true; // group only renders for SaaS Admin
-    if (href === '/company/branches' || href === '/company/staff' || href === '/company/roles') return hasFam('company_admin');
-    if (href === '/company/subscription' || href === '/company/branding' || href === '/company/audit-log') return hasFam('company_admin');
+    // Company pages need company_admin.manage exactly (the API panel
+    // gate), not any company_admin.* — a view-only holder saw pages
+    // that then refused to load. Audit Log also opens on audit.view
+    // alone, exactly as the API allows (audit 16 Dec 2026).
+    const revokedRights = me?.revokedRights ?? [];
+    const hasManage = !revokedRights.includes('company_admin.manage')
+      && (myRights.includes('company_admin.manage') || myRights.includes('*'));
+    if (href === '/company/audit-log') {
+      return hasManage || (!revokedRights.includes('audit.view') && myRights.includes('audit.view'));
+    }
+    if (href === '/company/branches' || href === '/company/staff' || href === '/company/roles') return hasManage;
+    if (href === '/company/subscription' || href === '/company/branding') return hasManage;
     if (href === '/company/sessions') return true; // the account's own sessions
-    if (href.startsWith('/company/')) return hasFam('company_admin');
+    if (href.startsWith('/company/')) return hasManage;
     const reportPage = REPORT_PAGES.find((p) => p.href === href);
     if (reportPage) return reportPageVisible(reportPage);
     if (href === '/reports') return REPORT_PAGES.some(reportPageVisible);
@@ -941,7 +964,10 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
                     : a.status === 'trialing'
                       ? `${a.branchName} trial ends ${a.trialEndsOn ?? a.periodEnd} — ${Math.max(a.daysRemaining, 0)} day(s) remaining.`
                       : `${a.branchName} subscription ends ${a.periodEnd} — ${Math.max(a.daysRemaining, 0)} day(s) remaining.`;
-            const canRenew = hasFam('company_admin');
+            const canRenew = isOwner || (!!myRights && !myRights.includes('*')
+              ? myRights.includes('company_admin.manage')
+                && !(me?.revokedRights ?? []).includes('company_admin.manage')
+              : !!myRights);
             return (
               <div className="gv-main" style={{ paddingBottom: 0 }}>
                 <div

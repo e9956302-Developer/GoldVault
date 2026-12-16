@@ -1,5 +1,7 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
+import { ContactInput } from '@/components/contact-input';
+import { contactFieldErrors } from '@/lib/contact';
 import { useRouter } from 'next/navigation';
 import { api, landingPathFor, login, setToken } from '@/lib/api';
 import { ModeToggle } from '@/components/mode-toggle';
@@ -25,6 +27,7 @@ export default function LoginPage() {
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    { const errs = contactFieldErrors(); if (errs.length) { setError(errs.join(' ')); return; } }
     setBusy(true);
     setError('');
     try {
@@ -84,7 +87,7 @@ export default function LoginPage() {
       </div>
       <div className="gv-auth-pane">
         <span className="gv-auth-mode-corner"><ModeToggle /></span>
-      <form className="gv-card gv-auth-card" onSubmit={submit}>
+      <form className="gv-card gv-auth-card" onSubmit={submit} noValidate>
         <div className="gv-auth-brandline">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/brand/icon-192.webp" alt="" width={192} height={192} />
@@ -95,7 +98,7 @@ export default function LoginPage() {
         </div>
         <div className="gv-field">
           <label htmlFor="email">Email</label>
-          <input id="email" type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required />
+          <ContactInput kind="email" label="Email" id="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required />
         </div>
         <div className="gv-field">
           <label htmlFor="password">Password</label>

@@ -99,16 +99,19 @@ export function useEnterNextField(active = true) {
   ref.current = active;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!ref.current || e.key !== 'Enter' || e.ctrlKey || e.metaKey || dialogOpen()) return;
+      if (!ref.current || e.key !== 'Enter' || dialogOpen()) return;
       const target = e.target as HTMLElement;
-      if (target.tagName === 'TEXTAREA' || target.tagName === 'BUTTON') return;
-      if (!(target instanceof HTMLInputElement) && !(target instanceof HTMLSelectElement)) return;
+      if (target.tagName === 'BUTTON') return;
+      // Textarea keeps Enter for newline; Ctrl+Enter moves on. Other
+      // fields ignore Ctrl+Enter (that is F2 Save in the shell host).
+      if (target.tagName === 'TEXTAREA' ? !(e.ctrlKey || e.metaKey) : (e.ctrlKey || e.metaKey)) return;
+      if (!(target instanceof HTMLInputElement) && !(target instanceof HTMLSelectElement) && !(target instanceof HTMLTextAreaElement)) return;
       if (target instanceof HTMLInputElement && target.type === 'search') return;
       const scope = target.closest('form, [data-enter-chain], main') as HTMLElement | null;
       if (!scope) return;
       const fields = Array.from(
         scope.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
-          'input:not([type="hidden"]):not([type="search"]):not([type="checkbox"]):not([type="radio"]):not([disabled]), select:not([disabled]), textarea:not([disabled])',
+          'input:not([type="hidden"]):not([type="search"]):not([disabled]), select:not([disabled]), textarea:not([disabled])',
         ),
       ).filter(visible);
       const idx = fields.indexOf(target as any);

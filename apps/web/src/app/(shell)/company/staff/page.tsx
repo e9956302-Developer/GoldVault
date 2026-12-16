@@ -1,5 +1,7 @@
 'use client';
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
+import { ContactInput } from '@/components/contact-input';
+import { contactFieldErrors } from '@/lib/contact';
 import { api } from '@/lib/api';
 import { formEnterChain } from '@/components/use-page-shortcuts';
 import { ShortcutGuide } from '../page-shortcuts';
@@ -121,6 +123,7 @@ export default function CompanyStaffPage() {
 
   async function create(e: React.FormEvent) {
     e.preventDefault();
+    { const errs = contactFieldErrors(); if (errs.length) { setError(errs.join(' ')); return; } }
     if (createHomeBranchInvalid) { setError('Select a home branch from the list.'); return; }
     if (!form.name.trim()) { setError('Full name is required.'); return; }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.loginEmail.trim())) { setError('Login email must be a valid email address.'); return; }
@@ -436,16 +439,16 @@ export default function CompanyStaffPage() {
               <option value="grant">Granted</option>
               <option value="revoke">Revoked</option>
             </select>
-            <button className="gv-btn-secondary" onClick={() => { if (newOverride.right_key.trim()) { setOverride(newOverride.right_key.trim(), newOverride.effect as 'grant' | 'revoke'); setNewOverride({ right_key: '', effect: 'grant' }); } }}>Add</button>
+            <button className="gv-btn-secondary" onClick={() => { if (newOverride.right_key.trim()) { setOverride(newOverride.right_key.trim(), newOverride.effect as 'grant' | 'revoke'); setNewOverride({ right_key: '', effect: 'grant' }); } }}>Add right</button>
             <button className="gv-btn" disabled={busy} onClick={saveOverrides} style={{ width: 'auto' }}>{busy ? <><VaultWheel size="sm" /> Saving…</> : 'Save permissions'}</button>
           </div>
         </div>
       ) : (
         <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
-          <form onSubmit={create} onKeyDown={formEnterChain} data-enter-chain>
+          <form onSubmit={create} onKeyDown={formEnterChain} data-enter-chain noValidate>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(14rem, 100%), 1fr))', gap: '0 1rem' }}>
               <div className="gv-field"><label>Full name</label><input ref={createNameRef} required value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} /></div>
-              <div className="gv-field"><label>Login email</label><input required type="email" value={form.loginEmail} onChange={(e) => setForm((f) => ({ ...f, loginEmail: e.target.value }))} /></div>
+              <div className="gv-field"><label>Login email</label><ContactInput kind="email" label="Login email" required value={form.loginEmail} onChange={(e) => setForm((f) => ({ ...f, loginEmail: e.target.value }))} /></div>
               <div className="gv-field"><label>Password (min 8 characters)</label><input required type="password" value={form.password} onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))} /></div>
               <div className="gv-field">
                 <label>Home branch</label>

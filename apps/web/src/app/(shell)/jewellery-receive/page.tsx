@@ -1020,7 +1020,7 @@ export default function JewelleryReceivePage() {
               </div>
               <div className="gv-field" style={{ flex: '0 0 auto', minWidth: 'auto' }}>
                 <label>&nbsp;</label>
-                <button type="button" className="gv-btn-secondary" style={{ width: 'auto' }} onClick={() => addToCart()}>Add to cart</button>
+                <button type="button" data-gv-no-save-confirm="" className="gv-btn-secondary" style={{ width: 'auto' }} onClick={() => addToCart()}>Add to cart</button>
               </div>
             </div>
             </div>
@@ -1403,7 +1403,7 @@ export default function JewelleryReceivePage() {
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem', marginTop: '0.5rem' }}>
               <div className="gv-field">
                 <label>Return date</label>
-                <input type="date" value={returnDate} onChange={(e) => setReturnDate(e.target.value)} />
+                <input type="date" required value={returnDate} onChange={(e) => setReturnDate(e.target.value)} />
               </div>
               <div className="gv-field">
                 <label>Counter session (reverses the settlement paid out)</label>
@@ -1434,7 +1434,7 @@ export default function JewelleryReceivePage() {
               </div>
             </div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.75rem' }}>
-              <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doReturn}>{busy ? <><VaultWheel size="sm" /> Posting return…</> : 'Confirm — post the Return'}</button>
+              <button className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={doReturn}>{busy ? <><VaultWheel size="sm" /> Posting return…</> : 'Post the Return'}</button>
               <button className="gv-btn-secondary" disabled={busy} onClick={() => setReturnFor(null)}>Cancel</button>
             </div>
           </div>

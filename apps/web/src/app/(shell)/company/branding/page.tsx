@@ -233,7 +233,6 @@ export default function BrandingPage() {
 
           <div style={{ border: '1px solid var(--gv-line)', borderLeft: '0.25rem solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '0.75rem 1rem', marginBottom: '1.25rem', background: 'var(--gv-surface)' }}>
             <strong>Set by the GoldVault operator</strong>{' '}
-            <span className="gv-muted">— the details below are changed by the operator; the company icon and website theme above are yours to choose.</span>
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(22rem, 100%), 1fr))', gap: '1.25rem', marginBottom: '1.25rem' }}>

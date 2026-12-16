@@ -1,5 +1,7 @@
 'use client';
 import { ShortcutGuide } from '../page-shortcuts';
+import { ContactInput } from '@/components/contact-input';
+import { contactFieldErrors } from '@/lib/contact';
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
@@ -89,6 +91,7 @@ export default function AdminAccountsPage() {
   ].join(' '));
 
   async function create() {
+    { const errs = contactFieldErrors(); if (errs.length) { setError(errs.join(' ')); return; } }
     setBusy(true);
     try {
       await api('/admin/accounts', { method: 'POST', body: JSON.stringify(form) });
@@ -179,7 +182,7 @@ export default function AdminAccountsPage() {
           </div>
           <div className="gv-field">
             <label>Email (login)</label>
-            <input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
+            <ContactInput kind="email" label="Email" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
           </div>
           <div className="gv-field">
             <label>Password</label>

@@ -37,28 +37,80 @@ const MASTER: PermissionAction[] = ['use', 'manage', 'view', 'add', 'edit', 'del
 const REPORT: PermissionAction[] = ['use', 'view', 'print', 'export'];
 const SIMPLE: PermissionAction[] = ['use', 'manage', 'view', 'add', 'edit', 'delete'];
 
+// Canonical right prefix per registry page (FULL AUDIT, 16 Dec 2026).
+// The matrix used to write page-key rights (party_accounts.edit,
+// products.products.add, crm_reminders.*.add, workshop.job_cards.*)
+// that the API never enforces (parties.edit, products.add, crm.*,
+// workshop.*), so a custom role ticked here gained nothing and the
+// menu stayed hidden. Every cell now writes the API's own key;
+// sub-pages sharing one API family mirror the same keys, and the
+// band counts dedupe distinct keys so granted never exceeds total.
+export const PAGE_RIGHT_PREFIX: Record<string, string> = {
+  party_accounts: 'parties',
+  'party_accounts.types': 'parties.types',
+  'parties.types': 'parties.types',
+  'products.products': 'products',
+  'ready_made_sales.counter': 'ready_made_sales',
+  'ready_made_sales.stock_items': 'ready_made_sales',
+  'workshop.job_cards': 'workshop',
+  'workshop.karigar_balances': 'workshop',
+  'workshop.charges': 'workshop',
+  'workshop.loss_entries': 'workshop',
+  'crm_reminders.message_templates': 'crm',
+  'crm_reminders.balance_followups': 'crm',
+  'crm_reminders.occasions': 'crm',
+  'crm_reminders.ready_for_collection': 'crm',
+  'crm_reminders.owner_summary': 'crm',
+  'crm_reminders.message_log': 'crm',
+  photos_attachments: 'attachments',
+};
+// Legacy single-right pages: every applicable cell is that one right
+// (mirrored), except Payroll whose columns map to prepare/finalise/
+// override. Gold Rate Edit is gold_rate.set; Photos is upload.
+const KEY_OVERRIDES: Record<string, Record<string, string>> = {
+  'hr_payroll.attendance': { use: 'hr_payroll.attendance', view: 'hr_payroll.attendance', add: 'hr_payroll.attendance', edit: 'hr_payroll.attendance' },
+  'hr_payroll.advances': { use: 'hr_payroll.advance', view: 'hr_payroll.advance', add: 'hr_payroll.advance', edit: 'hr_payroll.advance', delete: 'hr_payroll.advance', restore: 'hr_payroll.advance' },
+  'hr_payroll.bonuses': { use: 'hr_payroll.bonus', view: 'hr_payroll.bonus', add: 'hr_payroll.bonus', edit: 'hr_payroll.bonus', delete: 'hr_payroll.bonus', restore: 'hr_payroll.bonus' },
+  'hr_payroll.payroll': { use: 'hr_payroll.prepare', view: 'hr_payroll.prepare', add: 'hr_payroll.prepare', edit: 'hr_payroll.prepare', print: 'hr_payroll.prepare', post: 'hr_payroll.finalise', approve: 'hr_payroll.override' },
+  photos_attachments: { use: 'attachments.upload', view: 'attachments.upload', add: 'attachments.upload', edit: 'attachments.upload', delete: 'attachments.upload', restore: 'attachments.upload' },
+  gold_rate: { view: 'gold_rate.view', edit: 'gold_rate.set' },
+  sharing: { add: 'sharing.share', edit: 'sharing.share' },
+  crm_reminders: { post: 'crm.send' },
+};
+
 function actionsForPage(pageKey: string): PermissionAction[] {
   // Dashboard (owner, 15 Dec 2026): its own grantable page, Use/View
   // only — both cells are the one dashboard.view grant (see keyOf).
   if (pageKey === 'dashboard') return ['use', 'view'];
+  if (pageKey === 'visits') return ['use', 'manage', 'view', 'add', 'edit', 'delete', 'print', 'restore', 'export'];
+  // Foundation pages (audit): not package modules, but Manager holds
+  // them and a custom role must be able to grant/revoke them too.
+  if (pageKey === 'counters' || pageKey === 'openings') return MASTER;
+  if (pageKey === 'company_admin') return ['view', 'manage'];
+  if (pageKey === 'audit') return ['view'];
+  if (pageKey === 'gold_rate') return ['view', 'edit'];
   if (pageKey.startsWith('reports.')) return REPORT;
-  if (pageKey.startsWith('crm_reminders.')) return SIMPLE;
-  if (pageKey.startsWith('hr_payroll.')) return [...MASTER, 'approve'];
-  if (['party_accounts', 'parties.types', 'products.categories', 'products.products', 'ready_made_sales.stock_items', 'sharing', 'photos_attachments'].includes(pageKey)) return MASTER;
+  if (pageKey.startsWith('crm_reminders.')) return [...SIMPLE, 'post'];
+  if (pageKey === 'hr_payroll.salary_setup') return [...MASTER, 'approve'];
+  if (pageKey === 'hr_payroll.attendance') return ['use', 'view', 'add', 'edit'];
+  if (pageKey === 'hr_payroll.advances' || pageKey === 'hr_payroll.bonuses') return MASTER;
+  if (pageKey === 'hr_payroll.payroll') return ['use', 'view', 'add', 'edit', 'print', 'post', 'approve'];
+  if (['party_accounts', 'party_accounts.types', 'parties.types', 'products.categories', 'products.products', 'ready_made_sales.stock_items', 'sharing', 'photos_attachments'].includes(pageKey)) return MASTER;
   return TXN;
 }
 
 // Same bands/order as SaaS Admin Plans page-grants.
 const BANDS: { name: string; pageKeys: string[] }[] = [
   { name: 'Overview', pageKeys: ['dashboard'] },
-  { name: 'Counter & Sales', pageKeys: ['ready_made_sales.counter', 'old_gold_purchase', 'gold_cash.receive', 'gold_cash.payment', 'counter_transfer'] },
+  { name: 'Counter & Sales', pageKeys: ['visits', 'ready_made_sales.counter', 'old_gold_purchase', 'gold_cash.receive', 'gold_cash.payment', 'counter_transfer'] },
   { name: 'Gold Work', pageKeys: ['gold_cast', 'gold_cast_jewellery', 'jewellery_order', 'jewellery_receive', 'gold_conversion', 'melting_refining'] },
   { name: 'Workshop & Repairs', pageKeys: ['workshop.job_cards', 'workshop.karigar_balances', 'workshop.charges', 'workshop.loss_entries', 'repair_jobs'] },
-  { name: 'Parties & Stock', pageKeys: ['stock_conversion', 'inter_branch_transfer', 'products.categories', 'products.products', 'ready_made_sales.stock_items', 'party_accounts', 'parties.types'] },
+  { name: 'Parties & Stock', pageKeys: ['stock_conversion', 'inter_branch_transfer', 'products.categories', 'products.products', 'ready_made_sales.stock_items', 'party_accounts', 'party_accounts.types'] },
   { name: 'People', pageKeys: ['hr_payroll.salary_setup', 'hr_payroll.attendance', 'hr_payroll.advances', 'hr_payroll.bonuses', 'hr_payroll.payroll'] },
   { name: 'Reports & Printing', pageKeys: ['reports.party_balances', 'reports.party_ledger', 'reports.stock_report', 'reports.cash_in_hand', 'reports.daily_summary', 'reports.registers', 'reports.print_voucher', 'reports.print_templates'] },
   { name: 'CRM Reminders', pageKeys: ['crm_reminders.message_templates', 'crm_reminders.balance_followups', 'crm_reminders.occasions', 'crm_reminders.ready_for_collection', 'crm_reminders.owner_summary'] },
   { name: 'Business', pageKeys: ['expenses', 'photos_attachments', 'sharing', 'crm_reminders.message_log'] },
+  { name: 'Company & Masters', pageKeys: ['counters', 'openings', 'company_admin', 'audit', 'gold_rate'] },
 ];
 
 export interface MatrixPage { page_key: string; display_name: string; module_key: string }
@@ -86,7 +138,7 @@ export function grantedPages(modules: MatrixModule[]): MatrixPage[] {
         // Products and Product Categories are separate pages (owner,
         // 15 Dec 2026) — label the categories row by its page name.
         display_name: p.page_key === 'products.categories' ? 'Product Categories'
-          : p.page_key === 'parties.types' ? 'Party Types'
+          : (p.page_key === 'parties.types' || p.page_key === 'party_accounts.types') ? 'Party Types'
           : p.page_key === 'gold_cash.receive' ? 'Gold/Cash Receive'
           : p.page_key === 'gold_cash.payment' ? 'Gold/Cash Payment'
           : p.display_name,
@@ -100,7 +152,7 @@ export function grantedPages(modules: MatrixModule[]): MatrixPage[] {
   // party_accounts is granted so it can be granted/revoked — the
   // rights it writes (parties.types.*) are the ones the API enforces.
   if (modules.some((m) => m.module_key === 'party_accounts' && m.granted_to_company)
-    && !pages.some((p) => p.page_key === 'parties.types')) {
+    && !pages.some((p) => p.page_key === 'parties.types' || p.page_key === 'party_accounts.types')) {
     pages.push({ page_key: 'parties.types', display_name: 'Party Types', module_key: 'party_accounts' });
   }
   // Dashboard is in every package (owner, 15 Dec 2026): if the registry
@@ -111,6 +163,26 @@ export function grantedPages(modules: MatrixModule[]): MatrixPage[] {
   if (modules.length > 0 && !pages.some((p) => p.page_key === 'dashboard')) {
     pages.unshift({ page_key: 'dashboard', display_name: 'Dashboard', module_key: 'dashboard' });
   }
+  // Customer Visits is in every package like Dashboard; older company
+  // page grants may lack the row, so it still appears for granting.
+  if (modules.length > 0 && !pages.some((p) => p.page_key === 'visits')) {
+    pages.push({ page_key: 'visits', display_name: 'Customer Visits', module_key: 'visits' });
+  }
+  // Foundation rights (audit 16 Dec 2026): counters/openings/company
+  // admin/audit/gold rate are not package modules, so no registry row
+  // ever offered them — a custom role could never be granted what
+  // the Manager template holds. Always grantable, never package-cut.
+  if (modules.length > 0) {
+    for (const [page_key, display_name] of [
+      ['counters', 'Counters'], ['openings', 'Openings'],
+      ['company_admin', 'Company Admin'], ['audit', 'Audit Log'],
+      ['gold_rate', 'Gold Rate'],
+    ] as const) {
+      if (!pages.some((p) => p.page_key === page_key)) {
+        pages.push({ page_key, display_name, module_key: page_key });
+      }
+    }
+  }
   return pages;
 }
 
@@ -118,12 +190,22 @@ export function grantedPages(modules: MatrixModule[]): MatrixPage[] {
 // one — Products/Product Categories (15 Dec 2026), Party Types and
 // Gold/Cash Receive/Payment (16 Dec 2026) are granted separately, so
 // ticking one page's Use must not grant the other.
-const OWN_USE_MANAGE = new Set(['products.products', 'products.categories', 'parties.types', 'gold_cash.receive', 'gold_cash.payment']);
-const keyOf = (page: MatrixPage, action: string) =>
+const OWN_USE_MANAGE = new Set(['products.products', 'products.categories', 'parties.types', 'party_accounts.types', 'party_accounts', 'gold_cash.receive', 'gold_cash.payment']);
+const MODULE_RIGHT_PREFIX: Record<string, string> = {
+  party_accounts: 'parties', crm_reminders: 'crm', photos_attachments: 'attachments',
+};
+const keyOf = (page: MatrixPage, action: string): string => {
   // Dashboard Use and View are the single dashboard.view grant.
-  page.page_key === 'dashboard' ? 'dashboard.view'
-    : (action === 'use' || action === 'manage') && !OWN_USE_MANAGE.has(page.page_key)
-      ? `${page.module_key}.${action}` : `${page.page_key}.${action}`;
+  if (page.page_key === 'dashboard') return 'dashboard.view';
+  const override = KEY_OVERRIDES[page.page_key]?.[action]
+    ?? (page.page_key.startsWith('crm_reminders.') ? KEY_OVERRIDES.crm_reminders[action] : undefined);
+  if (override) return override;
+  const prefix = PAGE_RIGHT_PREFIX[page.page_key] ?? page.page_key;
+  if ((action === 'use' || action === 'manage') && !OWN_USE_MANAGE.has(page.page_key)) {
+    return `${MODULE_RIGHT_PREFIX[page.module_key] ?? page.module_key}.${action}`;
+  }
+  return `${prefix}.${action}`;
+};
 
 export interface ServerPermissionStatus {
   right_key: string;
@@ -173,9 +255,10 @@ export function PermissionMatrix(props: Props) {
     if (props.mode !== 'role') return;
     const key = keyOf(page, action);
     let next = props.rights.includes(key) ? props.rights.filter((x) => x !== key) : [...props.rights, key];
-    if (!props.rights.includes(key) && action !== 'use' && page.page_key !== 'dashboard') {
+    if (!props.rights.includes(key) && action !== 'use' && page.page_key !== 'dashboard'
+      && actionsForPage(page.page_key).includes('use')) {
       const useKey = keyOf(page, 'use');
-      if (!next.includes(useKey)) next = [...next, useKey];
+      if (useKey !== key && !next.includes(useKey)) next = [...next, useKey];
     }
     if (props.rights.includes(key) && action === 'use') {
       next = next.filter((x) => x !== keyOf(page, 'manage'));
@@ -195,9 +278,13 @@ export function PermissionMatrix(props: Props) {
   };
   const bandCount = (bandPages: MatrixPage[]) => {
     const keys = bandKeys(bandPages);
+    // Count distinct right keys in BOTH modes: cells sharing one key
+    // (Dashboard Use/View, shared module Use/Manage) must not push the
+    // numerator past the deduped total ("25 of 24" class, 16 Dec 2026).
     const on = props.mode === 'role'
       ? keys.filter((k) => props.rights.includes(k)).length
-      : bandPages.reduce((n, pg) => n + actionsForPage(pg.page_key).filter((a) => effective(keyOf(pg, a), pg, a).allowed).length, 0);
+      : keys.filter((k) => bandPages.some((pg) =>
+          actionsForPage(pg.page_key).some((a) => keyOf(pg, a) === k && effective(k, pg, a).allowed))).length;
     return `${on}/${keys.length}`;
   };
 
@@ -223,7 +310,7 @@ export function PermissionMatrix(props: Props) {
     const exact = server.find((x) => x.right_key === key);
     if (exact) return { allowed: exact.allowed, source: exact.source };
     if (page && action) {
-      const prefixes = [...new Set([page.page_key, page.module_key])];
+      const prefixes = [...new Set([PAGE_RIGHT_PREFIX[page.page_key] ?? page.page_key, page.page_key, MODULE_RIGHT_PREFIX[page.module_key] ?? page.module_key, page.module_key])];
       for (const prefix of prefixes) {
         const manage = server.find((x) => x.right_key === `${prefix}.manage` && x.allowed)
           ?? (props.roleRights.has(`${prefix}.manage`) ? { source: `Role: ${(props.roleRights.get(`${prefix}.manage`) ?? []).join(', ')}` } : undefined);
@@ -270,9 +357,9 @@ export function PermissionMatrix(props: Props) {
       </div>
       {props.mode === 'individual' && (() => {
         const allKeys = [...new Set(pages.flatMap((pg) => actionsForPage(pg.page_key).map((a) => keyOf(pg, a))))];
-        const allowedCount = pages.reduce((n, pg) => n + actionsForPage(pg.page_key).filter((a) => effective(keyOf(pg, a), pg, a).allowed).length, 0);
+        const allowedCount = allKeys.filter((k) => pages.some((pg) =>
+          actionsForPage(pg.page_key).some((a) => keyOf(pg, a) === k && effective(k, pg, a).allowed))).length;
         const pagesWithAccess = pages.filter((pg) => actionsForPage(pg.page_key).some((a) => effective(keyOf(pg, a), pg, a).allowed)).length;
-        void allKeys;
         return (
           <>
             <SummaryStrip items={[
@@ -388,33 +475,71 @@ export function PermissionMatrix(props: Props) {
 // `<module>.use`/`.manage` (no action rights at all for the module)
 // keep seeing buttons — action rights narrow, they do not break
 // existing roles. Owner `*` sees everything management-side.
-let rightsCache: Promise<string[] | null> | null = null;
+let rightsCache: Promise<{ rights: string[]; revoked: string[] } | null> | null = null;
+function loadMyRights() {
+  if (!rightsCache) {
+    rightsCache = api<{ rights?: string[]; revokedRights?: string[] }>('/auth/me')
+      .then((me) => ({ rights: me.rights ?? [], revoked: me.revokedRights ?? [] }))
+      .catch(() => null);
+  }
+  return rightsCache;
+}
 export function useMyRights(): string[] | null {
   const [rights, setRights] = useState<string[] | null>(null);
   useEffect(() => {
-    if (!rightsCache) {
-      rightsCache = api<{ rights?: string[] }>('/auth/me').then((me) => me.rights ?? []).catch(() => null);
-    }
     let alive = true;
-    rightsCache.then((r) => { if (alive) setRights(r); });
+    loadMyRights().then((r) => { if (alive) setRights(r?.rights ?? null); });
     return () => { alive = false; };
   }, []);
   return rights;
 }
+/** Individual revokes (revoke wins over role, grant and '*'): button
+ *  visibility must hide a revoked action even for a '*' holder. */
+export function useMyRevokedRights(): string[] {
+  const [revoked, setRevoked] = useState<string[]>([]);
+  useEffect(() => {
+    let alive = true;
+    loadMyRights().then((r) => { if (alive) setRevoked(r?.revoked ?? []); });
+    return () => { alive = false; };
+  }, []);
+  return revoked;
+}
 
-export function hasActionRight(rights: string[] | null, pageKey: string, action: string): boolean {
+export function hasActionRight(
+  rights: string[] | null, pageKey: string, action: string, revoked: string[] = [],
+): boolean {
   if (!rights) return true; // unknown yet — API still enforces
+  // Page keys that differ from their right prefix: one canonical map
+  // shared with the matrix cells above (audit 16 Dec 2026), plus the
+  // HR legacy pages whose buttons ride single rights.
+  const prefix = PAGE_RIGHT_PREFIX[pageKey] ?? pageKey;
+  // Button verbs that map onto a permission action (Rename = PATCH).
+  const permAction = action === 'rename' ? 'edit' : action;
+  // Revoke wins over everything, '*' included (API hasRight parity).
+  if (revoked.includes(`${prefix}.${permAction}`)) return false;
   if (rights.includes('*')) return true;
-  const moduleKey = pageKey.split('.')[0];
-  if (rights.includes(`${pageKey}.${action}`) || rights.includes(`${moduleKey}.${action}`)) return true;
+  // Legacy single-right pages: the button rides that right.
+  const legacy = KEY_OVERRIDES[pageKey]?.[permAction];
+  if (legacy && rights.includes(legacy) && !revoked.includes(legacy)) return true;
+  if (pageKey.startsWith('hr_payroll.') && pageKey !== 'hr_payroll.salary_setup'
+    && rights.includes('hr_payroll.manage')) return true;
+  if (rights.includes(`${prefix}.${permAction}`)) return true;
+  // Mirror API implications (rights.ts hasRight): .manage implies
+  // every action; .create implies add/edit/view/post/print/return.
+  // A seeded .view must not hide buttons the API would allow.
+  if (rights.includes(`${prefix}.manage`) && !revoked.includes(`${prefix}.manage`)) return true;
+  if (['add', 'edit', 'view', 'post', 'print', 'return'].includes(permAction)
+    && rights.includes(`${prefix}.create`) && !revoked.includes(`${prefix}.create`)) return true;
+  if (permAction === 'view' && rights.some((r) => r.startsWith(`${prefix}.`)
+    && !r.slice(prefix.length + 1).includes('.'))) return true;
   // Legacy salary right (pre action-based permissions): hr_payroll.salary
   // grants every Salary Setup action, mirroring the API's
   // requireSalaryAction — existing roles keep their buttons.
   if (pageKey === 'hr_payroll.salary_setup' && rights.includes('hr_payroll.salary')) return true;
   const hasAnyActionRight = rights.some((r) =>
-    (r.startsWith(`${pageKey}.`) || r.startsWith(`${moduleKey}.`)) &&
-    PERMISSION_ACTIONS.includes(r.split('.').pop() as PermissionAction) &&
-    !r.endsWith('.use') && !r.endsWith('.manage'));
-  if (!hasAnyActionRight) return rights.includes(`${moduleKey}.use`) || rights.includes(`${moduleKey}.manage`) || rights.length === 0;
+    r.startsWith(`${prefix}.`) &&
+    !r.slice(prefix.length + 1).includes('.') &&
+    PERMISSION_ACTIONS.includes(r.split('.').pop() as PermissionAction));
+  if (!hasAnyActionRight) return rights.includes(`${prefix}.use`) || rights.includes(`${prefix}.manage`) || rights.length === 0;
   return false;
 }

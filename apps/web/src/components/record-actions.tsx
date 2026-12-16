@@ -10,7 +10,7 @@
 // and .gv-action-stack; owner, 11 Dec 2026); ActionStack wraps
 // grouped buttons in the action cell.
 import { useEffect, useRef, useState } from 'react';
-import { hasActionRight, useMyRights } from './permission-matrix';
+import { hasActionRight, useMyRevokedRights, useMyRights } from './permission-matrix';
 import { VaultWheel, WaitState } from '@/components/vault-wheel';
 
 // Distinct colour + icon per action (owner, 11 Dec 2026): every
@@ -122,7 +122,8 @@ export function ActionButton({ action, onClick, disabled, children, pageKey }: {
   pageKey?: string;
 }) {
   const myRights = useMyRights();
-  if (pageKey && !hasActionRight(myRights, pageKey, String(action))) return null;
+  const myRevoked = useMyRevokedRights();
+  if (pageKey && !hasActionRight(myRights, pageKey, String(action), myRevoked)) return null;
   const entry = (ACTION_REGISTRY as Record<string, { color: string; icon: React.ReactNode }>)[action];
   if (!entry) console.warn(`ActionButton: unregistered action "${action}" — add it to ACTION_REGISTRY`);
   const color = entry?.color ?? '#6b7280';

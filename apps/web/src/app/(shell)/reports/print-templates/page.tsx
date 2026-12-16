@@ -57,6 +57,8 @@ export default function PrintTemplatesPage() {
   const [filterInvalid, setFilterInvalid] = useState(false);
   const [branchFilterInvalid, setBranchFilterInvalid] = useState(false);
   const [formBranchInvalid, setFormBranchInvalid] = useState(false);
+  const [formDocTypeInvalid, setFormDocTypeInvalid] = useState(false);
+  const [restoringId, setRestoringId] = useState<string | null>(null);
   const [vTypeInvalid, setVTypeInvalid] = useState(false);
 
   const load = useCallback(async (docType: string, branchId = '') => {
@@ -122,6 +124,7 @@ export default function PrintTemplatesPage() {
 
   async function saveTemplate() {
     if (!form) return;
+    if (formDocTypeInvalid) { fail(new Error('Select a document type from the list.')); return; }
     if (formBranchInvalid) { fail(new Error('Select a branch from the list.')); return; }
     setSaving(true);
     try {
@@ -188,7 +191,7 @@ export default function PrintTemplatesPage() {
   useReportShortcuts({
     hasSearch: (templates?.length ?? 0) > 0 || (showDeleted && (deletedTemplates?.length ?? 0) > 0),
     onSave: form ? () => { void saveTemplate(); } : undefined,
-    saveEnabled: !!form && !saving && !formBranchInvalid && !!form.name.trim() && !!form.htmlBody.trim(),
+    saveEnabled: !!form && !saving && !formBranchInvalid && !formDocTypeInvalid && !!form.name.trim() && !!form.htmlBody.trim(),
   });
 
   return (
@@ -357,7 +360,13 @@ export default function PrintTemplatesPage() {
                           <td>{voucherLabel(t.doc_type)}</td>
                           <td>{t.name}</td>
                           <td>{t.delete_reason ?? '—'}</td>
-                          <td><button type="button" className="gv-btn-secondary" disabled={busy} onClick={() => void restoreTemplate(t.id)}>Restore</button></td>
+                          <td>{restoringId === t.id ? (
+                            <><span>Restore “{t.name}”? </span>
+                            <button type="button" className="gv-btn-secondary" disabled={busy} onClick={() => { setRestoringId(null); void restoreTemplate(t.id); }}>Confirm restore</button>{' '}
+                            <button type="button" className="gv-btn-secondary" onClick={() => setRestoringId(null)}>Cancel</button></>
+                          ) : (
+                            <button type="button" className="gv-btn-secondary" disabled={busy} onClick={() => setRestoringId(t.id)}>Restore</button>
+                          )}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -375,7 +384,7 @@ export default function PrintTemplatesPage() {
                 <label>Document type</label>
                 <SearchSelect ariaLabel="Document type" emptyText="No document type found" disabled={!!form.id} allowClear={false}
                   value={form.docType} options={VOUCHER_TYPES.map((t) => ({ id: t.value, label: t.label, searchText: t.label }))}
-                  onChange={(id) => setForm({ ...form, docType: id })} />
+                  onChange={(id) => setForm({ ...form, docType: id })} onInvalidChange={setFormDocTypeInvalid} />
               </div>
               <div className="gv-field">
                 <label>Name</label>
@@ -420,7 +429,7 @@ export default function PrintTemplatesPage() {
               Placeholders: {'{{company_name}}'}, {'{{doc_no}}'}, {'{{party_name}}'}, {'{{#each lines}}…{{/each}}'}
             </p>
             <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-              <button type="button" className="gv-btn" style={{ width: 'auto' }} disabled={saving || formBranchInvalid || !form.name.trim() || !form.htmlBody.trim()} onClick={() => void saveTemplate()}>
+              <button type="button" className="gv-btn" style={{ width: 'auto' }} disabled={saving || formBranchInvalid || formDocTypeInvalid || !form.name.trim() || !form.htmlBody.trim()} onClick={() => void saveTemplate()}>
                 {saving ? <><VaultWheel size="sm" /> Saving…</> : form.id ? 'Save changes' : 'Create template'}
               </button>
               <button type="button" className="gv-btn-secondary" onClick={() => setForm(null)}>Cancel</button>

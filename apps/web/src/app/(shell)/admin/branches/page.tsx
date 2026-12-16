@@ -1,5 +1,6 @@
 'use client';
 import { ShortcutGuide } from '../page-shortcuts';
+import { ContactInput } from '@/components/contact-input';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
@@ -510,11 +511,11 @@ export default function AdminBranchesPage() {
               </div>
               <div className="gv-field" style={{ marginBottom: 0 }}>
                 <label>Phone</label>
-                <input type="tel" value={createPhone} onChange={(e) => setCreatePhone(e.target.value)} placeholder="e.g. 0300 1234567" />
+                <ContactInput kind="phone" label="Phone" value={createPhone} onChange={(e) => setCreatePhone(e.target.value)} />
               </div>
               <div className="gv-field" style={{ marginBottom: 0 }}>
                 <label>Email</label>
-                <input type="email" value={createEmail} onChange={(e) => setCreateEmail(e.target.value)} placeholder="e.g. branch@example.com" />
+                <ContactInput kind="email" label="Email" value={createEmail} onChange={(e) => setCreateEmail(e.target.value)} />
               </div>
             </div>
             {createCompanyId && (
@@ -563,11 +564,11 @@ export default function AdminBranchesPage() {
               </div>
               <div className="gv-field" style={{ marginBottom: 0 }}>
                 <label>Phone</label>
-                <input type="tel" value={editPhone} onChange={(e) => setEditPhone(e.target.value)} placeholder="e.g. 0300 1234567" />
+                <ContactInput kind="phone" label="Phone" value={editPhone} onChange={(e) => setEditPhone(e.target.value)} />
               </div>
               <div className="gv-field" style={{ marginBottom: 0 }}>
                 <label>Email</label>
-                <input type="email" value={editEmail} onChange={(e) => setEditEmail(e.target.value)} placeholder="e.g. branch@example.com" />
+                <ContactInput kind="email" label="Email" value={editEmail} onChange={(e) => setEditEmail(e.target.value)} />
               </div>
             </div>
             <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.85rem' }}>

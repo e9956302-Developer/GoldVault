@@ -10,6 +10,7 @@ import {
   InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle, ToneBadge,
 } from '@/components/record-actions';
 import { SearchSelect } from '@/components/search-select';
+import { useSuggestedCode } from '@/components/suggested-code';
 import { VaultWheel } from '@/components/vault-wheel';
 
 // Trial requests queue (REQ-128): landing-page requests worked by the SaaS
@@ -78,10 +79,11 @@ export default function TrialRequestsPage() {
   const [planId, setPlanId] = useState('');
   const [planInvalid, setPlanInvalid] = useState(false);
   const [branchName, setBranchName] = useState('Main Branch');
-  const [branchCode, setBranchCode] = useState('');
+  const branchCodeState = useSuggestedCode(branchName, [], 'word');
+  const branchCode = branchCodeState.code;
   const [adminPassword, setAdminPassword] = useState('');
   const [busy, setBusy] = useState(false);
-  const [pendingConfirm, setPendingConfirm] = useState<{ kind: 'dismiss' | 'restore'; row: TrialRequest } | null>(null);
+  const [pendingConfirm, setPendingConfirm] = useState<{ kind: 'dismiss' | 'restore' | 'contacted' | 'reopen'; row: TrialRequest } | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
 
   const loadSummary = useCallback(async () => {
@@ -158,7 +160,11 @@ export default function TrialRequestsPage() {
     try {
       const ok = pendingConfirm.kind === 'dismiss'
         ? await setStatus(pendingConfirm.row, 'dismissed')
-        : await restore(pendingConfirm.row);
+        : pendingConfirm.kind === 'contacted'
+          ? await setStatus(pendingConfirm.row, 'contacted')
+          : pendingConfirm.kind === 'reopen'
+            ? await setStatus(pendingConfirm.row, 'new')
+            : await restore(pendingConfirm.row);
       if (ok) setExpansion(null);
     } finally {
       setConfirmBusy(false);
@@ -169,7 +175,7 @@ export default function TrialRequestsPage() {
   function startConvert(r: TrialRequest) {
     setExpansion({ id: r.id, kind: 'convert' });
     setBranchName('Main Branch');
-    setBranchCode('');
+    branchCodeState.resetCode();
     setAdminPassword('');
     setError(''); setNotice('');
   }
@@ -209,7 +215,7 @@ export default function TrialRequestsPage() {
               Convert to trial
             </ActionButton>
             {r.status === 'new' && (
-              <ActionButton action="markContacted" onClick={() => void setStatus(r, 'contacted')}>
+              <ActionButton action="markContacted" onClick={() => setPendingConfirm({ kind: 'contacted', row: r })}>
                 Mark contacted
               </ActionButton>
             )}
@@ -219,7 +225,7 @@ export default function TrialRequestsPage() {
               </ActionButton>
             )}
             {r.status === 'dismissed' && (
-              <ActionButton action="reopen" onClick={() => void setStatus(r, 'new')}>
+              <ActionButton action="reopen" onClick={() => setPendingConfirm({ kind: 'reopen', row: r })}>
                 Reopen
               </ActionButton>
             )}
@@ -408,8 +414,8 @@ export default function TrialRequestsPage() {
               <input value={branchName} onChange={(e) => setBranchName(e.target.value)} style={input} />
             </label>
             <label>
-              Branch code (blank = auto)
-              <input value={branchCode} onChange={(e) => setBranchCode(e.target.value)} style={input} placeholder="Auto from shop name" />
+              Branch code
+              <input value={branchCode} onChange={(e) => branchCodeState.setCode(e.target.value)} style={input} placeholder="e.g. MAIN" />
             </label>
             <label>
               Owner password for {expansionRow.email} (min 8 characters — share it with the customer)
@@ -421,14 +427,18 @@ export default function TrialRequestsPage() {
 
       {pendingConfirm && (
         <ConfirmAction
-          title={pendingConfirm.kind === 'dismiss' ? 'Dismiss trial request' : 'Restore trial request'}
+          title={pendingConfirm.kind === 'dismiss' ? 'Dismiss trial request' : pendingConfirm.kind === 'contacted' ? 'Mark contacted?' : pendingConfirm.kind === 'reopen' ? 'Reopen trial request?' : 'Restore trial request'}
           impact={
             pendingConfirm.kind === 'dismiss'
               ? `Dismissing the trial request from ${pendingConfirm.row.shop_name} takes it out of the working queue. It can be reopened later.`
-              : `Restoring the trial request from ${pendingConfirm.row.shop_name} returns it to the queue with status ${STATUS_LABEL[pendingConfirm.row.status]}.`
+              : pendingConfirm.kind === 'contacted'
+                ? `${pendingConfirm.row.shop_name} (${pendingConfirm.row.full_name}) is marked Contacted.`
+                : pendingConfirm.kind === 'reopen'
+                  ? `${pendingConfirm.row.shop_name} returns to the working queue as New.`
+                  : `Restoring the trial request from ${pendingConfirm.row.shop_name} returns it to the queue with status ${STATUS_LABEL[pendingConfirm.row.status]}.`
           }
-          confirmLabel={pendingConfirm.kind === 'dismiss' ? 'Confirm dismiss' : 'Confirm restore'}
-          busyLabel={pendingConfirm.kind === 'dismiss' ? 'Dismissing…' : 'Restoring…'}
+          confirmLabel={pendingConfirm.kind === 'dismiss' ? 'Confirm dismiss' : pendingConfirm.kind === 'contacted' ? 'Mark contacted' : pendingConfirm.kind === 'reopen' ? 'Reopen' : 'Confirm restore'}
+          busyLabel={pendingConfirm.kind === 'dismiss' ? 'Dismissing…' : 'Working…'}
           busy={confirmBusy}
           onConfirm={() => void runPendingConfirm()}
           onCancel={() => setPendingConfirm(null)}

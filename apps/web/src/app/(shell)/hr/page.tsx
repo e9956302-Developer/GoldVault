@@ -568,6 +568,7 @@ export default function HrPage() {
   const [attOut, setAttOut] = useState('');
   const [attNote, setAttNote] = useState('');
   const [importText, setImportText] = useState('');
+  const [pendingHrConfirm, setPendingHrConfirm] = useState<{ title: string; impact: string; confirmLabel: string; run: () => void } | null>(null);
   const [importResult, setImportResult] = useState('');
   const [attTab, setAttTab] = useState<RecordTabKey>('create');
 
@@ -1411,7 +1412,7 @@ export default function HrPage() {
                 </div>
               )}
             <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.75rem' }}>
-              <button type="button" className="gv-btn" style={{ width: 'auto' }} disabled={busy || bulkRows.length === 0} onClick={() => void doBulkPreview()}>
+              <button type="button" data-gv-no-save-confirm="" className="gv-btn" style={{ width: 'auto' }} disabled={busy || bulkRows.length === 0} onClick={() => void doBulkPreview()}>
                 Apply to {bulkRows.length} employee(s)
               </button>
               <button type="button" className="gv-btn-secondary" onClick={() => setBulkOpen(false)}>Close</button>
@@ -1903,11 +1904,11 @@ export default function HrPage() {
           </div>
           <div className="gv-field">
             <label>In time (optional)</label>
-            <input value={attIn} onChange={(e) => setAttIn(e.target.value)} placeholder="09:00" />
+            <input type="time" value={attIn} onChange={(e) => setAttIn(e.target.value)} />
           </div>
           <div className="gv-field">
             <label>Out time (optional)</label>
-            <input value={attOut} onChange={(e) => setAttOut(e.target.value)} placeholder="18:00" />
+            <input type="time" value={attOut} onChange={(e) => setAttOut(e.target.value)} />
           </div>
           <div className="gv-field">
             <label>Note (optional)</label>
@@ -1929,7 +1930,13 @@ export default function HrPage() {
           placeholder={'EMP001,2026-12-01,present,09:02,18:05,\nEMP002,2026-12-01,leave_unpaid,,,'} />
         {importResult && <p style={{ margin: '0.5rem 0 0' }}>{importResult}</p>}
         <div style={{ marginTop: '0.75rem' }}>
-          <button className="gv-btn" disabled={busy} onClick={doImport} style={{ width: 'auto' }}>{busy ? <><VaultWheel size="sm" /> Importing…</> : 'Import rows'}</button>
+          <button className="gv-btn" disabled={busy} style={{ width: 'auto' }} onClick={() => {
+            const rows = importText.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length > 0 && !l.toLowerCase().startsWith('employeecode'));
+            if (attBranchInvalid) { fail('Select a branch from the list.'); return; }
+            if (!attBranchId) { fail('Choose the branch first.'); return; }
+            if (rows.length === 0) { fail('Paste at least one attendance row first.'); return; }
+            setPendingHrConfirm({ title: 'Import attendance rows?', impact: `${rows.length} row(s) for ${branchName(attBranchId)}.`, confirmLabel: 'Import rows', run: () => void doImport() });
+          }}>{busy ? <><VaultWheel size="sm" /> Importing…</> : 'Import rows'}</button>
         </div>
       </div>
       </>
@@ -1939,10 +1946,6 @@ export default function HrPage() {
       </>)}
       {isOwner === false && sectionVisible(pages, 'hr_payroll.advances') && (<>
       <h2 style={{ marginTop: '2rem' }}>Salary Advances (ADV)</h2>
-      <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
-        Recovered manually — the payroll operator types how much to deduct each month; there is no automatic
-        instalment schedule. A posted advance has no Return document.
-      </p>
       <RecordTabs
         createLabel={advEditingId ? 'Edit Salary Advance' : 'Create New Salary Advance'}
         existingLabel={`Existing Salary Advances${advRows ? ` (${advRows.length})` : ''}`}
@@ -2192,10 +2195,6 @@ export default function HrPage() {
       </>)}
       {isOwner === false && sectionVisible(pages, 'hr_payroll.bonuses') && (<>
       <h2 style={{ marginTop: '2rem' }}>Bonuses</h2>
-      <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
-        <strong>Immediate</strong> bonuses pay from a counter session at entry. <strong>With salary</strong>
-        bonuses are added to the payroll of their month. A paid bonus cannot be edited or deleted.
-      </p>
       <RecordTabs
         createLabel={bonusEditingId ? 'Edit Bonus' : 'Create New Bonus'}
         existingLabel={`Existing Bonuses${bonusRows ? ` (${bonusRows.length})` : ''}`}
@@ -2411,7 +2410,12 @@ export default function HrPage() {
           <label>Month</label>
           <input type="month" value={payMonth} onChange={(e) => setPayMonth(e.target.value)} style={inputStyle} />
         </div>
-        <button className="gv-btn" disabled={busy} onClick={doPrepare} style={{ width: 'auto' }}>{busy ? <><VaultWheel size="sm" /> Preparing…</> : 'Prepare payroll'}</button>
+        <button className="gv-btn" disabled={busy} style={{ width: 'auto' }} onClick={() => {
+          if (payBranchInvalid) { fail('Select a branch from the list.'); return; }
+          if (!payBranchId) { fail('Choose the branch.'); return; }
+          if (!payMonth) { fail('Choose the month.'); return; }
+          setPendingHrConfirm({ title: 'Prepare payroll?', impact: `${branchName(payBranchId)} — ${monthLabel(payMonth)}.`, confirmLabel: 'Prepare payroll', run: () => void doPrepare() });
+        }}>{busy ? <><VaultWheel size="sm" /> Preparing…</> : 'Prepare payroll'}</button>
       </div>
       )}
       {payTab === 'existing' && (
@@ -2735,6 +2739,17 @@ export default function HrPage() {
           </div>
         </ConfirmDialog>
       )}
+      {pendingHrConfirm && (
+          <ConfirmAction
+            title={pendingHrConfirm.title}
+            impact={pendingHrConfirm.impact}
+            confirmLabel={pendingHrConfirm.confirmLabel}
+            busyLabel="Working…"
+            busy={busy}
+            onConfirm={() => { const run = pendingHrConfirm.run; setPendingHrConfirm(null); run(); }}
+            onCancel={() => setPendingHrConfirm(null)}
+          />
+        )}
       {unfinaliseConfirm && payDetail && (
         <ConfirmAction
           title="Unfinalise this payroll?"

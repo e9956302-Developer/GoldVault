@@ -43,7 +43,7 @@ function formScope(b: HTMLElement): HTMLElement {
 }
 
 function formInvalid(scope: HTMLElement): boolean {
-  if (scope.querySelector('[aria-invalid="true"]:not([data-numeric-kind]), [data-numeric-error]')) return true;
+  if (scope.querySelector('[aria-invalid="true"]:not([data-numeric-kind]):not([data-contact-kind]), [data-numeric-error], [data-contact-error]')) return true;
   const required = Array.from(scope.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('[required]'))
     .filter((el) => !el.disabled && el.offsetParent !== null);
   return required.some((el) => !String(el.value ?? '').trim());

@@ -15,16 +15,18 @@ describe('contact field normaliser', () => {
 
   it('length caps and formats are enforced', () => {
     expect(() => normalizeContactField('address', 'x'.repeat(501))).toThrow(/at most 500/);
-    expect(() => normalizeContactField('phone', 'call-me')).toThrow(/Phone may contain/);
-    expect(normalizeContactField('phone', '+92 (300) 123-4567')).toBe('+92 (300) 123-4567');
+    expect(() => normalizeContactField('phone', 'call-me')).toThrow(/0300-1234567/);
+    expect(normalizeContactField('phone', '+92 (300) 123-4567')).toBe('0300-1234567');
+    expect(normalizeContactField('phone', '042-3578123')).toBe('042-3578123');
+    expect(normalizeContactField('phone', '+92 51 1234567')).toBe('051-1234567');
     expect(() => normalizeContactField('email', 'not-an-email')).toThrow(/valid email/);
     expect(() => normalizeContactField('website', 'nodot')).toThrow(/valid web address/);
     expect(normalizeContactField('website', 'www.example.com')).toBe('www.example.com');
   });
 
   it('contactUpdates only carries supplied fields', () => {
-    expect(contactUpdates({ phone: '0300-1' }, ['address', 'phone', 'email']))
-      .toEqual({ phone: '0300-1' });
+    expect(contactUpdates({ phone: '+92 300 1234567' }, ['address', 'phone', 'email']))
+      .toEqual({ phone: '0300-1234567' });
     expect(contactUpdates({ address: '' }, ['address'])).toEqual({ address: null });
   });
 });

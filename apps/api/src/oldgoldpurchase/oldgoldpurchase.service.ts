@@ -8,7 +8,7 @@ import { dNeg, GOLD_SCALE, MONEY_SCALE } from '../posting/dec';
 import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
 import { assertCounterSessionLive, assertReferencesLive, lineReferences, ref, refs } from '../posting/deleted-reference.guard';
-import { vCnic, vDec, vDocDate, vMobile, vNonNeg, vPct, vPositive, vPurity96 } from '../common/validate';
+import { vCnic, vDec, vDocDate, vPhone, vNonNeg, vPct, vPositive, vPurity96 } from '../common/validate';
 
 /**
  * Old Gold Purchase (spec section 9.1) + Return (section 5A). Buying old gold
@@ -101,15 +101,15 @@ export class OldGoldPurchaseService {
     let sellerCnic = dto.sellerCnic ?? null;
     let sellerPhone = dto.sellerPhone ?? null;
     // REQ-125: seller contact formats whenever they are given.
-    vCnic(sellerCnic, 'Seller CNIC');
-    vMobile(sellerPhone, 'Seller phone');
+    sellerCnic = vCnic(sellerCnic, 'Seller CNIC');
+    sellerPhone = vPhone(sellerPhone, 'Seller phone');
     if (partyId) await this.assertPartyOwned(client, user.companyId, partyId);
     if (!partyId) {
       // Quick walk-in record (spec 9.1): name/phone captured; CNIC mandatory
       // at or above the company's threshold.
       if (!dto.walkIn?.name) throw new BadRequestException('Select a seller or provide walk-in details');
-      vCnic(dto.walkIn.cnic, 'Seller CNIC');
-      vMobile(dto.walkIn.phone, 'Seller phone');
+      dto.walkIn.cnic = vCnic(dto.walkIn.cnic, 'Seller CNIC');
+      dto.walkIn.phone = vPhone(dto.walkIn.phone, 'Seller phone');
       const company = await client.query('SELECT cnic_threshold FROM companies WHERE id = $1', [user.companyId]);
       const threshold = company.rows[0].cnic_threshold;
       if (Number(total) >= Number(threshold) && !dto.walkIn.cnic) {

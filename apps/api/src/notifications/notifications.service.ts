@@ -1,7 +1,8 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { PoolClient } from 'pg';
 import { Observable, Subject, interval, map, merge } from 'rxjs';
 import { DbService } from '../db/db.service';
+import { AuditService } from '../audit/audit.service';
 import { AuthedUser } from '../auth/auth.types';
 import { notificationType } from './notification-registry';
 
@@ -57,7 +58,10 @@ export class NotificationsService {
   /** employeeId -> live SSE connection subjects. */
   private readonly subscribers = new Map<string, Set<Subject<any>>>();
 
-  constructor(private readonly db: DbService) {}
+  constructor(
+    private readonly db: DbService,
+    @Optional() private readonly audit?: AuditService,
+  ) {}
 
   /**
    * Insert one row per resolved recipient. Pass the producer's transaction
@@ -304,11 +308,36 @@ export class NotificationsService {
     return { count: rows.length };
   }
 
+  // Delete/restore are record mutations (the page collects a delete
+  // reason), so they audit in-transaction like every other soft
+  // delete/restore (full-audit Lane C). Mark read/unread stays
+  // unaudited inbox housekeeping.
+  private async deleteRestoreOwn(user: AuthedUser, id: string, action: 'delete' | 'restore') {
+    return this.db.withTransaction(async (client) => {
+      const res = await client.query(
+        `UPDATE notifications SET deleted_at = ${action === 'delete' ? 'now()' : 'NULL'}
+          WHERE id = $1 AND recipient_employee_id = $2
+            AND deleted_at IS ${action === 'delete' ? 'NULL' : 'NOT NULL'}
+          RETURNING *`,
+        [id, user.employeeId],
+      );
+      if (!res.rows[0]) throw new NotFoundException('Notification not found');
+      const row = res.rows[0] as NotificationRow;
+      await this.audit?.log(client, {
+        companyId: row.company_id, branchId: row.branch_id,
+        employeeId: user.employeeId, sessionId: user.sessionId, deviceId: user.deviceId,
+        entityTable: 'notifications', entityId: id, action,
+        newValue: row.title,
+      });
+      return row;
+    });
+  }
+
   remove(user: AuthedUser, id: string) {
-    return this.updateOwn(user, id, 'deleted_at = now()', 'deleted_at IS NULL');
+    return this.deleteRestoreOwn(user, id, 'delete');
   }
 
   restore(user: AuthedUser, id: string) {
-    return this.updateOwn(user, id, 'deleted_at = NULL', 'deleted_at IS NOT NULL');
+    return this.deleteRestoreOwn(user, id, 'restore');
   }
 }

@@ -1,5 +1,6 @@
 'use client';
 import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { ContactInput } from '@/components/contact-input';
 import { api, getToken } from '@/lib/api';
 import { MarketRatesProvider, MarketRatesCard, MarketRatesDetails } from '@/components/market-rates';
 import Reveal from '@/components/reveal';
@@ -182,7 +183,7 @@ function TrialForm() {
   }
 
   return (
-    <form onSubmit={submit} className="gv-card" style={{ maxWidth: '44rem', display: 'grid', gap: '1rem' }} aria-label="Request a free trial">
+    <form onSubmit={submit} noValidate className="gv-card" style={{ maxWidth: '44rem', display: 'grid', gap: '1rem' }} aria-label="Request a free trial">
       <div style={{ display: 'grid', gap: '1rem', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))' }}>
         <label style={trialField}>
           Your full name *
@@ -194,23 +195,23 @@ function TrialForm() {
         </label>
         <label style={trialField}>
           Email *
-          <input required type="email" value={form.email} onChange={set('email')} style={trialInput} autoComplete="email" />
+          <ContactInput kind="email" label="Email" required value={form.email} onChange={set('email')} style={trialInput} autoComplete="email" />
         </label>
         <label style={trialField}>
           Phone number *
-          <input required type="tel" inputMode="tel" value={form.phone} onChange={set('phone')} style={trialInput} autoComplete="tel" placeholder="03xx xxxxxxx" />
+          <ContactInput kind="phone" label="Phone number" required value={form.phone} style={trialInput} autoComplete="tel"
+            onChange={(e) => { set('phone')(e); if (/^0[24-9]/.test(e.target.value)) setSameAsPhone(false); }} />
         </label>
         <label style={trialField}>
           WhatsApp number *
-          <input
+          <ContactInput
+            kind="mobile"
+            label="WhatsApp number"
             required={!sameAsPhone}
-            type="tel"
-            inputMode="tel"
             value={sameAsPhone ? form.phone : form.whatsapp}
             onChange={set('whatsapp')}
             disabled={sameAsPhone}
             style={trialInput}
-            placeholder="03xx xxxxxxx"
           />
         </label>
         <label style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', alignSelf: 'end', paddingBottom: '0.5rem' }}>

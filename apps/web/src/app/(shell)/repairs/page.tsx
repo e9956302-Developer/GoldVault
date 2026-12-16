@@ -860,7 +860,7 @@ export default function RepairsPage() {
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem', marginTop: '0.5rem' }}>
             <div className="gv-field">
               <label>Return date</label>
-              <input type="date" value={returnDate} onChange={(e) => setReturnDate(e.target.value)} />
+              <input type="date" required value={returnDate} onChange={(e) => setReturnDate(e.target.value)} />
             </div>
             {returnFor.status === 'delivered' && Number(returnFor.paid_amount ?? '0') !== 0 && (
               <div className="gv-field">

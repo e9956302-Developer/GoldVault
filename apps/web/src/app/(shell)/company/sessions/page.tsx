@@ -90,9 +90,6 @@ export default function SessionsPage() {
   return (
     <div>
       <ShortcutGuide variant="list" />
-      <p className="gv-muted">
-        If you see a session you don&apos;t recognise, revoke it and change your password.
-      </p>
       {error && <p className="gv-error">{error}</p>}
       {notice && <p className="gv-muted">{notice}</p>}
       {(!error || rows) && (

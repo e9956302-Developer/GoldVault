@@ -1108,7 +1108,7 @@ export default function SalesPage() {
                 placeholder="Type or scan the tag, then Add"
               />
             </div>
-            <button type="button" className="gv-btn-secondary" disabled={tagBusy} onClick={() => addTag()}>
+            <button type="button" data-gv-no-save-confirm="" className="gv-btn-secondary" disabled={tagBusy} onClick={() => addTag()}>
               {tagBusy ? <><VaultWheel size="sm" /> Looking up…</> : 'Add tag'}
             </button>
           </div>
@@ -1419,7 +1419,7 @@ export default function SalesPage() {
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem', marginTop: '0.5rem' }}>
             <div className="gv-field">
               <label>Return date</label>
-              <input type="date" value={returnDate} onChange={(e) => setReturnDate(e.target.value)} />
+              <input type="date" required value={returnDate} onChange={(e) => setReturnDate(e.target.value)} />
             </div>
             <div className="gv-field">
               <label>Counter session (hands the received cash back)</label>

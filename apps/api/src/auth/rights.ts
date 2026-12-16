@@ -15,6 +15,7 @@ export const RIGHT_MODULE: Record<string, string> = {
   jewellery_order: 'jewellery_order',
   jewellery_receive: 'jewellery_receive',
   expenses: 'expenses',
+  gold_expense: 'expenses', // legacy alias; canonical rights are expenses.* (audit 16 Dec 2026)
   gold_conversion: 'gold_conversion',
   stock_conversion: 'stock_conversion',
   hr_payroll: 'hr_payroll',
@@ -43,8 +44,37 @@ export function isOwner(user: AuthedUser): boolean {
   return (user.roles ?? []).includes('Owner');
 }
 
+
+/** Canonical right key (FULL AUDIT, 16 Dec 2026). The permission
+ *  matrix once wrote registry page keys (party_accounts.edit,
+ *  crm_reminders.*.add, workshop.job_cards.add, hr_payroll.advances
+ *  .add, gold_expense.create…) that no service enforces and that
+ *  slipped the package cut (their prefixes are not in RIGHT_MODULE).
+ *  Writes are normalised to the API's own keys; migration 0064
+ *  translates rows already stored. */
+export function canonicalRightKey(key: string): string {
+  const rules: [RegExp, string][] = [
+    [/^party_accounts\.types\./, 'parties.types.'],
+    [/^party_accounts\./, 'parties.'],
+    [/^products\.products\./, 'products.'],
+    [/^ready_made_sales\.(counter|stock_items)\./, 'ready_made_sales.'],
+    [/^workshop\.(job_cards|karigar_balances|charges|loss_entries)\./, 'workshop.'],
+    [/^crm_reminders\.[a-z_]+\./, 'crm.'],
+    [/^photos_attachments\..*/, 'attachments.upload'],
+    [/^gold_expense\./, 'expenses.'],
+    [/^hr_payroll\.advances\..*/, 'hr_payroll.advance'],
+    [/^hr_payroll\.bonuses\..*/, 'hr_payroll.bonus'],
+    [/^hr_payroll\.attendance\..*/, 'hr_payroll.attendance'],
+    [/^hr_payroll\.payroll\.post$/, 'hr_payroll.finalise'],
+    [/^hr_payroll\.payroll\.approve$/, 'hr_payroll.override'],
+    [/^hr_payroll\.payroll\..*/, 'hr_payroll.prepare'],
+  ];
+  for (const [re, to] of rules) if (re.test(key)) return key.replace(re, to);
+  return key;
+}
+
 export function moduleForRight(right: string): string | null {
-  const prefix = right.split('.')[0];
+  const prefix = canonicalRightKey(right).split('.')[0];
   return RIGHT_MODULE[prefix] ?? null;
 }
 
@@ -191,6 +221,19 @@ export function hasRight(user: AuthedUser, right: string): boolean {
         && user.rights.includes(`${prefix}.create`)
         && !(user.revokedRights ?? []).includes(`${prefix}.create`))
   );
+  // Matrix Add == service Create (audit 16 Dec 2026): the matrix
+  // ticks <page>.add, services require <page>.create — a custom role
+  // ticked Add was refused at save. The two spellings are one grant.
+  // Likewise <page>.manage implies the page's legacy verbs
+  // (dispatch/receive/deliver/status/tag/close/verify/send/share…)
+  // exactly as it implies every action column; a revoke of the verb
+  // itself (checked above) or of .manage still wins.
+  const verbImplies = suffix !== 'manage' && suffix !== 'use' && (
+    (suffix === 'create' && user.rights.includes(`${prefix}.add`)
+      && !(user.revokedRights ?? []).includes(`${prefix}.add`))
+    || (user.rights.includes(`${prefix}.manage`)
+      && !(user.revokedRights ?? []).includes(`${prefix}.manage`))
+  );
   // Any right on the SAME page implies view; a nested page's right
   // (products.categories.add) does not imply the parent page's view
   // (products.view) and vice versa — separate pages, separate grants
@@ -199,7 +242,7 @@ export function hasRight(user: AuthedUser, right: string): boolean {
     && user.rights.some((k) => k.startsWith(`${prefix}.`)
       && !k.slice(prefix.length + 1).includes('.')
       && !(user.revokedRights ?? []).includes(k));
-  const granted = user.rights.includes(right) || manageImplies || legacyImplies || viewImplies
+  const granted = user.rights.includes(right) || manageImplies || legacyImplies || verbImplies || viewImplies
     || (user.rights.includes('*') && (isManagementRight(right) || user.isPlatform));
   if (!granted) return false;
   const mod = moduleForRight(right);
@@ -321,6 +364,9 @@ export function assertPanelAccess(user: AuthedUser, method: string, rawPath: str
   // the entity check itself lives in AttachmentsService.
   if (path.startsWith('attachments')) return;
   if (path.startsWith('print/')) { // transaction voucher/data print = operations
+    // Visit Summary print stands with the Owner (visits.print is a
+    // management right); the service still enforces visits.print.
+    if (owner && verb === 'GET' && /^print\/(voucher|data)\/visit_summary\//.test(path)) return;
     if (owner) refuseOperation();
     return;
   }
@@ -347,8 +393,11 @@ const ROUTE_RIGHT_PREFIX: Record<string, string> = {
   // grants (owner, 16 Dec 2026) and direction lives in the document
   // kind / request body, so GoldCashService enforces
   // gold_cash.<kind>.<action> per document (list/get included).
-  sales: 'ready_made_sales', 'stock-items': 'products',
-  expenses: 'expenses', 'gold-expenses': 'gold_expense', 'expense-types': 'expenses',
+  sales: 'ready_made_sales',
+  // Tagged stock rides the Sales grant (service: ready_made_sales.tag/
+  // create); Cashier holds no products.* rights (audit 16 Dec 2026).
+  'stock-items': 'ready_made_sales',
+  expenses: 'expenses', 'gold-expenses': 'expenses', 'expense-types': 'expenses',
   'gold-conversions': 'gold_conversion', 'stock-conversions': 'stock_conversion',
   transfers: 'inter_branch_transfer', 'counter-transfers': 'counter_transfer',
   melting: 'melting_refining', repairs: 'repair_jobs', workshop: 'workshop',
@@ -370,7 +419,31 @@ export function actionForRoute(method: string, rawPath: string): string | null {
     // Gold/Cash print direction is on the document; PrintingService
     // enforces gold_cash.<kind>.print after loading it.
     if (doc === 'gold_cash') return null;
+    // Doc types whose name is not the right prefix (audit 16 Dec
+    // 2026): without this map the guard demanded e.g. melting.print /
+    // ready_made_sale.print, which no role holds, so the visible
+    // Print button always failed. Mirrors PrintingService rights.
+    const DOC_RIGHT: Record<string, string> = {
+      ready_made_sale: 'ready_made_sales.print',
+      repair_job: 'repair_jobs.print',
+      workshop_job: 'workshop.print',
+      workshop_return: 'workshop.print',
+      melting: 'melting_refining.print',
+      expense: 'expenses.print',
+      gold_expense: 'expenses.print',
+      payslip: 'hr_payroll.prepare',
+      visit_summary: 'visits.print',
+    };
+    if (DOC_RIGHT[doc]) return DOC_RIGHT[doc];
     return doc ? `${doc}.print` : null;
+  }
+  // Sharing (audit 16 Dec 2026): the service rights are sharing.share
+  // (flag/import/grants) and sharing.manage (settings) — the generic
+  // POST -> sharing.add demanded a right no template holds, so the
+  // Manager's visible Flag/Import buttons always failed.
+  if (path.startsWith('sharing/') && verb === 'POST') {
+    if (path === 'sharing/settings') return 'sharing.manage';
+    if (['sharing/flag', 'sharing/import', 'sharing/grants'].includes(path)) return 'sharing.share';
   }
   const head = path.split('/')[0];
   const prefix = ROUTE_RIGHT_PREFIX[head];
@@ -414,8 +487,57 @@ export function canUsePicker(user: AuthedUser, masterViewRight: string): boolean
     || hasRight(user, masterViewRight) || hasPickerOperationRight(user);
 }
 
+
+/** Report page read gate (audit 16 Dec 2026). Reports had NO server
+ *  right check: any employee could read every report by typed API
+ *  URL, and an individual revoke of reports.<page>.view was ignored
+ *  (the menu even re-showed the page, since the revoked key leaves
+ *  the effective list). Rule, preserving the 15 Dec legacy posture:
+ *  package ceiling first; an explicit revoke wins; an employee
+ *  holding ANY reports.* right needs that page's right (or the
+ *  family view/use/manage); an employee holding none keeps the
+ *  legacy access the Manager/Cashier templates rely on. Owner '*'
+ *  stands with reports (D3). */
+export const REPORT_ROUTE_PAGES: Record<string, string> = {
+  'party-balances': 'reports.party_balances',
+  'party-ledger': 'reports.party_ledger',
+  stock: 'reports.stock_report',
+  'cash-in-hand': 'reports.cash_in_hand',
+  daily: 'reports.daily_summary',
+  'old-gold-register': 'reports.registers',
+  'sales-register': 'reports.registers',
+  transfers: 'reports.registers',
+  melting: 'reports.registers',
+  repairs: 'reports.registers',
+  expenses: 'reports.registers',
+};
+export function canViewReportPage(user: AuthedUser, pageKey: string): boolean {
+  if (user.isPlatform) return true;
+  const mods = user.modules ?? [];
+  if (mods.length > 0 && !mods.includes('reports')) return false;
+  const revoked = user.revokedRights ?? [];
+  if (revoked.includes(`${pageKey}.view`) || revoked.includes(`${pageKey}.use`)
+    || revoked.includes('reports.view') || revoked.includes('reports.use')
+    || revoked.includes('reports.manage')) return false;
+  if (isManagementOnlyAccount(user) || (user.rights ?? []).includes('*')) return true;
+  const reportRights = (user.rights ?? []).filter((k) => k.startsWith('reports.'));
+  if (reportRights.length === 0) return (user.rights ?? []).length > 0;
+  return reportRights.some((k) =>
+    k === pageKey || k.startsWith(`${pageKey}.`)
+    || k === 'reports.view' || k === 'reports.use' || k === 'reports.manage'
+    || (pageKey === 'reports.print_templates' && k.startsWith('reports.templates')));
+}
+
 export function assertActionAccess(user: AuthedUser, method: string, rawPath: string): void {
   if (user.isPlatform) return;
+  const reportPath = rawPath.replace(/^\/api\//, '').replace(/^\//, '').split('?')[0];
+  if ((method || 'GET').toUpperCase() === 'GET' && reportPath.startsWith('reports/')) {
+    const pageKey = REPORT_ROUTE_PAGES[reportPath.split('/')[1] ?? ''];
+    if (pageKey && !canViewReportPage(user, pageKey)) {
+      throw new ForbiddenException(`Missing right: ${pageKey}.view`);
+    }
+    if (pageKey) return;
+  }
   const right = actionForRoute(method, rawPath);
   if (!right) return;
   // Owner viewing parties/products (D3) and reports stay allowed;

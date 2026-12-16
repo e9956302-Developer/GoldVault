@@ -3,6 +3,7 @@ import { ShortcutGuide } from '../page-shortcuts';
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
+import { SearchSelect } from '@/components/search-select';
 import { ListExportButtons } from '@/components/list-export-buttons';
 import { SummaryStrip } from '@/components/summary-strip';
 import {
@@ -44,16 +45,13 @@ const ENTITIES: { value: string; label: string }[] = [
   { value: 'categories', label: 'Product categories' },
   { value: 'counters', label: 'Counters' },
   { value: 'employees', label: 'Login accounts (staff & owners)' },
+  { value: 'party_types', label: 'Party types' },
+  { value: 'expense_types', label: 'Expense types' },
+  { value: 'roles', label: 'Roles' },
+  { value: 'stock_items', label: 'Stock items (tags)' },
+  { value: 'print_templates', label: 'Print templates' },
+  { value: 'trial_requests', label: 'Trial requests' },
 ];
-
-const controlStyle: React.CSSProperties = {
-  padding: '0.55rem 0.7rem',
-  border: '1px solid var(--gv-line)',
-  borderRadius: 'var(--gv-radius)',
-  fontSize: '1rem',
-  background: 'var(--gv-surface)',
-  color: 'var(--gv-ink)',
-};
 
 function fmtWhen(iso: string) {
   return new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
@@ -168,16 +166,14 @@ export default function DeletedRecordsPage() {
 
       <div className="gv-field" style={{ maxWidth: '20rem' }}>
         <label htmlFor="entity-picker">Record type</label>
-        <select
-          id="entity-picker"
-          style={controlStyle}
+        <SearchSelect
+          ariaLabel="Record type"
+          emptyText="No record type found"
+          allowClear={false}
           value={entity}
-          onChange={(e) => setEntity(e.target.value)}
-        >
-          {ENTITIES.map((e) => (
-            <option key={e.value} value={e.value}>{e.label}</option>
-          ))}
-        </select>
+          options={ENTITIES.map((e) => ({ id: e.value, label: e.label, searchText: e.label }))}
+          onChange={setEntity}
+        />
       </div>
 
       {!error && <SummaryStrip loading={loading || (!agg && !aggFailed)} items={summaryItems} />}

@@ -1,4 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
+import { normalizeEmail, normalizePkPhone } from './validate';
 
 /**
  * Company/branch contact fields (migration 0060, owner 16 Dec 2026):
@@ -45,11 +46,19 @@ export function normalizeContactField(
       `${LABEL[kind]} must be at most ${CONTACT_MAX_LENGTH[kind]} characters`,
     );
   }
-  if (kind === 'email' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
-    throw new BadRequestException('Email is not a valid email address');
+  if (kind === 'email') {
+    const email = normalizeEmail(trimmed);
+    if (!email) {
+      throw new BadRequestException('Email must be a valid email address, e.g. name@example.com');
+    }
+    return email;
   }
-  if (kind === 'phone' && !/^[+()\-.\s\d]+$/.test(trimmed)) {
-    throw new BadRequestException('Phone may contain only digits, spaces and + ( ) - .');
+  if (kind === 'phone') {
+    const phone = normalizePkPhone(trimmed);
+    if (!phone) {
+      throw new BadRequestException('Phone must be a mobile like 0300-1234567 or a landline like 042-3578123');
+    }
+    return phone;
   }
   if (kind === 'website' && !/^[^\s]+\.[^\s]+$/.test(trimmed)) {
     throw new BadRequestException('Website is not a valid web address');

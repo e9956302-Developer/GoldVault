@@ -11,7 +11,7 @@
 // (GET /print/voucher/:docType/:id), covering every transaction
 // family including expenses, conversions and transfers.
 import { ActionButton } from './record-actions';
-import { hasActionRight, useMyRights } from './permission-matrix';
+import { hasActionRight, useMyRevokedRights, useMyRights } from './permission-matrix';
 
 export const PRINT_DOC_TYPES = {
   goldCast: 'gold_cast',
@@ -60,8 +60,9 @@ export function PrintButton({ docType, id, disabled, pageKey }: {
   pageKey?: string;
 }) {
   const rights = useMyRights();
+  const revoked = useMyRevokedRights();
   // Hidden when the Print action is not granted for this page.
-  if (!hasActionRight(rights, pageKey ?? DOC_PAGE_KEY[docType] ?? docType, 'print')) return null;
+  if (!hasActionRight(rights, pageKey ?? DOC_PAGE_KEY[docType] ?? docType, 'print', revoked)) return null;
   return (
     <ActionButton
       action="print"

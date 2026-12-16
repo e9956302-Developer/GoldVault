@@ -158,9 +158,14 @@ export default function RegistersPage() {
         <div data-enter-chain style={{ ...filterGrid, marginBottom: '0.75rem' }}>
           <div className="gv-field">
             <label>Register</label>
-            <select value={register} onChange={(e) => { setRegister(e.target.value as RegisterKey); setRows(null); setExpenses(null); }} style={selectStyle}>
-              {REGISTERS.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
-            </select>
+            <SearchSelect
+              ariaLabel="Register"
+              emptyText="No register found"
+              allowClear={false}
+              value={register}
+              options={REGISTERS.map((r) => ({ id: r.value, label: r.label, searchText: r.label }))}
+              onChange={(id) => { setRegister(id as RegisterKey); setRows(null); setExpenses(null); }}
+            />
           </div>
           {(register === 'old-gold' || register === 'sales' || register === 'expenses') && (
             <>

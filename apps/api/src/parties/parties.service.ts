@@ -128,8 +128,8 @@ export class PartiesService {
   /** REQ-125 master checks: name required/<=80, mobile + CNIC formats. */
   private validateParty(dto: Record<string, any>, partial: boolean) {
     if (!partial || dto.name !== undefined) vText(dto.name, 'Name', { required: true, max: 80 });
-    if (dto.mobile !== undefined) vMobile(dto.mobile, 'Mobile');
-    if (dto.cnic !== undefined) vCnic(dto.cnic, 'CNIC');
+    if (dto.mobile !== undefined) dto.mobile = vMobile(dto.mobile, 'Mobile');
+    if (dto.cnic !== undefined) dto.cnic = vCnic(dto.cnic, 'CNIC');
   }
 
   async create(user: AuthedUser, dto: Record<string, any>) {

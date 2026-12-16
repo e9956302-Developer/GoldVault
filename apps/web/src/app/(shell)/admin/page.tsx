@@ -118,7 +118,7 @@ export default function AdminDashboardPage() {
 
   return (
     <div>
-      <ShortcutGuide variant="view" />
+      <ShortcutGuide variant="view" hideGuide />
       <div style={{ display: 'flex', alignItems: 'baseline', gap: '1rem', flexWrap: 'wrap' }}>
         <span style={{ flex: 1 }} />
         {updatedAt && (

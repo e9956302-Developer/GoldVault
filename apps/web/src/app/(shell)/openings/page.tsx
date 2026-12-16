@@ -490,6 +490,7 @@ function BalanceSection(props: SectionShared & {
 
   async function saveDraft(e: React.FormEvent) {
     e.preventDefault();
+    { const numErrs = numericFieldErrors(); if (numErrs.length) { props.fail(numErrs.join(' ')); return; } }
     const validLines = validate();
     if (!validLines) return;
     setBusy(true); props.fail(''); props.notify('');
@@ -612,22 +613,22 @@ function BalanceSection(props: SectionShared & {
       <>
         {!props.showDeleted && d.status === 'draft' && (
           <>
-            <ActionButton action="edit" onClick={() => void openEdit(d)}>
+            <ActionButton action="edit" pageKey="openings" onClick={() => void openEdit(d)}>
               
               Edit
             </ActionButton>
-            <ActionButton action="post" disabled={busy} onClick={() => void openPostConfirm(d)}>
+            <ActionButton action="post" pageKey="openings" disabled={busy} onClick={() => void openPostConfirm(d)}>
               
               Post
             </ActionButton>
-            <ActionButton action="delete" pageKey="expenses" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
+            <ActionButton action="delete" pageKey="openings" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
               
               Delete
             </ActionButton>
           </>
         )}
         {props.showDeleted && (
-          <ActionButton action="restore" disabled={busy} onClick={() => setRestoring(d)}>
+          <ActionButton action="restore" pageKey="openings" disabled={busy} onClick={() => setRestoring(d)}>
             
             Restore
           </ActionButton>
@@ -1086,6 +1087,7 @@ function StockSection(props: SectionShared & {
 
   async function saveDraft(e: React.FormEvent) {
     e.preventDefault();
+    { const numErrs = numericFieldErrors(); if (numErrs.length) { props.fail(numErrs.join(' ')); return; } }
     const validLines = validate();
     if (!validLines) return;
     setBusy(true); props.fail(''); props.notify('');
@@ -1208,22 +1210,22 @@ function StockSection(props: SectionShared & {
       <>
         {!props.showDeleted && d.status === 'draft' && (
           <>
-            <ActionButton action="edit" onClick={() => void openEdit(d)}>
+            <ActionButton action="edit" pageKey="openings" onClick={() => void openEdit(d)}>
               
               Edit
             </ActionButton>
-            <ActionButton action="post" disabled={busy} onClick={() => void openPostConfirm(d)}>
+            <ActionButton action="post" pageKey="openings" disabled={busy} onClick={() => void openPostConfirm(d)}>
               
               Post
             </ActionButton>
-            <ActionButton action="delete" pageKey="expenses" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
+            <ActionButton action="delete" pageKey="openings" onClick={() => { setDeletingId(d.id); setDeleteReason(''); }}>
               
               Delete
             </ActionButton>
           </>
         )}
         {props.showDeleted && (
-          <ActionButton action="restore" disabled={busy} onClick={() => setRestoring(d)}>
+          <ActionButton action="restore" pageKey="openings" disabled={busy} onClick={() => setRestoring(d)}>
             
             Restore
           </ActionButton>

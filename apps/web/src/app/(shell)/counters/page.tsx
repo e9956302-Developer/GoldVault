@@ -329,7 +329,7 @@ export default function CountersPage() {
       <>
         {!showDeleted && (
           <>
-            <ActionButton action="rename" onClick={() => { setDetailsId(null); setRenamingId(c.id); setRenameText(c.name); }}>
+            <ActionButton action="rename" pageKey="counters" onClick={() => { setDetailsId(null); setRenamingId(c.id); setRenameText(c.name); }}>
               
               Rename
             </ActionButton>
@@ -346,7 +346,7 @@ export default function CountersPage() {
               </ActionButton>
             )}
             {!c.open_session_id && (
-              <ActionButton action="delete" pageKey="counter_transfer" onClick={() => { setDeletingId(c.id); setDelReason(''); }}>
+              <ActionButton action="delete" pageKey="counters" onClick={() => { setDeletingId(c.id); setDelReason(''); }}>
                 
                 Delete
               </ActionButton>
@@ -354,7 +354,7 @@ export default function CountersPage() {
           </>
         )}
         {showDeleted && (
-          <ActionButton action="restore" disabled={busy} onClick={() => setRestoring(c)}>
+          <ActionButton action="restore" pageKey="counters" disabled={busy} onClick={() => setRestoring(c)}>
             
             Restore
           </ActionButton>
@@ -493,7 +493,10 @@ export default function CountersPage() {
                     />
                   ) : renamingId === c.id ? (
                     <ActionStack>
-                      <ActionButton action="confirm" disabled={busy} onClick={() => void rename(c)}>
+                      <ActionButton action="confirm" disabled={busy} onClick={() => {
+                          if (renameText.trim() === '') { setError('Enter the counter name.'); return; }
+                          setPendingConfirm({ title: 'Save counter name?', impact: `${c.name} (${branchName(c.branch_id)}) becomes “${renameText.trim()}”.`, confirmLabel: 'Save name', busyLabel: 'Saving…', run: () => void rename(c) });
+                        }}>
                         
                         {busy ? <><VaultWheel size="sm" /> Saving…</> : 'Save name'}
                       </ActionButton>
@@ -507,7 +510,12 @@ export default function CountersPage() {
                       <NumericInput kind="gold" label="Opening gold in grams" autoFocus aria-label="Opening gold in grams" placeholder="Opening gold (g)" value={of.gold} onChange={(e) => setOpenForm((s) => ({ ...s, [c.id]: { ...of, gold: e.target.value } }))} style={{ ...panelInput, marginBottom: '0.45rem' }} />
                       <NumericInput kind="amount" label="Opening cash in rupees" aria-label="Opening cash in rupees" placeholder="Opening cash (Rs)" value={of.cash} onChange={(e) => setOpenForm((s) => ({ ...s, [c.id]: { ...of, cash: e.target.value } }))} style={{ ...panelInput, marginBottom: '0.45rem' }} />
                       <ActionStack>
-                        <ActionButton action="openSession" disabled={busy} onClick={() => void open(c)}>
+                        <ActionButton action="openSession" disabled={busy} onClick={() => {
+                          const numErrs = numericFieldErrors(); if (numErrs.length) { setError(numErrs.join(' ')); return; }
+                          const g = of.gold.trim() === '' ? 0 : Number(of.gold);
+                          const ca = of.cash.trim() === '' ? 0 : Number(of.cash);
+                          setPendingConfirm({ title: 'Open this counter session?', impact: `${c.name} (${branchName(c.branch_id)}) opens with ${g.toFixed(3)} g gold and Rs ${ca.toLocaleString('en-PK')} cash.`, confirmLabel: 'Open session', busyLabel: 'Opening…', run: () => void open(c) });
+                        }}>
                           
                           {busy ? <><VaultWheel size="sm" /> Opening…</> : 'Open session'}
                         </ActionButton>

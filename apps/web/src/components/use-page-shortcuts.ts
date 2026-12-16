@@ -60,7 +60,9 @@ export function focusField(ref: { current: { focus: () => void; select?: () => v
 export function formEnterChain(e: React.KeyboardEvent) {
   if (e.key !== 'Enter') return;
   const target = e.target as HTMLElement;
-  if (target.tagName === 'TEXTAREA' || target.tagName === 'BUTTON') return;
+  if (target.tagName === 'BUTTON') return;
+  // Textarea keeps Enter for newline; Ctrl+Enter moves to next field.
+  if (target.tagName === 'TEXTAREA' && !(e.ctrlKey || e.metaKey)) return;
   if (!(target instanceof HTMLInputElement) && !(target instanceof HTMLSelectElement)) return;
   const form = target.closest('form, [data-enter-chain]') as HTMLElement | null;
   if (!form) return;

@@ -105,7 +105,7 @@ describe('edit own profile', () => {
   it('rejects short name, bad phone and empty update', async () => {
     const { svc } = await harness();
     await expect(svc.updateProfile(user, { name: 'A' })).rejects.toThrow('between 2 and 120');
-    await expect(svc.updateProfile(user, { phone: 'call-me' })).rejects.toThrow('not valid');
+    await expect(svc.updateProfile(user, { phone: 'call-me' })).rejects.toThrow('0300-1234567');
     await expect(svc.updateProfile(user, {})).rejects.toThrow('Nothing to update');
   });
 });

@@ -16,7 +16,7 @@ import {
   type ListColumn, type ListExportMeta,
 } from '@/lib/list-export';
 import { ActionButton } from './record-actions';
-import { hasActionRight, useMyRights } from './permission-matrix';
+import { hasActionRight, useMyRevokedRights, useMyRights } from './permission-matrix';
 import { VaultWheel } from './vault-wheel';
 
 export type { ListColumn };
@@ -171,13 +171,14 @@ export function ListExportButtons<T>({
   fetchRows?: () => Promise<T[]>;
 }) {
   const rights = useMyRights();
+  const revoked = useMyRevokedRights();
   const [busy, setBusy] = useState<'export' | 'print' | null>(null);
   // Owner rule: page viewers may export/print. An explicit export/print
   // right also qualifies; action rights alone (add/edit/…) do not hide
   // the buttons from someone who can view the list.
-  const canView = !pageKey || hasActionRight(rights, pageKey, 'view');
-  const canExport = canView || (!!pageKey && hasActionRight(rights, pageKey, 'export'));
-  const canPrint = canView || (!!pageKey && hasActionRight(rights, pageKey, 'print'));
+  const canView = !pageKey || hasActionRight(rights, pageKey, 'view', revoked);
+  const canExport = canView || (!!pageKey && hasActionRight(rights, pageKey, 'export', revoked));
+  const canPrint = canView || (!!pageKey && hasActionRight(rights, pageKey, 'print', revoked));
   if (!canExport && !canPrint) return null;
 
   async function meta(): Promise<ListExportMeta> {

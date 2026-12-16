@@ -1,5 +1,7 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { ContactInput } from '@/components/contact-input';
+import { contactFieldErrors } from '@/lib/contact';
 import QRCode from 'qrcode';
 import { api } from '@/lib/api';
 import { ACTION_REGISTRY, ConfirmAction, ConfirmDialog, type ActionKey } from './record-actions';
@@ -204,7 +206,10 @@ export function ProfileMenu({ identity, companyLine, branchLine, onIdentityChang
         onKeyDown={onButtonKey}
       >
         <Avatar name={identity.name} size="sm" />
-        <span className="gv-profile-btn-name">{identity.name}</span>
+        <span className="gv-profile-btn-text">
+          <span className="gv-profile-btn-name">{identity.name}</span>
+          <span className="gv-profile-btn-role">{identity.designation}</span>
+        </span>
         <span className={`gv-profile-chevron${open ? ' open' : ''}`} aria-hidden="true" />
       </button>
       {notice && (
@@ -322,6 +327,7 @@ function EditProfileDialog({ identity, companyLine, branchLine, onClose, onSaved
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    { const errs = contactFieldErrors(); if (errs.length) { setError(errs.join(' ')); return; } }
     if (!name.trim()) { setError('Name is required.'); return; }
     setBusy(true);
     setError('');
@@ -356,7 +362,7 @@ function EditProfileDialog({ identity, companyLine, branchLine, onClose, onSaved
         </div>
         <div className="gv-field">
           <label htmlFor="gv-profile-phone">Phone</label>
-          <input id="gv-profile-phone" value={phone} onChange={(e) => setPhone(e.target.value)} autoComplete="tel" inputMode="tel" />
+          <ContactInput kind="phone" label="Phone" id="gv-profile-phone" value={phone} onChange={(e) => setPhone(e.target.value)} autoComplete="tel" />
         </div>
         <dl className="gv-profile-readonly">
           {identity.email && (<><dt>Email</dt><dd>{identity.email}</dd></>)}

@@ -1,5 +1,6 @@
 'use client';
 import { ShortcutGuide } from '../page-shortcuts';
+import { ContactInput } from '@/components/contact-input';
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
@@ -588,7 +589,7 @@ export default function AdminCompaniesPage() {
             </div>
             <div className="gv-field">
               <label>Admin email (their login)</label>
-              <input required type="email" value={form.adminEmail} onChange={(e) => set('adminEmail', e.target.value)} placeholder="owner@example.com" />
+              <ContactInput kind="email" label="Admin email" required value={form.adminEmail} onChange={(e) => set('adminEmail', e.target.value)} />
             </div>
             <div className="gv-field">
               <label>Admin password (min 8 characters)</label>
@@ -605,11 +606,6 @@ export default function AdminCompaniesPage() {
                 onChange={(id) => set('planId', id)}
                 onInvalidChange={setPlanInvalid}
               />
-              {(() => { const sel = plans.find((p) => p.id === form.planId); return sel?.name === 'Basic — Option 1'
-                ? <p className="gv-muted" style={{ margin: '0.35rem 0 0' }}>For bullion &amp; casting counters — Gold Cast and Gold/Cash, without Jewellery Orders.</p>
-                : sel?.name === 'Basic — Option 2'
-                ? <p className="gv-muted" style={{ margin: '0.35rem 0 0' }}>For jewellery retail — Jewellery Orders and tagged stock, without Gold Cast.</p>
-                : null; })()}
             </div>
           </div>
           <button className="gv-btn" type="submit" disabled={creating} style={{ width: 'auto' }}>

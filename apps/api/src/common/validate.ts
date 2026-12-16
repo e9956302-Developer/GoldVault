@@ -149,22 +149,190 @@ export function vInt(
   return n;
 }
 
-/** CNIC when provided: 13 digits, or the dashed #####-#######-# form. */
-export function vCnic(value: unknown, field = 'CNIC') {
-  if (value === undefined || value === null || String(value).trim() === '') return;
-  const s = String(value).trim();
-  if (!/^\d{13}$/.test(s) && !/^\d{5}-\d{7}-\d$/.test(s)) {
-    throw new BadRequestException(`${field} must be 13 digits or in the form 35202-1234567-1`);
-  }
+/**
+ * Typed fields (owner, 16 Dec 2026): where a mobile number / CNIC /
+ * email is expected, only that type of data is allowed, with format
+ * guidance in the error. One normaliser per type, used by the global
+ * guard on every endpoint and by services directly, so the stored
+ * form is always canonical:
+ *   mobile  03XX-XXXXXXX   (+92 / 0092 / 92 prefixes accepted)
+ *   phone   mobile OR landline 0XX(X)-XXXXXX(X) (owner, 16 Dec 2026:
+ *           both formats on phone fields; WhatsApp stays mobile-only)
+ *   CNIC    XXXXX-XXXXXXX-X (13 digits)
+ *   email   trimmed, lower-cased
+ * Blank means "not provided" (null); required-ness stays with DTOs.
+ */
+export function normalizePkMobile(value: unknown): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value === 'number' && Number.isInteger(value)) value = String(value);
+  if (typeof value !== 'string') return null;
+  const s = value.trim();
+  if (s === '') return null;
+  if (!/^\+?[\d\s().-]+$/.test(s)) return null;
+  let digits = s.replace(/\D/g, '');
+  if (digits.startsWith('0092')) digits = digits.slice(4);
+  else if (digits.startsWith('92') && digits.length === 12) digits = digits.slice(2);
+  else if (digits.startsWith('0')) digits = digits.slice(1);
+  if (!/^3\d{9}$/.test(digits)) return null;
+  return `0${digits.slice(0, 3)}-${digits.slice(3)}`;
 }
 
-/** Mobile/phone when provided: optional leading +, 10–15 digits (spaces and dashes ignored). */
-export function vMobile(value: unknown, field = 'Mobile') {
-  if (value === undefined || value === null || String(value).trim() === '') return;
-  const digits = String(value).replace(/[\s-]/g, '');
-  if (!/^\+?\d{10,15}$/.test(digits)) {
-    throw new BadRequestException(`${field} must be 10 to 15 digits`);
+/**
+ * PK phone: mobile 03XX-XXXXXXX OR landline with area code, e.g.
+ * 042-3578123 / 051-1234567 / 021-34567890 / 0992-123456. Canonical
+ * form keeps the entered area-code grouping (default 3-digit area).
+ * +92 / 0092 prefixes accepted for both.
+ */
+export function normalizePkPhone(value: unknown): string | null {
+  const mobile = normalizePkMobile(value);
+  if (mobile) return mobile;
+  if (value === undefined || value === null) return null;
+  if (typeof value === 'number' && Number.isInteger(value)) value = String(value);
+  if (typeof value !== 'string') return null;
+  const s = value.trim();
+  if (s === '' || !/^\+?[\d\s().-]+$/.test(s)) return null;
+  let digits = s.replace(/\D/g, '');
+  if (digits.startsWith('0092')) digits = `0${digits.slice(4)}`;
+  else if (digits.startsWith('92') && digits.length >= 11 && digits.length <= 12) digits = `0${digits.slice(2)}`;
+  // Landline: trunk 0, area code (2nd digit 2,4-9; 03 is mobile),
+  // 10-11 digits total, subscriber 6-8 digits not starting 0/1.
+  if (!/^0[24-9]\d{8,9}$/.test(digits)) return null;
+  const dashAt = s.indexOf('-');
+  const enteredArea = dashAt > 0 ? s.slice(0, dashAt).replace(/\D/g, '') : '';
+  const areaLen = enteredArea.startsWith('0') && !enteredArea.startsWith('0092') && enteredArea.length >= 3 && enteredArea.length <= 4
+    ? enteredArea.length : 3;
+  const subscriber = digits.slice(areaLen);
+  if (subscriber.length < 6 || subscriber.length > 8 || subscriber.startsWith('0')) return null;
+  return `${digits.slice(0, areaLen)}-${subscriber}`;
+}
+
+export function normalizeCnic(value: unknown): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value === 'number' && Number.isInteger(value)) value = String(value);
+  if (typeof value !== 'string') return null;
+  const s = value.trim();
+  if (s === '') return null;
+  if (!/^[\d\s-]+$/.test(s)) return null;
+  const digits = s.replace(/\D/g, '');
+  if (!/^\d{13}$/.test(digits)) return null;
+  return `${digits.slice(0, 5)}-${digits.slice(5, 12)}-${digits.slice(12)}`;
+}
+
+const EMAIL_RE = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/;
+
+export function normalizeEmail(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const s = value.trim().toLowerCase();
+  if (s === '' || s.length > 254 || !EMAIL_RE.test(s)) return null;
+  const tld = s.slice(s.lastIndexOf('.') + 1);
+  if (tld.length < 2 || /\d/.test(tld)) return null;
+  return s;
+}
+
+const isBlank = (value: unknown) =>
+  value === undefined || value === null || (typeof value === 'string' && value.trim() === '');
+
+/** CNIC when provided; returns canonical XXXXX-XXXXXXX-X or null. */
+export function vCnic(value: unknown, field = 'CNIC'): string | null {
+  if (isBlank(value)) return null;
+  const normalized = normalizeCnic(value);
+  if (!normalized) {
+    throw new BadRequestException(`${field} must be 13 digits in the form 35202-1234567-1`);
   }
+  return normalized;
+}
+
+/** PK mobile when provided; returns canonical 03XX-XXXXXXX or null. */
+export function vMobile(value: unknown, field = 'Mobile'): string | null {
+  if (isBlank(value)) return null;
+  const normalized = normalizePkMobile(value);
+  if (!normalized) {
+    throw new BadRequestException(`${field} must be a mobile number in the form 0300-1234567`);
+  }
+  return normalized;
+}
+
+/** PK phone when provided: mobile or landline, canonical or null. */
+export function vPhone(value: unknown, field = 'Phone'): string | null {
+  if (isBlank(value)) return null;
+  const normalized = normalizePkPhone(value);
+  if (!normalized) {
+    throw new BadRequestException(
+      `${field} must be a mobile like 0300-1234567 or a landline like 042-3578123`,
+    );
+  }
+  return normalized;
+}
+
+/** Email when provided; returns trimmed lower-case or null. */
+export function vEmail(value: unknown, field = 'Email'): string | null {
+  if (isBlank(value)) return null;
+  const normalized = normalizeEmail(value);
+  if (!normalized) {
+    throw new BadRequestException(`${field} must be a valid email address, e.g. name@example.com`);
+  }
+  return normalized;
+}
+
+type TypedClass = 'mobile' | 'phone' | 'cnic' | 'email';
+
+/** Classify a field name into a typed class, or null when the field is
+ *  not mobile/CNIC/email data (channel/kind selectors, search text). */
+export function typedClassFor(key: string): TypedClass | null {
+  const k = key.toLowerCase().replace(/[_-]/g, '');
+  if (k.endsWith('cnic')) return 'cnic';
+  if (k.endsWith('mobile') || k.endsWith('whatsapp')) return 'mobile';
+  if (k.endsWith('phone')) return 'phone';
+  if (k.endsWith('email')) return 'email';
+  return null;
+}
+
+function typedFieldLabel(key: string): string {
+  const label = numericFieldLabel(key);
+  return label.replace(/\bCnic\b/g, 'CNIC');
+}
+
+/**
+ * App-wide typed sweep (owner, 16 Dec 2026): walk a request body,
+ * check every mobile/CNIC/email field against its type rule,
+ * normalise in place to the canonical form, blank -> null (clear /
+ * not provided), and return ALL errors together with format guidance
+ * so nothing is partially saved. Query strings are not swept: search
+ * filters legitimately hold partial values.
+ */
+export function validateTypedPayload(payload: unknown): string[] {
+  const errors: string[] = [];
+  const walk = (node: unknown, context: string) => {
+    if (Array.isArray(node)) {
+      node.forEach((item, i) => walk(item, `Line ${i + 1} `));
+      return;
+    }
+    if (!node || typeof node !== 'object') return;
+    for (const [key, value] of Object.entries(node as Record<string, unknown>)) {
+      if (value !== null && typeof value === 'object') {
+        walk(value, context);
+        continue;
+      }
+      if (value === undefined) continue;
+      const cls = typedClassFor(key);
+      if (!cls) continue;
+      if (value === null || (typeof value === 'string' && value.trim() === '')) {
+        (node as Record<string, unknown>)[key] = null;
+        continue;
+      }
+      const label = `${context}${typedFieldLabel(key)}`;
+      try {
+        const normalized = cls === 'mobile' ? vMobile(value, label)
+          : cls === 'phone' ? vPhone(value, label)
+          : cls === 'cnic' ? vCnic(value, label) : vEmail(value, label);
+        (node as Record<string, unknown>)[key] = normalized;
+      } catch (err) {
+        errors.push(err instanceof Error ? err.message : `${label} is not valid`);
+      }
+    }
+  };
+  walk(payload, '');
+  return errors;
 }
 
 export function vText(value: unknown, field: string, opts: { required?: boolean; max?: number } = {}): string {

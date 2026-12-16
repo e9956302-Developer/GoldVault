@@ -3,7 +3,7 @@ import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthService } from '../auth/auth.service';
 import { AuthedUser } from '../auth/auth.types';
-import { requireRight, moduleForRight, computeEffectiveRights, expandPermissionStatus } from '../auth/rights';
+import { requireRight, moduleForRight, computeEffectiveRights, expandPermissionStatus, canonicalRightKey } from '../auth/rights';
 import { assertReferencesLive, refs } from '../posting/deleted-reference.guard';
 import { NotificationsService, NotificationRow } from '../notifications/notifications.service';
 import { deriveBranchStatus, BranchSubRow } from '../subscriptions/subscription-status';
@@ -524,7 +524,15 @@ export class CompanyAdminService {
           throw new BadRequestException("The '*' right cannot be set as a per-user override — it belongs to the Owner role only");
         }
       }
-      const deduped = [...new Map(rights.map((r) => [r.right_key, r])).values()];
+      // Normalise page-key rights to the API's canonical keys before
+      // the package cut, so an alias can never slip the ceiling.
+      // Revoke wins when both spellings arrive for one right.
+      const normalised = rights.map((r) => ({ ...r, right_key: canonicalRightKey(r.right_key) }));
+      const deduped = [...new Map(
+        [...normalised.filter((r) => r.effect === 'grant'),
+         ...normalised.filter((r) => r.effect === 'revoke')]
+          .map((r) => [r.right_key, r]),
+      ).values()];
       // Package ceiling bounds GRANTS (role or individual); revoking an
       // out-of-package right is always allowed.
       await this.assertPackageCut(client, user.companyId, deduped.filter((r) => r.effect === 'grant').map((r) => r.right_key));
@@ -668,7 +676,7 @@ export class CompanyAdminService {
     return this.db.withTenant(user.companyId, async (client) => {
       const role = await client.query('SELECT * FROM roles WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [id, user.companyId]);
       if (!role.rows[0]) throw new NotFoundException('Role not found');
-      const unique = [...new Set(rightKeys)];
+      const unique = [...new Set(rightKeys.map((k) => canonicalRightKey(k)))];
       if (unique.includes('*') && role.rows[0].name !== 'Owner') {
         throw new ForbiddenException("The '*' (all rights) right is reserved for the Owner role");
       }

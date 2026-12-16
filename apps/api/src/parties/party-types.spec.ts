@@ -325,7 +325,7 @@ describe('migration 0059 shape (SQL compile/test-verified only)', () => {
     expect(sql).toContain("WHERE rr.right_key = 'parties.manage'");
     const body = sql.replace(/--.*$/gm, '');
     expect(body).not.toContain('employee_rights');
-    expect(seed.match(/'parties\.types\.manage'/g)).toHaveLength(2); // Manager + Cashier
+    expect(seed.match(/'parties\.types\.manage'/g)).toHaveLength(1); // Manager only (0061: Cashier view-only)
     expect(seed.match(/'parties\.types\.view'/g)).toHaveLength(2);
   });
 
