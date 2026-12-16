@@ -40,6 +40,7 @@ export const FAVOURITE_PAGES: FavouritePage[] = [
   { href: '/jewellery-receive', label: 'Jewellery Receive', page_key: 'jewellery_receive' },
   { href: '/old-gold-purchase', label: 'Old Gold Purchase', page_key: 'old_gold_purchase' },
   { href: '/sales', label: 'Sales', page_key: 'ready_made_sales.counter' },
+  { href: '/stock-items', label: 'Stock Items (Tags)', page_key: 'ready_made_sales.stock_items' },
   { href: '/expenses', label: 'Expenses', page_key: 'expenses' },
   { href: '/gold-conversions', label: 'Gold Conversion', page_key: 'gold_conversion' },
   { href: '/stock-conversions', label: 'Stock Conversion', page_key: 'stock_conversion' },
@@ -111,7 +112,10 @@ const RIGHT_FAMILIES: Record<string, string[]> = {
   '/visits': ['visits'], '/gold-cast': ['gold_cast'],
   '/gold-cast-jewellery': ['gold_cast_jewellery'],
   '/jewellery-order': ['jewellery_order'], '/jewellery-receive': ['jewellery_receive'],
-  '/old-gold-purchase': ['old_gold_purchase'], '/sales': ['ready_made_sales'],
+  '/old-gold-purchase': ['old_gold_purchase'],
+  // Separate pages/grants (owner, 17 Dec 2026): revoking one page's
+  // rights hides only that page's pin.
+  '/sales': ['sales'], '/stock-items': ['stock_items'],
   '/expenses': ['expenses'], '/gold-conversions': ['gold_conversion'],
   '/stock-conversions': ['stock_conversion'],
   '/transfers': ['inter_branch_transfer', 'counter_transfer'],
@@ -128,6 +132,7 @@ const MODULES: Record<string, string[]> = {
   '/gold-cast': ['gold_cast'], '/gold-cast-jewellery': ['gold_cast_jewellery'],
   '/jewellery-order': ['jewellery_order'], '/jewellery-receive': ['jewellery_receive'],
   '/old-gold-purchase': ['old_gold_purchase'], '/sales': ['ready_made_sales'],
+  '/stock-items': ['ready_made_sales'],
   '/expenses': ['expenses'], '/gold-conversions': ['gold_conversion'],
   '/stock-conversions': ['stock_conversion'],
   '/transfers': ['inter_branch_transfer', 'counter_transfer'],
@@ -223,6 +228,12 @@ export function canOpenFavourite(user: AuthedUser, rawHref: string): boolean {
     if (fams && !hasFam(...fams)) return false;
     if (!fams) return false; // known page with no family rule: refuse
   }
+
+  // An explicit view revoke on Sales / Stock Items hides that page
+  // (its list route refuses on the same revoke) even when sibling
+  // action rights survive; the other page is untouched.
+  if (href === '/sales' && (user.revokedRights ?? []).includes('sales.view')) return false;
+  if (href === '/stock-items' && (user.revokedRights ?? []).includes('stock_items.view')) return false;
 
   const mods = user.modules ?? [];
   if (mods.length > 0) {

@@ -78,11 +78,16 @@ export function SaveConfirmHost() {
     const onClick = (e: MouseEvent) => {
       const target = e.target as HTMLElement;
       const button = target.closest?.('button') as HTMLButtonElement | null;
-      if (!button || pendingRef.current) return;
+      if (!button) return;
+      // Confirmed re-click first: confirm() clicks synchronously,
+      // before the pending state clears, so this must not sit behind
+      // the pending guard — otherwise the flag stays on a persistent
+      // Save button and its NEXT save skips the confirmation.
       if (button.dataset.gvSaveConfirmed !== undefined) {
         delete button.dataset.gvSaveConfirmed;
         return; // confirmed re-click: let the page handler run
       }
+      if (pendingRef.current) return;
       if (!isSaveButton(button)) return;
       const scope = formScope(button);
       if (formInvalid(scope)) return; // page shows its errors first

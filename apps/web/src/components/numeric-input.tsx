@@ -5,7 +5,7 @@
 // the field and the reason shows under it; out-of-range values are
 // flagged and block save through numericFieldErrors() / form validity.
 import { forwardRef, useEffect, useRef, useState } from 'react';
-import { numericTypingError, validateNumeric, type NumericKind } from '@/lib/numeric';
+import { normalizeWholeValue, numericTypingError, validateNumeric, type NumericKind } from '@/lib/numeric';
 
 export interface NumericInputProps extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'type'> {
   kind?: NumericKind;
@@ -33,6 +33,10 @@ export const NumericInput = forwardRef<HTMLInputElement, NumericInputProps>(func
     decimals,
   };
   const valueError = validateNumeric(value as string, opts);
+  // A whole value loaded formatted ("33500.00" branch rate, "33,500")
+  // displays canonical ("33500") — no false whole-number error, and
+  // the operator sees the rate they actually have.
+  const displayValue = normalizeWholeValue(value as string, opts) ?? value;
   const error = rejected ?? valueError;
   // A rejected keystroke blocks save only if it left the field empty
   // (e.g. pasted -5); a valid current value saves normally.
@@ -84,6 +88,18 @@ export const NumericInput = forwardRef<HTMLInputElement, NumericInputProps>(func
       if (next.length >= current.length) { setTouched(true); return; }
       dotRejectedRef.current = false;
     }
+    // Paste/autofill of a formatted whole value ("33,500.00") enters
+    // canonical; a real fraction ("33500.50") still rejects below.
+    const wholePaste = normalizeWholeValue(next, opts);
+    if (wholePaste !== null && wholePaste !== next) {
+      setRejected(null);
+      dotRejectedRef.current = false;
+      setTouched(true);
+      e.target.value = wholePaste;
+      lastEmittedRef.current = wholePaste;
+      onChange?.(e);
+      return;
+    }
     const typingError = numericTypingError(next, opts);
     if (typingError) {
       // Never silently change the value: reject the edit, show why.
@@ -111,7 +127,7 @@ export const NumericInput = forwardRef<HTMLInputElement, NumericInputProps>(func
         }}
         type="text"
         inputMode={kind === 'count' || kind === 'amount' || kind === 'signedAmount' || kind === 'rate' || kind === 'integerFactor' || kind === 'integerFactorOrZero' ? 'numeric' : 'decimal'}
-        value={value}
+        value={displayValue}
         required={required}
         aria-invalid={showError || undefined}
         data-numeric-kind={kind}
@@ -130,10 +146,11 @@ export const NumericInput = forwardRef<HTMLInputElement, NumericInputProps>(func
           // Leading-dot decimals display normalised: .500 -> 0.500
           // (owner bug, 16 Dec 2026); trailing dot dropped.
           const v = e.target.value.trim();
-          const normalized = v.startsWith('-.') ? `-0${v.slice(1)}`
+          const normalized = normalizeWholeValue(String(value ?? ''), opts)
+            ?? (v.startsWith('-.') ? `-0${v.slice(1)}`
             : v.startsWith('.') ? `0${v}`
-            : v.endsWith('.') && v.length > 1 ? v.slice(0, -1) : v;
-          if (normalized !== e.target.value) { e.target.value = normalized; lastEmittedRef.current = normalized; onChange?.(e); }
+            : v.endsWith('.') && v.length > 1 ? v.slice(0, -1) : v);
+          if (normalized !== String(value ?? '')) { e.target.value = normalized; lastEmittedRef.current = normalized; onChange?.(e); }
           onBlur?.(e);
         }}
       />

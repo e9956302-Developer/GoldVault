@@ -20,6 +20,7 @@ import { NumericInput } from '@/components/numeric-input';
 import { SearchSelect } from '@/components/search-select';
 import { NoBranchGuidance, useAssignedBranch, NO_BRANCH_MESSAGE } from '@/components/branch-selector';
 import { numericFieldErrors } from '@/lib/numeric';
+import { rateFieldValue } from '@/lib/branch-gold-rate';
 import { usePartyBalance } from '@/components/use-party-balance';
 import { VaultWheel, WaitState } from '@/components/vault-wheel';
 
@@ -108,7 +109,8 @@ interface RateEntry {
 function validRate(e: RateEntry | null | undefined): RateEntry | null {
   if (!e) return null;
   const n = Number((e as RateEntry).rate);
-  return Number.isFinite(n) && n > 0 ? e : null;
+  // Stored numeric(18,2): "33500.00" must enter the field as "33500".
+  return Number.isFinite(n) && n > 0 ? { ...e, rate: rateFieldValue(e.rate) } : null;
 }
 
 interface CartLine {
@@ -459,12 +461,20 @@ export default function GoldCastPage() {
   // ---------- cart ----------
   function chooseEntryProduct(productId: string) {
     const prod = productById.get(productId);
-    setEntry((cur) => ({
-      ...cur,
-      productId,
-      wastePerTen: prod?.waste ?? '',
-      impurityFactor: prod?.impurity ?? '',
-    }));
+    setEntry((cur) => {
+      // Owner ruling (17 Dec 2026): re-selecting the SAME product (Enter or
+      // click after a cart Edit pushed the line back up) must not reload the
+      // product defaults over factors the operator already changed — net
+      // keeps calculating with the changed values. Defaults load only when
+      // the product itself actually changes.
+      if (productId !== '' && productId === cur.productId) return cur;
+      return {
+        ...cur,
+        productId,
+        wastePerTen: prod?.waste ?? '',
+        impurityFactor: prod?.impurity ?? '',
+      };
+    });
   }
 
   function addToCart(): boolean {

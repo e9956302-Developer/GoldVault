@@ -102,6 +102,9 @@ export class ModulesService {
                 const fam: Record<string, string[]> = {
                   party_accounts: ['parties'], crm_reminders: ['crm'],
                   photos_attachments: ['attachments'],
+                  // Separate pages, one module (owner, 17 Dec 2026):
+                  // either page's rights make the module usable.
+                  ready_made_sales: ['sales', 'stock_items'],
                 };
                   return (fam[row.module_key] ?? [row.module_key])
                     .some((f) => k === f || k.startsWith(`${f}.`));

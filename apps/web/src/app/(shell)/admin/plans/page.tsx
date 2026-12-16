@@ -19,7 +19,7 @@ import { VaultWheel, WaitState } from '@/components/vault-wheel';
 // Page placement map (owner, 10 Dec 2026): the plan form and Details draw
 // one box per group, and every page is assigned to exactly one box in a
 // fixed order — individual pages may sit away from their module (Message
-// Log in Business, Tagged Stock Items in Parties & Stock, Gold/Cash in
+// Log in Business, Stock Items (Tags) in Parties & Stock, Gold/Cash in
 // Counter & Sales) and the workshop pages sit directly in their box with
 // no module header. This map is display only: grants stay page-level and
 // enforcement is unchanged. A registry page missing from the map is
@@ -33,7 +33,7 @@ const PLAN_BOXES: { name: string; entries: BoxEntry[] }[] = [
   {
     name: 'Counter & Sales',
     entries: [
-      { kind: 'page', pageKey: 'ready_made_sales.counter' },
+      { kind: 'page', pageKey: 'ready_made_sales.counter', label: 'Sales' },
       { kind: 'page', pageKey: 'old_gold_purchase' },
       { kind: 'page', pageKey: 'gold_cash.receive', label: 'Gold/Cash Receive' },
       { kind: 'page', pageKey: 'gold_cash.payment', label: 'Gold/Cash Payment' },
@@ -68,7 +68,7 @@ const PLAN_BOXES: { name: string; entries: BoxEntry[] }[] = [
       { kind: 'page', pageKey: 'inter_branch_transfer' },
       { kind: 'page', pageKey: 'products.categories' },
       { kind: 'page', pageKey: 'products.products' },
-      { kind: 'page', pageKey: 'ready_made_sales.stock_items' },
+      { kind: 'page', pageKey: 'ready_made_sales.stock_items', label: 'Stock Items (Tags)' },
       { kind: 'page', pageKey: 'party_accounts' },
     ],
   },

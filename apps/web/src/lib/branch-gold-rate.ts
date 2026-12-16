@@ -22,6 +22,20 @@ export interface BranchGoldRateEntry {
   change?: string | null;
 }
 
+/**
+ * Rate as a field string. Rates are stored numeric(18,2), so the API
+ * returns "33500.00" — the field must hold "33500" (whole rupees),
+ * never a formatted decimal that trips whole-number validation
+ * (owner bug, 17 Dec 2026). A genuinely fractional stored rate is
+ * returned untouched so validation can report it honestly.
+ */
+export function rateFieldValue(rate: string | number | null | undefined): string {
+  if (rate === null || rate === undefined) return '';
+  const text = String(rate).trim().replace(/,/g, '');
+  const m = /^(-?\d+)(?:\.0+)?$/.exec(text);
+  return m ? m[1] : text;
+}
+
 // API null (no rate) arrives as {} through the JSON client — only an
 // entry with a real positive rate counts; else clear empty state.
 export function validBranchGoldRate(
@@ -29,7 +43,7 @@ export function validBranchGoldRate(
 ): BranchGoldRateEntry | null {
   if (!e) return null;
   const n = Number((e as BranchGoldRateEntry).rate);
-  return Number.isFinite(n) && n > 0 ? e : null;
+  return Number.isFinite(n) && n > 0 ? { ...e, rate: rateFieldValue(e.rate) } : null;
 }
 
 export interface BranchGoldRatePrefillOptions {
@@ -100,7 +114,7 @@ export function useBranchGoldRatePrefill(
   }, [branchId, enabled, fetchNonce]);
 
   const rateLoaded = !!branchId && loadedBranchId === branchId;
-  const branchRate = rateLoaded && entry ? String(entry.rate) : null;
+  const branchRate = rateLoaded && entry ? rateFieldValue(entry.rate) : null;
 
   useEffect(() => {
     if (!enabled || editing || !pristine || !rateLoaded) return;

@@ -52,14 +52,15 @@ describe('action-based permissions per page (owner amendment)', () => {
     expect(actionForRoute('POST', '/api/gold-cast/abc/post')).toBe('gold_cast.post');
     expect(actionForRoute('POST', '/api/gold-cast/abc/return')).toBe('gold_cast.return');
     expect(actionForRoute('POST', '/api/gold-cast/abc/restore')).toBe('gold_cast.restore');
-    expect(actionForRoute('PATCH', '/api/sales/abc')).toBe('ready_made_sales.edit');
+    expect(actionForRoute('PATCH', '/api/sales/abc')).toBe('sales.edit');
+    expect(actionForRoute('PATCH', '/api/stock-items/abc')).toBe('stock_items.edit');
     expect(actionForRoute('GET', '/api/parties')).toBe('parties.view');
     expect(actionForRoute('GET', '/api/print/voucher/gold_cast/abc')).toBe('gold_cast.print');
   });
   it('cashier Add+Print on Sales but not Delete', () => {
-    const cashier = user(['ready_made_sales.add', 'ready_made_sales.print', 'ready_made_sales.view']);
+    const cashier = user(['sales.add', 'sales.print', 'sales.view']);
     expect(() => assertActionAccess(cashier, 'POST', '/api/sales')).not.toThrow();
-    expect(() => assertActionAccess(cashier, 'DELETE', '/api/sales/abc')).toThrow(/ready_made_sales.delete/);
+    expect(() => assertActionAccess(cashier, 'DELETE', '/api/sales/abc')).toThrow(/sales\.delete/);
   });
   it('legacy .create keeps working; explicit delete revoke beats it', () => {
     expect(() => assertActionAccess(user(['gold_cast.create']), 'DELETE', '/api/gold-cast/abc')).toThrow(/gold_cast.delete/);

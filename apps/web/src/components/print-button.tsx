@@ -52,7 +52,7 @@ const DOC_PAGE_KEY: Record<string, string> = {
   gold_cast: 'gold_cast', gold_cast_jewellery: 'gold_cast_jewellery',
   jewellery_order: 'jewellery_order', jewellery_receive: 'jewellery_receive',
   gold_cash: 'gold_cash', old_gold_purchase: 'old_gold_purchase',
-  ready_made_sale: 'ready_made_sales.counter', repair_job: 'repair_jobs',
+  ready_made_sale: 'sales', repair_job: 'repair_jobs',
   workshop_job: 'workshop.job_cards', workshop_return: 'workshop.job_cards',
   melting: 'melting_refining', expense: 'expenses', gold_expense: 'expenses',
   gold_conversion: 'gold_conversion', stock_conversion: 'stock_conversion',

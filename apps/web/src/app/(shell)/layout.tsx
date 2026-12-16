@@ -12,6 +12,7 @@ import { SaveConfirmHost } from '@/components/save-confirm';
 import { VisitBar } from '@/components/visit-bar';
 import { WaitState } from '@/components/vault-wheel';
 import { assignedBranchesOf, singleBranchIdOf, type MeBranchInfo } from '@/lib/assigned-branch';
+import { hasActionRight } from '@/components/permission-matrix';
 
 // Separate report pages under Insights (owner, 15 Dec 2026): one page
 // per former /reports section, menu order = section order (D3), each
@@ -50,6 +51,7 @@ const NAV_ICON_PATHS: Record<string, ReactNode> = {
   '/jewellery-receive': <><path d="M3 13h5l1.5 2.5h5L16 13h5" /><path d="M5 5h14l2 8v6a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 19v-6Z" /><path d="M12 3v6M9.5 6.5 12 9l2.5-2.5" /></>,
   '/old-gold-purchase': <><path d="M20.5 12a8.5 8.5 0 1 1-2.5-6" /><path d="M21 3v5h-5" /></>,
   '/sales': <><path d="M6 2.5h12V21l-2-1.6-2 1.6-2-1.6-2 1.6-2-1.6L6 21Z" /><path d="M9.5 8h5M9.5 12h5" /></>,
+  '/stock-items': <><path d="M12.6 2.6 21.4 11.4a2 2 0 0 1 0 2.8l-7.2 7.2a2 2 0 0 1-2.8 0L2.6 12.6A2 2 0 0 1 2 11.2V4a2 2 0 0 1 2-2h7.2a2 2 0 0 1 1.4.6Z" /><circle cx="7.5" cy="7.5" r="1" fill="currentColor" /><path d="M7 12.5h6M7 16h4" /></>,
   '/expenses': <><path d="M3 7a2 2 0 0 1 2-2h13a1.5 1.5 0 0 1 1.5 1.5V8" /><path d="M3 7v10a2 2 0 0 0 2 2h14a1.5 1.5 0 0 0 1.5-1.5v-7A1.5 1.5 0 0 0 19 9H5.5A2.5 2.5 0 0 1 3 7Z" /><path d="M16.5 14h.01" /></>,
   '/gold-conversions': <><path d="M17 3.5 21 7.5l-4 4" /><path d="M21 7.5H8a5 5 0 0 0-5 5" /><path d="M7 20.5 3 16.5l4-4" /><path d="M3 16.5h13a5 5 0 0 0 5-5" /></>,
   '/stock-conversions': <><path d="M12 2.8 21 7.5v9L12 21.2 3 16.5v-9Z" /><path d="M3 7.5 12 12l9-4.5" /><path d="M12 12v9.2" /></>,
@@ -197,6 +199,17 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
     if (returnFocus) menuBtnRef.current?.focus();
   };
   useEffect(() => { setDrawerOpen(false); }, [pathname]);
+  // Legacy combined-page deep link (owner, 17 Dec 2026): Stock Items
+  // (Tags) used to live on /sales — ?section=stock… / ?tab=stock…
+  // now lands on its own page, where the guard below still applies.
+  useEffect(() => {
+    if (pathname !== '/sales') return;
+    const q = new URLSearchParams(window.location.search);
+    const section = (q.get('section') ?? q.get('tab') ?? '').toLowerCase();
+    if (['stock', 'stock-items', 'stock_items', 'tags'].includes(section)) {
+      router.replace('/stock-items');
+    }
+  }, [pathname, router]);
   useEffect(() => {
     if (!drawerOpen) return;
     // Focus after the drawer becomes visible — focusing during the
@@ -368,6 +381,7 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
         ['/party-types', 'Party Types'],
         ['/products', 'Products'],
         ['/products/categories', 'Product Categories'],
+        ['/stock-items', 'Stock Items (Tags)'],
         ['/counters', 'Counters'],
         ['/openings', 'Openings'],
       ],
@@ -557,11 +571,22 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
         && !k.startsWith('gold_cash.receive.') && !k.startsWith('gold_cash.payment.'));
       if (!own && !legacy) return false;
     }
+    // Sales / Stock Items (Tags) are separate pages with separate
+    // grants (owner, 17 Dec 2026): each needs its own package page
+    // grant (ready_made_sales.counter / .stock_items) AND its own
+    // rights family (sales.* / stock_items.*), revoke-aware — a
+    // sales.view revoke hides Sales only, never Stock Items, and
+    // vice versa. Until page grants load, neither link shows.
+    if (href === '/sales' || href === '/stock-items') {
+      const pageKey = href === '/sales' ? 'ready_made_sales.counter' : 'ready_made_sales.stock_items';
+      if (!reportGrants.ready || !reportGrants.granted.has(pageKey)) return false;
+      if (!hasActionRight(myRights, pageKey, 'view', me?.revokedRights ?? [])) return false;
+    }
     const fam: Record<string, string[]> = {
       '/parties': ['parties'], '/party-types': ['parties.types'], '/counters': ['counters'], '/openings': ['openings'], '/visits': ['visits'],
       '/gold-cash/receive': ['gold_cash'], '/gold-cash/payment': ['gold_cash'], '/gold-cast': ['gold_cast'], '/gold-cast-jewellery': ['gold_cast_jewellery'],
       '/jewellery-order': ['jewellery_order'], '/jewellery-receive': ['jewellery_receive'],
-      '/old-gold-purchase': ['old_gold_purchase'], '/sales': ['ready_made_sales'], '/expenses': ['expenses'],
+      '/old-gold-purchase': ['old_gold_purchase'], '/sales': ['sales'], '/stock-items': ['stock_items'], '/expenses': ['expenses'],
       '/gold-conversions': ['gold_conversion'], '/stock-conversions': ['stock_conversion'],
       '/transfers': ['inter_branch_transfer', 'counter_transfer'],
       '/melting': ['melting_refining'], '/repairs': ['repair_jobs'], '/workshop': ['workshop'], '/hr': ['hr_payroll'],
@@ -582,7 +607,7 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
         '/visits': ['gold_cast', 'gold_cast_jewellery', 'gold_cash', 'jewellery_order', 'ready_made_sales'],
         '/gold-cash/receive': ['gold_cash'], '/gold-cash/payment': ['gold_cash'], '/gold-cast': ['gold_cast'], '/gold-cast-jewellery': ['gold_cast_jewellery'],
         '/jewellery-order': ['jewellery_order'], '/jewellery-receive': ['jewellery_receive'],
-        '/old-gold-purchase': ['old_gold_purchase'], '/sales': ['ready_made_sales'], '/expenses': ['expenses'],
+        '/old-gold-purchase': ['old_gold_purchase'], '/sales': ['ready_made_sales'], '/stock-items': ['ready_made_sales'], '/expenses': ['expenses'],
         '/gold-conversions': ['gold_conversion'], '/stock-conversions': ['stock_conversion'],
         '/transfers': ['inter_branch_transfer', 'counter_transfer'],
         '/melting': ['melting_refining'], '/repairs': ['repair_jobs'], '/workshop': ['workshop'], '/hr': ['hr_payroll'],
@@ -639,7 +664,8 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
   // but is guarded like one; while page grants load, report routes
   // render neither the page nor a refusal — no data calls fire early.
   const reportPending = (!isAdmin
-    && (pathname === '/reports' || pathname.startsWith('/reports/'))
+    && (pathname === '/reports' || pathname.startsWith('/reports/')
+      || pathname === '/sales' || pathname === '/stock-items')
     && !reportGrants.ready)
     // Rights not known yet: neither page nor refusal renders.
     || myRights === null;

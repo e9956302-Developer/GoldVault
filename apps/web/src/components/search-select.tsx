@@ -72,7 +72,7 @@ export function SearchSelect({ value, options, onChange, onInvalidChange, placeh
   function onKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
-      if (!open) { setOpen(true); return; }
+      if (!open) { setOpen(true); setHighlight(Math.max(0, matches.findIndex((o) => o.id === value))); return; }
       if (matches.length === 0) return;
       const d = e.key === 'ArrowDown' ? 1 : -1;
       setHighlight((h) => (h + d + matches.length) % matches.length);
@@ -121,7 +121,7 @@ export function SearchSelect({ value, options, onChange, onInvalidChange, placeh
           setOpen(true);
           if (e.target.value.trim() === '') onChange('');
         }}
-        onFocus={() => { if (!disabled) setOpen(true); }}
+        onFocus={() => { if (!disabled) { setOpen(true); setHighlight(Math.max(0, matches.findIndex((o) => o.id === value))); } }}
         onBlur={() => { setOpen(false); typingRef.current = false; }}
         onKeyDown={onKeyDown}
         style={{ width: '100%', paddingRight: allowClear && text ? '1.8rem' : undefined }}

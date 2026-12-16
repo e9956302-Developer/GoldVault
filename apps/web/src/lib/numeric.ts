@@ -62,6 +62,20 @@ export function numericRules(opts: NumericOptions): NumericRules {
 
 const fmtBound = (n: number) => n.toLocaleString('en-PK', { maximumFractionDigits: 3 });
 
+/**
+ * Canonical whole-number string for a value that IS whole but arrives
+ * formatted — branch/document rates are stored numeric(18,2), so the API
+ * returns "33500.00" (and a paste may carry "33,500.00"). That is a
+ * whole number, never a "must be a whole number" error (owner bug,
+ * 17 Dec 2026). Returns null when the value is not whole-formatted.
+ */
+export function normalizeWholeValue(raw: string | number | null | undefined, opts: NumericOptions = {}): string | null {
+  if (!numericRules(opts).whole) return null;
+  const text = raw === null || raw === undefined ? '' : String(raw).trim().replace(/,/g, '');
+  const m = /^(-?\d+)(?:\.0+)?$/.exec(text);
+  return m ? m[1] : null;
+}
+
 /** Validate a raw field value. Returns a plain error message or null. */
 export function validateNumeric(raw: string | number | null | undefined, opts: NumericOptions = {}): string | null {
   const label = opts.label || 'Value';
@@ -74,7 +88,9 @@ export function validateNumeric(raw: string | number | null | undefined, opts: N
   if (!Number.isFinite(n)) return `${label} must be a number.`;
   if (!rules.allowNegative && n < 0) return `${label} cannot be negative.`;
   const dot = cleaned.indexOf('.');
-  const places = dot === -1 ? 0 : cleaned.length - dot - 1;
+  // Trailing zeros are not decimal places: "33500.00" (numeric(18,2)
+  // from the API) is whole; only a non-zero fraction counts.
+  const places = dot === -1 ? 0 : cleaned.slice(dot + 1).replace(/0+$/, '').length;
   if (rules.whole && places > 0) return `${label} must be a whole number.`;
   if (places > rules.decimals) {
     return `${label} can have at most ${rules.decimals} decimal place${rules.decimals === 1 ? '' : 's'}.`;

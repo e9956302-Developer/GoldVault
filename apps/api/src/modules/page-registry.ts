@@ -63,9 +63,12 @@ export const MODULE_PAGES: Record<string, ModulePage[]> = {
     { page_key: 'workshop.loss_entries', display_name: 'Loss Entries' },
   ],
   old_gold_purchase: [{ page_key: 'old_gold_purchase', display_name: 'Old Gold Purchase' }],
+  // Separate Sales / Stock Items (Tags) pages (owner, 17 Dec 2026):
+  // page keys and the module key are unchanged (no package
+  // widening); rights split to sales.* / stock_items.*.
   ready_made_sales: [
-    { page_key: 'ready_made_sales.counter', display_name: 'Sales Counter' },
-    { page_key: 'ready_made_sales.stock_items', display_name: 'Tagged Stock Items' },
+    { page_key: 'ready_made_sales.counter', display_name: 'Sales' },
+    { page_key: 'ready_made_sales.stock_items', display_name: 'Stock Items (Tags)' },
   ],
   inter_branch_transfer: [{ page_key: 'inter_branch_transfer', display_name: 'Transfers' }],
   // Party Types (owner, 16 Dec 2026): a separate page in Party

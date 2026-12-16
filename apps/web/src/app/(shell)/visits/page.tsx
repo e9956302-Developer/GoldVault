@@ -44,7 +44,7 @@ const ENTRY_TYPES: { href: string; label: string; family: string }[] = [
   { href: '/gold-cash/receive', label: 'Gold/Cash Receive', family: 'gold_cash.receive' },
   { href: '/gold-cash/payment', label: 'Gold/Cash Payment', family: 'gold_cash.payment' },
   { href: '/old-gold-purchase', label: 'Old Gold Purchase', family: 'old_gold_purchase' },
-  { href: '/sales', label: 'Sales', family: 'ready_made_sales' },
+  { href: '/sales', label: 'Sales', family: 'sales' },
 ];
 
 // Entry doc_type -> page that opens the document.

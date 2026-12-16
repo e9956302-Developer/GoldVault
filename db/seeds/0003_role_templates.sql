@@ -29,7 +29,10 @@ SELECT r.id, k FROM roles r, unnest(ARRAY[
   'hr_payroll.salary','hr_payroll.attendance','hr_payroll.advance','hr_payroll.bonus','hr_payroll.prepare',
   'workshop.create','workshop.post','workshop.return','workshop.close',
   'old_gold_purchase.create','old_gold_purchase.post','old_gold_purchase.return',
-  'ready_made_sales.create','ready_made_sales.post','ready_made_sales.return','ready_made_sales.tag',
+  -- Sales + Stock Items (Tags): separate pages/grants, one module
+  -- (owner, 17 Dec 2026). Manager holds both pages in full.
+  'sales.view','sales.add','sales.edit','sales.delete','sales.restore','sales.print','sales.export','sales.return','sales.post','sales.create','sales.approve_discount',
+  'stock_items.view','stock_items.add','stock_items.edit','stock_items.delete','stock_items.restore','stock_items.print','stock_items.export',
   'inter_branch_transfer.create','inter_branch_transfer.dispatch','inter_branch_transfer.receive','inter_branch_transfer.return',
   'counter_transfer.create','counter_transfer.post',
   'melting_refining.create','melting_refining.post','melting_refining.receive','melting_refining.return','melting_refining.close',
@@ -44,9 +47,16 @@ ON CONFLICT DO NOTHING;
 INSERT INTO role_rights (role_id, right_key)
 SELECT r.id, k FROM roles r, unnest(ARRAY[
   'parties.view','parties.add','parties.edit','parties.manage','parties.types.view','attachments.upload','gold_rate.view',
+  -- Counters view only (owner, 17 Dec 2026): an assigned Cashier
+  -- reaches Counters to open/close their own session; manage and
+  -- verify stay with Manager.
+  'counters.view',
   'gold_cash.receive.create','gold_cash.receive.post',
   'gold_cash.payment.create','gold_cash.payment.post',
-  'ready_made_sales.create','ready_made_sales.post','ready_made_sales.tag',
+  -- Sales as before; Stock Items view only (owner, 17 Dec 2026) —
+  -- tagging is a Stock Items grant Cashier no longer holds by
+  -- default. The sale's tag picker rides sales.create.
+  'sales.create','sales.post','stock_items.view',
   'expenses.create',
   'counter_transfer.create','counter_transfer.post',
   'repair_jobs.create','repair_jobs.status','repair_jobs.deliver',

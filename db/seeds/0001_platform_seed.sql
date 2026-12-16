@@ -28,7 +28,7 @@ INSERT INTO module_registry (module_key, display_name, sort_order) VALUES
   ('hr_payroll',           'HR & Payroll',              90),
   ('workshop',             'Jewellery Workshop',        100),
   ('old_gold_purchase',    'Old Gold Purchase',         110),
-  ('ready_made_sales',     'Ready-made Sales',          120),
+  ('ready_made_sales',     'Sales & Stock Items',          120),
   ('inter_branch_transfer','Inter-Branch Stock Transfer', 130),
   ('party_accounts',       'Party Accounts',            140),
   ('counter_transfer',     'Counter Cash/Gold Transfer', 150),

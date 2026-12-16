@@ -464,12 +464,20 @@ export default function JewelleryReceivePage() {
   // ---------- cart ----------
   function chooseEntryProduct(productId: string) {
     const prod = productById.get(productId);
-    setEntry((cur) => ({
-      ...cur,
-      productId,
-      mulFactor: prod?.mul_factor ?? '',
-      divFactor: prod?.div_factor ?? '',
-    }));
+    setEntry((cur) => {
+      // Owner ruling (17 Dec 2026): re-selecting the SAME product (Enter or
+      // click after a cart Edit pushed the line back up) must not reload the
+      // product defaults over factors the operator already changed — net
+      // keeps calculating with the changed values. Defaults load only when
+      // the product itself actually changes.
+      if (productId !== '' && productId === cur.productId) return cur;
+      return {
+        ...cur,
+        productId,
+        mulFactor: prod?.mul_factor ?? '',
+        divFactor: prod?.div_factor ?? '',
+      };
+    });
   }
 
   /** Validates one line's raw values with the form's existing rules; on

@@ -77,11 +77,15 @@ describe('rights matrix — template buttons are API-allowed', () => {
     expect(() => assertActionAccess(manager(), 'POST', '/api/sharing/settings')).toThrow(/sharing\.manage/);
   });
 
-  it('tagged stock rides the Sales grant (Cashier holds no products.*)', () => {
+  it('Stock Items is its own grant: Cashier views tags, cannot tag; picker rides Sales', () => {
     expect(cashier().rights.some((k) => k.startsWith('products.'))).toBe(false);
     expect(() => assertActionAccess(cashier(), 'GET', '/api/stock-items')).not.toThrow();
-    expect(() => assertActionAccess(cashier(), 'POST', '/api/stock-items')).not.toThrow();
-    expect(hasRight(cashier(), 'ready_made_sales.tag')).toBe(true);
+    expect(() => assertActionAccess(cashier(), 'GET', '/api/stock-items?picker=1')).not.toThrow();
+    expect(() => assertActionAccess(cashier(), 'POST', '/api/stock-items')).toThrow(/stock_items\.add/);
+    expect(hasRight(cashier(), 'stock_items.view')).toBe(true);
+    expect(hasRight(cashier(), 'stock_items.add')).toBe(false);
+    expect(hasRight(manager(), 'stock_items.add')).toBe(true);
+    expect(hasRight(manager(), 'sales.return')).toBe(true);
   });
 
   it('Owner has no Counters/Customer Visits anywhere (owner, 16 Dec 2026)', () => {
@@ -126,10 +130,10 @@ describe('rights matrix — matrix Add/Create and Manage verbs', () => {
     expect(hasRight(revoked, 'gold_cast.create')).toBe(false);
   });
   it('manage implies legacy verbs; verb/manage revokes still win', () => {
-    const u = user(['workshop.manage', 'inter_branch_transfer.manage', 'ready_made_sales.manage']);
+    const u = user(['workshop.manage', 'inter_branch_transfer.manage', 'stock_items.manage']);
     expect(hasRight(u, 'workshop.close')).toBe(true);
     expect(hasRight(u, 'inter_branch_transfer.dispatch')).toBe(true);
-    expect(hasRight(u, 'ready_made_sales.tag')).toBe(true);
+    expect(hasRight(u, 'stock_items.add')).toBe(true);
     const r1 = user(['workshop.manage'], { revokedRights: ['workshop.close'] });
     expect(hasRight(r1, 'workshop.close')).toBe(false);
     const r2 = user(['workshop.manage'], { revokedRights: ['workshop.manage'] });
@@ -169,7 +173,9 @@ describe('rights matrix — canonical keys and package ceiling', () => {
     expect(canonicalRightKey('party_accounts.edit')).toBe('parties.edit');
     expect(canonicalRightKey('party_accounts.types.add')).toBe('parties.types.add');
     expect(canonicalRightKey('products.products.add')).toBe('products.add');
-    expect(canonicalRightKey('ready_made_sales.counter.print')).toBe('ready_made_sales.print');
+    expect(canonicalRightKey('ready_made_sales.counter.print')).toBe('sales.print');
+    expect(canonicalRightKey('ready_made_sales.stock_items.print')).toBe('stock_items.print');
+    expect(canonicalRightKey('ready_made_sales.tag')).toBe('stock_items.add');
     expect(canonicalRightKey('workshop.job_cards.add')).toBe('workshop.add');
     expect(canonicalRightKey('crm_reminders.message_templates.add')).toBe('crm.add');
     expect(canonicalRightKey('photos_attachments.add')).toBe('attachments.upload');

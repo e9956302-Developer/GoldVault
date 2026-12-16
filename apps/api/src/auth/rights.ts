@@ -21,7 +21,14 @@ export const RIGHT_MODULE: Record<string, string> = {
   hr_payroll: 'hr_payroll',
   workshop: 'workshop',
   old_gold_purchase: 'old_gold_purchase',
+  // Sales + Stock Items (Tags) are separate pages/rights (owner,
+  // 17 Dec 2026) inside the ONE ready_made_sales package module —
+  // no package widening. Legacy ready_made_sales.* keys canonicalise
+  // to sales.*/stock_items.* (below); the alias stays for any stored
+  // row a pre-0070 database still holds.
   ready_made_sales: 'ready_made_sales',
+  sales: 'ready_made_sales',
+  stock_items: 'ready_made_sales',
   inter_branch_transfer: 'inter_branch_transfer',
   counter_transfer: 'counter_transfer',
   melting_refining: 'melting_refining',
@@ -57,7 +64,17 @@ export function canonicalRightKey(key: string): string {
     [/^party_accounts\.types\./, 'parties.types.'],
     [/^party_accounts\./, 'parties.'],
     [/^products\.products\./, 'products.'],
-    [/^ready_made_sales\.(counter|stock_items)\./, 'ready_made_sales.'],
+    // Separate Sales / Stock Items pages (owner, 17 Dec 2026): the
+    // matrix page keys and every legacy combined key land on the
+    // page that enforces them. ready_made_sales.tag was the tagging
+    // verb -> stock_items.add (view is implied by any stock_items.*
+    // right in hasRight). A combined ready_made_sales.<action> write
+    // canonicalises to the Sales page; migration 0070 expands rows
+    // already stored to BOTH pages where the combined grant applied.
+    [/^(ready_made_sales\.(counter\.|stock_items\.)?|stock_items\.)tag$/, 'stock_items.add'],
+    [/^ready_made_sales\.counter\./, 'sales.'],
+    [/^ready_made_sales\.stock_items\./, 'stock_items.'],
+    [/^ready_made_sales\./, 'sales.'],
     [/^workshop\.(job_cards|karigar_balances|charges|loss_entries)\./, 'workshop.'],
     [/^crm_reminders\.[a-z_]+\./, 'crm.'],
     [/^photos_attachments\..*/, 'attachments.upload'],
@@ -386,10 +403,13 @@ const ROUTE_RIGHT_PREFIX: Record<string, string> = {
   // grants (owner, 16 Dec 2026) and direction lives in the document
   // kind / request body, so GoldCashService enforces
   // gold_cash.<kind>.<action> per document (list/get included).
-  sales: 'ready_made_sales',
-  // Tagged stock rides the Sales grant (service: ready_made_sales.tag/
-  // create); Cashier holds no products.* rights (audit 16 Dec 2026).
-  'stock-items': 'ready_made_sales',
+  // Separate pages, separate grants (owner, 17 Dec 2026): Sales
+  // routes need sales.<action>, Stock Items routes stock_items.
+  // <action>. The one bridge is the tag picker a sale needs
+  // (assertActionAccess below): sales.create/add may read the
+  // minimal picker, never the Stock Items page itself.
+  sales: 'sales',
+  'stock-items': 'stock_items',
   expenses: 'expenses', 'gold-expenses': 'expenses', 'expense-types': 'expenses',
   'gold-conversions': 'gold_conversion', 'stock-conversions': 'stock_conversion',
   transfers: 'inter_branch_transfer', 'counter-transfers': 'counter_transfer',
@@ -417,7 +437,7 @@ export function actionForRoute(method: string, rawPath: string): string | null {
     // ready_made_sale.print, which no role holds, so the visible
     // Print button always failed. Mirrors PrintingService rights.
     const DOC_RIGHT: Record<string, string> = {
-      ready_made_sale: 'ready_made_sales.print',
+      ready_made_sale: 'sales.print',
       repair_job: 'repair_jobs.print',
       workshop_job: 'workshop.print',
       workshop_return: 'workshop.print',
@@ -459,7 +479,7 @@ export function actionForRoute(method: string, rawPath: string): string | null {
  *  (owner plan 16 Dec 2026): a transaction grant must work on its own. */
 export const PICKER_OPERATION_PREFIXES = [
   'gold_cast','gold_cast_jewellery','jewellery_order','jewellery_receive',
-  'gold_cash','old_gold_purchase','ready_made_sales','expenses','gold_expense',
+  'gold_cash','old_gold_purchase','sales','stock_items','expenses','gold_expense',
   'gold_conversion','stock_conversion','inter_branch_transfer','counter_transfer',
   'melting_refining','repair_jobs','workshop','visits','openings',
 ];
@@ -560,6 +580,17 @@ export function assertActionAccess(user: AuthedUser, method: string, rawPath: st
   if (right === 'parties.types.view' && typesPath === 'party-types'
     && !/(^|&)deleted=(1|true)(&|$)/.test(typesQuery)
     && (hasRight(user, 'parties.view') || hasRight(user, 'parties.manage'))) return;
+  // Stock Items picker for a sale (owner, 17 Dec 2026): a sales-only
+  // user (sales.create/add, no stock_items.*) must still pick/scan a
+  // tag to sell it. GET list in picker mode and the by-tag lookup are
+  // allowed on the Sales grant; the service returns minimal fields
+  // there. The full Stock Items list/detail stay stock_items.view,
+  // and a stock-only user gains no Sales route from this.
+  const [stockPath, stockQuery = ''] = rawPath.replace(/^\/api\//, '').replace(/^\//, '').split('?');
+  if ((method || 'GET').toUpperCase() === 'GET'
+      && ((stockPath === 'stock-items' && /(^|&)picker=1(&|$)/.test(stockQuery))
+          || /^stock-items\/by-tag\//.test(stockPath))
+      && (hasRight(user, 'stock_items.view') || hasRight(user, 'sales.create') || hasRight(user, 'sales.add'))) return;
   // Picker mode (owner plan 16 Dec 2026): dropdown fields only, usable
   // with any transaction right; full lists stay behind master View.
   const [pathOnly, query = ''] = rawPath.replace(/^\/api\//, '').replace(/^\//, '').split('?');

@@ -12,7 +12,9 @@ import { SummaryStrip } from './summary-strip';
 //
 // Right key scheme (assumption stated for the API lane):
 // `<page_key>.<action>` — e.g. gold_cast.add, gold_cast.delete,
-// ready_made_sales.counter.print. Legacy `<module>.use` /
+// sales.print, stock_items.delete (Sales and Stock Items (Tags) are
+// separate pages/rights since 17 Dec 2026; their plan page keys stay
+// ready_made_sales.counter / .stock_items). Legacy `<module>.use` /
 // `<module>.manage` remain as the first two columns; Manage implies
 // Use, and ticking any action also ticks Use for that page's module.
 
@@ -50,8 +52,8 @@ export const PAGE_RIGHT_PREFIX: Record<string, string> = {
   'party_accounts.types': 'parties.types',
   'parties.types': 'parties.types',
   'products.products': 'products',
-  'ready_made_sales.counter': 'ready_made_sales',
-  'ready_made_sales.stock_items': 'ready_made_sales',
+  'ready_made_sales.counter': 'sales',
+  'ready_made_sales.stock_items': 'stock_items',
   'workshop.job_cards': 'workshop',
   'workshop.karigar_balances': 'workshop',
   'workshop.charges': 'workshop',
@@ -95,7 +97,12 @@ function actionsForPage(pageKey: string): PermissionAction[] {
   if (pageKey === 'hr_payroll.attendance') return ['use', 'view', 'add', 'edit'];
   if (pageKey === 'hr_payroll.advances' || pageKey === 'hr_payroll.bonuses') return MASTER;
   if (pageKey === 'hr_payroll.payroll') return ['use', 'view', 'add', 'edit', 'print', 'post', 'approve'];
-  if (['party_accounts', 'party_accounts.types', 'parties.types', 'products.categories', 'products.products', 'ready_made_sales.stock_items', 'sharing', 'photos_attachments'].includes(pageKey)) return MASTER;
+  // Sales: transaction actions + Export. Stock Items (Tags): master
+  // actions + Print/Export (no Post/Return — tagging is immediate,
+  // a sold tag's correction is the sale's Return).
+  if (pageKey === 'ready_made_sales.counter') return [...TXN, 'export'];
+  if (pageKey === 'ready_made_sales.stock_items') return [...MASTER, 'print', 'export'];
+  if (['party_accounts', 'party_accounts.types', 'parties.types', 'products.categories', 'products.products', 'sharing', 'photos_attachments'].includes(pageKey)) return MASTER;
   return TXN;
 }
 
@@ -137,7 +144,9 @@ export function grantedPages(modules: MatrixModule[]): MatrixPage[] {
         page_key: p.page_key,
         // Products and Product Categories are separate pages (owner,
         // 15 Dec 2026) — label the categories row by its page name.
-        display_name: p.page_key === 'products.categories' ? 'Product Categories'
+        display_name: p.page_key === 'ready_made_sales.counter' ? 'Sales'
+          : p.page_key === 'ready_made_sales.stock_items' ? 'Stock Items (Tags)'
+          : p.page_key === 'products.categories' ? 'Product Categories'
           : (p.page_key === 'parties.types' || p.page_key === 'party_accounts.types') ? 'Party Types'
           : p.page_key === 'gold_cash.receive' ? 'Gold/Cash Receive'
           : p.page_key === 'gold_cash.payment' ? 'Gold/Cash Payment'
@@ -190,7 +199,7 @@ export function grantedPages(modules: MatrixModule[]): MatrixPage[] {
 // one — Products/Product Categories (15 Dec 2026), Party Types and
 // Gold/Cash Receive/Payment (16 Dec 2026) are granted separately, so
 // ticking one page's Use must not grant the other.
-const OWN_USE_MANAGE = new Set(['products.products', 'products.categories', 'parties.types', 'party_accounts.types', 'party_accounts', 'gold_cash.receive', 'gold_cash.payment']);
+const OWN_USE_MANAGE = new Set(['products.products', 'products.categories', 'parties.types', 'party_accounts.types', 'party_accounts', 'gold_cash.receive', 'gold_cash.payment', 'ready_made_sales.counter', 'ready_made_sales.stock_items']);
 const MODULE_RIGHT_PREFIX: Record<string, string> = {
   party_accounts: 'parties', crm_reminders: 'crm', photos_attachments: 'attachments',
 };
@@ -310,7 +319,12 @@ export function PermissionMatrix(props: Props) {
     const exact = server.find((x) => x.right_key === key);
     if (exact) return { allowed: exact.allowed, source: exact.source };
     if (page && action) {
-      const prefixes = [...new Set([PAGE_RIGHT_PREFIX[page.page_key] ?? page.page_key, page.page_key, MODULE_RIGHT_PREFIX[page.module_key] ?? page.module_key, page.module_key])];
+      // Sales / Stock Items (Tags) expand only from their own canonical
+      // prefix — a legacy ready_made_sales.* right must not light up
+      // both rows (separate grants, 17 Dec 2026).
+      const prefixes = page.page_key === 'ready_made_sales.counter' || page.page_key === 'ready_made_sales.stock_items'
+        ? [PAGE_RIGHT_PREFIX[page.page_key]]
+        : [...new Set([PAGE_RIGHT_PREFIX[page.page_key] ?? page.page_key, page.page_key, MODULE_RIGHT_PREFIX[page.module_key] ?? page.module_key, page.module_key])];
       for (const prefix of prefixes) {
         const manage = server.find((x) => x.right_key === `${prefix}.manage` && x.allowed)
           ?? (props.roleRights.has(`${prefix}.manage`) ? { source: `Role: ${(props.roleRights.get(`${prefix}.manage`) ?? []).join(', ')}` } : undefined);

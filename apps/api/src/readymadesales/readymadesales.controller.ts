@@ -14,6 +14,16 @@ class CreateTagDto {
   @IsOptional() @IsNumberString() labour?: string;
   @IsOptional() @IsNumberString() stoneCharges?: string;
 }
+class UpdateTagDto {
+  @IsOptional() @IsString() branchId?: string;
+  @IsOptional() @IsString() productId?: string;
+  @IsOptional() @IsString() tagNo?: string;
+  @IsOptional() @IsNumberString() grossWeight?: string;
+  @IsOptional() @IsNumberString() netWeight?: string;
+  @IsOptional() @IsNumberString() purity?: string;
+  @IsOptional() @IsNumberString() labour?: string;
+  @IsOptional() @IsNumberString() stoneCharges?: string;
+}
 class DeleteItemDto {
   @IsString() @MinLength(1) reason: string;
 }
@@ -58,11 +68,17 @@ export class ReadyMadeSalesController {
   @Post('stock-items')
   createTag(@CurrentUser() user: AuthedUser, @Body() dto: CreateTagDto) { return this.svc.createTag(user, dto); }
   @Get('stock-items')
-  listItems(@CurrentUser() user: AuthedUser, @Query('branchId') branchId?: string, @Query('status') status?: string, @Query('deleted') deleted?: string) {
-    return this.svc.listItems(user, branchId, status, deleted === '1');
+  listItems(@CurrentUser() user: AuthedUser, @Query('branchId') branchId?: string, @Query('status') status?: string, @Query('deleted') deleted?: string, @Query('picker') picker?: string) {
+    // picker=1: minimal tag list for a sale (sales.create/add may
+    // read it without stock_items.view — separate pages, 17 Dec 2026).
+    return this.svc.listItems(user, branchId, status, deleted === '1', picker === '1');
   }
   @Get('stock-items/by-tag/:tagNo')
   getByTag(@CurrentUser() user: AuthedUser, @Param('tagNo') tagNo: string) { return this.svc.getByTag(user, tagNo); }
+  @Get('stock-items/:id')
+  getItem(@CurrentUser() user: AuthedUser, @Param('id') id: string) { return this.svc.getItem(user, id); }
+  @Patch('stock-items/:id')
+  updateItem(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: UpdateTagDto) { return this.svc.updateItem(user, id, dto); }
   @Post('stock-items/:id/restore')
   restoreItem(@CurrentUser() user: AuthedUser, @Param('id') id: string) { return this.svc.restoreItem(user, id); }
   @Delete('stock-items/:id')

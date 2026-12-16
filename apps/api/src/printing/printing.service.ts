@@ -54,7 +54,7 @@ const VOUCHER_TABLES: Record<string, VoucherCfg> = {
   // Receive and Payment are separate pages/grants (owner, 16 Dec 2026).
   gold_cash: { right: 'gold_cash.receive.print', head: 'gold_cash_documents' },
   old_gold_purchase: { right: 'old_gold_purchase.create', head: 'old_gold_purchase_documents', lines: 'old_gold_purchase_lines', linesFk: 'document_id', linesProduct: null },
-  ready_made_sale: { right: 'ready_made_sales.create', head: 'sales_documents', lines: 'sales_lines', linesFk: 'document_id', linesProduct: 'stock_item' },
+  ready_made_sale: { right: 'sales.print', head: 'sales_documents', lines: 'sales_lines', linesFk: 'document_id', linesProduct: 'stock_item' },
   repair_job: { right: 'repair_jobs.create', head: 'repair_documents' },
   workshop_job: { right: 'workshop.create', head: 'workshop_documents', lines: 'workshop_issue_lines', linesFk: 'document_id', party: false, karigar: true },
   workshop_return: { right: 'workshop.return', head: 'workshop_returns', lines: 'workshop_return_lines', linesFk: 'return_id', party: false, branchViaJob: true },

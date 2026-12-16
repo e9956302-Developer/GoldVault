@@ -13,10 +13,15 @@ import { assertCounterSessionLive, assertReferencesLive, lineReferences, ref, re
 import { vDocDate, vNonNeg, vPositive, vPurity96 } from '../common/validate';
 
 /**
- * Ready-made Sales (spec section 9.2) + Return (section 5A), over tagged
- * stock items. Tagging an item brings it into branch stock (qty 1 at its
- * gross weight); selling marks the tag sold — a tag can never sell twice —
- * and any shortfall becomes a receivable on the customer's balance.
+ * Sales (spec section 9.2) + Return (section 5A) and Stock Items
+ * (Tags) — separate pages, separate grants (owner, 17 Dec 2026),
+ * one ready_made_sales package module. Stock-item actions need
+ * stock_items.<action>, sale actions sales.<action>; the one bridge
+ * is the tag picker a sale needs (sales.create/add reads minimal
+ * picker fields, never the Stock Items page). Tagging an item
+ * brings it into branch stock (qty 1 at its gross weight); selling
+ * marks the tag sold — a tag can never sell twice — and any
+ * shortfall becomes a receivable on the customer's balance.
  */
 @Injectable()
 export class ReadyMadeSalesService {
@@ -69,7 +74,7 @@ export class ReadyMadeSalesService {
 
   // ---------------- Tagged stock items ----------------
   async createTag(user: AuthedUser, dto: any) {
-    requireRight(user, 'ready_made_sales.tag');
+    requireRight(user, 'stock_items.add');
     // Single branch (owner, 16 Dec 2026): branch staff act only in
     // their one branch — a different client-sent branchId is refused.
     dto.branchId = resolveAccountBranch(user, dto.branchId);
@@ -108,20 +113,89 @@ export class ReadyMadeSalesService {
     });
   }
 
-  async listItems(user: AuthedUser, requestedBranchId?: string, status?: string, deleted = false) {
+  /** Stock Items list (stock_items.view) — or, in picker mode, the
+   *  minimal tag list a sale needs: a sales-only user
+   *  (sales.create/add, no stock_items.*) may pick a tag to sell,
+   *  with picker fields only and never deleted items. */
+  async listItems(user: AuthedUser, requestedBranchId?: string, status?: string, deleted = false, picker = false) {
+    if (picker) {
+      if (!hasRight(user, 'stock_items.view') && !hasRight(user, 'sales.create') && !hasRight(user, 'sales.add')) {
+        requireRight(user, 'sales.create'); // throws the named missing right (Owner: operations refused)
+      }
+    } else {
+      requireRight(user, 'stock_items.view');
+    }
     const branchId = branchScopeForList(user, requestedBranchId);
+    const columns = picker
+      ? `i.id, i.branch_id, i.product_id, i.tag_no, i.gross_weight, i.net_weight,
+         i.purity, i.labour, i.stone_charges, i.status, p.name AS product_name`
+      : 'i.*, p.name AS product_name';
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
-        `SELECT i.*, p.name AS product_name FROM stock_items i
+        `SELECT ${columns} FROM stock_items i
            JOIN products p ON p.id = i.product_id AND p.company_id = i.company_id
           WHERE i.company_id = $4
             AND ($3::boolean AND i.deleted_at IS NOT NULL OR NOT $3::boolean AND i.deleted_at IS NULL)
             AND ($1::uuid IS NULL OR i.branch_id = $1)
             AND ($2::text IS NULL OR i.status = $2)
           ORDER BY i.created_at DESC LIMIT 10000`,
-        [branchId, status ?? null, deleted, user.companyId],
+        [branchId, status ?? null, picker ? false : deleted, user.companyId],
       );
       return res.rows;
+    });
+  }
+
+  async getItem(user: AuthedUser, id: string) {
+    requireRight(user, 'stock_items.view');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query(
+        `SELECT i.*, p.name AS product_name FROM stock_items i
+           JOIN products p ON p.id = i.product_id AND p.company_id = i.company_id
+          WHERE i.id = $1 AND i.company_id = $2 AND i.deleted_at IS NULL`, [id, user.companyId]);
+      if (!res.rows[0]) throw new NotFoundException('Stock item not found');
+      return res.rows[0];
+    });
+  }
+
+  /** Edit a tagged item (stock_items.edit). Only an in-stock item:
+   *  a sold item's figures are settled by its sale (correction is
+   *  the sale's Return). A product/branch/gross-weight change moves
+   *  the tagging stock delta with it, through the posting service. */
+  async updateItem(user: AuthedUser, id: string, dto: any) {
+    requireRight(user, 'stock_items.edit');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query('SELECT * FROM stock_items WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL FOR UPDATE', [id, user.companyId]);
+      const item = res.rows[0];
+      if (!item) throw new NotFoundException('Stock item not found');
+      if (item.status !== 'in_stock') throw new BadRequestException('Only an in-stock item can be edited — a sold item is corrected by returning its sale');
+      const branchId = dto.branchId ? resolveAccountBranch(user, dto.branchId) : item.branch_id;
+      const productId = dto.productId ?? item.product_id;
+      const tagNo = dto.tagNo?.trim() ? dto.tagNo.trim() : item.tag_no;
+      const grossWeight = vPositive(dto.grossWeight ?? item.gross_weight, 'Gross weight');
+      const netWeight = vPositive(dto.netWeight ?? item.net_weight, 'Net weight');
+      if (dIsNegative(dSub(grossWeight, netWeight, 10), 10)) {
+        throw new BadRequestException('Net weight cannot be more than Gross weight');
+      }
+      const purity = vPurity96(dto.purity ?? item.purity, 'Purity');
+      const labour = vNonNeg(dto.labour ?? item.labour, 'Labour');
+      const stoneCharges = vNonNeg(dto.stoneCharges ?? item.stone_charges, 'Stone charges');
+      await this.assertBranchOwned(client, user.companyId, branchId);
+      await this.assertProductOwned(client, user.companyId, productId);
+      const stockMoved = branchId !== item.branch_id || productId !== item.product_id
+        || String(grossWeight) !== String(item.gross_weight);
+      if (stockMoved) {
+        await this.posting.applyStockDelta(client, user.companyId, item.branch_id, item.product_id, '-1', dNeg(item.gross_weight, 3));
+      }
+      await client.query(
+        `UPDATE stock_items SET branch_id = $2, product_id = $3, tag_no = $4, gross_weight = $5,
+                net_weight = $6, purity = $7, labour = $8, stone_charges = $9
+          WHERE id = $1 AND company_id = $10`,
+        [id, branchId, productId, tagNo, grossWeight, netWeight, purity, labour, stoneCharges, user.companyId]);
+      if (stockMoved) {
+        await this.posting.applyStockDelta(client, user.companyId, branchId, productId, '1', grossWeight);
+      }
+      await this.audit.log(client, { ...this.ctx(user, 'stock_items'), branchId, entityId: id, action: 'update', newValue: `tag ${tagNo}` });
+      return { id, tagNo, status: item.status };
     });
   }
 
@@ -130,7 +204,7 @@ export class ReadyMadeSalesService {
    * stock (+1 pc at gross weight) is reversed. A sold item's correction is
    * the sale's Return, never a delete. */
   async deleteItem(user: AuthedUser, id: string, reason: string) {
-    requireRight(user, 'ready_made_sales.create');
+    requireRight(user, 'stock_items.delete');
     if (!reason?.trim()) throw new BadRequestException('A reason is required to delete a stock item');
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query('SELECT * FROM stock_items WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL FOR UPDATE', [id, user.companyId]);
@@ -148,7 +222,7 @@ export class ReadyMadeSalesService {
    * deleteItem reversed. Sold items never reach here (they cannot be
    * deleted), but the guard stays as a safety net. */
   async restoreItem(user: AuthedUser, id: string) {
-    requireRight(user, 'ready_made_sales.create');
+    requireRight(user, 'stock_items.restore');
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query('SELECT * FROM stock_items WHERE id = $1 AND company_id = $2 FOR UPDATE', [id, user.companyId]);
       const item = res.rows[0];
@@ -162,10 +236,21 @@ export class ReadyMadeSalesService {
     });
   }
 
+  /** Tag lookup: full row on stock_items.view; a sales-only user
+   *  scanning a tag into a sale (sales.create/add) gets the picker
+   *  fields only. A stock-only user gains no sale from this. */
   async getByTag(user: AuthedUser, tagNo: string) {
+    const full = hasRight(user, 'stock_items.view');
+    if (!full && !hasRight(user, 'sales.create') && !hasRight(user, 'sales.add')) {
+      requireRight(user, 'stock_items.view'); // throws the named missing right
+    }
+    const columns = full
+      ? 'i.*, p.name AS product_name'
+      : `i.id, i.branch_id, i.product_id, i.tag_no, i.gross_weight, i.net_weight,
+         i.purity, i.labour, i.stone_charges, i.status, p.name AS product_name`;
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
-        `SELECT i.*, p.name AS product_name FROM stock_items i
+        `SELECT ${columns} FROM stock_items i
            JOIN products p ON p.id = i.product_id AND p.company_id = i.company_id
           WHERE i.tag_no = $1 AND i.company_id = $2 AND i.deleted_at IS NULL`, [tagNo, user.companyId]);
       if (!res.rows[0]) throw new NotFoundException('Tag not found');
@@ -194,7 +279,7 @@ export class ReadyMadeSalesService {
         discount,
       });
       const cap = dAdd(dAdd(priced.goldValue, priced.labour, MONEY_SCALE), priced.stoneCharges, MONEY_SCALE);
-      if (dIsNegative(dSub(discount, cap, 10), 10)) {
+      if (dIsNegative(dSub(cap, discount, 10), 10)) {
         throw new BadRequestException(`Discount on tag ${item.rows[0].tag_no} cannot be more than the line's gold value + labour + stones (${cap})`);
       }
       computed.push(priced);
@@ -215,7 +300,7 @@ export class ReadyMadeSalesService {
   }
 
   async create(user: AuthedUser, dto: any) {
-    requireRight(user, 'ready_made_sales.create');
+    requireRight(user, 'sales.create');
     // Single branch (owner, 16 Dec 2026): branch staff act only in
     // their one branch — a different client-sent branchId is refused.
     dto.branchId = resolveAccountBranch(user, dto.branchId);
@@ -252,7 +337,7 @@ export class ReadyMadeSalesService {
   }
 
   async post(user: AuthedUser, id: string) {
-    requireRight(user, 'ready_made_sales.post');
+    requireRight(user, 'sales.post');
     return this.db.withTenant(user.companyId, async (client) => {
       const docRes = await client.query('SELECT * FROM sales_documents WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL FOR UPDATE', [id, user.companyId]);
       const doc = docRes.rows[0];
@@ -270,7 +355,7 @@ export class ReadyMadeSalesService {
         const base = (Number(l.gold_value) + Number(l.labour) + Number(l.stone_charges)).toFixed(2);
         if (Number(base) > 0 && Number(l.discount) > 0) {
           const pct = dDiv(dMul(l.discount, '100', 10), base, 4);
-          if (Number(pct) > Number(limit) && !hasRight(user, 'ready_made_sales.approve_discount')) {
+          if (Number(pct) > Number(limit) && !hasRight(user, 'sales.approve_discount') && !hasRight(user, 'sales.approve')) {
             throw new BadRequestException(
               `Discount on tag ${l.tag_no} is ${pct}% — above the ${limit}% limit; it needs the discount-approval right`);
           }
@@ -328,7 +413,7 @@ export class ReadyMadeSalesService {
   }
 
   async returnDocument(user: AuthedUser, originalId: string, dto: { docDate: string; counterSessionId?: string; narration?: string }) {
-    requireRight(user, 'ready_made_sales.return');
+    requireRight(user, 'sales.return');
     vDocDate(dto.docDate, 'Date');
     return this.db.withTenant(user.companyId, async (client) => {
       const origRes = await client.query('SELECT * FROM sales_documents WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL FOR UPDATE', [originalId, user.companyId]);
@@ -393,6 +478,7 @@ export class ReadyMadeSalesService {
   }
 
   async list(user: AuthedUser, filter: { branchId?: string; status?: string; deleted?: boolean } = {}) {
+    requireRight(user, 'sales.view');
     const branchId = branchScopeForList(user, filter.branchId);
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
@@ -413,6 +499,7 @@ export class ReadyMadeSalesService {
   // the correction path (spec 5A).
 
   async get(user: AuthedUser, id: string) {
+    requireRight(user, 'sales.view');
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await client.query(
         `SELECT d.*, p.name AS party_name FROM sales_documents d
@@ -443,7 +530,7 @@ export class ReadyMadeSalesService {
   }
 
   async update(user: AuthedUser, id: string, dto: any) {
-    requireRight(user, 'ready_made_sales.create');
+    requireRight(user, 'sales.edit');
     // REQ-125 header rules on the draft edit too (a supplied rate must be
     // > 0; an omitted one keeps the stored rate, already valid).
     vDocDate(dto.docDate, 'Date');
@@ -485,7 +572,7 @@ export class ReadyMadeSalesService {
   }
 
   async delete(user: AuthedUser, id: string, reason: string) {
-    requireRight(user, 'ready_made_sales.create');
+    requireRight(user, 'sales.delete');
     if (!reason?.trim()) throw new BadRequestException('A reason is required to delete a document');
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await this.loadDraft(client, user.companyId, id);
@@ -500,7 +587,7 @@ export class ReadyMadeSalesService {
   }
 
   async restore(user: AuthedUser, id: string) {
-    requireRight(user, 'ready_made_sales.create');
+    requireRight(user, 'sales.restore');
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await client.query('SELECT * FROM sales_documents WHERE id = $1 AND company_id = $2 FOR UPDATE', [id, user.companyId]);
       if (!doc.rows[0] || !doc.rows[0].deleted_at) throw new NotFoundException('Deleted document not found');

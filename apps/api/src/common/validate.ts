@@ -52,7 +52,10 @@ export function vDec(value: unknown, field: string, opts: VDecOpts = {}): string
   const s = normalizeNumeric(value);
   if (s === null) throw new BadRequestException(`${field} must be a number`);
   if (opts.maxDecimals !== undefined) {
-    const decimals = s.includes('.') ? s.split('.')[1].length : 0;
+    // Trailing zeros are not decimal places: a stored numeric(18,2)
+    // rate sent back unchanged ("33500.00") is whole and must save;
+    // only a non-zero fraction counts (owner bug, 17 Dec 2026).
+    const decimals = s.includes('.') ? s.split('.')[1].replace(/0+$/, '').length : 0;
     if (decimals > opts.maxDecimals) {
       throw new BadRequestException(
         opts.maxDecimals === 0 ? `${field} must be a whole number${opts.wholeSuffix ?? ''}` : `${field} can have at most ${opts.maxDecimals} decimal place${opts.maxDecimals === 1 ? '' : 's'}`,

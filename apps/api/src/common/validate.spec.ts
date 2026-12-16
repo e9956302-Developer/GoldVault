@@ -46,6 +46,11 @@ describe('numeric field checks (owner, 16 Dec 2026)', () => {
     expect(vGold('1.234', 'Gold')).toBe('1.234');
     expect(() => vGold('1.2345', 'Gold')).toThrow('at most 3 decimal places');
     expect(() => vRate('450000.50', 'Gold rate')).toThrow('whole number');
+    // Stored numeric(18,2) rate sent back unchanged is whole (17 Dec 2026).
+    expect(vRate('33500.00', 'Gold rate')).toBe('33500.00');
+    expect(vRate('33,500.00', 'Gold rate')).toBe('33500.00');
+    expect(vAmount('45000.00', 'Amount')).toBe('45000.00');
+    expect(vGold('1.5000', 'Gold')).toBe('1.5000');
     expect(() => vRate('0', 'Gold rate')).toThrow('Gold rate must be greater than 0');
     expect(() => vRate('-5', 'Gold rate')).toThrow('Gold rate must be greater than 0');
     expect(() => vFactor('0', 'Div factor', { positive: true })).toThrow('Div factor must be greater than 0');
