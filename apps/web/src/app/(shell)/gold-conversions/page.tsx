@@ -14,7 +14,7 @@ import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { SummaryStrip } from '@/components/summary-strip';
 import { PrintButton } from '@/components/print-button';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
-import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
+import { ShortcutStrip } from '@/components/shortcut-strip';
 import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
 import { NumericInput } from '@/components/numeric-input';
 import { SearchSelect } from '@/components/search-select';
@@ -129,6 +129,12 @@ function roundTo(v: number, dp: number): number {
 }
 
 const DIR_LABEL = { G: 'Gold → Amount', A: 'Amount → Gold' } as const;
+
+function balanceColor(v: number): string {
+  if (v > 0) return 'var(--gv-danger)';
+  if (v < 0) return 'var(--gv-ok)';
+  return 'var(--gv-ink)';
+}
 
 export default function GoldConversionsPage() {
   const { markPickerInvalid, pickerError, pickerErrorKeys } = usePickerInvalid();
@@ -406,6 +412,7 @@ export default function GoldConversionsPage() {
   const givenRef = useRef<HTMLInputElement>(null);
   const rateRef = useRef<HTMLInputElement>(null);
   const narrationRef = useRef<HTMLInputElement>(null);
+  const saveRef = useRef<HTMLButtonElement>(null);
 
   function enterTo(next: React.RefObject<HTMLElement | null>) {
     return (e: React.KeyboardEvent) => {
@@ -413,10 +420,14 @@ export default function GoldConversionsPage() {
     };
   }
 
+  // Gold Cast shortcut scheme: F2 Save Record, F4 Party, F8 the
+  // Gold/Amount to convert entry field, Enter Next field. No F9 (no
+  // Paid/Received Amount on a conversion) and no Esc (no line entry).
   usePageShortcuts({
     onSave: tab === 'create' ? () => formRef.current?.requestSubmit() : undefined,
     saveEnabled: !busy,
-    onF8: tab === 'create' ? () => { partyRef.current?.focus(); } : undefined,
+    onF4: tab === 'create' ? () => { partyRef.current?.focus(); partyRef.current?.select(); } : undefined,
+    onF8: tab === 'create' ? () => { givenRef.current?.focus(); givenRef.current?.select(); } : undefined,
   });
 
   function changeTab(next: RecordTabKey) {
@@ -478,13 +489,32 @@ export default function GoldConversionsPage() {
         active={tab}
         onChange={changeTab}
       />
+      {tab === 'create' && (
+        <ShortcutStrip bold separator=" || " keys={[
+          { kbd: 'F2', label: 'Save Record' },
+          { kbd: 'F4', label: 'Party' },
+          { kbd: 'F8', label: fDirection === 'G' ? 'Gold to convert' : 'Amount to convert' },
+          { kbd: 'Enter', label: 'Next field' },
+        ]} />
+      )}
       {tab === 'existing' && <EmployeeGuide mode="existing" />}
 
       {/* ---------- create / edit tab ---------- */}
       <div style={{ display: tab === 'create' ? undefined : 'none' }}>
         <form ref={formRef} onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
           {editingId && <h3 className="gv-visually-hidden">Edit draft — Gold Conversion</h3>}
-          <ShortcutStrip keys={entryStripKeys({ saveLabel: 'Save', f8Label: 'First field', enterLabel: 'Next field', escLabel: null })} />
+          {(() => {
+            const curGold = partyBalance ? Number(partyBalance.gold_balance) : 0;
+            const curAmount = partyBalance ? Number(partyBalance.amount_balance) : 0;
+            const updGold = curGold + (preview && selectedParty && partyBalance ? preview.dGold : 0);
+            const updAmount = curAmount + (preview && selectedParty && partyBalance ? preview.dAmount : 0);
+            return (
+              <div className="gv-gc-balcompact" aria-live="polite">
+                <div><strong>Balance</strong><span style={{ color: balanceColor(curGold) }}>{fmtGold(curGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(curAmount) }}>{fmtRs(curAmount)} PKR</span></div>
+                <div><strong>Expected</strong><span style={{ color: balanceColor(updGold) }}>{fmtGold(updGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(updAmount) }}>{fmtRs(updAmount)} PKR</span></div>
+              </div>
+            );
+          })()}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field">
               <label>Party</label>
@@ -499,11 +529,6 @@ export default function GoldConversionsPage() {
                   onInvalidChange={markPickerInvalid('form:party')}
                 />
               </div>
-              {selectedParty && partyBalance && (
-                <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
-                  Current balance — Gold: {fmtGold(partyBalance.gold_balance)} g · Cash: Rs {fmtRs(partyBalance.amount_balance)}
-                </span>
-              )}
             </div>
             <div className="gv-field">
               <label>Date</label>
@@ -529,9 +554,9 @@ export default function GoldConversionsPage() {
                 ))}
               </div>
             </div>
-            <div className="gv-field">
+            <div className="gv-field gv-gc-paid-row">
               <label>{fDirection === 'G' ? 'Gold to convert (g)' : 'Amount to convert (Rs)'}</label>
-              <NumericInput kind={fDirection === 'G' ? 'weight' : 'amount'} label="Given" ref={givenRef} value={fGiven} onChange={(e) => setFGiven(e.target.value)} placeholder={fDirection === 'G' ? '0.000' : '0.00'}
+              <NumericInput kind={fDirection === 'G' ? 'weight' : 'amount'} label={fDirection === 'G' ? 'Gold to convert (g)' : 'Amount to convert (Rs)'} aria-label={fDirection === 'G' ? 'Gold to convert (g)' : 'Amount to convert (Rs)'} ref={givenRef} value={fGiven} onChange={(e) => setFGiven(e.target.value)} placeholder={fDirection === 'G' ? '0.000' : '0.00'}
                 onKeyDown={enterTo(rateRef)} />
             </div>
             <div className="gv-field">
@@ -548,20 +573,12 @@ export default function GoldConversionsPage() {
             </div>
             <div className="gv-field">
               <label>Narration</label>
-              <input ref={narrationRef} value={fNarration} onChange={(e) => setFNarration(e.target.value)} placeholder="Optional note on this document" />
+              <input ref={narrationRef} value={fNarration} onChange={(e) => setFNarration(e.target.value)} placeholder="Optional note on this document" onKeyDown={enterTo(saveRef)} />
             </div>
           </div>
 
-          {preview && selectedParty && partyBalance && (
-            <p style={{ borderLeft: '0.25rem solid var(--gv-accent)', padding: '0.5rem 0.75rem', background: 'var(--gv-bg)' }}>
-              <strong>Preview — effect on {selectedParty.name}&apos;s balance if posted:</strong>{' '}
-              Gold {fmtGold(partyBalance.gold_balance)} g → {fmtGold(Number(partyBalance.gold_balance) + preview.dGold)} g ({preview.dGold >= 0 ? '+' : ''}{fmtGold(preview.dGold)} g) ·{' '}
-              Cash Rs {fmtRs(partyBalance.amount_balance)} → Rs {fmtRs(Number(partyBalance.amount_balance) + preview.dAmount)} ({preview.dAmount >= 0 ? '+' : ''}Rs {fmtRs(preview.dAmount)}).
-            </p>
-          )}
-
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.5rem' }}>
-            <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
+            <button ref={saveRef} className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
               {busy ? <><VaultWheel size="sm" /> Saving…</> : editingId ? 'Save changes' : 'Create draft'}
             </button>
             <button type="button" className="gv-btn-secondary" onClick={() => { const wasEditing = Boolean(editingId); resetForm(); if (wasEditing) setTab('existing'); }}>Cancel</button>

@@ -72,7 +72,27 @@ interface CTRow {
   deleted_at?: string | null; delete_reason?: string | null;
 }
 
-interface EditLine { key: number; productId: string; qty: string; weight: string }
+interface EditLine {
+  key: number; productId: string; qty: string; weight: string;
+  /** True when loaded from a saved record (Edit): deleting it needs the
+   *  maths puzzle; a line added in this unsaved session needs a plain
+   *  confirm (Gold Cast standard, owner 17 Dec 2026). */
+  saved?: boolean;
+}
+
+interface MathsPuzzle { a: number; b: number; op: '+' | '−' | '×'; answer: number }
+function newMathsPuzzle(): MathsPuzzle {
+  const ops = ['+', '−', '×'] as const;
+  const op = ops[Math.floor(Math.random() * ops.length)];
+  if (op === '×') {
+    const a = 3 + Math.floor(Math.random() * 10);
+    const b = 3 + Math.floor(Math.random() * 7);
+    return { a, b, op, answer: a * b };
+  }
+  const a = 12 + Math.floor(Math.random() * 78);
+  const b = 7 + Math.floor(Math.random() * (op === '−' ? a - 6 : 78));
+  return { a, b, op, answer: op === '+' ? a + b : a - b };
+}
 
 // SearchSelect invalid-text tracking (owner, 16 Dec 2026): typed text that
 // was not selected from the list blocks saving. Keys are namespaced by
@@ -299,7 +319,7 @@ export default function TransfersPage() {
       setEditingId(d.id);
       setFFromBranchId(d.from_branch_id); setFToBranchId(d.to_branch_id);
       setFDate(String(d.doc_date).slice(0, 10)); setFNarration(d.narration ?? '');
-      setLines(d.lines.map((l) => ({ key: ++lineKey, productId: l.product_id, qty: String(l.qty), weight: String(l.weight) })));
+      setLines(d.lines.map((l) => ({ key: ++lineKey, productId: l.product_id, qty: String(l.qty), weight: String(l.weight), saved: true })));
       setView(null); setDispatchConfirm(null); setReceiveFor(null); setReturnFor(null);
       setTrTab('create');
       setTimeout(() => toBranchRef.current?.focus(), 60);
@@ -571,6 +591,7 @@ export default function TransfersPage() {
   const ctGoldRef = useRef<HTMLElement | null>(null);
   const ctCashRef = useRef<HTMLElement | null>(null);
   const ctNarrationRef = useRef<HTMLElement | null>(null);
+  const ctSaveRef = useRef<HTMLButtonElement | null>(null);
 
   function enterTo(next: React.RefObject<HTMLElement | null>, fallback?: React.RefObject<HTMLElement | null>) {
     return (e: React.KeyboardEvent) => {
@@ -597,6 +618,39 @@ export default function TransfersPage() {
     setLines((ls) => [...ls, newLine()]);
     setTimeout(() => focusRow(idx, 'product'), 50);
   };
+  const [lineDelete, setLineDelete] = useState<{ key: number; puzzle: MathsPuzzle | null } | null>(null);
+  const [puzzleAnswer, setPuzzleAnswer] = useState('');
+  const [puzzleError, setPuzzleError] = useState('');
+  function requestDeleteLine(line: EditLine) {
+    setPuzzleAnswer(''); setPuzzleError('');
+    setLineDelete({ key: line.key, puzzle: line.saved ? newMathsPuzzle() : null });
+  }
+  function confirmDeleteLine() {
+    if (!lineDelete) return;
+    if (lineDelete.puzzle) {
+      const given = Number(puzzleAnswer.trim());
+      if (puzzleAnswer.trim() === '' || !Number.isInteger(given) || given !== lineDelete.puzzle.answer) {
+        setPuzzleError('Wrong answer — line not deleted. Solve the new puzzle.');
+        setPuzzleAnswer('');
+        setLineDelete({ ...lineDelete, puzzle: newMathsPuzzle() });
+        return;
+      }
+    }
+    setLines((rows) => {
+      const next = rows.filter((r) => r.key !== lineDelete.key);
+      return next.length > 0 ? next : [newLine()];
+    });
+    setLineDelete(null); setPuzzleAnswer(''); setPuzzleError('');
+  }
+  // Esc clears the line holding focus (else the first line).
+  function clearFocusedLine() {
+    const row = (document.activeElement as HTMLElement | null)?.closest?.('tr[data-gv-line]') as HTMLElement | null;
+    const target = lines.find((l) => l.key === Number(row?.dataset.gvLine)) ?? lines[0];
+    if (!target) return;
+    setLines((rows) => rows.map((r) => (r.key === target.key ? { ...r, productId: '', qty: '', weight: '' } : r)));
+    const idx = lines.findIndex((l) => l.key === target.key);
+    setTimeout(() => focusRow(idx, 'product'), 0);
+  }
 
   const trFormOpen = trTab === 'create';
   const ctFormOpen = ctTab === 'create';
@@ -618,15 +672,30 @@ export default function TransfersPage() {
           ? () => { void saveCtDraft({ preventDefault: () => undefined } as unknown as React.FormEvent); }
           : undefined,
     saveEnabled: !busy,
+    // Gold Cast scheme, targeting the first open form (Inter-Branch
+    // first, as F2 above): TR F4 To branch / F8 Product / Esc Clear
+    // line; CT F4 From counter / F8 Gold / F9 Cash. No Paid/Received
+    // Amount on either transfer form — Cash is the CT amount field.
+    onF4: confirmOpen
+      ? undefined
+      : trFormOpen
+        ? () => { toBranchRef.current?.focus(); (toBranchRef.current as HTMLInputElement | null)?.select?.(); }
+        : ctFormOpen
+          ? () => { (ctFromRef.current ?? ctDateRef.current)?.focus(); }
+          : undefined,
     onF8: confirmOpen
       ? undefined
       : trFormOpen
-        ? () => { toBranchRef.current?.focus(); }
+        ? () => { focusRow(0, 'product'); }
         : ctFormOpen
-          ? () => { ctDateRef.current?.focus(); }
+          ? () => { ctGoldRef.current?.focus(); (ctGoldRef.current as HTMLInputElement | null)?.select?.(); }
           : undefined,
-    // No F9/F10 (no discount or payment area on this page) and no Esc: the
-    // line rows ARE the cart here — there is no separate entry row to clear.
+    onF9: confirmOpen || trFormOpen
+      ? undefined
+      : ctFormOpen
+        ? () => { ctCashRef.current?.focus(); (ctCashRef.current as HTMLInputElement | null)?.select?.(); }
+        : undefined,
+    onEsc: confirmOpen || !trFormOpen ? undefined : clearFocusedLine,
   });
 
   // Existing-tab keys (owner scheme): F2 New / F8 Search / Esc Clear
@@ -648,9 +717,11 @@ export default function TransfersPage() {
   });
 
   const trStripKeys: StripKey[] = [
-    { kbd: 'Enter', label: 'Next field · on the last line field, adds the line' },
-    { kbd: 'F2', label: 'Save Transaction' },
-    { kbd: 'F8', label: 'To branch' },
+    { kbd: 'F2', label: 'Save Record' },
+    { kbd: 'F4', label: 'To branch' },
+    { kbd: 'F8', label: 'Product' },
+    { kbd: 'Esc', label: 'Clear line' },
+    { kbd: 'Enter', label: 'Next field' },
   ];
   // Each record's action set (Details excluded), rendered identically
   // in the table row and in the Details pop-up footer.
@@ -728,9 +799,11 @@ export default function TransfersPage() {
   const ctExistingCount = ctShowDeleted ? ctDeleted?.length : ctDocs?.length;
 
   const ctStripKeys: StripKey[] = [
+    { kbd: 'F2', label: 'Save Record' },
+    { kbd: 'F4', label: 'From counter' },
+    { kbd: 'F8', label: 'Gold' },
+    { kbd: 'F9', label: 'Cash' },
     { kbd: 'Enter', label: 'Next field' },
-    { kbd: 'F2', label: 'Save Transaction' },
-    { kbd: 'F8', label: 'Date' },
   ];
 
   return (
@@ -749,7 +822,7 @@ export default function TransfersPage() {
       <div style={{ display: trTab === 'create' ? undefined : 'none' }}>
         <form onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
           <h3 className="gv-visually-hidden">{editingId ? 'Edit draft transfer' : 'New Inter-Branch Transfer'}</h3>
-          <ShortcutStrip keys={trStripKeys} />
+          <ShortcutStrip bold separator=" || " keys={trStripKeys} />
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field">
               <label>To branch</label>
@@ -779,10 +852,18 @@ export default function TransfersPage() {
           <div style={{ overflowX: 'auto' }}>
             <div className="gv-table-wrap">
             <table className="gv-table">
-              <thead><tr><th>Product</th><th className="gv-num">Qty</th><th className="gv-num">Weight (g)</th><th></th></tr></thead>
+              <thead>
+                <tr><th>Product</th><th className="gv-num">Qty</th><th className="gv-num">Weight (g)</th><th></th></tr>
+                <tr className="gv-gc-cart-totals">
+                  <th></th>
+                  <th className="gv-num" aria-label={`Total Qty ${fmtQty(lineTotals.qty)}`}>{fmtQty(lineTotals.qty)}</th>
+                  <th className="gv-num" aria-label={`Total Weight ${fmtGold(lineTotals.weight)} g`}>{fmtGold(lineTotals.weight)} g</th>
+                  <th></th>
+                </tr>
+              </thead>
               <tbody>
                 {lines.map((l, i) => (
-                  <tr key={l.key}>
+                  <tr key={l.key} data-gv-line={l.key}>
                     <td>
                       <div className="gv-field" style={{ marginBottom: 0 }} ref={(el) => rowRef(i, 'product')(el?.querySelector('input') ?? null)} onKeyDown={enterToRow(i, 'qty')}>
                         <SearchSelect
@@ -798,22 +879,18 @@ export default function TransfersPage() {
                     </td>
                     <td><NumericInput kind="qty" label="Quantity" ref={rowRef(i, 'qty')} value={l.qty} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, qty: e.target.value } : x))} onKeyDown={enterToRow(i, 'weight')} style={inputStyle} placeholder="0.000" /></td>
                     <td><NumericInput kind="weight" label="Weight (g)" ref={rowRef(i, 'weight')} value={l.weight} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, weight: e.target.value } : x))} onKeyDown={(e) => { if (e.key !== 'Enter') return; e.preventDefault(); if (i < lines.length - 1) focusRow(i + 1, 'product'); else addLineAndFocus(); }} style={inputStyle} placeholder="0.000" /></td>
-                    <td>
-                      <button type="button" className="gv-btn-secondary" disabled={lines.length === 1} onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}>Remove</button>
+                    <td style={{ whiteSpace: 'nowrap' }}>
+                      <ActionButton action="edit" noEditFocus onClick={() => focusRow(i, 'product')}>Edit</ActionButton>{' '}
+                      <ActionButton action="delete" onClick={() => requestDeleteLine(l)}>Delete</ActionButton>
                     </td>
                   </tr>
                 ))}
               </tbody>
-              <tfoot>
-                <tr>
-                  <td><button type="button" className="gv-btn-secondary" onClick={() => setLines((ls) => [...ls, newLine()])}>Add line</button></td>
-                  <td className="gv-num"><strong>{fmtQty(lineTotals.qty)}</strong></td>
-                  <td className="gv-num"><strong>{fmtGold(lineTotals.weight)}</strong></td>
-                  <td></td>
-                </tr>
-              </tfoot>
             </table>
             </div>
+          </div>
+          <div style={{ marginTop: '0.5rem' }}>
+            <ActionButton action="add" noSaveConfirm onClick={addLineAndFocus}>Add</ActionButton>
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.5rem' }}>
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
@@ -823,6 +900,39 @@ export default function TransfersPage() {
           </div>
         </form>
       </div>
+      {lineDelete && (() => {
+        const l = lines.find((x) => x.key === lineDelete.key);
+        if (!l) return null;
+        const prod = products.find((pr) => pr.id === l.productId);
+        const lineText = <><strong>{prod?.name ?? 'blank line'}</strong>{l.qty ? <>, Qty <strong>{fmtQty(l.qty)}</strong></> : null}{l.weight ? <>, Weight <strong>{fmtGold(l.weight)} g</strong></> : null}</>;
+        return (
+          <ConfirmDialog
+            title={lineDelete.puzzle ? 'Saved line — solve to delete' : 'Delete this line?'}
+            onCancel={() => { setLineDelete(null); setPuzzleAnswer(''); setPuzzleError(''); }}
+          >
+            {lineDelete.puzzle ? (
+              <>
+                <p style={{ margin: '0 0 0.7rem' }}>This line is from the saved record: {lineText}. Solve the maths puzzle to delete it.</p>
+                <div className="gv-field" style={{ marginBottom: '0.5rem' }}>
+                  <label htmlFor="gv-tr-puzzle">What is {lineDelete.puzzle.a} {lineDelete.puzzle.op} {lineDelete.puzzle.b}?</label>
+                  <input id="gv-tr-puzzle" aria-label="Maths puzzle answer" inputMode="numeric" autoComplete="off"
+                    value={puzzleAnswer}
+                    onChange={(e) => { setPuzzleAnswer(e.target.value); setPuzzleError(''); }}
+                    onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); confirmDeleteLine(); } }}
+                    placeholder="Answer" />
+                </div>
+                {puzzleError && <p className="gv-error" role="alert" style={{ margin: '0 0 0.5rem' }}>{puzzleError}</p>}
+              </>
+            ) : (
+              <p style={{ margin: '0 0 0.9rem' }}>Delete {lineText}? This record is not saved yet.</p>
+            )}
+            <div className="gv-dialog-actions">
+              <ActionButton action="cancel" onClick={() => { setLineDelete(null); setPuzzleAnswer(''); setPuzzleError(''); }}>Cancel</ActionButton>
+              <ActionButton action="delete" onClick={confirmDeleteLine}>Delete</ActionButton>
+            </div>
+          </ConfirmDialog>
+        );
+      })()}
       <div style={{ display: trTab === 'existing' ? undefined : 'none' }}>
         <EmployeeGuide mode="existing" />
         {(() => {
@@ -1130,7 +1240,7 @@ export default function TransfersPage() {
           <h3 className="gv-visually-hidden">
             {ctEditingId ? 'Edit draft counter transfer' : ctCorrectsId ? 'New counter transfer — transfer back' : 'New Counter Transfer'}
           </h3>
-          <ShortcutStrip keys={ctStripKeys} />
+          {trTab !== 'create' && <ShortcutStrip bold separator=" || " keys={ctStripKeys} />}
           {ctCorrectsId && (
             <p style={{ borderLeft: '0.25rem solid var(--gv-accent)', padding: '0.5rem 0.75rem', background: 'var(--gv-bg)' }}>
               This transfer corrects {ctCorrectsNo || 'the original counter transfer'} — counters and amounts are
@@ -1184,21 +1294,21 @@ export default function TransfersPage() {
                 </>
               )}
             </div>
-            <div className="gv-field">
+            <div className="gv-field gv-gc-paid-row">
               <label>Gold (g)</label>
               <NumericInput kind="gold" label="Gold (g)" ref={(el) => { ctGoldRef.current = el; }} value={ctGold} onChange={(e) => setCtGold(e.target.value)} onKeyDown={enterTo(ctCashRef)} placeholder="0.000" />
             </div>
-            <div className="gv-field">
+            <div className="gv-field gv-gc-paid-row">
               <label>Cash (Rs)</label>
               <NumericInput kind="amount" label="Cash (Rs)" ref={(el) => { ctCashRef.current = el; }} value={ctCash} onChange={(e) => setCtCash(e.target.value)} onKeyDown={enterTo(ctNarrationRef)} placeholder="0" />
             </div>
             <div className="gv-field">
               <label>Narration</label>
-              <input ref={(el) => { ctNarrationRef.current = el; }} value={ctNarration} onChange={(e) => setCtNarration(e.target.value)} placeholder="Optional note on this transfer" />
+              <input ref={(el) => { ctNarrationRef.current = el; }} value={ctNarration} onChange={(e) => setCtNarration(e.target.value)} placeholder="Optional note on this transfer" onKeyDown={enterTo(ctSaveRef)} />
             </div>
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.5rem' }}>
-            <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
+            <button ref={ctSaveRef} className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
               {busy ? <><VaultWheel size="sm" /> Saving…</> : ctEditingId ? 'Save changes' : 'Create draft'}
             </button>
             <button type="button" className="gv-btn-secondary" onClick={() => { resetCtForm(); setCtTab('existing'); }}>Cancel</button>

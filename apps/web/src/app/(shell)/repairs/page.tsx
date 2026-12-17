@@ -20,6 +20,7 @@ import { NumericInput } from '@/components/numeric-input';
 import { SearchSelect } from '@/components/search-select';
 import { numericFieldErrors } from '@/lib/numeric';
 import { VaultWheel, WaitState } from '@/components/vault-wheel';
+import { usePartyBalance } from '@/components/use-party-balance';
 
 // Repair Jobs (spec section 9.7) + Return (section 5A) — RP / RPR.
 // A customer's own item taken in for repair. There is NO draft state: the
@@ -131,6 +132,12 @@ function parseNum(v: string): number | null {
   return Number(t);
 }
 
+function balanceColor(v: number): string {
+  if (v > 0) return 'var(--gv-danger)';
+  if (v < 0) return 'var(--gv-ok)';
+  return 'var(--gv-ink)';
+}
+
 const STATUS_LABEL: Record<string, string> = {
   received: 'Received', in_workshop: 'In workshop', ready: 'Ready', delivered: 'Delivered', cancelled: 'Cancelled',
 };
@@ -164,6 +171,8 @@ export default function RepairsPage() {
   const [photoKey, setPhotoKey] = useState(0);
   const [fNarration, setFNarration] = useState('');
   const customerRef = useRef<HTMLElement | null>(null);
+  const itemRef = useRef<HTMLInputElement>(null);
+  const paidRef = useRef<HTMLInputElement>(null);
 
   // view / action state
   const [view, setView] = useState<RepairDetail | null>(null);
@@ -183,6 +192,13 @@ export default function RepairsPage() {
   const [statusConfirm, setStatusConfirm] = useState<{ job: RepairRow; status: 'in_workshop' | 'ready'; label: string } | null>(null);
   const [deliverConfirm, setDeliverConfirm] = useState(false);
   const [returnConfirm, setReturnConfirm] = useState(false);
+
+  // Customer balance panels (Gold Cast standard): always visible, zeros
+  // before a customer is chosen. Intake posts nothing, so Expected equals
+  // Balance there; at delivery the unpaid part of the final charges posts
+  // to the customer's amount balance, so Expected adds that part.
+  const intakeBalance = usePartyBalance(fPartyId);
+  const deliverBalance = usePartyBalance(deliverFor?.party_id ?? '');
 
   const fail = useCallback((msg: string) => { setNotice(''); setError(msg); }, []);
   const notify = useCallback((msg: string) => { setError(''); setNotice(msg); }, []);
@@ -408,19 +424,25 @@ export default function RepairsPage() {
     finally { setBusy(false); setReturnConfirm(false); }
   }
 
-  // REQ-139 shortcuts: active only while the Create tab shows the intake
-  // form (deliver/return panels keep their existing behaviour — F10 still
-  // focuses the deliver "Paid now" field via the shell's data-hotkey scheme).
+  // Gold Cast shortcut scheme on the intake form: F2 Save Record,
+  // F4 Customer, F8 Item description (first blank entry field — the
+  // customer is F4), Enter Next field. No F9/Esc on intake: no paid
+  // settlement and no line entry there. In the deliver panel F9 focuses
+  // Paid Amount (F10 still works via the shell's data-hotkey scheme).
   const intakeActive = tab === 'create' && !deliverFor && !returnFor && !statusConfirm && !deliverConfirm && !returnConfirm;
   const intakeKeys: StripKey[] = [
+    { kbd: 'F2', label: 'Save Record' },
+    { kbd: 'F4', label: 'Customer' },
+    { kbd: 'F8', label: 'Item description' },
     { kbd: 'Enter', label: 'Next field' },
-    { kbd: 'F2', label: 'Save Transaction' },
-    { kbd: 'F8', label: 'Customer' },
   ];
   usePageShortcuts(intakeActive ? {
     onSave: () => { void doIntake(); },
     saveEnabled: !busy,
-    onF8: () => { customerRef.current?.focus(); },
+    onF4: () => { customerRef.current?.focus(); },
+    onF8: () => { itemRef.current?.focus(); itemRef.current?.select(); },
+  } : deliverFor && !deliverConfirm ? {
+    onF9: () => { paidRef.current?.focus(); paidRef.current?.select(); },
   } : {});
 
   // Existing-tab keys (owner scheme): F2 New / F8 Search / Esc Clear
@@ -491,7 +513,7 @@ export default function RepairsPage() {
         active={tab}
         onChange={changeTab}
       />
-      {intakeActive && <ShortcutStrip keys={intakeKeys} />}
+      {intakeActive && <ShortcutStrip bold separator=" || " keys={intakeKeys} />}
 
       {/* ================= CREATE TAB ================= */}
       <div style={{ display: tab === 'create' ? undefined : 'none' }}>
@@ -499,6 +521,12 @@ export default function RepairsPage() {
           <p className="gv-muted" style={{ marginTop: 0 }}>
             The job number is allocated on save — there is no draft.
           </p>
+          {(() => { const curGold = intakeBalance ? Number(intakeBalance.gold_balance) : 0; const curAmount = intakeBalance ? Number(intakeBalance.amount_balance) : 0; return (
+            <div className="gv-gc-balcompact" aria-live="polite">
+              <div><strong>Balance</strong><span style={{ color: balanceColor(curGold) }}>{fmtGold(curGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(curAmount) }}>{fmtRs(curAmount)} PKR</span></div>
+              <div><strong>Expected</strong><span style={{ color: balanceColor(curGold) }}>{fmtGold(curGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(curAmount) }}>{fmtRs(curAmount)} PKR</span></div>
+            </div>
+          ); })()}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field">
               <label>Customer</label>
@@ -521,7 +549,7 @@ export default function RepairsPage() {
             </div>
             <div className="gv-field">
               <label>Item description</label>
-              <input value={fItem} onChange={(e) => setFItem(e.target.value)} placeholder='e.g. 22k gold bangle, 2 stones' />
+              <input ref={itemRef} value={fItem} onChange={(e) => setFItem(e.target.value)} placeholder='e.g. 22k gold bangle, 2 stones' />
             </div>
             <div className="gv-field">
               <label>Problem / work needed</label>
@@ -776,18 +804,25 @@ export default function RepairsPage() {
       {deliverFor && (
         <div style={{ border: '1px solid var(--gv-accent)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
           <h4 style={{ marginTop: 0 }}>Deliver job {deliverFor.company_doc_no ?? ''} — {deliverFor.item_description}</h4>
+          <ShortcutStrip bold separator=" || " keys={[{ kbd: 'F9', label: 'Paid Amount' }]} />
           <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
             Customer: <strong style={{ color: 'var(--gv-ink)' }}>{deliverFor.customer_name}</strong> · Weight at intake:{' '}
             <strong style={{ color: 'var(--gv-ink)' }}>{fmtGold(deliverFor.gross_weight_intake)} g</strong> · Estimated charges: Rs {fmtRs(deliverFor.estimated_charges)}.
           </p>
+          {(() => { const curGold = deliverBalance ? Number(deliverBalance.gold_balance) : 0; const curAmount = deliverBalance ? Number(deliverBalance.amount_balance) : 0; const updAmount = curAmount + Math.max(0, (parseNum(dFinalCharges) ?? 0) - (parseNum(dPaidAmount) ?? 0)); return (
+            <div className="gv-gc-balcompact" aria-live="polite" style={{ marginTop: '0.5rem' }}>
+              <div><strong>Balance</strong><span style={{ color: balanceColor(curGold) }}>{fmtGold(curGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(curAmount) }}>{fmtRs(curAmount)} PKR</span></div>
+              <div><strong>Expected</strong><span style={{ color: balanceColor(curGold) }}>{fmtGold(curGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(updAmount) }}>{fmtRs(updAmount)} PKR</span></div>
+            </div>
+          ); })()}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem', marginTop: '0.5rem' }}>
             <div className="gv-field">
               <label>Final charges (Rs)</label>
               <NumericInput kind="amount" label="Final charges (Rs)" value={dFinalCharges} onChange={(e) => setDFinalCharges(e.target.value)} />
             </div>
-            <div className="gv-field">
-              <label>Paid now (Rs)</label>
-              <NumericInput kind="amount" label="Paid now (Rs)" data-hotkey="received" value={dPaidAmount} onChange={(e) => setDPaidAmount(e.target.value)} placeholder="0" />
+            <div className="gv-field gv-gc-paid-row">
+              <label>Paid Amount (Rs)</label>
+              <NumericInput kind="amount" label="Paid Amount (Rs)" aria-label="Paid Amount (Rs)" ref={paidRef} data-hotkey="received" value={dPaidAmount} onChange={(e) => setDPaidAmount(e.target.value)} placeholder="0" />
               {(parseNum(dFinalCharges) ?? 0) > 0 && (
                 <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
                   Balance to the customer&apos;s account: Rs {fmtRs(Math.max(0, (parseNum(dFinalCharges) ?? 0) - (parseNum(dPaidAmount) ?? 0)))}.
@@ -804,7 +839,7 @@ export default function RepairsPage() {
               )}
             </div>
             <div className="gv-field">
-              <label>Counter session (for the amount paid now)</label>
+              <label>Counter session (for the Paid Amount)</label>
               {deliverSessions.length > 0 ? (
                 <div onKeyDown={pickerEnterNext}>
                   <SearchSelect
@@ -923,7 +958,7 @@ export default function RepairsPage() {
             {deliverFor.branch_serial_no && <> · {deliverFor.branch_serial_no}</>}
             <br />Customer: <strong>{deliverFor.customer_name}</strong>
             <br />Item: {deliverFor.item_description}
-            <br />Final charges: Rs {fmtRs(parseNum(dFinalCharges) ?? 0)} · Paid now: Rs {fmtRs(parseNum(dPaidAmount) ?? 0)}
+            <br />Final charges: Rs {fmtRs(parseNum(dFinalCharges) ?? 0)} · Paid Amount: Rs {fmtRs(parseNum(dPaidAmount) ?? 0)}
             <br />Balance to the customer&apos;s account: Rs {fmtRs(Math.max(0, (parseNum(dFinalCharges) ?? 0) - (parseNum(dPaidAmount) ?? 0)))}
             <br />Weight: {fmtGold(deliverFor.gross_weight_intake)} g at intake → {fmtGold(parseNum(dDeliveryWeight) ?? 0)} g at delivery
             {dSessionId && <><br />Counter: {deliverSessions.find((c) => c.open_session_id === dSessionId)?.name ?? ''}</>}

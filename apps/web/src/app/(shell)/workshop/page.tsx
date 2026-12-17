@@ -6,7 +6,7 @@ import { useBranchGoldRatePrefill } from '@/lib/branch-gold-rate';
 import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
 import { ListExportButtons } from '@/components/list-export-buttons';
 import { formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
-import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
+import { ShortcutStrip } from '@/components/shortcut-strip';
 import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { SummaryStrip } from '@/components/summary-strip';
@@ -21,6 +21,7 @@ import { NumericInput } from '@/components/numeric-input';
 import { SearchSelect } from '@/components/search-select';
 import { numericFieldErrors } from '@/lib/numeric';
 import { VaultWheel, WaitState } from '@/components/vault-wheel';
+import { usePartyBalance } from '@/components/use-party-balance';
 
 // Jewellery Workshop (spec section 7) — job cards (WJ) and returns (WR).
 // A job card issues gold/products to a karigar — an employee, or an outside
@@ -101,7 +102,14 @@ interface LossEntryRow {
   loss_weight: string; excess_loss: string; decision: string; created_at: string;
 }
 
-interface EditLine { key: number; productId: string; purity: string; qty: string; weight: string; source: string }
+interface EditLine {
+  key: number; productId: string; purity: string; qty: string; weight: string; source: string;
+  /** True when this line came from a saved job card (loaded via Edit).
+   *  Deleting a saved line needs the maths puzzle; a line only added in
+   *  this unsaved session needs a plain confirm (Gold Cast standard,
+   *  owner 17 Dec 2026). Return lines are always new — plain confirm. */
+  saved?: boolean;
+}
 interface RetLine { key: number; productId: string; kind: string; qty: string; weight: string }
 interface SettleState { amount: string; waive: string; chargeGold: string; chargeCashWeight: string; goldRate: string; reason: string }
 const EMPTY_SETTLE: SettleState = { amount: '', waive: '', chargeGold: '', chargeCashWeight: '', goldRate: '', reason: '' };
@@ -178,6 +186,26 @@ let lineKey = 0;
 const newIssueLine = (): EditLine => ({ key: ++lineKey, productId: '', purity: '96', qty: '', weight: '', source: 'stock' });
 const newRetLine = (): RetLine => ({ key: ++lineKey, productId: '', kind: 'finished', qty: '', weight: '' });
 
+interface MathsPuzzle { a: number; b: number; op: '+' | '−' | '×'; answer: number }
+/** Random maths puzzle guarding deletion of a saved line (Gold Cast). */
+function newMathsPuzzle(): MathsPuzzle {
+  const ops = ['+', '−', '×'] as const;
+  const op = ops[Math.floor(Math.random() * ops.length)];
+  if (op === '×') {
+    const a = 3 + Math.floor(Math.random() * 10); // 3–12
+    const b = 3 + Math.floor(Math.random() * 7); // 3–9
+    return { a, b, op, answer: a * b };
+  }
+  const a = 12 + Math.floor(Math.random() * 78); // 12–89
+  const b = 7 + Math.floor(Math.random() * (op === '−' ? a - 6 : 78));
+  return { a, b, op, answer: op === '+' ? a + b : a - b };
+}
+function balanceColor(v: number): string {
+  if (v > 0) return 'var(--gv-danger)';
+  if (v < 0) return 'var(--gv-ok)';
+  return 'var(--gv-ink)';
+}
+
 export default function WorkshopPage() {
   const { markPickerInvalid, pickerError, pickerErrorKeys } = usePickerInvalid();
   const pages = useCompanyPages();
@@ -206,6 +234,7 @@ export default function WorkshopPage() {
   const [fNarration, setFNarration] = useState('');
   const [lines, setLines] = useState<EditLine[]>([newIssueLine()]);
   const karigarTypeRef = useRef<HTMLSelectElement>(null);
+  const karigarRef = useRef<HTMLElement | null>(null);
   const jobFormRef = useRef<HTMLFormElement>(null);
   const [view, setView] = useState<JobDetail | null>(null);
   const [detailsId, setDetailsId] = useState<string | null>(null);
@@ -216,6 +245,11 @@ export default function WorkshopPage() {
   const [returnConfirm, setReturnConfirm] = useState(false);
   const [closeConfirm, setCloseConfirm] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  // Line delete guard (Gold Cast standard): unsaved line -> confirm
+  // prompt; saved-record issue line -> maths puzzle, correct answer only.
+  const [lineDelete, setLineDelete] = useState<{ kind: 'issue' | 'return'; index: number; puzzle: MathsPuzzle | null } | null>(null);
+  const [puzzleAnswer, setPuzzleAnswer] = useState('');
+  const [puzzleError, setPuzzleError] = useState('');
   const [deleteReason, setDeleteReason] = useState('');
 
   // ---- return / close panels ----
@@ -314,6 +348,20 @@ export default function WorkshopPage() {
     l.job_no ?? '', l.purity, l.loss_weight, l.excess_loss, DECISION_LABEL[l.decision] ?? l.decision, fmtDate(l.created_at),
   ].join(' '));
   const issuedTotal = useMemo(() => lines.reduce((s, l) => s + (parseNum(l.weight) ?? 0), 0), [lines]);
+  // Karigar balance panel (Gold Cast standard): always visible, zeros
+  // before a karigar is chosen. Current gold is the material balance
+  // (gold with the karigar); Expected adds this job's issued weight.
+  // The amount side is the party cash balance for an outside worker;
+  // an employee karigar has no party amount balance, so it stays zero.
+  const partyBalance = usePartyBalance(fKarigarType === 'party' ? fKarigarId : '');
+  const balanceView = useMemo(() => {
+    const row = fKarigarId
+      ? (balances ?? []).find((b) => (fKarigarType === 'employee' ? b.employee_id === fKarigarId : b.party_id === fKarigarId))
+      : undefined;
+    const curGold = row ? Number(row.gold_balance) : 0;
+    const curAmount = fKarigarType === 'party' && partyBalance ? Number(partyBalance.amount_balance) : 0;
+    return { curGold, curAmount, updGold: curGold + issuedTotal, updAmount: curAmount };
+  }, [balances, fKarigarId, fKarigarType, partyBalance, issuedTotal]);
   const retTotal = useMemo(() => retLines.reduce((s, l) => s + (parseNum(l.weight) ?? 0), 0), [retLines]);
 
   // Settlement helpers -------------------------------------------------
@@ -399,7 +447,7 @@ export default function WorkshopPage() {
       setFWork(d.work_description ?? ''); setFExpected(d.expected_return_date ? String(d.expected_return_date).slice(0, 10) : '');
       setFOrderRef(d.linked_order_ref ?? ''); setFNarration(d.narration ?? '');
       setLines(d.lines.length > 0 ? d.lines.map((l) => ({
-        key: ++lineKey, productId: l.product_id, purity: String(l.purity), qty: String(l.qty), weight: String(l.weight), source: l.source,
+        key: ++lineKey, productId: l.product_id, purity: String(l.purity), qty: String(l.qty), weight: String(l.weight), source: l.source, saved: true,
       })) : [newIssueLine()]);
       setTab('create'); setView(null); setPostConfirm(null); setReturnFor(null); setCloseFor(null);
       setTimeout(() => karigarTypeRef.current?.focus(), 60);
@@ -642,12 +690,36 @@ export default function WorkshopPage() {
   const jobCardsVisible = sectionVisible(pages, 'workshop.job_cards');
   const jobFormActive = jobCardsVisible && tab === 'create' && !postConfirm && !returnFor && !closeFor;
   function clearLastLine() {
+    // A saved-record line is never cleared this way — deleting it needs
+    // the maths puzzle (Gold Cast standard).
     setLines((ls) => {
-      if (ls.length === 0) return ls;
+      const last = ls[ls.length - 1];
+      if (!last || last.saved) return ls;
       const next = [...ls];
-      next[next.length - 1] = { ...newIssueLine(), key: next[next.length - 1].key };
+      next[next.length - 1] = { ...newIssueLine(), key: last.key };
       return next;
     });
+  }
+  function requestRemoveLine(kind: 'issue' | 'return', i: number) {
+    setPuzzleAnswer(''); setPuzzleError('');
+    const saved = kind === 'issue' && lines[i]?.saved === true;
+    setLineDelete({ kind, index: i, puzzle: saved ? newMathsPuzzle() : null });
+  }
+  function confirmRemoveLine() {
+    if (!lineDelete) return;
+    if (lineDelete.puzzle) {
+      const given = Number(puzzleAnswer.trim());
+      if (puzzleAnswer.trim() === '' || !Number.isInteger(given) || given !== lineDelete.puzzle.answer) {
+        // Wrong answer: line stays, fresh puzzle so it cannot be brute-forced.
+        setPuzzleError('Wrong answer — line not deleted. Solve the new puzzle.');
+        setPuzzleAnswer('');
+        setLineDelete({ ...lineDelete, puzzle: newMathsPuzzle() });
+        return;
+      }
+    }
+    if (lineDelete.kind === 'issue') setLines((ls) => ls.filter((_, j) => j !== lineDelete.index));
+    else setRetLines((ls) => ls.filter((_, j) => j !== lineDelete.index));
+    setLineDelete(null); setPuzzleAnswer(''); setPuzzleError('');
   }
   function lineSourceEnter(e: React.KeyboardEvent, isLast: boolean) {
     if (e.key !== 'Enter' || !isLast) return;
@@ -659,11 +731,15 @@ export default function WorkshopPage() {
       els?.[els.length - 1]?.focus();
     });
   }
+  // Gold Cast scheme: F2 Save Record, F4 Karigar, F8 Karigar type
+  // (first entry field), Esc Clear line, Enter Next field. No F9:
+  // no paid settlement on the job card form.
   usePageShortcuts({
-    onSave: jobFormActive ? () => { void saveDraft(); } : undefined,
+    onSave: jobFormActive && !lineDelete ? () => { void saveDraft(); } : undefined,
     saveEnabled: !busy,
-    onF8: jobFormActive ? () => { karigarTypeRef.current?.focus(); } : undefined,
-    onEsc: jobFormActive ? clearLastLine : undefined,
+    onF4: jobFormActive && !lineDelete ? () => { karigarRef.current?.focus(); } : undefined,
+    onF8: jobFormActive && !lineDelete ? () => { karigarTypeRef.current?.focus(); } : undefined,
+    onEsc: jobFormActive && !lineDelete ? clearLastLine : undefined,
   });
 
   // The record's action set (Details excluded), rendered identically
@@ -723,7 +799,6 @@ export default function WorkshopPage() {
 
   return (
     <div>
-      {jobFormActive && <ShortcutStrip keys={entryStripKeys({ f8Label: editingId ? 'Karigar type' : 'Branch' })} />}
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
@@ -736,6 +811,15 @@ export default function WorkshopPage() {
         active={tab}
         onChange={changeJobTab}
       />
+      {jobFormActive && (
+        <ShortcutStrip bold separator=" || " keys={[
+          { kbd: 'F2', label: 'Save Record' },
+          { kbd: 'F4', label: 'Karigar' },
+          { kbd: 'F8', label: 'Karigar type' },
+          { kbd: 'Esc', label: 'Clear line' },
+          { kbd: 'Enter', label: 'Next field' },
+        ]} />
+      )}
 
       {/* ================= CREATE TAB ================= */}
       <div style={{ display: tab === 'create' ? undefined : 'none' }}>
@@ -754,6 +838,7 @@ export default function WorkshopPage() {
             </div>
             <div className="gv-field">
               <label>Karigar</label>
+              <div ref={(el) => { karigarRef.current = el?.querySelector('input') ?? null; }}>
               {fKarigarType === 'employee' ? (
                 <SearchSelect
                   ariaLabel="Karigar"
@@ -775,6 +860,7 @@ export default function WorkshopPage() {
                   onInvalidChange={markPickerInvalid('form:karigar')}
                 />
               )}
+              </div>
             </div>
             <div className="gv-field">
               <label>Issue date</label>
@@ -798,11 +884,23 @@ export default function WorkshopPage() {
             </div>
           </div>
 
+          <div className="gv-gc-balcompact" aria-live="polite">
+            <div><strong>Balance</strong><span style={{ color: balanceColor(balanceView.curGold) }}>{fmtGold(balanceView.curGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(balanceView.curAmount) }}>{fmtRs(balanceView.curAmount)} PKR</span></div>
+            <div><strong>Expected</strong><span style={{ color: balanceColor(balanceView.updGold) }}>{fmtGold(balanceView.updGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(balanceView.updAmount) }}>{fmtRs(balanceView.updAmount)} PKR</span></div>
+          </div>
+
           <h4 style={{ marginBottom: '0.5rem' }}>Issued lines</h4>
           <div style={{ overflowX: 'auto' }}>
             <div className="gv-table-wrap">
             <table className="gv-table">
-              <thead><tr><th>Product</th><th className="gv-num">Purity (of 96)</th><th className="gv-num">Qty</th><th className="gv-num">Weight (g)</th><th>Source</th><th></th></tr></thead>
+              <thead>
+                <tr><th>Product</th><th className="gv-num">Purity (of 96)</th><th className="gv-num">Qty</th><th className="gv-num">Weight (g)</th><th>Source</th><th></th></tr>
+                <tr className="gv-gc-cart-totals">
+                  <th></th><th></th><th></th>
+                  <th className="gv-num" aria-label={`Total Weight ${fmtGold(issuedTotal)} g`}>{fmtGold(issuedTotal)} g</th>
+                  <th></th><th></th>
+                </tr>
+              </thead>
               <tbody>
                 {lines.map((l, i) => (
                   <tr key={l.key}>
@@ -828,16 +926,14 @@ export default function WorkshopPage() {
                         <option value="customer">Customer material</option>
                       </select>
                     </td>
-                    <td><button type="button" className="gv-btn-secondary" disabled={lines.length === 1} onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}>Remove</button></td>
+                    <td><ActionButton action="delete" disabled={lines.length === 1} onClick={() => requestRemoveLine('issue', i)}>Delete</ActionButton></td>
                   </tr>
                 ))}
               </tbody>
               <tfoot>
                 <tr>
-                  <td><button type="button" className="gv-btn-secondary" onClick={() => setLines((ls) => [...ls, newIssueLine()])}>Add line</button></td>
-                  <td></td><td></td>
-                  <td className="gv-num"><strong>{fmtGold(issuedTotal)}</strong></td>
-                  <td colSpan={2} className="gv-muted">“Branch stock” lines leave stock on issue; “customer material” lines do not touch stock.</td>
+                  <td><span className="gv-gc-entry2" style={{ display: 'inline-flex' }}><span className="gv-gc-add-field"><ActionButton action="add" noSaveConfirm onClick={() => setLines((ls) => [...ls, newIssueLine()])}>Add</ActionButton></span></span></td>
+                  <td colSpan={5} className="gv-muted">“Branch stock” lines leave stock on issue; “customer material” lines do not touch stock.</td>
                 </tr>
               </tfoot>
             </table>
@@ -852,6 +948,45 @@ export default function WorkshopPage() {
         </form>
       )}
       </div>
+
+      {/* ---------- line delete guard (Gold Cast standard) ---------- */}
+      {lineDelete && (lineDelete.kind === 'issue' ? lines[lineDelete.index] : retLines[lineDelete.index]) && (() => {
+        const l = lineDelete.kind === 'issue' ? lines[lineDelete.index] : retLines[lineDelete.index];
+        const prod = products.find((pr) => pr.id === l.productId);
+        const lineText = <><strong>{prod?.name ?? 'this line'}</strong>{l.weight ? <> — Weight <strong>{fmtGold(l.weight)} g</strong></> : null}</>;
+        return (
+          <ConfirmDialog
+            title={lineDelete.puzzle ? 'Saved line — solve to delete' : 'Delete this line?'}
+            onCancel={() => { setLineDelete(null); setPuzzleAnswer(''); setPuzzleError(''); }}
+          >
+            {lineDelete.puzzle ? (
+              <>
+                <p style={{ margin: '0 0 0.7rem' }}>This line is from the saved record: {lineText}. Solve the maths puzzle to delete it.</p>
+                <div className="gv-field" style={{ marginBottom: '0.5rem' }}>
+                  <label htmlFor="gv-ws-puzzle">What is {lineDelete.puzzle.a} {lineDelete.puzzle.op} {lineDelete.puzzle.b}?</label>
+                  <input
+                    id="gv-ws-puzzle"
+                    aria-label="Maths puzzle answer"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    value={puzzleAnswer}
+                    onChange={(e) => { setPuzzleAnswer(e.target.value); setPuzzleError(''); }}
+                    onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); confirmRemoveLine(); } }}
+                    placeholder="Answer"
+                  />
+                </div>
+                {puzzleError && <p className="gv-error" role="alert" style={{ margin: '0 0 0.5rem' }}>{puzzleError}</p>}
+              </>
+            ) : (
+              <p style={{ margin: '0 0 0.9rem' }}>Delete {lineText}? This record is not saved yet.</p>
+            )}
+            <div className="gv-dialog-actions">
+              <ActionButton action="cancel" onClick={() => { setLineDelete(null); setPuzzleAnswer(''); setPuzzleError(''); }}>Cancel</ActionButton>
+              <ActionButton action="delete" onClick={confirmRemoveLine}>Delete</ActionButton>
+            </div>
+          </ConfirmDialog>
+        );
+      })()}
 
       {/* ================= EXISTING TAB ================= */}
       <div style={{ display: tab === 'existing' ? undefined : 'none' }}>
@@ -1142,7 +1277,14 @@ export default function WorkshopPage() {
           <div style={{ overflowX: 'auto' }}>
             <div className="gv-table-wrap">
             <table className="gv-table">
-              <thead><tr><th>Returned product</th><th>Kind</th><th className="gv-num">Qty</th><th className="gv-num">Weight (g)</th><th></th></tr></thead>
+              <thead>
+                <tr><th>Returned product</th><th>Kind</th><th className="gv-num">Qty</th><th className="gv-num">Weight (g)</th><th></th></tr>
+                <tr className="gv-gc-cart-totals">
+                  <th></th><th></th><th></th>
+                  <th className="gv-num" aria-label={`Total Weight ${fmtGold(retTotal)} g`}>{fmtGold(retTotal)} g</th>
+                  <th></th>
+                </tr>
+              </thead>
               <tbody>
                 {retLines.map((l, i) => (
                   <tr key={l.key}>
@@ -1167,16 +1309,14 @@ export default function WorkshopPage() {
                     </td>
                     <td><NumericInput kind="qty" label="Quantity" value={l.qty} onChange={(e) => setRetLines((ls) => ls.map((x, j) => j === i ? { ...x, qty: e.target.value } : x))} style={inputStyle} placeholder="0.000" /></td>
                     <td><NumericInput kind="weight" label="Weight (g)" value={l.weight} onChange={(e) => setRetLines((ls) => ls.map((x, j) => j === i ? { ...x, weight: e.target.value } : x))} style={inputStyle} placeholder="0.000" /></td>
-                    <td><button type="button" className="gv-btn-secondary" disabled={retLines.length === 1} onClick={() => setRetLines((ls) => ls.filter((_, j) => j !== i))}>Remove</button></td>
+                    <td><ActionButton action="delete" disabled={retLines.length === 1} onClick={() => requestRemoveLine('return', i)}>Delete</ActionButton></td>
                   </tr>
                 ))}
               </tbody>
               <tfoot>
                 <tr>
-                  <td><button type="button" className="gv-btn-secondary" onClick={() => setRetLines((ls) => [...ls, newRetLine()])}>Add line</button></td>
-                  <td></td><td></td>
-                  <td className="gv-num"><strong>{fmtGold(retTotal)}</strong></td>
-                  <td></td>
+                  <td><span className="gv-gc-entry2" style={{ display: 'inline-flex' }}><span className="gv-gc-add-field"><ActionButton action="add" noSaveConfirm onClick={() => setRetLines((ls) => [...ls, newRetLine()])}>Add</ActionButton></span></span></td>
+                  <td colSpan={4}></td>
                 </tr>
               </tfoot>
             </table>

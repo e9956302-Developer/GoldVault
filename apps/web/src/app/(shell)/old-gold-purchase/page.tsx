@@ -7,7 +7,7 @@ import { adoptVisitFromQuery } from '@/components/visit-bar';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { ListExportButtons } from '@/components/list-export-buttons';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
-import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
+import { ShortcutStrip } from '@/components/shortcut-strip';
 import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { SummaryStrip } from '@/components/summary-strip';
@@ -108,8 +108,28 @@ interface EditLine {
   purity: string;
   deductionMode: 'weight' | 'percent';
   deductionValue: string;
+  /** True when this line came from a saved Old Gold Purchase record (loaded
+   *  via Edit). Deleting a saved line from the cart needs the maths puzzle;
+   *  a line only added in this unsaved session needs a plain confirm
+   *  (owner, 17 Dec 2026). Preserved through cart Edit + re-Add. */
+  saved?: boolean;
 }
 const EMPTY_LINE: EditLine = { description: '', grossWeight: '', purity: '', deductionMode: 'weight', deductionValue: '' };
+
+interface MathsPuzzle { a: number; b: number; op: '+' | '−' | '×'; answer: number }
+/** Random maths puzzle guarding deletion of a saved cart line. */
+function newMathsPuzzle(): MathsPuzzle {
+  const ops = ['+', '−', '×'] as const;
+  const op = ops[Math.floor(Math.random() * ops.length)];
+  if (op === '×') {
+    const a = 3 + Math.floor(Math.random() * 10); // 3–12
+    const b = 3 + Math.floor(Math.random() * 7); // 3–9
+    return { a, b, op, answer: a * b };
+  }
+  const a = 12 + Math.floor(Math.random() * 78); // 12–89
+  const b = 7 + Math.floor(Math.random() * (op === '−' ? a - 6 : 78));
+  return { a, b, op, answer: op === '+' ? a + b : a - b };
+}
 
 // SearchSelect invalid-text tracking (owner, 16 Dec 2026): typed text that
 // was not selected from the list blocks saving. Keys are namespaced by
@@ -239,6 +259,11 @@ export default function OldGoldPurchasePage() {
   const [returnSessionId, setReturnSessionId] = useState('');
   const [returnNarration, setReturnNarration] = useState('');
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  // Cart-line delete guard (owner, 17 Dec 2026): unsaved line -> confirm
+  // prompt; saved-record line -> random maths puzzle, correct answer only.
+  const [cartDelete, setCartDelete] = useState<{ index: number; puzzle: MathsPuzzle | null } | null>(null);
+  const [puzzleAnswer, setPuzzleAnswer] = useState('');
+  const [puzzleError, setPuzzleError] = useState('');
   const [deleteReason, setDeleteReason] = useState('');
 
   const sellerRef = useRef<HTMLInputElement>(null);
@@ -433,6 +458,7 @@ export default function OldGoldPurchasePage() {
       purity: entry.purity.trim(),
       deductionMode: entry.deductionMode,
       deductionValue: entry.deductionValue.trim(),
+      saved: entry.saved === true,
     }]);
     setEntry({ ...EMPTY_LINE });
     descRef.current?.focus();
@@ -446,8 +472,25 @@ export default function OldGoldPurchasePage() {
     descRef.current?.focus();
   }
 
-  function removeCartLine(i: number) {
-    setCart((cur) => cur.filter((_, idx) => idx !== i));
+  function requestRemoveCartLine(i: number) {
+    setPuzzleAnswer(''); setPuzzleError('');
+    setCartDelete({ index: i, puzzle: cart[i]?.saved ? newMathsPuzzle() : null });
+  }
+
+  function confirmRemoveCartLine() {
+    if (!cartDelete) return;
+    if (cartDelete.puzzle) {
+      const given = Number(puzzleAnswer.trim());
+      if (puzzleAnswer.trim() === '' || !Number.isInteger(given) || given !== cartDelete.puzzle.answer) {
+        // Wrong answer: line stays, fresh puzzle so it cannot be brute-forced.
+        setPuzzleError('Wrong answer — line not deleted. Solve the new puzzle.');
+        setPuzzleAnswer('');
+        setCartDelete({ ...cartDelete, puzzle: newMathsPuzzle() });
+        return;
+      }
+    }
+    setCart((cur) => cur.filter((_, idx) => idx !== cartDelete.index));
+    setCartDelete(null); setPuzzleAnswer(''); setPuzzleError('');
   }
 
   // ---------- form lifecycle ----------
@@ -486,6 +529,7 @@ export default function OldGoldPurchasePage() {
         purity: String(l.purity),
         deductionMode: l.deduction_mode,
         deductionValue: String(l.deduction_value),
+        saved: true,
       })));
       setEntry({ ...EMPTY_LINE });
       setView(null); setPostConfirm(null); setReturnFor(null);
@@ -512,8 +556,8 @@ export default function OldGoldPurchasePage() {
     if (fDate > today()) return bad('The document date cannot be in the future.', dateRef.current);
     if (cart.length === 0) return bad('Add at least one purchase line to the cart.', descRef.current);
     const paid = parseNum(fPaidAmount);
-    if (paid !== null && Number.isNaN(paid)) return bad('Paid now is not a number.', paidRef.current);
-    if (paid !== null && paid < 0) return bad('Paid now cannot be negative.', paidRef.current);
+    if (paid !== null && Number.isNaN(paid)) return bad('Paid Amount is not a number.', paidRef.current);
+    if (paid !== null && paid < 0) return bad('Paid Amount cannot be negative.', paidRef.current);
     const headerRate = parseNum(fGoldRate);
     if (headerRate !== null && Number.isNaN(headerRate)) return bad('Gold rate is not a number.', rateRef.current);
     if (headerRate !== null && headerRate <= 0) return bad('Gold rate must be greater than 0.', rateRef.current);
@@ -758,9 +802,20 @@ export default function OldGoldPurchasePage() {
     };
   }
 
+  // Owner shortcut scheme for this page (17 Dec 2026), printed bold
+  // left-aligned under the tabs: F2 Save Record, F4 Party (the seller
+  // field in whichever mode is showing), F8 Description (this form's
+  // first line field — it has no Product picker), F9 Paid Amount,
+  // Esc Clear line, Enter Next field (field chains).
   usePageShortcuts({
     onSave: tab === 'create' ? () => { void saveTransaction(); } : undefined,
-    onF8: tab === 'create' ? () => { grossRef.current?.focus(); } : undefined,
+    onF4: tab === 'create' ? () => {
+      const el = editingId ? snapNameRef.current : sellerMode === 'party' ? sellerRef.current : walkNameRef.current;
+      el?.focus(); el?.select();
+    } : undefined,
+    onF8: tab === 'create' ? () => { descRef.current?.focus(); descRef.current?.select(); } : undefined,
+    onF9: tab === 'create' ? () => { paidRef.current?.focus(); paidRef.current?.select(); } : undefined,
+    onEsc: tab === 'create' ? () => { setEntry({ ...EMPTY_LINE }); descRef.current?.focus(); } : undefined,
   });
 
   // Existing-tab keys (owner scheme): F2 New, F8 Search, Esc Clear search.
@@ -782,7 +837,14 @@ export default function OldGoldPurchasePage() {
         onChange={setTab}
       />
       {tab === 'create' && !noBranch && (
-        <ShortcutStrip keys={entryStripKeys({ saveLabel: 'Save', f8Label: 'First line field' })} />
+        <ShortcutStrip bold separator=" || " keys={[
+          { kbd: 'F2', label: 'Save Record' },
+          { kbd: 'F4', label: 'Party' },
+          { kbd: 'F8', label: 'Description' },
+          { kbd: 'F9', label: 'Paid Amount' },
+          { kbd: 'Esc', label: 'Clear line' },
+          { kbd: 'Enter', label: 'Next field' },
+        ]} />
       )}
       {tab === 'existing' && !noBranch && <EmployeeGuide mode="existing" />}
       {error && <p className="gv-error">{error}</p>}
@@ -883,12 +945,12 @@ export default function OldGoldPurchasePage() {
             <div className="gv-gc-card">
 
             {/* ---------- line entry row: one row, Description first ---------- */}
-            <div className="gv-gc-entry-scroll">
+            <div className="gv-gc-entry-scroll" style={{ overflowX: 'auto' }}>
             <div className="gv-gc-entry2"
               onKeyDown={(e) => {
                 if (e.key === 'Escape') { e.preventDefault(); setEntry({ ...EMPTY_LINE }); descRef.current?.focus(); }
               }}>
-              <div className="gv-field gv-gc-f-prod">
+              <div className="gv-field gv-gc-f-prod" style={{ flex: '1 1 8rem', minWidth: 'min(8rem, 100%)' }}>
                 <label>Description</label>
                 <input ref={descRef} value={entry.description}
                   onChange={(e) => setEntry((cur) => ({ ...cur, description: e.target.value }))}
@@ -934,9 +996,9 @@ export default function OldGoldPurchasePage() {
                 <label>Amount (Rs)</label>
                 <div className="gv-gc-netfield" aria-label="Amount">{entryPreview?.amount != null ? fmtRs(entryPreview.amount) : '—'}</div>
               </div>
-              <div className="gv-field" style={{ flex: '0 0 auto', minWidth: 'auto' }}>
+              <div className="gv-field gv-gc-add-field" style={{ flex: '0 0 auto', minWidth: 'auto' }}>
                 <label>&nbsp;</label>
-                <button type="button" data-gv-no-save-confirm="" className="gv-btn-secondary" style={{ width: 'auto' }} onClick={() => addToCart()}>Add</button>
+                <ActionButton action="add" noSaveConfirm onClick={() => addToCart()}>Add</ActionButton>
               </div>
             </div>
             </div>
@@ -949,6 +1011,16 @@ export default function OldGoldPurchasePage() {
                 <table className="gv-table">
                   <thead>
                     <tr><th>Description</th><th className="gv-num">Gross (g)</th><th className="gv-num">Deduction</th><th className="gv-num">Purity</th><th className="gv-num">Net (g)</th><th className="gv-num">Pure (g)</th><th className="gv-num">Amount (Rs)</th><th></th></tr>
+                    <tr className="gv-gc-cart-totals">
+                      <th></th>
+                      <th className="gv-num" aria-label={`Total Gross Wt ${fmtGold(totals.gross)} g`}>{fmtGold(totals.gross)} g</th>
+                      <th></th>
+                      <th></th>
+                      <th></th>
+                      <th className="gv-num" aria-label={`Total Pure Wt ${fmtGold4(totals.pure)} g`}>{fmtGold4(totals.pure)} g</th>
+                      <th className="gv-num" aria-label={`Total Amount Rs ${fmtRs(totals.amount)}`}>Rs {fmtRs(totals.amount)}</th>
+                      <th></th>
+                    </tr>
                   </thead>
                   <tbody>
                     {cart.map((l, i) => {
@@ -963,8 +1035,8 @@ export default function OldGoldPurchasePage() {
                           <td className="gv-num">{p?.pure != null ? fmtGold4(p.pure) : '—'}</td>
                           <td className="gv-num">{p?.amount != null ? fmtRs(p.amount) : '—'}</td>
                           <td style={{ whiteSpace: 'nowrap' }}>
-                            <button type="button" className="gv-btn-secondary" onClick={() => editCartLine(i)}>Edit</button>{' '}
-                            <button type="button" className="gv-btn-secondary" onClick={() => removeCartLine(i)}>Remove</button>
+                            <ActionButton action="edit" noEditFocus onClick={() => editCartLine(i)}>Edit</ActionButton>{' '}
+                            <ActionButton action="delete" onClick={() => requestRemoveCartLine(i)}>Delete</ActionButton>
                           </td>
                         </tr>
                       );
@@ -974,11 +1046,13 @@ export default function OldGoldPurchasePage() {
               </div>
             )}
 
-            <div className="gv-gc-totals" style={{ marginTop: '0.5rem', paddingTop: '0.5rem', gap: '0.5rem 1.5rem' }}>
-              <span>Total gross: {fmtGold(totals.gross)} g</span>
-              <span>Total pure: {fmtGold4(totals.pure)} g</span>
-              <span>Total: Rs {fmtRs(totals.amount)}</span>
-            </div>
+            {cart.length === 0 && (
+              <div className="gv-gc-totals">
+                <span>Total gross: {fmtGold(totals.gross)} g</span>
+                <span>Total pure: {fmtGold4(totals.pure)} g</span>
+                <span>Total: Rs {fmtRs(totals.amount)}</span>
+              </div>
+            )}
             </div>
           </div>
 
@@ -995,9 +1069,9 @@ export default function OldGoldPurchasePage() {
                 <label>Payable (Rs)</label>
                 <div className="gv-gc-netfield" aria-label="Payable (Rs)">{fmtRs(totals.amount)}</div>
               </div>
-              <div className="gv-field" style={{ marginBottom: '0.5rem' }}>
-                <label>Paid now (Rs)</label>
-                <NumericInput kind="amount" label="Paid now (Rs)" ref={paidRef} data-hotkey="received" value={fPaidAmount} onChange={(e) => setFPaidAmount(e.target.value)}
+              <div className="gv-field gv-gc-paid-row" style={{ marginBottom: '0.5rem', gridColumn: '1 / -1' }}>
+                <label>Paid Amount (Rs)</label>
+                <NumericInput kind="amount" label="Paid Amount (Rs)" aria-label="Paid Amount (Rs)" ref={paidRef} data-hotkey="received" value={fPaidAmount} onChange={(e) => setFPaidAmount(e.target.value)}
                   onKeyDown={enterTo(narrationRef)} placeholder="0" />
               </div>
               <div className="gv-field" style={{ marginBottom: '0.5rem' }}>
@@ -1047,6 +1121,45 @@ export default function OldGoldPurchasePage() {
         </div>
       </div>
       )}
+
+      {/* ---------- cart-line delete guard (owner, 17 Dec 2026) ---------- */}
+      {cartDelete && cart[cartDelete.index] && (() => {
+        const l = cart[cartDelete.index];
+        const p = cartPreviews[cartDelete.index];
+        const lineText = <><strong>{l.description.trim() !== '' ? l.description : 'Old gold line'}</strong> — Gross <strong>{fmtGold(l.grossWeight)} g</strong>{p?.pure != null ? <>, Pure <strong>{fmtGold4(p.pure)} g</strong></> : null}{p?.amount != null ? <>, Amount <strong>Rs {fmtRs(p.amount)}</strong></> : null}</>;
+        return (
+          <ConfirmDialog
+            title={cartDelete.puzzle ? 'Saved line — solve to delete' : 'Delete this purchase line?'}
+            onCancel={() => { setCartDelete(null); setPuzzleAnswer(''); setPuzzleError(''); }}
+          >
+            {cartDelete.puzzle ? (
+              <>
+                <p style={{ margin: '0 0 0.7rem' }}>This line is from the saved record: {lineText}. Solve the maths puzzle to delete it from the cart.</p>
+                <div className="gv-field" style={{ marginBottom: '0.5rem' }}>
+                  <label htmlFor="gv-ogp-puzzle">What is {cartDelete.puzzle.a} {cartDelete.puzzle.op} {cartDelete.puzzle.b}?</label>
+                  <input
+                    id="gv-ogp-puzzle"
+                    aria-label="Maths puzzle answer"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    value={puzzleAnswer}
+                    onChange={(e) => { setPuzzleAnswer(e.target.value); setPuzzleError(''); }}
+                    onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); confirmRemoveCartLine(); } }}
+                    placeholder="Answer"
+                  />
+                </div>
+                {puzzleError && <p className="gv-error" role="alert" style={{ margin: '0 0 0.5rem' }}>{puzzleError}</p>}
+              </>
+            ) : (
+              <p style={{ margin: '0 0 0.9rem' }}>Delete {lineText} from the cart? This record is not saved yet.</p>
+            )}
+            <div className="gv-dialog-actions">
+              <ActionButton action="cancel" onClick={() => { setCartDelete(null); setPuzzleAnswer(''); setPuzzleError(''); }}>Cancel</ActionButton>
+              <ActionButton action="delete" onClick={confirmRemoveCartLine}>Delete</ActionButton>
+            </div>
+          </ConfirmDialog>
+        );
+      })()}
 
       {/* ================= EXISTING TAB ================= */}
       <div style={{ display: tab === 'existing' && !noBranch ? undefined : 'none' }}>
@@ -1259,7 +1372,7 @@ export default function OldGoldPurchasePage() {
             <p style={{ margin: '0.25rem 0' }}>
               Seller: <strong>{sellerLabel(postConfirm)}</strong> · Date: <strong>{fmtDate(postConfirm.doc_date)}</strong> ·{' '}
               Gross: <strong>{fmtGold(postConfirm.totals.gross_weight)} g</strong> · Pure: <strong>{fmtGold4(postConfirm.totals.pure_weight)} g</strong> ·{' '}
-              Price: <strong>Rs {fmtRs(postConfirm.totals.amount)}</strong> · Paid now: <strong>Rs {fmtRs(postConfirm.paid_amount)}</strong>
+              Price: <strong>Rs {fmtRs(postConfirm.totals.amount)}</strong> · Paid Amount: <strong>Rs {fmtRs(postConfirm.paid_amount)}</strong>
               {Number(postConfirm.totals.amount) - Number(postConfirm.paid_amount) > 0 && (
                 <> · Balance the shop will owe the seller: <strong>Rs {fmtRs(Number(postConfirm.totals.amount) - Number(postConfirm.paid_amount))}</strong></>
               )}

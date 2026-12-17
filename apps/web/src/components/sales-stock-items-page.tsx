@@ -16,7 +16,7 @@ import {
   ShowDeletedToggle, ToneBadge,
 } from '@/components/record-actions';
 import { formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
-import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
+import { ShortcutStrip } from '@/components/shortcut-strip';
 import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
 import { useCompanyPages, sectionVisible } from '@/components/use-company-pages';
 import { NumericInput } from '@/components/numeric-input';
@@ -118,6 +118,26 @@ interface EditLine {
   labour: string;
   stoneCharges: string;
   discount: string;
+  /** True when this line came from a saved Sale record (loaded via
+   *  Edit). Deleting a saved line needs the maths puzzle; a line only
+   *  added in this unsaved session needs a plain confirm (Gold Cast
+   *  standard, owner 17 Dec 2026). */
+  saved?: boolean;
+}
+
+interface MathsPuzzle { a: number; b: number; op: '+' | '−' | '×'; answer: number }
+/** Random maths puzzle guarding deletion of a saved cart line. */
+function newMathsPuzzle(): MathsPuzzle {
+  const ops = ['+', '−', '×'] as const;
+  const op = ops[Math.floor(Math.random() * ops.length)];
+  if (op === '×') {
+    const a = 3 + Math.floor(Math.random() * 10); // 3–12
+    const b = 3 + Math.floor(Math.random() * 7); // 3–9
+    return { a, b, op, answer: a * b };
+  }
+  const a = 12 + Math.floor(Math.random() * 78); // 12–89
+  const b = 7 + Math.floor(Math.random() * (op === '−' ? a - 6 : 78));
+  return { a, b, op, answer: op === '+' ? a + b : a - b };
 }
 
 // SearchSelect invalid-text tracking (owner, 16 Dec 2026): typed text that
@@ -289,6 +309,11 @@ export default function SalesStockItemsPage({ mode }: { mode: 'sales' | 'stock-i
   const [returnNarration, setReturnNarration] = useState('');
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteReason, setDeleteReason] = useState('');
+  // Cart-line delete guard: unsaved line -> plain confirmation prompt;
+  // saved-record line -> random maths puzzle, correct answer only.
+  const [lineDelete, setLineDelete] = useState<{ index: number; puzzle: MathsPuzzle | null } | null>(null);
+  const [puzzleAnswer, setPuzzleAnswer] = useState('');
+  const [puzzleError, setPuzzleError] = useState('');
   // Rule 14 pop-up confirmations for the actions that used to run at once.
   const [itemRestoring, setItemRestoring] = useState<StockItem | null>(null);
   const [restoring, setRestoring] = useState<DocRow | null>(null);
@@ -442,6 +467,24 @@ export default function SalesStockItemsPage({ mode }: { mode: 'sales' | 'stock-i
     return { received, shortfall: totals.total - received };
   }, [fReceivedAmount, totals]);
 
+  // Compact Balance / Expected panel (Gold Cast standard): always
+  // visible above the settlement fields, zeros with no customer (or a
+  // walk-in); Expected adds the unpaid shortfall to the amount balance
+  // (a sale never moves the gold balance).
+  const hasCustomerBalance = customerMode === 'party' && !!selectedParty && !!partyBalance;
+  const balanceView = {
+    curGold: hasCustomerBalance ? Number(partyBalance!.gold_balance) : 0,
+    curAmount: hasCustomerBalance ? Number(partyBalance!.amount_balance) : 0,
+    updGold: hasCustomerBalance ? Number(partyBalance!.gold_balance) : 0,
+    updAmount: (hasCustomerBalance ? Number(partyBalance!.amount_balance) : 0)
+      + (hasCustomerBalance && totals.complete ? Math.max(totals.total - (parseNum(fReceivedAmount) ?? 0), 0) : 0),
+  };
+  function balanceColor(v: number): string {
+    if (v > 0) return 'var(--gv-danger)';
+    if (v < 0) return 'var(--gv-ok)';
+    return 'var(--gv-ink)';
+  }
+
   // ---------------- stock item tagging ----------------
   async function saveTag(e: React.FormEvent) {
     e.preventDefault();
@@ -494,6 +537,7 @@ export default function SalesStockItemsPage({ mode }: { mode: 'sales' | 'stock-i
     setFDate(today()); setFGoldRate(''); goldRatePrefill.resetPrefill();
     setFReceivedAmount(''); setFSessionId(''); setFNarration('');
     setTagInput(''); setLines([]);
+    setLineDelete(null); setPuzzleAnswer(''); setPuzzleError('');
   }
 
   function openCreate() {
@@ -526,6 +570,7 @@ export default function SalesStockItemsPage({ mode }: { mode: 'sales' | 'stock-i
         labour: String(l.labour),
         stoneCharges: String(l.stone_charges),
         discount: String(l.discount),
+        saved: true,
       })));
       setSaleTab('create'); setView(null); setPostConfirm(null); setReturnFor(null);
       setTimeout(() => tagRef.current?.focus(), 60);
@@ -590,6 +635,27 @@ export default function SalesStockItemsPage({ mode }: { mode: 'sales' | 'stock-i
 
   function setLine(i: number, patch: Partial<EditLine>) {
     setLines((cur) => cur.map((l, idx) => (idx === i ? { ...l, ...patch } : l)));
+  }
+
+  function requestRemoveLine(i: number) {
+    setPuzzleAnswer(''); setPuzzleError('');
+    setLineDelete({ index: i, puzzle: lines[i]?.saved ? newMathsPuzzle() : null });
+  }
+
+  function confirmRemoveLine() {
+    if (!lineDelete) return;
+    if (lineDelete.puzzle) {
+      const given = Number(puzzleAnswer.trim());
+      if (puzzleAnswer.trim() === '' || !Number.isInteger(given) || given !== lineDelete.puzzle.answer) {
+        // Wrong answer: line stays, fresh puzzle so it cannot be brute-forced.
+        setPuzzleError('Wrong answer — line not deleted. Solve the new puzzle.');
+        setPuzzleAnswer('');
+        setLineDelete({ ...lineDelete, puzzle: newMathsPuzzle() });
+        return;
+      }
+    }
+    setLines((cur) => cur.filter((_, idx) => idx !== lineDelete.index));
+    setLineDelete(null); setPuzzleAnswer(''); setPuzzleError('');
   }
 
   function validateForm(): Record<string, unknown> | null {
@@ -855,12 +921,13 @@ export default function SalesStockItemsPage({ mode }: { mode: 'sales' | 'stock-i
       : stockFormOpen
         ? () => { productRef.current?.focus(); }
         : undefined,
+    onF4: formOpen ? () => { const el = customerRef.current as HTMLInputElement | null; el?.focus(); el?.select?.(); } : undefined,
     onF9: formOpen ? () => { discountRef.current?.focus(); discountRef.current?.select(); } : undefined,
     onF10: formOpen ? () => { receivedRef.current?.focus(); receivedRef.current?.select(); } : undefined,
     // Esc clears the entry being typed; header and cart stay (Sales),
     // the tag form fields clear (Stock Items create) — while editing
     // a tag, Esc cancels the edit back to Existing.
-    onEsc: formOpen ? () => setTagInput('') : stockFormOpen ? (itemEditingId ? cancelTagForm : clearTagForm) : undefined,
+    onEsc: formOpen ? () => { setTagInput(''); tagRef.current?.focus(); } : stockFormOpen ? (itemEditingId ? cancelTagForm : clearTagForm) : undefined,
   });
 
   return (
@@ -1072,13 +1139,23 @@ export default function SalesStockItemsPage({ mode }: { mode: 'sales' | 'stock-i
         active={saleTab}
         onChange={changeSaleTab}
       />
+      {saleTab === 'create' && (
+        <ShortcutStrip bold separator=" || " keys={[
+          { kbd: 'F2', label: 'Save Record' },
+          { kbd: 'F4', label: 'Customer' },
+          { kbd: 'F8', label: 'Tag' },
+          ...(lines.length > 0 ? [{ kbd: 'F9', label: 'Discount' }] : []),
+          { kbd: 'F10', label: 'Received Amount' },
+          { kbd: 'Esc', label: 'Clear line' },
+          { kbd: 'Enter', label: 'Next field' },
+        ]} />
+      )}
       {saleTab === 'existing' && <EmployeeGuide mode="existing" />}
 
       {/* ---------- create / edit panel ---------- */}
       <div style={{ display: saleTab === 'create' ? undefined : 'none' }}>
         <form onSubmit={saveDraft} className="gv-card" style={{ padding: '1rem', marginBottom: '1rem' }}>
           <h3 className="gv-visually-hidden">{editingId ? 'Edit draft — Ready-made Sale (SL)' : 'New Ready-made Sale (SL)'}</h3>
-          <ShortcutStrip keys={entryStripKeys({ saveLabel: 'Save', f8Label: 'Tag number', f9Label: 'Discount', f10Label: 'Payment' })} />
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field">
               <label>Customer</label>
@@ -1099,11 +1176,6 @@ export default function SalesStockItemsPage({ mode }: { mode: 'sales' | 'stock-i
                       onInvalidChange={markPickerInvalid('form:party')}
                     />
                   </div>
-                  {selectedParty && partyBalance && (
-                    <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
-                      Current balance — Gold: {fmtGold(partyBalance.gold_balance)} g · Cash: Rs {fmtRs(partyBalance.amount_balance)}
-                    </span>
-                  )}
                 </>
               ) : (
                 <>
@@ -1141,10 +1213,15 @@ export default function SalesStockItemsPage({ mode }: { mode: 'sales' | 'stock-i
             </div>
           </div>
 
+          <div className="gv-gc-balcompact" aria-live="polite">
+            <div><strong>Balance</strong><span style={{ color: balanceColor(balanceView.curGold) }}>{fmtGold(balanceView.curGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(balanceView.curAmount) }}>{fmtRs(balanceView.curAmount)} PKR</span></div>
+            <div><strong>Expected</strong><span style={{ color: balanceColor(balanceView.updGold) }}>{fmtGold(balanceView.updGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(balanceView.updAmount) }}>{fmtRs(balanceView.updAmount)} PKR</span></div>
+          </div>
+
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
-            <div className="gv-field">
-              <label>Received from the customer (Rs)</label>
-              <NumericInput kind="amount" label="Received from the customer (Rs)" ref={receivedRef} data-hotkey="received" value={fReceivedAmount} onChange={(e) => setFReceivedAmount(e.target.value)} onKeyDown={enterTo(rateRef)} placeholder="0" />
+            <div className="gv-field gv-gc-paid-row">
+              <label style={{ flex: '0 0 9.5rem' }}>Received Amount (Rs)</label>
+              <NumericInput kind="amount" label="Received Amount (Rs)" aria-label="Received Amount (Rs)" ref={receivedRef} data-hotkey="received" value={fReceivedAmount} onChange={(e) => setFReceivedAmount(e.target.value)} onKeyDown={enterTo(rateRef)} placeholder="0" />
             </div>
             <div className="gv-field">
               <label>Gold rate (Rs per gram)</label>
@@ -1158,8 +1235,9 @@ export default function SalesStockItemsPage({ mode }: { mode: 'sales' | 'stock-i
 
           {/* ---------- tag lookup + line editor ---------- */}
           <h4 style={{ marginBottom: '0.5rem' }}>Sold items — by tag</h4>
-          <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'end', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
-            <div className="gv-field" style={{ flex: '1 1 16rem', marginBottom: 0 }}>
+          <div className="gv-gc-entry-scroll" style={{ marginBottom: '0.75rem' }}>
+          <div className="gv-gc-entry2" style={{ minWidth: 0 }}>
+            <div className="gv-field gv-gc-f-prod">
               <label>Tag number</label>
               <input
                 ref={tagRef}
@@ -1170,58 +1248,89 @@ export default function SalesStockItemsPage({ mode }: { mode: 'sales' | 'stock-i
                 placeholder="Type or scan the tag, then Add"
               />
             </div>
-            <button type="button" data-gv-no-save-confirm="" className="gv-btn-secondary" disabled={tagBusy} onClick={() => addTag()}>
-              {tagBusy ? <><VaultWheel size="sm" /> Looking up…</> : 'Add tag'}
-            </button>
+            <div className="gv-field gv-gc-add-field" style={{ flex: '0 0 auto', minWidth: 'auto' }}>
+              <label>&nbsp;</label>
+              <ActionButton action="add" noSaveConfirm disabled={tagBusy} onClick={() => addTag()}>
+                {tagBusy ? <><VaultWheel size="sm" /> Looking up…</> : 'Add tag'}
+              </ActionButton>
+            </div>
           </div>
-          {lines.length === 0 && <p className="gv-muted">No tags added yet — a sale needs at least one in-stock tag from this branch.</p>}
-          {lines.map((l, i) => {
-            const p = previews[i];
-            return (
-              <div key={l.stockItemId} style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '0.75rem 1rem', marginBottom: '0.75rem' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'start', flexWrap: 'wrap', gap: '0.5rem' }}>
-                  <p style={{ margin: 0 }}>
-                    <strong>Tag {l.tagNo}</strong> — {l.productName}
-                    <span className="gv-muted"> · Net {fmtGold(l.netWeight)} g · Purity {fmtGold4(l.purity)} /96 · Labour Rs {fmtRs(l.labour)} · Stones Rs {fmtRs(l.stoneCharges)}</span>
-                  </p>
-                  <button type="button" className="gv-btn-secondary" onClick={() => setLines((cur) => cur.filter((_, idx) => idx !== i))}>Remove</button>
-                </div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(13rem, 100%), 1fr))', gap: '0 1rem', marginTop: '0.5rem' }}>
-                  <div className="gv-field">
-                    <label>Discount (Rs)</label>
-                    <NumericInput kind="amount" label="Discount (Rs)" ref={i === 0 ? (el) => { discountRef.current = el; } : undefined} data-hotkey="discount" value={l.discount} onChange={(e) => setLine(i, { discount: e.target.value })} placeholder="0" style={inputStyle} />
-                  </div>
-                </div>
-                <span className="gv-muted" style={{ fontSize: '0.9rem' }}>
-                  {p
-                    ? <>Preview — Pure: {fmtGold4(p.pure)} g · Gold value: Rs {fmtRs(p.goldValue)} · Line total: Rs {fmtRs(p.lineTotal)}</>
-                    : ''}
-                </span>
-                {p && p.discountPct !== null && p.discountPct > discountLimit && (
-                  <p className="gv-error" style={{ margin: '0.35rem 0 0' }}>
-                    This discount is {p.discountPct.toFixed(1)}% of the line — above the company limit of {discountLimit}%. Posting
-                    needs the discount-approval right.
-                  </p>
-                )}
-              </div>
-            );
-          })}
+          </div>
+          {lines.length === 0 ? (
+            <p className="gv-muted">No tags added yet — a sale needs at least one in-stock tag from this branch.</p>
+          ) : (
+            <div className="gv-table-wrap">
+              <table className="gv-table">
+                <thead>
+                  <tr><th>Tag</th><th className="gv-num">Net (g)</th><th className="gv-num">Purity /96</th><th className="gv-num">Pure (g)</th><th className="gv-num">Gold value (Rs)</th><th className="gv-num">Labour (Rs)</th><th className="gv-num">Stones (Rs)</th><th className="gv-num">Discount (Rs)</th><th className="gv-num">Line total (Rs)</th><th></th></tr>
+                  <tr className="gv-gc-cart-totals">
+                    <th></th>
+                    <th className="gv-num" aria-label={`Total Net ${fmtGold(lines.reduce((a, l) => a + (parseNum(l.netWeight) ?? 0), 0))} g`}>{fmtGold(lines.reduce((a, l) => a + (parseNum(l.netWeight) ?? 0), 0))} g</th>
+                    <th></th>
+                    <th className="gv-num" aria-label={`Total Pure ${fmtGold4(previews.reduce((a, p) => a + (p ? p.pure : 0), 0))} g`}>{fmtGold4(previews.reduce((a, p) => a + (p ? p.pure : 0), 0))} g</th>
+                    <th className="gv-num" aria-label={`Total Gold value Rs ${fmtRs(totals.goldValue)}`}>{fmtRs(totals.goldValue)}</th>
+                    <th className="gv-num" aria-label={`Total Labour Rs ${fmtRs(totals.labour)}`}>{fmtRs(totals.labour)}</th>
+                    <th className="gv-num" aria-label={`Total Stones Rs ${fmtRs(totals.stones)}`}>{fmtRs(totals.stones)}</th>
+                    <th className="gv-num" aria-label={`Total Discount Rs ${fmtRs(totals.discount)}`}>{fmtRs(totals.discount)}</th>
+                    <th className="gv-num" aria-label={`Total Rs ${fmtRs(totals.total)}`}>{fmtRs(totals.total)}</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {lines.map((l, i) => {
+                    const p = previews[i];
+                    return (
+                      <Fragment key={l.stockItemId}>
+                        <tr>
+                          <td><strong>{l.tagNo}</strong><br /><span className="gv-muted">{l.productName}</span></td>
+                          <td className="gv-num">{fmtGold(l.netWeight)}</td>
+                          <td className="gv-num">{fmtGold4(l.purity)}</td>
+                          <td className="gv-num">{p ? fmtGold4(p.pure) : '—'}</td>
+                          <td className="gv-num">{p ? fmtRs(p.goldValue) : '—'}</td>
+                          <td className="gv-num">{fmtRs(l.labour)}</td>
+                          <td className="gv-num">{fmtRs(l.stoneCharges)}</td>
+                          <td className="gv-num">
+                            <NumericInput kind="amount" label="Discount (Rs)" aria-label="Discount (Rs)" ref={i === 0 ? (el) => { discountRef.current = el; } : undefined} data-hotkey="discount" value={l.discount} onChange={(e) => setLine(i, { discount: e.target.value })} onKeyDown={enterTo(receivedRef)} placeholder="0" style={{ ...inputStyle, width: '6rem', minWidth: '5.5rem', minHeight: '2.25rem', padding: '0.35rem 0.6rem', textAlign: 'right' }} />
+                          </td>
+                          <td className="gv-num">{p ? fmtRs(p.lineTotal) : '—'}</td>
+                          <td style={{ whiteSpace: 'nowrap' }}>
+                            <ActionButton action="delete" onClick={() => requestRemoveLine(i)}>Delete</ActionButton>
+                          </td>
+                        </tr>
+                        {p && p.discountPct !== null && p.discountPct > discountLimit && (
+                          <tr>
+                            <td colSpan={10}>
+                              <p className="gv-error" style={{ margin: 0 }}>
+                                Tag {l.tagNo}: this discount is {p.discountPct.toFixed(1)}% of the line — above the company limit of {discountLimit}%. Posting
+                                needs the discount-approval right.
+                              </p>
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
 
-          <p style={{ borderLeft: '0.25rem solid var(--gv-accent)', padding: '0.5rem 0.75rem', background: 'var(--gv-bg)', marginTop: '1rem' }}>
-            <strong>Totals preview</strong> — Gold value: Rs {fmtRs(totals.goldValue)} · Labour: Rs {fmtRs(totals.labour)} · Stones: Rs {fmtRs(totals.stones)} · Discount: Rs {fmtRs(totals.discount)} · <strong>Total: Rs {fmtRs(totals.total)}</strong>.
-            {receivedPreview && (
-              <> Received: Rs {fmtRs(receivedPreview.received)} ·{' '}
-              {receivedPreview.shortfall > 0
-                ? customerMode === 'party'
-                  ? <>Shortfall of <strong>Rs {fmtRs(receivedPreview.shortfall)}</strong> becomes a receivable on the customer&apos;s balance.</>
-                  : <><strong>Shortfall of Rs {fmtRs(receivedPreview.shortfall)}</strong> — a walk-in sale must be paid in full; posting will be refused.</>
-                : receivedPreview.shortfall < 0
-                  ? <>That is Rs {fmtRs(-receivedPreview.shortfall)} MORE than the total — check the received amount.</>
-                  : <>Paid in full.</>}
-              </>
-            )}
-            {anyBigDiscount && <> At least one line&apos;s discount is above the company limit of {discountLimit}% — posting needs discount approval.</>}
-          </p>
+          {(receivedPreview || anyBigDiscount) && (
+            <p style={{ borderLeft: '0.25rem solid var(--gv-accent)', padding: '0.5rem 0.75rem', background: 'var(--gv-bg)', marginTop: '1rem' }}>
+              {receivedPreview && (
+                <>Received: Rs {fmtRs(receivedPreview.received)} ·{' '}
+                {receivedPreview.shortfall > 0
+                  ? customerMode === 'party'
+                    ? <>Shortfall of <strong>Rs {fmtRs(receivedPreview.shortfall)}</strong> becomes a receivable on the customer&apos;s balance.</>
+                    : <><strong>Shortfall of Rs {fmtRs(receivedPreview.shortfall)}</strong> — a walk-in sale must be paid in full; posting will be refused.</>
+                  : receivedPreview.shortfall < 0
+                    ? <>That is Rs {fmtRs(-receivedPreview.shortfall)} MORE than the total — check the received amount.</>
+                    : <>Paid in full.</>}
+                </>
+              )}
+              {anyBigDiscount && <> At least one line&apos;s discount is above the company limit of {discountLimit}% — posting needs discount approval.</>}
+            </p>
+          )}
 
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.5rem' }}>
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
@@ -1230,6 +1339,45 @@ export default function SalesStockItemsPage({ mode }: { mode: 'sales' | 'stock-i
             <button type="button" className="gv-btn-secondary" onClick={() => { setEditingId(null); setSaleTab('existing'); }}>Cancel</button>
           </div>
         </form>
+
+        {/* ---------- cart-line delete guard (Gold Cast standard) ---------- */}
+        {lineDelete && lines[lineDelete.index] && (() => {
+          const l = lines[lineDelete.index];
+          const p = previews[lineDelete.index];
+          const lineText = <><strong>Tag {l.tagNo}</strong> — {l.productName}{p ? <>, Line total <strong>Rs {fmtRs(p.lineTotal)}</strong></> : null}</>;
+          return (
+            <ConfirmDialog
+              title={lineDelete.puzzle ? 'Saved line — solve to delete' : 'Delete this sale line?'}
+              onCancel={() => { setLineDelete(null); setPuzzleAnswer(''); setPuzzleError(''); }}
+            >
+              {lineDelete.puzzle ? (
+                <>
+                  <p style={{ margin: '0 0 0.7rem' }}>This line is from the saved record: {lineText}. Solve the maths puzzle to delete it from the cart.</p>
+                  <div className="gv-field" style={{ marginBottom: '0.5rem' }}>
+                    <label htmlFor="gv-sales-puzzle">What is {lineDelete.puzzle.a} {lineDelete.puzzle.op} {lineDelete.puzzle.b}?</label>
+                    <input
+                      id="gv-sales-puzzle"
+                      aria-label="Maths puzzle answer"
+                      inputMode="numeric"
+                      autoComplete="off"
+                      value={puzzleAnswer}
+                      onChange={(e) => { setPuzzleAnswer(e.target.value); setPuzzleError(''); }}
+                      onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); confirmRemoveLine(); } }}
+                      placeholder="Answer"
+                    />
+                  </div>
+                  {puzzleError && <p className="gv-error" role="alert" style={{ margin: '0 0 0.5rem' }}>{puzzleError}</p>}
+                </>
+              ) : (
+                <p style={{ margin: '0 0 0.9rem' }}>Delete {lineText} from the cart? This record is not saved yet.</p>
+              )}
+              <div className="gv-dialog-actions">
+                <ActionButton action="cancel" onClick={() => { setLineDelete(null); setPuzzleAnswer(''); setPuzzleError(''); }}>Cancel</ActionButton>
+                <ActionButton action="delete" onClick={confirmRemoveLine}>Delete</ActionButton>
+              </div>
+            </ConfirmDialog>
+          );
+        })()}
       </div>
 
       <div style={{ display: saleTab === 'existing' ? undefined : 'none' }}>

@@ -6,7 +6,7 @@ import { adoptVisitFromQuery } from '@/components/visit-bar';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { ListExportButtons } from '@/components/list-export-buttons';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
-import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
+import { ShortcutStrip } from '@/components/shortcut-strip';
 import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { SummaryStrip } from '@/components/summary-strip';
@@ -132,9 +132,29 @@ interface CartLine {
   labourRate: string;
   noOfPieces: string;
   description: string; // carried through draft edits only; never entered here
+  /** True when this line came from a saved Jewellery Order record (loaded
+   *  via Edit). Deleting a saved line from the cart needs the maths puzzle;
+   *  a line only added in this unsaved session needs a plain confirm
+   *  (owner, 17 Dec 2026). Preserved through cart Edit + re-Add. */
+  saved?: boolean;
 }
-interface EntryState { productId: string; itemWeight: string; polishRate: string; labourRate: string; noOfPieces: string }
+interface EntryState { productId: string; itemWeight: string; polishRate: string; labourRate: string; noOfPieces: string; saved?: boolean }
 const EMPTY_ENTRY: EntryState = { productId: '', itemWeight: '', polishRate: '', labourRate: '', noOfPieces: '' };
+
+interface MathsPuzzle { a: number; b: number; op: '+' | '−' | '×'; answer: number }
+/** Random maths puzzle guarding deletion of a saved cart line. */
+function newMathsPuzzle(): MathsPuzzle {
+  const ops = ['+', '−', '×'] as const;
+  const op = ops[Math.floor(Math.random() * ops.length)];
+  if (op === '×') {
+    const a = 3 + Math.floor(Math.random() * 10); // 3–12
+    const b = 3 + Math.floor(Math.random() * 7); // 3–9
+    return { a, b, op, answer: a * b };
+  }
+  const a = 12 + Math.floor(Math.random() * 78); // 12–89
+  const b = 7 + Math.floor(Math.random() * (op === '−' ? a - 6 : 78));
+  return { a, b, op, answer: op === '+' ? a + b : a - b };
+}
 
 // SearchSelect invalid-text tracking (owner, 16 Dec 2026): typed text that
 // was not selected from the list blocks saving. Keys are namespaced by
@@ -258,6 +278,11 @@ export default function JewelleryOrderPage() {
   const [returnSessionId, setReturnSessionId] = useState('');
   const [returnNarration, setReturnNarration] = useState('');
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  // Cart-line delete guard (owner, 17 Dec 2026): unsaved line -> confirm
+  // prompt; saved-record line -> random maths puzzle, correct answer only.
+  const [cartDelete, setCartDelete] = useState<{ index: number; puzzle: MathsPuzzle | null } | null>(null);
+  const [puzzleAnswer, setPuzzleAnswer] = useState('');
+  const [puzzleError, setPuzzleError] = useState('');
   const [deleteReason, setDeleteReason] = useState('');
 
   const partyRef = useRef<HTMLInputElement>(null);
@@ -506,6 +531,7 @@ export default function JewelleryOrderPage() {
       labourRate: entry.labourRate.trim(),
       noOfPieces: entry.noOfPieces.trim(),
       description: pendingDescription.current,
+      saved: entry.saved === true,
     }]);
     pendingDescription.current = '';
     setEntry({ ...EMPTY_ENTRY });
@@ -518,15 +544,32 @@ export default function JewelleryOrderPage() {
     setCart((cur) => cur.filter((_, idx) => idx !== i));
     setEntry({
       productId: l.productId, itemWeight: l.itemWeight, polishRate: l.polishRate,
-      labourRate: l.labourRate, noOfPieces: l.noOfPieces,
+      labourRate: l.labourRate, noOfPieces: l.noOfPieces, saved: l.saved === true,
     });
     // A stored description rides along invisibly so an edit never drops it.
     pendingDescription.current = l.description;
     productRef.current?.focus();
   }
 
-  function removeCartLine(i: number) {
-    setCart((cur) => cur.filter((_, idx) => idx !== i));
+  function requestRemoveCartLine(i: number) {
+    setPuzzleAnswer(''); setPuzzleError('');
+    setCartDelete({ index: i, puzzle: cart[i]?.saved ? newMathsPuzzle() : null });
+  }
+
+  function confirmRemoveCartLine() {
+    if (!cartDelete) return;
+    if (cartDelete.puzzle) {
+      const given = Number(puzzleAnswer.trim());
+      if (puzzleAnswer.trim() === '' || !Number.isInteger(given) || given !== cartDelete.puzzle.answer) {
+        // Wrong answer: line stays, fresh puzzle so it cannot be brute-forced.
+        setPuzzleError('Wrong answer — line not deleted. Solve the new puzzle.');
+        setPuzzleAnswer('');
+        setCartDelete({ ...cartDelete, puzzle: newMathsPuzzle() });
+        return;
+      }
+    }
+    setCart((cur) => cur.filter((_, idx) => idx !== cartDelete.index));
+    setCartDelete(null); setPuzzleAnswer(''); setPuzzleError('');
   }
 
   // ---------- form lifecycle ----------
@@ -560,6 +603,7 @@ export default function JewelleryOrderPage() {
         labourRate: String(l.labour_rate),
         noOfPieces: String(l.no_of_pieces),
         description: l.description ?? '',
+        saved: true,
       })));
       setEntry({ ...EMPTY_ENTRY });
       pendingDescription.current = '';
@@ -810,10 +854,15 @@ export default function JewelleryOrderPage() {
     };
   }
 
+  // Owner shortcut scheme for this page (17 Dec 2026), printed bold
+  // left-aligned under the tabs: F2 Save Record, F4 Party, F8 Product,
+  // F9 Received Amount, Esc Clear line, Enter Next field (field chains).
   usePageShortcuts({
     onSave: tab === 'create' ? () => { void saveTransaction(); } : undefined,
-    onF8: tab === 'create' ? () => { productRef.current?.focus(); } : undefined,
-    onF9: tab === 'create' ? () => { discountRef.current?.focus(); discountRef.current?.select(); } : undefined,
+    onF4: tab === 'create' ? () => { partyRef.current?.focus(); partyRef.current?.select(); } : undefined,
+    onF8: tab === 'create' ? () => { productRef.current?.focus(); productRef.current?.select(); } : undefined,
+    onF9: tab === 'create' ? () => { receiveRef.current?.focus(); receiveRef.current?.select(); } : undefined,
+    onEsc: tab === 'create' ? () => { setEntry({ ...EMPTY_ENTRY }); pendingDescription.current = ''; productRef.current?.focus(); } : undefined,
   });
 
   // Existing-tab keys (owner scheme): F2 New, F8 Search, Esc Clear search.
@@ -832,7 +881,14 @@ export default function JewelleryOrderPage() {
         onChange={(next) => { setTab(next); if (next === 'create') setTimeout(() => partyRef.current?.focus(), 60); }}
       />
       {tab === 'create' && !noBranch && (
-        <ShortcutStrip keys={entryStripKeys({ saveLabel: 'Save', f8Label: 'Product field', f9Label: 'Discount' })} />
+        <ShortcutStrip bold separator=" || " keys={[
+          { kbd: 'F2', label: 'Save Record' },
+          { kbd: 'F4', label: 'Party' },
+          { kbd: 'F8', label: 'Product' },
+          { kbd: 'F9', label: 'Received Amount' },
+          { kbd: 'Esc', label: 'Clear line' },
+          { kbd: 'Enter', label: 'Next field' },
+        ]} />
       )}
       {tab === 'existing' && !noBranch && <EmployeeGuide mode="existing" />}
       {error && <p className="gv-error">{error}</p>}
@@ -884,7 +940,7 @@ export default function JewelleryOrderPage() {
             <div className="gv-gc-card">
 
             {/* ---------- line entry row: one row ---------- */}
-            <div className="gv-gc-entry-scroll">
+            <div className="gv-gc-entry-scroll" style={{ overflowX: 'auto' }}>
             <div className="gv-gc-entry2"
               onKeyDown={(e) => {
                 if (e.key === 'Escape') { e.preventDefault(); setEntry({ ...EMPTY_ENTRY }); pendingDescription.current = ''; productRef.current?.focus(); }
@@ -932,9 +988,9 @@ export default function JewelleryOrderPage() {
                 <label>Total (Rs)</label>
                 <div className="gv-gc-netfield" aria-label="Total (Rs)">{entryPreview ? fmtRs(entryPreview.totalAmount) : '—'}</div>
               </div>
-              <div className="gv-field" style={{ flex: '0 0 auto', minWidth: 'auto' }}>
+              <div className="gv-field gv-gc-add-field" style={{ flex: '0 0 auto', minWidth: 'auto' }}>
                 <label>&nbsp;</label>
-                <button type="button" data-gv-no-save-confirm="" className="gv-btn-secondary" style={{ width: 'auto' }} onClick={() => addToCart()}>Add</button>
+                <ActionButton action="add" noSaveConfirm onClick={() => addToCart()}>Add</ActionButton>
               </div>
             </div>
             </div>
@@ -947,6 +1003,15 @@ export default function JewelleryOrderPage() {
                 <table className="gv-table">
                   <thead>
                     <tr><th>Product</th><th className="gv-num">Item (g)</th><th className="gv-num">Polish rate</th><th className="gv-num">Labour rate</th><th className="gv-num">Pieces</th><th className="gv-num">Total (Rs)</th><th></th></tr>
+                    <tr className="gv-gc-cart-totals">
+                      <th></th>
+                      <th className="gv-num" aria-label={`Total Item Wt ${fmtGold(totals.itemWeight)} g`}>{fmtGold(totals.itemWeight)} g</th>
+                      <th></th>
+                      <th></th>
+                      <th></th>
+                      <th className="gv-num" aria-label={`Total Bill Rs ${fmtRs(totals.totalBill)}`}>Rs {fmtRs(totals.totalBill)}</th>
+                      <th></th>
+                    </tr>
                   </thead>
                   <tbody>
                     {cart.map((l, i) => {
@@ -961,8 +1026,8 @@ export default function JewelleryOrderPage() {
                           <td className="gv-num">{l.noOfPieces !== '' ? l.noOfPieces : '—'}</td>
                           <td className="gv-num">{p ? fmtRs(p.totalAmount) : '—'}</td>
                           <td style={{ whiteSpace: 'nowrap' }}>
-                            <button type="button" className="gv-btn-secondary" onClick={() => editCartLine(i)}>Edit</button>{' '}
-                            <button type="button" className="gv-btn-secondary" onClick={() => removeCartLine(i)}>Remove</button>
+                            <ActionButton action="edit" noEditFocus onClick={() => editCartLine(i)}>Edit</ActionButton>{' '}
+                            <ActionButton action="delete" onClick={() => requestRemoveCartLine(i)}>Delete</ActionButton>
                           </td>
                         </tr>
                       );
@@ -972,10 +1037,12 @@ export default function JewelleryOrderPage() {
               </div>
             )}
 
-            <div className="gv-gc-totals" style={{ marginTop: '0.5rem', paddingTop: '0.5rem', gap: '0.5rem 1.5rem' }}>
-              <span>Total item: {fmtGold(totals.itemWeight)} g</span>
-              <span>Bill: Rs {fmtRs(totals.totalBill)}</span>
-            </div>
+            {cart.length === 0 && (
+              <div className="gv-gc-totals">
+                <span>Total item: {fmtGold(totals.itemWeight)} g</span>
+                <span>Bill: Rs {fmtRs(totals.totalBill)}</span>
+              </div>
+            )}
             </div>
           </div>
 
@@ -1006,9 +1073,9 @@ export default function JewelleryOrderPage() {
                 <NumericInput kind="amount" label="Other (Rs)" ref={otherRef} value={fOtherAmount} onChange={(e) => setFOtherAmount(e.target.value)}
                   onKeyDown={enterTo(receiveRef)} placeholder="0" />
               </div>
-              <div className="gv-field" style={{ marginBottom: '0.5rem' }}>
-                <label>Received (Rs)</label>
-                <NumericInput kind="amount" label="Received (Rs)" ref={receiveRef} value={fReceiveAmount} onChange={(e) => setFReceiveAmount(e.target.value)}
+              <div className="gv-field gv-gc-paid-row" style={{ marginBottom: '0.5rem', gridColumn: '1 / -1' }}>
+                <label>Received Amount (Rs)</label>
+                <NumericInput kind="amount" label="Received Amount (Rs)" aria-label="Received Amount (Rs)" ref={receiveRef} value={fReceiveAmount} onChange={(e) => setFReceiveAmount(e.target.value)}
                   onKeyDown={enterTo(commentsRef)} placeholder="0" />
               </div>
               <div className="gv-field" style={{ marginBottom: '0.5rem' }}>
@@ -1058,6 +1125,46 @@ export default function JewelleryOrderPage() {
         </div>
       </div>
       )}
+
+      {/* ---------- cart-line delete guard (owner, 17 Dec 2026) ---------- */}
+      {cartDelete && cart[cartDelete.index] && (() => {
+        const l = cart[cartDelete.index];
+        const prod = productById.get(l.productId);
+        const p = cartPreviews[cartDelete.index];
+        const lineText = <><strong>{prod?.name ?? l.productId}</strong> — Item <strong>{fmtGold(l.itemWeight)} g</strong>{p ? <>, Total <strong>Rs {fmtRs(p.totalAmount)}</strong></> : null}</>;
+        return (
+          <ConfirmDialog
+            title={cartDelete.puzzle ? 'Saved line — solve to delete' : 'Delete this order line?'}
+            onCancel={() => { setCartDelete(null); setPuzzleAnswer(''); setPuzzleError(''); }}
+          >
+            {cartDelete.puzzle ? (
+              <>
+                <p style={{ margin: '0 0 0.7rem' }}>This line is from the saved record: {lineText}. Solve the maths puzzle to delete it from the cart.</p>
+                <div className="gv-field" style={{ marginBottom: '0.5rem' }}>
+                  <label htmlFor="gv-jo-puzzle">What is {cartDelete.puzzle.a} {cartDelete.puzzle.op} {cartDelete.puzzle.b}?</label>
+                  <input
+                    id="gv-jo-puzzle"
+                    aria-label="Maths puzzle answer"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    value={puzzleAnswer}
+                    onChange={(e) => { setPuzzleAnswer(e.target.value); setPuzzleError(''); }}
+                    onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); confirmRemoveCartLine(); } }}
+                    placeholder="Answer"
+                  />
+                </div>
+                {puzzleError && <p className="gv-error" role="alert" style={{ margin: '0 0 0.5rem' }}>{puzzleError}</p>}
+              </>
+            ) : (
+              <p style={{ margin: '0 0 0.9rem' }}>Delete {lineText} from the cart? This record is not saved yet.</p>
+            )}
+            <div className="gv-dialog-actions">
+              <ActionButton action="cancel" onClick={() => { setCartDelete(null); setPuzzleAnswer(''); setPuzzleError(''); }}>Cancel</ActionButton>
+              <ActionButton action="delete" onClick={confirmRemoveCartLine}>Delete</ActionButton>
+            </div>
+          </ConfirmDialog>
+        );
+      })()}
 
       {/* ================= EXISTING TAB ================= */}
       <div style={{ display: tab === 'existing' && !noBranch ? undefined : 'none' }}>

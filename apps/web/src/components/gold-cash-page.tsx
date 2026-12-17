@@ -7,7 +7,7 @@ import { adoptVisitFromQuery } from '@/components/visit-bar';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { ListExportButtons } from '@/components/list-export-buttons';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
-import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
+import { ShortcutStrip } from '@/components/shortcut-strip';
 import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
 import {
   ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsDialog,
@@ -172,6 +172,9 @@ export function GoldCashPage({ kind }: { kind: GoldCashKind }) {
   const isReceive = kind === 'receive';
   const pageKey = `gold_cash.${kind}`;
   const kindName = isReceive ? 'Receive' : 'Payment';
+  // Settlement naming follows the direction (Gold Cast standard):
+  // Receive -> Received Amount/Gold, Payment -> Paid Amount/Gold.
+  const dirWord = isReceive ? 'Received' : 'Paid';
   const kindPlural = isReceive ? 'Receives' : 'Payments';
   const [branches, setBranches] = useState<Branch[]>([]);
   const [parties, setParties] = useState<PartyOpt[]>([]);
@@ -287,6 +290,21 @@ export function GoldCashPage({ kind }: { kind: GoldCashKind }) {
     return { oldGold, oldAmount, ...d, newGold: oldGold + d.dGold, newAmount: oldAmount + d.dAmount };
   }, [selectedParty, partyBalance, fKind, fGold1, fAmount1, fGold2, fAmount2, fConvType, fGoldConvert, fAmountConvert]);
 
+  // Compact Balance / Expected panel (Gold Cast standard): always
+  // visible above the settlement legs, zeros with no party selected;
+  // Expected is the previewed post-posting balance.
+  const balanceView = {
+    curGold: selectedParty && partyBalance ? Number(partyBalance.gold_balance) : 0,
+    curAmount: selectedParty && partyBalance ? Number(partyBalance.amount_balance) : 0,
+    updGold: preview ? preview.newGold : (selectedParty && partyBalance ? Number(partyBalance.gold_balance) : 0),
+    updAmount: preview ? preview.newAmount : (selectedParty && partyBalance ? Number(partyBalance.amount_balance) : 0),
+  };
+  function balanceColor(v: number): string {
+    if (v > 0) return 'var(--gv-danger)';
+    if (v < 0) return 'var(--gv-ok)';
+    return 'var(--gv-ink)';
+  }
+
   function resetForm() {
     setEditingId(null); setEditBranchId('');
     setFPartyId(''); setFDate(today());
@@ -347,7 +365,7 @@ export function GoldCashPage({ kind }: { kind: GoldCashKind }) {
     for (const [k, v] of Object.entries(nums)) {
       if (v !== null && Number.isNaN(v)) { fail(`The ${k} value is not a number.`); return null; }
     }
-    for (const [label, v] of [['Gold — leg 1', nums.gold1], ['Cash — leg 1', nums.amount1], ['Gold — leg 2', nums.gold2], ['Cash — leg 2', nums.amount2]] as const) {
+    for (const [label, v] of [[`${dirWord} Gold — leg 1`, nums.gold1], [`${dirWord} Amount — leg 1`, nums.amount1], [`${dirWord} Gold — leg 2`, nums.gold2], [`${dirWord} Amount — leg 2`, nums.amount2]] as const) {
       if (v !== null && v < 0) { fail(`The ${label} value cannot be negative.`); return null; }
     }
     const legGold = (nums.gold1 ?? 0) + (nums.gold2 ?? 0);
@@ -509,6 +527,7 @@ export function GoldCashPage({ kind }: { kind: GoldCashKind }) {
   const goldConvertRef = useRef<HTMLInputElement>(null);
   const amountConvertRef = useRef<HTMLInputElement>(null);
   const narrationRef = useRef<HTMLInputElement>(null);
+  const saveRef = useRef<HTMLButtonElement>(null);
 
   function enterTo(next: React.RefObject<HTMLElement | null>) {
     return (e: React.KeyboardEvent) => {
@@ -516,10 +535,16 @@ export function GoldCashPage({ kind }: { kind: GoldCashKind }) {
     };
   }
 
+  // Gold Cast shortcut scheme: F2 Save Record, F4 Party, F8 first
+  // entry field (the leg-1 gold field), F9 the leg-1 amount field,
+  // Enter Next field (field chains). Header-only form — no line
+  // entry, so no Esc key is printed or bound.
   usePageShortcuts({
     onSave: tab === 'create' ? () => formRef.current?.requestSubmit() : undefined,
     saveEnabled: !busy,
-    onF8: tab === 'create' ? () => { partyRef.current?.focus(); } : undefined,
+    onF4: tab === 'create' ? () => { partyRef.current?.focus(); partyRef.current?.select(); } : undefined,
+    onF8: tab === 'create' ? () => { gold1Ref.current?.focus(); gold1Ref.current?.select(); } : undefined,
+    onF9: tab === 'create' ? () => { amount1Ref.current?.focus(); amount1Ref.current?.select(); } : undefined,
   });
 
   function changeTab(next: RecordTabKey) {
@@ -546,6 +571,15 @@ export function GoldCashPage({ kind }: { kind: GoldCashKind }) {
         active={tab}
         onChange={changeTab}
       />
+      {tab === 'create' && (
+        <ShortcutStrip bold separator=" || " keys={[
+          { kbd: 'F2', label: 'Save Record' },
+          { kbd: 'F4', label: 'Party' },
+          { kbd: 'F8', label: `${dirWord} Gold` },
+          { kbd: 'F9', label: `${dirWord} Amount` },
+          { kbd: 'Enter', label: 'Next field' },
+        ]} />
+      )}
       {tab === 'existing' && <EmployeeGuide mode="existing" />}
 
       {/* ================= CREATE TAB ================= */}
@@ -553,7 +587,6 @@ export function GoldCashPage({ kind }: { kind: GoldCashKind }) {
       {/* ---------- create / edit panel ---------- */}
         <form ref={formRef} onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
           <h3 className="gv-visually-hidden">{editingId ? `Edit draft — ${KIND_LABEL[fKind]}` : `New Gold/Cash ${kindName}`}</h3>
-          <ShortcutStrip keys={entryStripKeys({ saveLabel: 'Save', f8Label: 'First field', enterLabel: 'Next field', escLabel: null })} />
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field">
               <label>Party</label>
@@ -568,11 +601,6 @@ export function GoldCashPage({ kind }: { kind: GoldCashKind }) {
                   onInvalidChange={markPickerInvalid('form:party')}
                 />
               </div>
-              {selectedParty && partyBalance && (
-                <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
-                  Current balance — Gold: {fmtGold(partyBalance.gold_balance)} g · Cash: Rs {fmtRs(partyBalance.amount_balance)}
-                </span>
-              )}
             </div>
             <div className="gv-field">
               <label>Date</label>
@@ -604,25 +632,30 @@ export function GoldCashPage({ kind }: { kind: GoldCashKind }) {
             </div>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
-            <div className="gv-field">
-              <label>Gold — leg 1 (g)</label>
-              <NumericInput kind="gold" label="Gold — leg 1 (g)" ref={gold1Ref} value={fGold1} onChange={(e) => setFGold1(e.target.value)} placeholder="0.000"
+          <div className="gv-gc-balcompact" aria-live="polite">
+            <div><strong>Balance</strong><span style={{ color: balanceColor(balanceView.curGold) }}>{fmtGold(balanceView.curGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(balanceView.curAmount) }}>{fmtRs(balanceView.curAmount)} PKR</span></div>
+            <div><strong>Expected</strong><span style={{ color: balanceColor(balanceView.updGold) }}>{fmtGold(balanceView.updGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(balanceView.updAmount) }}>{fmtRs(balanceView.updAmount)} PKR</span></div>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(19rem, 100%), 1fr))', gap: '0 1rem' }}>
+            <div className="gv-field gv-gc-paid-row">
+              <label style={{ flex: '0 0 10.75rem' }}>{dirWord} Gold (g) — leg 1</label>
+              <NumericInput kind="gold" label={`${dirWord} Gold (g) — leg 1`} aria-label={`${dirWord} Gold (g) — leg 1`} ref={gold1Ref} value={fGold1} onChange={(e) => setFGold1(e.target.value)} placeholder="0.000"
                 onKeyDown={enterTo(amount1Ref)} />
             </div>
-            <div className="gv-field">
-              <label>Cash — leg 1 (Rs)</label>
-              <NumericInput kind="amount" label="Cash — leg 1 (Rs)" ref={amount1Ref} data-hotkey="received" value={fAmount1} onChange={(e) => setFAmount1(e.target.value)} placeholder="0"
+            <div className="gv-field gv-gc-paid-row">
+              <label style={{ flex: '0 0 10.75rem' }}>{dirWord} Amount (Rs) — leg 1</label>
+              <NumericInput kind="amount" label={`${dirWord} Amount (Rs) — leg 1`} aria-label={`${dirWord} Amount (Rs) — leg 1`} ref={amount1Ref} data-hotkey="received" value={fAmount1} onChange={(e) => setFAmount1(e.target.value)} placeholder="0"
                 onKeyDown={enterTo(gold2Ref)} />
             </div>
-            <div className="gv-field">
-              <label>Gold — leg 2 (g)</label>
-              <NumericInput kind="gold" label="Gold — leg 2 (g)" ref={gold2Ref} value={fGold2} onChange={(e) => setFGold2(e.target.value)} placeholder="0.000"
+            <div className="gv-field gv-gc-paid-row">
+              <label style={{ flex: '0 0 10.75rem' }}>{dirWord} Gold (g) — leg 2</label>
+              <NumericInput kind="gold" label={`${dirWord} Gold (g) — leg 2`} aria-label={`${dirWord} Gold (g) — leg 2`} ref={gold2Ref} value={fGold2} onChange={(e) => setFGold2(e.target.value)} placeholder="0.000"
                 onKeyDown={enterTo(amount2Ref)} />
             </div>
-            <div className="gv-field">
-              <label>Cash — leg 2 (Rs)</label>
-              <NumericInput kind="amount" label="Cash — leg 2 (Rs)" ref={amount2Ref} value={fAmount2} onChange={(e) => setFAmount2(e.target.value)} placeholder="0"
+            <div className="gv-field gv-gc-paid-row">
+              <label style={{ flex: '0 0 10.75rem' }}>{dirWord} Amount (Rs) — leg 2</label>
+              <NumericInput kind="amount" label={`${dirWord} Amount (Rs) — leg 2`} aria-label={`${dirWord} Amount (Rs) — leg 2`} ref={amount2Ref} value={fAmount2} onChange={(e) => setFAmount2(e.target.value)} placeholder="0"
                 onKeyDown={enterTo(convRef)} />
             </div>
           </div>
@@ -639,14 +672,14 @@ export function GoldCashPage({ kind }: { kind: GoldCashKind }) {
             </div>
             {fConvType !== 1 && (
               <>
-                <div className="gv-field">
+                <div className="gv-field gv-gc-paid-row">
                   <label>Gold converted (g)</label>
-                  <NumericInput kind="gold" label="Gold converted (g)" ref={goldConvertRef} value={fGoldConvert} onChange={(e) => setFGoldConvert(e.target.value)} placeholder="0.000"
+                  <NumericInput kind="gold" label="Gold converted (g)" aria-label="Gold converted (g)" ref={goldConvertRef} value={fGoldConvert} onChange={(e) => setFGoldConvert(e.target.value)} placeholder="0.000"
                     onKeyDown={enterTo(amountConvertRef)} />
                 </div>
-                <div className="gv-field">
+                <div className="gv-field gv-gc-paid-row">
                   <label>Amount converted (Rs)</label>
-                  <NumericInput kind="amount" label="Amount converted (Rs)" ref={amountConvertRef} value={fAmountConvert} onChange={(e) => setFAmountConvert(e.target.value)} placeholder="0"
+                  <NumericInput kind="amount" label="Amount converted (Rs)" aria-label="Amount converted (Rs)" ref={amountConvertRef} value={fAmountConvert} onChange={(e) => setFAmountConvert(e.target.value)} placeholder="0"
                     onKeyDown={enterTo(narrationRef)} />
                   {(parseNum(fGoldConvert) ?? 0) > 0 && (parseNum(fAmountConvert) ?? 0) > 0 && (
                     <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
@@ -658,20 +691,13 @@ export function GoldCashPage({ kind }: { kind: GoldCashKind }) {
             )}
             <div className="gv-field">
               <label>Narration</label>
-              <input ref={narrationRef} value={fNarration} onChange={(e) => setFNarration(e.target.value)} placeholder="Optional note on this document" />
+              <input ref={narrationRef} value={fNarration} onChange={(e) => setFNarration(e.target.value)} placeholder="Optional note on this document"
+                onKeyDown={enterTo(saveRef)} />
             </div>
           </div>
 
-          {preview && selectedParty && partyBalance && (
-            <p style={{ borderLeft: '0.25rem solid var(--gv-accent)', padding: '0.5rem 0.75rem', background: 'var(--gv-bg)' }}>
-              <strong>Preview — effect on {selectedParty.name}&apos;s balance if posted:</strong>{' '}
-              Gold {fmtGold(preview.oldGold)} g → {fmtGold(preview.newGold)} g ({preview.dGold >= 0 ? '+' : ''}{fmtGold(preview.dGold)} g) ·{' '}
-              Cash Rs {fmtRs(preview.oldAmount)} → Rs {fmtRs(preview.newAmount)} ({preview.dAmount >= 0 ? '+' : ''}Rs {fmtRs(preview.dAmount)}).
-            </p>
-          )}
-
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.5rem' }}>
-            <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
+            <button ref={saveRef} className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
               {busy ? <><VaultWheel size="sm" /> Saving…</> : editingId ? 'Save changes' : 'Create draft'}
             </button>
             <button type="button" className="gv-btn-secondary" onClick={() => { resetForm(); setTab('existing'); }}>Cancel</button>

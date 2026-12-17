@@ -3,6 +3,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { api } from '@/lib/api';
 import { focusField, formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
 import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
+import { ShortcutStrip } from '@/components/shortcut-strip';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { ListExportButtons } from '@/components/list-export-buttons';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
@@ -286,9 +287,28 @@ function StatusBadge({ doc }: { doc: DocRow }) {
   );
 }
 
+interface MathsPuzzle { a: number; b: number; op: '+' | '−' | '×'; answer: number }
+function newMathsPuzzle(): MathsPuzzle {
+  const ops = ['+', '−', '×'] as const;
+  const op = ops[Math.floor(Math.random() * ops.length)];
+  if (op === '×') {
+    const a = 3 + Math.floor(Math.random() * 10);
+    const b = 3 + Math.floor(Math.random() * 7);
+    return { a, b, op, answer: a * b };
+  }
+  const a = 12 + Math.floor(Math.random() * 78);
+  const b = 7 + Math.floor(Math.random() * (op === '−' ? a - 6 : 78));
+  return { a, b, op, answer: op === '+' ? a + b : a - b };
+}
+
 /* --------------------------- Opening Balances ---------------------------- */
 
-interface EditBalLine { key: number; partyId: string; gold: string; amount: string }
+interface EditBalLine {
+  key: number; partyId: string; gold: string; amount: string;
+  /** Saved-record line (Edit): delete needs the maths puzzle; a line
+   *  added in this unsaved session needs a plain confirm. */
+  saved?: boolean;
+}
 
 function BalanceSection(props: SectionShared & {
   docs: DocRow[];
@@ -301,6 +321,9 @@ function BalanceSection(props: SectionShared & {
   const { markPickerInvalid, pickerErrorKeys } = usePickerInvalid();
   const keyRef = useRef(0);
   const dateRef = useRef<HTMLInputElement | null>(null);
+  const firstPartyRef = useRef<HTMLInputElement | null>(null);
+  const firstGoldRef = useRef<HTMLInputElement | null>(null);
+  const firstAmountRef = useRef<HTMLInputElement | null>(null);
   const nextKey = () => ++keyRef.current;
   const blankLine = (): EditBalLine => ({ key: nextKey(), partyId: '', gold: '', amount: '' });
 
@@ -369,7 +392,7 @@ function BalanceSection(props: SectionShared & {
       setIsAdjustment(detail.is_adjustment);
       setAdjustmentReason(detail.adjustment_reason ?? '');
       setLines(detail.lines.length > 0
-        ? detail.lines.map((l) => ({ key: nextKey(), partyId: l.party_id, gold: String(l.gold), amount: String(l.amount) }))
+        ? detail.lines.map((l) => ({ key: nextKey(), partyId: l.party_id, gold: String(l.gold), amount: String(l.amount), saved: true }))
         : [blankLine()]);
       setZeroConfirmed(false);
       setView(null);
@@ -413,7 +436,7 @@ function BalanceSection(props: SectionShared & {
     }
     if (out.length === 0) { props.fail('Add at least one complete line before saving the draft.'); return null; }
     if (zeroLines.length > 0 && !zeroConfirmed) {
-      props.fail('Some lines have both gold and amount at zero. Remove them, or tick "These zero lines are genuine" below the line editor.');
+      props.fail('Some lines have both gold and amount at zero. Delete them, or tick "These zero lines are genuine" below the line editor.');
       return null;
     }
     return out;
@@ -494,17 +517,54 @@ function BalanceSection(props: SectionShared & {
 
   function closePanel() { resetForm(); setTab('existing'); }
 
-  // REQ-139: while this section's Create tab shows, F2 saves the draft
-  // (the same saveDraft the submit button runs), F8 focuses its first
-  // field, Esc cancels back to Existing without saving. On Existing, Esc closes
-  // the post-confirm / view / delete prompts instead. (F2 on the
-  // post-confirm panel stays with the shell's data-hotkey="post" click.)
+  const [lineDelete, setLineDelete] = useState<{ key: number; puzzle: MathsPuzzle | null } | null>(null);
+  const [puzzleAnswer, setPuzzleAnswer] = useState('');
+  const [puzzleError, setPuzzleError] = useState('');
+  function requestDeleteLine(line: EditBalLine) {
+    setPuzzleAnswer(''); setPuzzleError('');
+    setLineDelete({ key: line.key, puzzle: line.saved ? newMathsPuzzle() : null });
+  }
+  function confirmDeleteLine() {
+    if (!lineDelete) return;
+    if (lineDelete.puzzle) {
+      const given = Number(puzzleAnswer.trim());
+      if (puzzleAnswer.trim() === '' || !Number.isInteger(given) || given !== lineDelete.puzzle.answer) {
+        setPuzzleError('Wrong answer — line not deleted. Solve the new puzzle.');
+        setPuzzleAnswer('');
+        setLineDelete({ ...lineDelete, puzzle: newMathsPuzzle() });
+        return;
+      }
+    }
+    setLines((rows) => {
+      const next = rows.filter((r) => r.key !== lineDelete.key);
+      return next.length > 0 ? next : [blankLine()];
+    });
+    setLineDelete(null); setPuzzleAnswer(''); setPuzzleError('');
+  }
+  function focusLineParty(key: number) {
+    const input = document.querySelector<HTMLInputElement>(`tr[data-gv-line="${key}"] input`);
+    input?.focus(); input?.select();
+  }
+  // Esc clears the line holding focus (else the first line).
+  function clearFocusedLine() {
+    const row = (document.activeElement as HTMLElement | null)?.closest?.('tr[data-gv-line]') as HTMLElement | null;
+    const target = lines.find((l) => l.key === Number(row?.dataset.gvLine)) ?? lines[0];
+    if (!target) return;
+    setLines((rows) => rows.map((r) => (r.key === target.key ? { ...r, partyId: '', gold: '', amount: '' } : r)));
+    setTimeout(() => focusLineParty(target.key), 0);
+  }
+
+  // Gold Cast scheme on Create: F2 Save Record, F4 Party, F8 Gold,
+  // F9 Amount, Esc Clear line, Enter Next field (formEnterChain).
+  // On Existing, Esc closes the post-confirm / view / delete prompts.
   usePageShortcuts({
     onSave: panelOpen ? () => { void saveDraft({ preventDefault: () => {} } as React.FormEvent); } : undefined,
     saveEnabled: !busy,
-    onF8: panelOpen ? () => focusField(dateRef) : undefined,
+    onF4: panelOpen ? () => { firstPartyRef.current?.focus(); firstPartyRef.current?.select(); } : undefined,
+    onF8: panelOpen ? () => { firstGoldRef.current?.focus(); firstGoldRef.current?.select(); } : undefined,
+    onF9: panelOpen ? () => { firstAmountRef.current?.focus(); firstAmountRef.current?.select(); } : undefined,
     onEsc: panelOpen
-      ? closePanel
+      ? clearFocusedLine
       : confirm
         ? () => setConfirm(null)
         : view
@@ -628,7 +688,18 @@ function BalanceSection(props: SectionShared & {
         }}
       />
       )}
-      <EmployeeGuide mode={effectiveTab === 'create' ? 'create' : 'existing'} />
+      {effectiveTab === 'create' ? (
+        <ShortcutStrip bold separator=" || " keys={[
+          { kbd: 'F2', label: 'Save Record' },
+          { kbd: 'F4', label: 'Party' },
+          { kbd: 'F8', label: 'Gold' },
+          { kbd: 'F9', label: 'Amount' },
+          { kbd: 'Esc', label: 'Clear line' },
+          { kbd: 'Enter', label: 'Next field' },
+        ]} />
+      ) : (
+        <EmployeeGuide mode="existing" />
+      )}
 
       {effectiveTab === 'create' && (
             <form onSubmit={saveDraft} onKeyDown={formEnterChain} data-enter-chain style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginBottom: '1rem' }}>
@@ -673,16 +744,24 @@ function BalanceSection(props: SectionShared & {
               <div style={{ overflowX: 'auto' }}>
                 <div className="gv-table-wrap">
                 <table className="gv-table">
-                  <thead><tr><th>Party</th><th className="gv-num">Gold (g)</th><th className="gv-num">Amount (Rs)</th><th></th></tr></thead>
+                  <thead>
+                    <tr><th>Party</th><th className="gv-num">Gold (g)</th><th className="gv-num">Amount (Rs)</th><th></th></tr>
+                    <tr className="gv-gc-cart-totals">
+                      <th aria-label={`${complete.length} line(s)`}>{complete.length} line{complete.length === 1 ? '' : 's'}</th>
+                      <th className="gv-num" aria-label={`Total Gold ${fmtGold(totals.gold)} g`}>{fmtGold(totals.gold)} g</th>
+                      <th className="gv-num" aria-label={`Total Amount ${fmtRs(totals.amount)} PKR`}>{fmtRs(totals.amount)} PKR</th>
+                      <th></th>
+                    </tr>
+                  </thead>
                   <tbody>
                     {lines.map((l, i) => {
                       const p = parsed[i];
                       const isZero = !!l.partyId && (p.goldN ?? 0) === 0 && (p.amountN ?? 0) === 0;
                       const isDup = !!l.partyId && dupParties.has(l.partyId);
                       return (
-                        <tr key={l.key}>
+                        <tr key={l.key} data-gv-line={l.key}>
                           <td style={{ minWidth: '14rem' }}>
-                            <div className="gv-field" style={{ marginBottom: 0 }}>
+                            <div className="gv-field" style={{ marginBottom: 0 }} ref={i === 0 ? (el) => { firstPartyRef.current = el?.querySelector('input') ?? null; } : undefined}>
                               <SearchSelect
                                 ariaLabel="Party"
                                 placeholder="Select party…"
@@ -694,28 +773,27 @@ function BalanceSection(props: SectionShared & {
                               />
                             </div>
                             {isDup && <div className="gv-error" style={{ margin: '0.25rem 0 0' }}>Same party twice — the lines will be added together.</div>}
-                            {isZero && <div className="gv-error" style={{ margin: '0.25rem 0 0' }}>Both values are zero — remove this line or confirm it below.</div>}
+                            {isZero && <div className="gv-error" style={{ margin: '0.25rem 0 0' }}>Both values are zero — delete this line or confirm it below.</div>}
                           </td>
-                          <td><NumericInput kind="signedGold" label="Opening gold (g)" value={l.gold} onChange={(e) => setLines((ls) => ls.map((x) => x.key === l.key ? { ...x, gold: e.target.value } : x))} style={{ ...cellInputStyle, textAlign: 'right' }} placeholder="0.000" /></td>
-                          <td><NumericInput kind="signedAmount" label="Opening amount (Rs)" value={l.amount} onChange={(e) => setLines((ls) => ls.map((x) => x.key === l.key ? { ...x, amount: e.target.value } : x))} style={{ ...cellInputStyle, textAlign: 'right' }} placeholder="0" /></td>
-                          <td><button type="button" className="gv-btn-secondary" onClick={() => setLines((ls) => ls.length > 1 ? ls.filter((x) => x.key !== l.key) : ls)}>Remove</button></td>
+                          <td><NumericInput kind="signedGold" label="Opening gold (g)" aria-label="Opening gold (g)" ref={i === 0 ? firstGoldRef : undefined} value={l.gold} onChange={(e) => setLines((ls) => ls.map((x) => x.key === l.key ? { ...x, gold: e.target.value } : x))} style={{ ...cellInputStyle, textAlign: 'right' }} placeholder="0.000" /></td>
+                          <td><NumericInput kind="signedAmount" label="Opening amount (Rs)" aria-label="Opening amount (Rs)" ref={i === 0 ? firstAmountRef : undefined} value={l.amount} onChange={(e) => setLines((ls) => ls.map((x) => x.key === l.key ? { ...x, amount: e.target.value } : x))} style={{ ...cellInputStyle, textAlign: 'right' }} placeholder="0" /></td>
+                          <td style={{ whiteSpace: 'nowrap' }}>
+                            <ActionButton action="edit" noEditFocus onClick={() => focusLineParty(l.key)}>Edit</ActionButton>{' '}
+                            <ActionButton action="delete" onClick={() => requestDeleteLine(l)}>Delete</ActionButton>
+                          </td>
                         </tr>
                       );
                     })}
                   </tbody>
-                  <tfoot>
-                    <tr>
-                      <td><strong>Totals ({complete.length} line{complete.length === 1 ? '' : 's'})</strong></td>
-                      <td className="gv-num"><strong>{fmtGold(totals.gold)}</strong></td>
-                      <td className="gv-num"><strong>{fmtRs(totals.amount)}</strong></td>
-                      <td></td>
-                    </tr>
-                  </tfoot>
                 </table>
                 </div>
               </div>
               <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap', marginTop: '0.75rem' }}>
-                <button type="button" className="gv-btn-secondary" onClick={() => setLines((ls) => [...ls, blankLine()])}>Add row</button>
+                <ActionButton action="add" noSaveConfirm onClick={() => {
+                  const line = blankLine();
+                  setLines((ls) => [...ls, line]);
+                  setTimeout(() => focusLineParty(line.key), 0);
+                }}>Add</ActionButton>
                 {zeroLines.length > 0 && (
                   <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
                     <input type="checkbox" checked={zeroConfirmed} onChange={(e) => setZeroConfirmed(e.target.checked)} /> These zero lines are genuine — keep them
@@ -730,6 +808,39 @@ function BalanceSection(props: SectionShared & {
               </div>
             </form>
       )}
+
+      {lineDelete && (() => {
+        const l = lines.find((x) => x.key === lineDelete.key);
+        if (!l) return null;
+        const lineText = <><strong>{l.partyId ? partyName(l.partyId) : 'blank line'}</strong>{l.gold ? <>, Gold <strong>{fmtGold(l.gold)} g</strong></> : null}{l.amount ? <>, Amount <strong>{fmtRs(l.amount)} PKR</strong></> : null}</>;
+        return (
+          <ConfirmDialog
+            title={lineDelete.puzzle ? 'Saved line — solve to delete' : 'Delete this line?'}
+            onCancel={() => { setLineDelete(null); setPuzzleAnswer(''); setPuzzleError(''); }}
+          >
+            {lineDelete.puzzle ? (
+              <>
+                <p style={{ margin: '0 0 0.7rem' }}>This line is from the saved record: {lineText}. Solve the maths puzzle to delete it.</p>
+                <div className="gv-field" style={{ marginBottom: '0.5rem' }}>
+                  <label htmlFor="gv-ob-puzzle">What is {lineDelete.puzzle.a} {lineDelete.puzzle.op} {lineDelete.puzzle.b}?</label>
+                  <input id="gv-ob-puzzle" aria-label="Maths puzzle answer" inputMode="numeric" autoComplete="off"
+                    value={puzzleAnswer}
+                    onChange={(e) => { setPuzzleAnswer(e.target.value); setPuzzleError(''); }}
+                    onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); confirmDeleteLine(); } }}
+                    placeholder="Answer" />
+                </div>
+                {puzzleError && <p className="gv-error" role="alert" style={{ margin: '0 0 0.5rem' }}>{puzzleError}</p>}
+              </>
+            ) : (
+              <p style={{ margin: '0 0 0.9rem' }}>Delete {lineText}? This record is not saved yet.</p>
+            )}
+            <div className="gv-dialog-actions">
+              <ActionButton action="cancel" onClick={() => { setLineDelete(null); setPuzzleAnswer(''); setPuzzleError(''); }}>Cancel</ActionButton>
+              <ActionButton action="delete" onClick={confirmDeleteLine}>Delete</ActionButton>
+            </div>
+          </ConfirmDialog>
+        );
+      })()}
 
       {effectiveTab === 'existing' && (
         <>
@@ -892,7 +1003,12 @@ function BalanceSection(props: SectionShared & {
 
 /* ---------------------------- Opening Stock ------------------------------ */
 
-interface EditStockLine { key: number; productId: string; qty: string; weight: string }
+interface EditStockLine {
+  key: number; productId: string; qty: string; weight: string;
+  /** Saved-record line (Edit): delete needs the maths puzzle; a line
+   *  added in this unsaved session needs a plain confirm. */
+  saved?: boolean;
+}
 
 function StockSection(props: SectionShared & {
   docs: DocRow[];
@@ -905,6 +1021,7 @@ function StockSection(props: SectionShared & {
   const { markPickerInvalid, pickerErrorKeys } = usePickerInvalid();
   const keyRef = useRef(0);
   const dateRef = useRef<HTMLInputElement | null>(null);
+  const firstProductRef = useRef<HTMLInputElement | null>(null);
   const nextKey = () => ++keyRef.current;
   const blankLine = (): EditStockLine => ({ key: nextKey(), productId: '', qty: '', weight: '' });
 
@@ -973,7 +1090,7 @@ function StockSection(props: SectionShared & {
       setIsAdjustment(detail.is_adjustment);
       setAdjustmentReason(detail.adjustment_reason ?? '');
       setLines(detail.lines.length > 0
-        ? detail.lines.map((l) => ({ key: nextKey(), productId: l.product_id, qty: String(l.qty), weight: String(l.weight) }))
+        ? detail.lines.map((l) => ({ key: nextKey(), productId: l.product_id, qty: String(l.qty), weight: String(l.weight), saved: true }))
         : [blankLine()]);
       setZeroConfirmed(false);
       setView(null);
@@ -1020,7 +1137,7 @@ function StockSection(props: SectionShared & {
     }
     if (out.length === 0) { props.fail('Add at least one complete line before saving the draft.'); return null; }
     if (zeroLines.length > 0 && !zeroConfirmed) {
-      props.fail('Some lines have both quantity and weight at zero. Remove them, or tick "These zero lines are genuine" below the line editor.');
+      props.fail('Some lines have both quantity and weight at zero. Delete them, or tick "These zero lines are genuine" below the line editor.');
       return null;
     }
     return out;
@@ -1101,17 +1218,53 @@ function StockSection(props: SectionShared & {
 
   function closePanel() { resetForm(); setTab('existing'); }
 
-  // REQ-139: while this section's Create tab shows, F2 saves the draft
-  // (the same saveDraft the submit button runs), F8 focuses its first
-  // field, Esc cancels back to Existing without saving. On Existing, Esc closes
-  // the post-confirm / view / delete prompts instead. (F2 on the
-  // post-confirm panel stays with the shell's data-hotkey="post" click.)
+  const [lineDelete, setLineDelete] = useState<{ key: number; puzzle: MathsPuzzle | null } | null>(null);
+  const [puzzleAnswer, setPuzzleAnswer] = useState('');
+  const [puzzleError, setPuzzleError] = useState('');
+  function requestDeleteLine(line: EditStockLine) {
+    setPuzzleAnswer(''); setPuzzleError('');
+    setLineDelete({ key: line.key, puzzle: line.saved ? newMathsPuzzle() : null });
+  }
+  function confirmDeleteLine() {
+    if (!lineDelete) return;
+    if (lineDelete.puzzle) {
+      const given = Number(puzzleAnswer.trim());
+      if (puzzleAnswer.trim() === '' || !Number.isInteger(given) || given !== lineDelete.puzzle.answer) {
+        setPuzzleError('Wrong answer — line not deleted. Solve the new puzzle.');
+        setPuzzleAnswer('');
+        setLineDelete({ ...lineDelete, puzzle: newMathsPuzzle() });
+        return;
+      }
+    }
+    setLines((rows) => {
+      const next = rows.filter((r) => r.key !== lineDelete.key);
+      return next.length > 0 ? next : [blankLine()];
+    });
+    setLineDelete(null); setPuzzleAnswer(''); setPuzzleError('');
+  }
+  function focusLineProduct(key: number) {
+    const input = document.querySelector<HTMLInputElement>(`tr[data-gv-line="${key}"] input`);
+    input?.focus(); input?.select();
+  }
+  // Esc clears the line holding focus (else the first line).
+  function clearFocusedLine() {
+    const row = (document.activeElement as HTMLElement | null)?.closest?.('tr[data-gv-line]') as HTMLElement | null;
+    const target = lines.find((l) => l.key === Number(row?.dataset.gvLine)) ?? lines[0];
+    if (!target) return;
+    setLines((rows) => rows.map((r) => (r.key === target.key ? { ...r, productId: '', qty: '', weight: '' } : r)));
+    setTimeout(() => focusLineProduct(target.key), 0);
+  }
+
+  // Gold Cast scheme on Create: F2 Save Record, F4 As-of date,
+  // F8 Product, Esc Clear line, Enter Next field (formEnterChain).
+  // No party/Paid Amount here. On Existing, Esc closes prompts.
   usePageShortcuts({
     onSave: panelOpen ? () => { void saveDraft({ preventDefault: () => {} } as React.FormEvent); } : undefined,
     saveEnabled: !busy,
-    onF8: panelOpen ? () => focusField(dateRef) : undefined,
+    onF4: panelOpen ? () => focusField(dateRef) : undefined,
+    onF8: panelOpen ? () => { firstProductRef.current?.focus(); firstProductRef.current?.select(); } : undefined,
     onEsc: panelOpen
-      ? closePanel
+      ? clearFocusedLine
       : confirm
         ? () => setConfirm(null)
         : view
@@ -1234,7 +1387,17 @@ function StockSection(props: SectionShared & {
         }}
       />
       )}
-      <EmployeeGuide mode={effectiveTab === 'create' ? 'create' : 'existing'} />
+      {effectiveTab === 'create' ? (
+        <ShortcutStrip bold separator=" || " keys={[
+          { kbd: 'F2', label: 'Save Record' },
+          { kbd: 'F4', label: 'As-of date' },
+          { kbd: 'F8', label: 'Product' },
+          { kbd: 'Esc', label: 'Clear line' },
+          { kbd: 'Enter', label: 'Next field' },
+        ]} />
+      ) : (
+        <EmployeeGuide mode="existing" />
+      )}
 
       {effectiveTab === 'create' && (
             <form onSubmit={saveDraft} onKeyDown={formEnterChain} data-enter-chain style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginBottom: '1rem' }}>
@@ -1279,16 +1442,24 @@ function StockSection(props: SectionShared & {
               <div style={{ overflowX: 'auto' }}>
                 <div className="gv-table-wrap">
                 <table className="gv-table">
-                  <thead><tr><th>Product</th><th className="gv-num">Qty</th><th className="gv-num">Weight (g)</th><th></th></tr></thead>
+                  <thead>
+                    <tr><th>Product</th><th className="gv-num">Qty</th><th className="gv-num">Weight (g)</th><th></th></tr>
+                    <tr className="gv-gc-cart-totals">
+                      <th aria-label={`${complete.length} line(s)`}>{complete.length} line{complete.length === 1 ? '' : 's'}</th>
+                      <th className="gv-num" aria-label={`Total Qty ${fmtQty(totals.qty)}`}>{fmtQty(totals.qty)}</th>
+                      <th className="gv-num" aria-label={`Total Weight ${fmtGold(totals.weight)} g`}>{fmtGold(totals.weight)} g</th>
+                      <th></th>
+                    </tr>
+                  </thead>
                   <tbody>
                     {lines.map((l, i) => {
                       const p = parsed[i];
                       const isZero = !!l.productId && (p.qtyN ?? 0) === 0 && (p.weightN ?? 0) === 0;
                       const isDup = !!l.productId && dupProducts.has(l.productId);
                       return (
-                        <tr key={l.key}>
+                        <tr key={l.key} data-gv-line={l.key}>
                           <td style={{ minWidth: '14rem' }}>
-                            <div className="gv-field" style={{ marginBottom: 0 }}>
+                            <div className="gv-field" style={{ marginBottom: 0 }} ref={i === 0 ? (el) => { firstProductRef.current = el?.querySelector('input') ?? null; } : undefined}>
                               <SearchSelect
                                 ariaLabel="Product"
                                 placeholder="Select product…"
@@ -1300,28 +1471,27 @@ function StockSection(props: SectionShared & {
                               />
                             </div>
                             {isDup && <div className="gv-error" style={{ margin: '0.25rem 0 0' }}>Same product twice — the lines will be added together.</div>}
-                            {isZero && <div className="gv-error" style={{ margin: '0.25rem 0 0' }}>Both values are zero — remove this line or confirm it below.</div>}
+                            {isZero && <div className="gv-error" style={{ margin: '0.25rem 0 0' }}>Both values are zero — delete this line or confirm it below.</div>}
                           </td>
                           <td><NumericInput kind="qty" label="Quantity" value={l.qty} onChange={(e) => setLines((ls) => ls.map((x) => x.key === l.key ? { ...x, qty: e.target.value } : x))} style={{ ...cellInputStyle, textAlign: 'right' }} placeholder="0.000" /></td>
                           <td><NumericInput kind="weight" label="Weight (g)" value={l.weight} onChange={(e) => setLines((ls) => ls.map((x) => x.key === l.key ? { ...x, weight: e.target.value } : x))} style={{ ...cellInputStyle, textAlign: 'right' }} placeholder="0.000" /></td>
-                          <td><button type="button" className="gv-btn-secondary" onClick={() => setLines((ls) => ls.length > 1 ? ls.filter((x) => x.key !== l.key) : ls)}>Remove</button></td>
+                          <td style={{ whiteSpace: 'nowrap' }}>
+                            <ActionButton action="edit" noEditFocus onClick={() => focusLineProduct(l.key)}>Edit</ActionButton>{' '}
+                            <ActionButton action="delete" onClick={() => requestDeleteLine(l)}>Delete</ActionButton>
+                          </td>
                         </tr>
                       );
                     })}
                   </tbody>
-                  <tfoot>
-                    <tr>
-                      <td><strong>Totals ({complete.length} line{complete.length === 1 ? '' : 's'})</strong></td>
-                      <td className="gv-num"><strong>{fmtQty(totals.qty)}</strong></td>
-                      <td className="gv-num"><strong>{fmtGold(totals.weight)}</strong></td>
-                      <td></td>
-                    </tr>
-                  </tfoot>
                 </table>
                 </div>
               </div>
               <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap', marginTop: '0.75rem' }}>
-                <button type="button" className="gv-btn-secondary" onClick={() => setLines((ls) => [...ls, blankLine()])}>Add row</button>
+                <ActionButton action="add" noSaveConfirm onClick={() => {
+                  const line = blankLine();
+                  setLines((ls) => [...ls, line]);
+                  setTimeout(() => focusLineProduct(line.key), 0);
+                }}>Add</ActionButton>
                 {zeroLines.length > 0 && (
                   <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
                     <input type="checkbox" checked={zeroConfirmed} onChange={(e) => setZeroConfirmed(e.target.checked)} /> These zero lines are genuine — keep them
@@ -1336,6 +1506,39 @@ function StockSection(props: SectionShared & {
               </div>
             </form>
       )}
+
+      {lineDelete && (() => {
+        const l = lines.find((x) => x.key === lineDelete.key);
+        if (!l) return null;
+        const lineText = <><strong>{l.productId ? productName(l.productId) : 'blank line'}</strong>{l.qty ? <>, Qty <strong>{fmtQty(l.qty)}</strong></> : null}{l.weight ? <>, Weight <strong>{fmtGold(l.weight)} g</strong></> : null}</>;
+        return (
+          <ConfirmDialog
+            title={lineDelete.puzzle ? 'Saved line — solve to delete' : 'Delete this line?'}
+            onCancel={() => { setLineDelete(null); setPuzzleAnswer(''); setPuzzleError(''); }}
+          >
+            {lineDelete.puzzle ? (
+              <>
+                <p style={{ margin: '0 0 0.7rem' }}>This line is from the saved record: {lineText}. Solve the maths puzzle to delete it.</p>
+                <div className="gv-field" style={{ marginBottom: '0.5rem' }}>
+                  <label htmlFor="gv-os-puzzle">What is {lineDelete.puzzle.a} {lineDelete.puzzle.op} {lineDelete.puzzle.b}?</label>
+                  <input id="gv-os-puzzle" aria-label="Maths puzzle answer" inputMode="numeric" autoComplete="off"
+                    value={puzzleAnswer}
+                    onChange={(e) => { setPuzzleAnswer(e.target.value); setPuzzleError(''); }}
+                    onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); confirmDeleteLine(); } }}
+                    placeholder="Answer" />
+                </div>
+                {puzzleError && <p className="gv-error" role="alert" style={{ margin: '0 0 0.5rem' }}>{puzzleError}</p>}
+              </>
+            ) : (
+              <p style={{ margin: '0 0 0.9rem' }}>Delete {lineText}? This record is not saved yet.</p>
+            )}
+            <div className="gv-dialog-actions">
+              <ActionButton action="cancel" onClick={() => { setLineDelete(null); setPuzzleAnswer(''); setPuzzleError(''); }}>Cancel</ActionButton>
+              <ActionButton action="delete" onClick={confirmDeleteLine}>Delete</ActionButton>
+            </div>
+          </ConfirmDialog>
+        );
+      })()}
 
       {effectiveTab === 'existing' && (
         <>

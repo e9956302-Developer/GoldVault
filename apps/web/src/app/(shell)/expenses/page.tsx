@@ -7,7 +7,7 @@ import { useBranchGoldRatePrefill } from '@/lib/branch-gold-rate';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { ListExportButtons } from '@/components/list-export-buttons';
 import { formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
-import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
+import { ShortcutStrip } from '@/components/shortcut-strip';
 import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
 import {
   ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsDialog,
@@ -607,11 +607,20 @@ export default function ExpensesPage() {
     };
   }
 
+  // Gold Cast shortcut scheme: F2 Save Record, F4 Expense type (first
+  // selector field — expenses have no party), F8 Date (first entry field),
+  // F9 Paid Amount / Paid Gold (the settlement field of the active kind),
+  // Enter Next field (field chains). No Esc: there is no line entry.
   usePageShortcuts({
-    // while the discard pop-up is open, F2/F8 must not act on the form behind it
+    // while the discard pop-up is open, keys must not act on the form behind it
     onSave: tab === 'create' && !discardConfirm ? () => formRef.current?.requestSubmit() : undefined,
     saveEnabled: !busy && !discardConfirm,
+    onF4: tab === 'create' && !discardConfirm ? () => { typeRef.current?.focus(); typeRef.current?.select(); } : undefined,
     onF8: tab === 'create' && !discardConfirm ? () => { dateRef.current?.focus(); } : undefined,
+    onF9: tab === 'create' && !discardConfirm ? () => {
+      const el = kind === 'cash' ? amountRef.current : goldWeightRef.current;
+      el?.focus(); el?.select();
+    } : undefined,
   });
   // Existing-tab keys (owner scheme): F2 New, F8 Search, Esc Clear search.
   // Inactive while the inline Return panel is open; modal pop-ups stand aside in the helper.
@@ -648,6 +657,15 @@ export default function ExpensesPage() {
         active={tab}
         onChange={setTab}
       />
+      {tab === 'create' && (
+        <ShortcutStrip bold separator=" || " keys={[
+          { kbd: 'F2', label: 'Save Record' },
+          { kbd: 'F4', label: 'Expense type' },
+          { kbd: 'F8', label: 'Date' },
+          { kbd: 'F9', label: kind === 'cash' ? 'Paid Amount' : 'Paid Gold' },
+          { kbd: 'Enter', label: 'Next field' },
+        ]} />
+      )}
       {tab === 'existing' && <EmployeeGuide mode="existing" />}
 
       {/* ---------- Create tab: create / edit panel (kept mounted so the
@@ -655,7 +673,6 @@ export default function ExpensesPage() {
       <div style={{ display: tab === 'create' ? undefined : 'none' }}>
         <form ref={formRef} onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
           <h3 className="gv-visually-hidden">{editingId ? `Edit draft — ${KIND_LABEL[kind]}` : `New ${KIND_LABEL[kind]}`}</h3>
-          <ShortcutStrip keys={entryStripKeys({ saveLabel: 'Save', f8Label: 'First field', enterLabel: 'Next field', escLabel: null })} />
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field">
               <label>Date</label>
@@ -704,23 +721,23 @@ export default function ExpensesPage() {
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             {kind === 'cash' && (
               <>
-                <div className="gv-field">
-                  <label>Amount paid out (Rs)</label>
-                  <NumericInput kind="amount" label="Amount paid out (Rs)" ref={amountRef} data-hotkey="received" value={fAmount} onChange={(e) => setFAmount(e.target.value)} placeholder="0"
+                <div className="gv-field gv-gc-paid-row">
+                  <label>Paid Amount (Rs)</label>
+                  <NumericInput kind="amount" label="Paid Amount (Rs)" aria-label="Paid Amount (Rs)" ref={amountRef} data-hotkey="received" value={fAmount} onChange={(e) => setFAmount(e.target.value)} placeholder="0"
                     onKeyDown={enterTo(goldWeightRef)} />
                 </div>
-                <div className="gv-field">
-                  <label>Gold paid out (g, optional)</label>
-                  <NumericInput kind="gold" label="Gold paid out (g, optional)" ref={goldWeightRef} value={fGoldWeight} onChange={(e) => setFGoldWeight(e.target.value)} placeholder="0.000"
+                <div className="gv-field gv-gc-paid-row">
+                  <label>Paid Gold (g)</label>
+                  <NumericInput kind="gold" label="Paid Gold (g)" aria-label="Paid Gold (g)" ref={goldWeightRef} value={fGoldWeight} onChange={(e) => setFGoldWeight(e.target.value)} placeholder="0.000"
                     onKeyDown={enterTo(descRef)} />
                 </div>
               </>
             )}
             {kind === 'gold' && (
               <>
-                <div className="gv-field">
-                  <label>Gold weight paid out (g)</label>
-                  <NumericInput kind="gold" label="Gold weight paid out (g)" ref={goldWeightRef} value={fGoldWeight} onChange={(e) => setFGoldWeight(e.target.value)} placeholder="0.000"
+                <div className="gv-field gv-gc-paid-row">
+                  <label>Paid Gold (g)</label>
+                  <NumericInput kind="gold" label="Paid Gold (g)" aria-label="Paid Gold (g)" ref={goldWeightRef} value={fGoldWeight} onChange={(e) => setFGoldWeight(e.target.value)} placeholder="0.000"
                     onKeyDown={enterTo(goldRateRef)} />
                 </div>
                 <div className="gv-field">

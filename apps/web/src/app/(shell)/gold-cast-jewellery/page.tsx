@@ -6,7 +6,7 @@ import { adoptVisitFromQuery } from '@/components/visit-bar';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { ListExportButtons } from '@/components/list-export-buttons';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
-import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
+import { ShortcutStrip } from '@/components/shortcut-strip';
 import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { SummaryStrip } from '@/components/summary-strip';
@@ -120,6 +120,12 @@ interface CartLine {
   mulFactor: string;
   divFactor: string;
   labourPerGram: string;
+  /** True when this line came from a saved Wholesale record (loaded via
+   *  Edit). Deleting a saved line from the cart needs the maths puzzle;
+   *  a line only added in this unsaved session needs a plain confirm
+   *  (owner, 17 Dec 2026, Gold Cast standard). Preserved through cart
+   *  Edit + re-Add. */
+  saved?: boolean;
 }
 interface EntryState {
   productId: string;
@@ -128,8 +134,24 @@ interface EntryState {
   mulFactor: string;
   divFactor: string;
   labourPerGram: string;
+  saved?: boolean;
 }
 const EMPTY_ENTRY: EntryState = { productId: '', castWeight: '', noOfPieces: '', mulFactor: '', divFactor: '', labourPerGram: '' };
+
+interface MathsPuzzle { a: number; b: number; op: '+' | '−' | '×'; answer: number }
+/** Random maths puzzle guarding deletion of a saved cart line. */
+function newMathsPuzzle(): MathsPuzzle {
+  const ops = ['+', '−', '×'] as const;
+  const op = ops[Math.floor(Math.random() * ops.length)];
+  if (op === '×') {
+    const a = 3 + Math.floor(Math.random() * 10); // 3–12
+    const b = 3 + Math.floor(Math.random() * 7); // 3–9
+    return { a, b, op, answer: a * b };
+  }
+  const a = 12 + Math.floor(Math.random() * 78); // 12–89
+  const b = 7 + Math.floor(Math.random() * (op === '−' ? a - 6 : 78));
+  return { a, b, op, answer: op === '+' ? a + b : a - b };
+}
 
 // SearchSelect invalid-text tracking (owner, 16 Dec 2026): typed text that
 // was not selected from the list blocks saving. Keys are namespaced by
@@ -258,6 +280,11 @@ export default function GoldCastJewelleryPage() {
   const [returnSessionId, setReturnSessionId] = useState('');
   const [returnNarration, setReturnNarration] = useState('');
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  // Cart-line delete guard (Gold Cast standard): unsaved line -> confirm
+  // prompt; saved-record line -> random maths puzzle, correct answer only.
+  const [cartDelete, setCartDelete] = useState<{ index: number; puzzle: MathsPuzzle | null } | null>(null);
+  const [puzzleAnswer, setPuzzleAnswer] = useState('');
+  const [puzzleError, setPuzzleError] = useState('');
   const [deleteReason, setDeleteReason] = useState('');
 
   const partyRef = useRef<HTMLInputElement>(null);
@@ -266,8 +293,6 @@ export default function GoldCastJewelleryPage() {
   const productRef = useRef<HTMLInputElement>(null);
   const castRef = useRef<HTMLInputElement>(null);
   const piecesRef = useRef<HTMLInputElement>(null);
-  const mulRef = useRef<HTMLInputElement>(null);
-  const divRef = useRef<HTMLInputElement>(null);
   const labourRef = useRef<HTMLInputElement>(null);
   const goldRecvRef = useRef<HTMLInputElement>(null);
   const labourRecvRef = useRef<HTMLInputElement>(null);
@@ -438,17 +463,19 @@ export default function GoldCastJewelleryPage() {
   function chooseEntryProduct(productId: string) {
     const prod = productById.get(productId);
     setEntry((cur) => {
-      // Owner ruling (17 Dec 2026): re-selecting the SAME product (Enter or
-      // click after a cart Edit pushed the line back up) must not reload the
-      // product defaults over factors the operator already changed — net
-      // keeps calculating with the changed values. Defaults load only when
-      // the product itself actually changes.
+      // Owner ruling (18 Dec 2026): Multiplication and Div factors are not
+      // entered here — they calculate automatically from the Product. The
+      // entry therefore carries blank factors for a new line (preview and
+      // server resolve them from Product). A saved line loaded for edit
+      // carries its stored factors; re-selecting the SAME product keeps
+      // those stored values, while changing the product clears them so the
+      // new Product's factors apply.
       if (productId !== '' && productId === cur.productId) return cur;
       return {
         ...cur,
         productId,
-        mulFactor: prod?.mul_factor ?? '',
-        divFactor: prod?.div_factor ?? '',
+        mulFactor: '',
+        divFactor: '',
         labourPerGram: prod?.per_gram_lab ?? '',
       };
     });
@@ -465,9 +492,9 @@ export default function GoldCastJewelleryPage() {
     if (pieces === null || Number.isNaN(pieces)) { fail('Pieces: enter the number of pieces.'); piecesRef.current?.focus(); return false; }
     if (!Number.isInteger(pieces) || pieces < 1) { fail('Pieces must be a whole number, at least 1.'); piecesRef.current?.focus(); return false; }
     const mul = eff(entry.mulFactor, prod.mul_factor);
-    if (mul === null || Number.isNaN(mul) || mul < 0) { fail('Mul must be a number 0 or greater.'); mulRef.current?.focus(); return false; }
+    if (mul === null || Number.isNaN(mul) || mul < 0) { fail('Product multiplication factor must be a number 0 or greater.'); productRef.current?.focus(); return false; }
     const div = eff(entry.divFactor, prod.div_factor);
-    if (div === null || Number.isNaN(div) || div <= 0) { fail('Div must be greater than 0.'); divRef.current?.focus(); return false; }
+    if (div === null || Number.isNaN(div) || div <= 0) { fail('Product div factor must be greater than 0.'); productRef.current?.focus(); return false; }
     const lpg = eff(entry.labourPerGram, prod.per_gram_lab);
     if (lpg === null || Number.isNaN(lpg) || lpg < 0) { fail('Labour per gram must be a number 0 or greater.'); labourRef.current?.focus(); return false; }
     fail('');
@@ -478,6 +505,7 @@ export default function GoldCastJewelleryPage() {
       mulFactor: entry.mulFactor.trim(),
       divFactor: entry.divFactor.trim(),
       labourPerGram: entry.labourPerGram.trim(),
+      saved: entry.saved === true,
     }]);
     setEntry({ ...EMPTY_ENTRY });
     productRef.current?.focus();
@@ -490,12 +518,30 @@ export default function GoldCastJewelleryPage() {
     setEntry({
       productId: l.productId, castWeight: l.castWeight, noOfPieces: l.noOfPieces,
       mulFactor: l.mulFactor, divFactor: l.divFactor, labourPerGram: l.labourPerGram,
+      saved: l.saved === true,
     });
     productRef.current?.focus();
   }
 
-  function removeCartLine(i: number) {
-    setCart((cur) => cur.filter((_, idx) => idx !== i));
+  function requestRemoveCartLine(i: number) {
+    setPuzzleAnswer(''); setPuzzleError('');
+    setCartDelete({ index: i, puzzle: cart[i]?.saved ? newMathsPuzzle() : null });
+  }
+
+  function confirmRemoveCartLine() {
+    if (!cartDelete) return;
+    if (cartDelete.puzzle) {
+      const given = Number(puzzleAnswer.trim());
+      if (puzzleAnswer.trim() === '' || !Number.isInteger(given) || given !== cartDelete.puzzle.answer) {
+        // Wrong answer: line stays, fresh puzzle so it cannot be brute-forced.
+        setPuzzleError('Wrong answer — line not deleted. Solve the new puzzle.');
+        setPuzzleAnswer('');
+        setCartDelete({ ...cartDelete, puzzle: newMathsPuzzle() });
+        return;
+      }
+    }
+    setCart((cur) => cur.filter((_, idx) => idx !== cartDelete.index));
+    setCartDelete(null); setPuzzleAnswer(''); setPuzzleError('');
   }
 
   // ---------- form lifecycle ----------
@@ -526,6 +572,7 @@ export default function GoldCastJewelleryPage() {
         mulFactor: String(l.mul_factor),
         divFactor: String(l.div_factor),
         labourPerGram: String(l.labour_per_gram),
+        saved: true,
       })));
       setEntry({ ...EMPTY_ENTRY });
       setFReceiveGold(String(d.receive_gold)); setFReceiveLabour(String(d.receive_labour)); setFReceiveAmount(String(d.receive_amount));
@@ -552,9 +599,9 @@ export default function GoldCastJewelleryPage() {
     if (cart.length === 0) return bad('Add at least one jewellery line to the cart.', productRef.current);
     for (const [label, raw, ref] of [
       ['Gold rate', fGoldRate, rateRef],
-      ['Gold received', fReceiveGold, goldRecvRef],
-      ['Labour received', fReceiveLabour, labourRecvRef],
-      ['Amount received', fReceiveAmount, amountRecvRef],
+      ['Received Gold', fReceiveGold, goldRecvRef],
+      ['Received Labour', fReceiveLabour, labourRecvRef],
+      ['Received Amount', fReceiveAmount, amountRecvRef],
     ] as const) {
       const v = parseNum(raw);
       if (v !== null && Number.isNaN(v)) return bad(`${label} is not a number.`, ref.current);
@@ -573,9 +620,9 @@ export default function GoldCastJewelleryPage() {
         return bad(`Line ${i + 1}: the number of pieces must be a whole number, at least 1.`, productRef.current);
       }
       const mul = eff(l.mulFactor, prod.mul_factor);
-      if (mul === null || Number.isNaN(mul) || mul < 0) return bad(`Line ${i + 1}: the mul factor must be a number 0 or greater.`, productRef.current);
+      if (mul === null || Number.isNaN(mul) || mul < 0) return bad(`Line ${i + 1}: the product multiplication factor must be a number 0 or greater.`, productRef.current);
       const div = eff(l.divFactor, prod.div_factor);
-      if (div === null || Number.isNaN(div) || div <= 0) return bad(`Line ${i + 1}: the div factor must be greater than 0.`, productRef.current);
+      if (div === null || Number.isNaN(div) || div <= 0) return bad(`Line ${i + 1}: the product div factor must be greater than 0.`, productRef.current);
       const lab = eff(l.labourPerGram, prod.per_gram_lab);
       if (lab === null || Number.isNaN(lab) || lab < 0) return bad(`Line ${i + 1}: the labour per gram must be a number 0 or greater.`, productRef.current);
       const out: Record<string, unknown> = { productId: l.productId, castWeight: String(cast), noOfPieces: String(pieces) };
@@ -791,9 +838,15 @@ export default function GoldCastJewelleryPage() {
     };
   }
 
+  // Owner shortcut scheme (Gold Cast standard), printed bold left-aligned
+  // under the tabs: F2 Save Record, F4 Party, F8 Product,
+  // F9 Received Amount, Esc Clear line, Enter Next field (field chains).
   usePageShortcuts({
     onSave: tab === 'create' ? () => { void saveTransaction(); } : undefined,
-    onF8: tab === 'create' ? () => { productRef.current?.focus(); } : undefined,
+    onF4: tab === 'create' ? () => { partyRef.current?.focus(); partyRef.current?.select(); } : undefined,
+    onF8: tab === 'create' ? () => { productRef.current?.focus(); productRef.current?.select(); } : undefined,
+    onF9: tab === 'create' ? () => { amountRecvRef.current?.focus(); amountRecvRef.current?.select(); } : undefined,
+    onEsc: tab === 'create' ? () => { setEntry({ ...EMPTY_ENTRY }); productRef.current?.focus(); } : undefined,
   });
 
   // Existing-tab keys (owner scheme): F2 New, F8 Search, Esc Clear search.
@@ -815,7 +868,14 @@ export default function GoldCastJewelleryPage() {
         }}
       />
       {tab === 'create' && !noBranch && (
-        <ShortcutStrip keys={entryStripKeys({ saveLabel: 'Save', f8Label: 'Product field' })} />
+        <ShortcutStrip bold separator=" || " keys={[
+          { kbd: 'F2', label: 'Save Record' },
+          { kbd: 'F4', label: 'Party' },
+          { kbd: 'F8', label: 'Product' },
+          { kbd: 'F9', label: 'Received Amount' },
+          { kbd: 'Esc', label: 'Clear line' },
+          { kbd: 'Enter', label: 'Next field' },
+        ]} />
       )}
       {tab === 'existing' && !noBranch && <EmployeeGuide mode="existing" />}
       {error && <p className="gv-error">{error}</p>}
@@ -896,19 +956,7 @@ export default function GoldCastJewelleryPage() {
                 <label>Pieces</label>
                 <NumericInput kind="count" label="Pieces" ref={piecesRef} value={entry.noOfPieces}
                   onChange={(e) => setEntry((cur) => ({ ...cur, noOfPieces: e.target.value }))}
-                  onKeyDown={enterTo(mulRef)} placeholder="0" />
-              </div>
-              <div className="gv-field gv-gc-f-narrow">
-                <label>Mul</label>
-                <NumericInput kind="factorOrZero" label="Mul" ref={mulRef} value={entry.mulFactor}
-                  onChange={(e) => setEntry((cur) => ({ ...cur, mulFactor: e.target.value }))}
-                  onKeyDown={enterTo(divRef)} placeholder="Product default" />
-              </div>
-              <div className="gv-field gv-gc-f-narrow">
-                <label>Div</label>
-                <NumericInput kind="factor" label="Div" ref={divRef} value={entry.divFactor}
-                  onChange={(e) => setEntry((cur) => ({ ...cur, divFactor: e.target.value }))}
-                  onKeyDown={enterTo(labourRef)} placeholder="Product default" />
+                  onKeyDown={enterTo(labourRef)} placeholder="0" />
               </div>
               <div className="gv-field gv-gc-f-narrow">
                 <label>Labour (Rs/g)</label>
@@ -921,9 +969,9 @@ export default function GoldCastJewelleryPage() {
                 <label>Net (g)</label>
                 <div className="gv-gc-netfield" aria-label="Net (g)">{entryPreview ? fmtNet(entryPreview.net) : '—'}</div>
               </div>
-              <div className="gv-field" style={{ flex: '0 0 auto', minWidth: 'auto' }}>
+              <div className="gv-field gv-gc-add-field" style={{ flex: '0 0 auto', minWidth: 'auto' }}>
                 <label>&nbsp;</label>
-                <button type="button" data-gv-no-save-confirm="" className="gv-btn-secondary" style={{ width: 'auto' }} onClick={() => addToCart()}>Add</button>
+                <ActionButton action="add" noSaveConfirm onClick={() => addToCart()}>Add</ActionButton>
               </div>
             </div>
             </div>
@@ -936,6 +984,17 @@ export default function GoldCastJewelleryPage() {
                 <table className="gv-table">
                   <thead>
                     <tr><th>Product</th><th className="gv-num">Cast (g)</th><th className="gv-num">Pieces</th><th className="gv-num">Mul</th><th className="gv-num">Div</th><th className="gv-num">Labour/g (Rs)</th><th className="gv-num">Net (g)</th><th className="gv-num">Labour (Rs)</th><th></th></tr>
+                    <tr className="gv-gc-cart-totals">
+                      <th></th>
+                      <th className="gv-num" aria-label={`Total Cast Wt ${fmtGold(totals.cast)} g`}>{fmtGold(totals.cast)} g</th>
+                      <th></th>
+                      <th></th>
+                      <th></th>
+                      <th></th>
+                      <th className="gv-num" aria-label={`Total Net Wt ${fmtNet(totals.net)} g`}>{fmtNet(totals.net)} g</th>
+                      <th className="gv-num" aria-label={`Total Labour Rs ${fmtRs(totals.labour)}`}>Rs {fmtRs(totals.labour)}</th>
+                      <th></th>
+                    </tr>
                   </thead>
                   <tbody>
                     {cart.map((l, i) => {
@@ -952,8 +1011,8 @@ export default function GoldCastJewelleryPage() {
                           <td className="gv-num">{p ? fmtNet(p.net) : '—'}</td>
                           <td className="gv-num">{p ? fmtRs(p.labour) : '—'}</td>
                           <td style={{ whiteSpace: 'nowrap' }}>
-                            <button type="button" className="gv-btn-secondary" onClick={() => editCartLine(i)}>Edit</button>{' '}
-                            <button type="button" className="gv-btn-secondary" onClick={() => removeCartLine(i)}>Remove</button>
+                            <ActionButton action="edit" noEditFocus onClick={() => editCartLine(i)}>Edit</ActionButton>{' '}
+                            <ActionButton action="delete" onClick={() => requestRemoveCartLine(i)}>Delete</ActionButton>
                           </td>
                         </tr>
                       );
@@ -963,36 +1022,38 @@ export default function GoldCastJewelleryPage() {
               </div>
             )}
 
-            <div className="gv-gc-totals" style={{ marginTop: '0.5rem', paddingTop: '0.5rem', gap: '0.5rem 1.5rem' }}>
-              <span>Total cast: {fmtGold(totals.cast)} g</span>
-              <span>Total net: {fmtNet(totals.net)} g</span>
-              <span>Total labour: Rs {fmtRs(totals.labour)}</span>
-            </div>
+            {cart.length === 0 && (
+              <div className="gv-gc-totals" style={{ marginTop: '0.5rem', paddingTop: '0.5rem', gap: '0.5rem 1.5rem' }}>
+                <span>Total cast: {fmtGold(totals.cast)} g</span>
+                <span>Total net: {fmtNet(totals.net)} g</span>
+                <span>Total labour: Rs {fmtRs(totals.labour)}</span>
+              </div>
+            )}
             </div>
           </div>
 
           {/* ---------- right panel ---------- */}
           <div className="gv-gc-right">
-            <div className="gv-gc-settle" style={{ padding: '0.75rem 1rem', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(9rem, 100%), 1fr))', gap: '0 0.75rem' }}>
+            <div className="gv-gc-settle">
               {(() => { const bv = balanceView ?? { curGold: 0, curAmount: 0, updGold: 0, updAmount: 0 }; return (
                 <div className="gv-gc-balcompact" aria-live="polite">
                   <div><strong>Balance</strong><span style={{ color: balanceColor(bv.curGold) }}>{fmtGold(bv.curGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(bv.curAmount) }}>{fmtRs(bv.curAmount)} PKR</span></div>
                   <div><strong>Expected</strong><span style={{ color: balanceColor(bv.updGold) }}>{fmtGold(bv.updGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(bv.updAmount) }}>{fmtRs(bv.updAmount)} PKR</span></div>
                 </div>
               ); })()}
-              <div className="gv-field" style={{ marginBottom: '0.5rem' }}>
-                <label>Gold rec. (g)</label>
-                <NumericInput kind="gold" label="Gold rec. (g)" ref={goldRecvRef} value={fReceiveGold} onChange={(e) => setFReceiveGold(e.target.value)}
+              <div className="gv-field gv-gc-paid-row">
+                <label>Received Amount (Rs)</label>
+                <NumericInput kind="amount" label="Received Amount (Rs)" aria-label="Received Amount (Rs)" ref={amountRecvRef} value={fReceiveAmount} onChange={(e) => setFReceiveAmount(e.target.value)}
+                  onKeyDown={enterTo(goldRecvRef)} placeholder="0" />
+              </div>
+              <div className="gv-field gv-gc-paid-row">
+                <label>Received Gold (g)</label>
+                <NumericInput kind="gold" label="Received Gold (g)" aria-label="Received Gold (g)" ref={goldRecvRef} value={fReceiveGold} onChange={(e) => setFReceiveGold(e.target.value)}
                   onKeyDown={enterTo(labourRecvRef)} placeholder="0.000" />
               </div>
-              <div className="gv-field" style={{ marginBottom: '0.5rem' }}>
-                <label>Labour rec. (Rs)</label>
-                <NumericInput kind="amount" label="Labour rec. (Rs)" ref={labourRecvRef} value={fReceiveLabour} onChange={(e) => setFReceiveLabour(e.target.value)}
-                  onKeyDown={enterTo(amountRecvRef)} placeholder="0" />
-              </div>
-              <div className="gv-field" style={{ marginBottom: '0.5rem' }}>
-                <label>Amount rec. (Rs)</label>
-                <NumericInput kind="amount" label="Amount rec. (Rs)" ref={amountRecvRef} value={fReceiveAmount} onChange={(e) => setFReceiveAmount(e.target.value)}
+              <div className="gv-field gv-gc-paid-row">
+                <label>Received Labour (Rs)</label>
+                <NumericInput kind="amount" label="Received Labour (Rs)" aria-label="Received Labour (Rs)" ref={labourRecvRef} value={fReceiveLabour} onChange={(e) => setFReceiveLabour(e.target.value)}
                   onKeyDown={enterTo(descRef)} placeholder="0" />
               </div>
               <div className="gv-field" style={{ marginBottom: '0.5rem' }}>
@@ -1001,7 +1062,7 @@ export default function GoldCastJewelleryPage() {
                   onKeyDown={enterTo(saveRef)} />
               </div>
               {effectiveSessions.length > 0 ? (
-                <div className="gv-field" style={{ marginBottom: 0, gridColumn: '1 / -1' }}>
+                <div className="gv-field" style={{ marginBottom: 0 }}>
                   <label>Counter</label>
                   <div onKeyDown={pickerEnterNext}>
                     <SearchSelect
@@ -1016,7 +1077,7 @@ export default function GoldCastJewelleryPage() {
                   </div>
                 </div>
               ) : (
-                <p className="gv-gc-warnline" style={{ marginBottom: 0, gridColumn: '1 / -1' }}>
+                <p className="gv-gc-warnline" style={{ marginBottom: 0 }}>
                   <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" style={{ flex: '0 0 auto' }}><path d="M8 1.5 15 14H1Z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round"/><path d="M8 6v3.4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/><circle cx="8" cy="11.8" r="0.9" fill="currentColor"/></svg>
                   <NoCounterSessionText counters={counters} branchId={effectiveBranchId} onOpened={async (sid) => { await reload(); setFSessionId(sid); }} />
                 </p>
@@ -1042,6 +1103,46 @@ export default function GoldCastJewelleryPage() {
         </div>
       </div>
       )}
+
+      {/* ---------- cart-line delete guard (Gold Cast standard) ---------- */}
+      {cartDelete && cart[cartDelete.index] && (() => {
+        const l = cart[cartDelete.index];
+        const prod = productById.get(l.productId);
+        const p = cartPreviews[cartDelete.index];
+        const lineText = <><strong>{prod?.name ?? l.productId}</strong> — Cast <strong>{fmtGold(l.castWeight)} g</strong>{p ? <>, Net <strong>{fmtNet(p.net)} g</strong></> : null}</>;
+        return (
+          <ConfirmDialog
+            title={cartDelete.puzzle ? 'Saved line — solve to delete' : 'Delete this jewellery line?'}
+            onCancel={() => { setCartDelete(null); setPuzzleAnswer(''); setPuzzleError(''); }}
+          >
+            {cartDelete.puzzle ? (
+              <>
+                <p style={{ margin: '0 0 0.7rem' }}>This line is from the saved record: {lineText}. Solve the maths puzzle to delete it from the cart.</p>
+                <div className="gv-field" style={{ marginBottom: '0.5rem' }}>
+                  <label htmlFor="gv-gc-puzzle">What is {cartDelete.puzzle.a} {cartDelete.puzzle.op} {cartDelete.puzzle.b}?</label>
+                  <input
+                    id="gv-gc-puzzle"
+                    aria-label="Maths puzzle answer"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    value={puzzleAnswer}
+                    onChange={(e) => { setPuzzleAnswer(e.target.value); setPuzzleError(''); }}
+                    onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); confirmRemoveCartLine(); } }}
+                    placeholder="Answer"
+                  />
+                </div>
+                {puzzleError && <p className="gv-error" role="alert" style={{ margin: '0 0 0.5rem' }}>{puzzleError}</p>}
+              </>
+            ) : (
+              <p style={{ margin: '0 0 0.9rem' }}>Delete {lineText} from the cart? This record is not saved yet.</p>
+            )}
+            <div className="gv-dialog-actions">
+              <ActionButton action="cancel" onClick={() => { setCartDelete(null); setPuzzleAnswer(''); setPuzzleError(''); }}>Cancel</ActionButton>
+              <ActionButton action="delete" onClick={confirmRemoveCartLine}>Delete</ActionButton>
+            </div>
+          </ConfirmDialog>
+        );
+      })()}
 
       {/* ================= EXISTING TAB ================= */}
       <div style={{ display: tab === 'existing' && !noBranch ? undefined : 'none' }}>

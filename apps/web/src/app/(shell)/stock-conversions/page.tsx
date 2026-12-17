@@ -13,7 +13,7 @@ import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { SummaryStrip } from '@/components/summary-strip';
 import { PrintButton } from '@/components/print-button';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
-import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
+import { ShortcutStrip } from '@/components/shortcut-strip';
 import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
 import { NumericInput } from '@/components/numeric-input';
 import { SearchSelect } from '@/components/search-select';
@@ -71,7 +71,27 @@ interface DocDetail extends DocRow {
   totals: { out_qty: string; out_weight: string; in_qty: string; in_weight: string };
 }
 
-interface EditLine { key: number; productId: string; qty: string; weight: string }
+interface EditLine {
+  key: number; productId: string; qty: string; weight: string;
+  /** True when loaded from a saved record (Edit): deleting it needs the
+   *  maths puzzle; a line added in this unsaved session needs a plain
+   *  confirm (Gold Cast standard, owner 17 Dec 2026). */
+  saved?: boolean;
+}
+
+interface MathsPuzzle { a: number; b: number; op: '+' | '−' | '×'; answer: number }
+function newMathsPuzzle(): MathsPuzzle {
+  const ops = ['+', '−', '×'] as const;
+  const op = ops[Math.floor(Math.random() * ops.length)];
+  if (op === '×') {
+    const a = 3 + Math.floor(Math.random() * 10);
+    const b = 3 + Math.floor(Math.random() * 7);
+    return { a, b, op, answer: a * b };
+  }
+  const a = 12 + Math.floor(Math.random() * 78);
+  const b = 7 + Math.floor(Math.random() * (op === '−' ? a - 6 : 78));
+  return { a, b, op, answer: op === '+' ? a + b : a - b };
+}
 
 // SearchSelect invalid-text tracking (owner, 16 Dec 2026): typed text that
 // was not selected from the list blocks saving. Keys are namespaced by
@@ -247,7 +267,7 @@ export default function StockConversionsPage() {
   function toEditLines(rows: ScLineRow[]): EditLine[] {
     return rows.map((r) => {
       lineKey += 1;
-      return { key: lineKey, productId: r.product_id, qty: String(r.qty), weight: String(r.weight) };
+      return { key: lineKey, productId: r.product_id, qty: String(r.qty), weight: String(r.weight), saved: true };
     });
   }
 
@@ -300,8 +320,34 @@ export default function StockConversionsPage() {
   function updateLine(setter: React.Dispatch<React.SetStateAction<EditLine[]>>, key: number, patch: Partial<EditLine>) {
     setter((rows) => rows.map((r) => (r.key === key ? { ...r, ...patch } : r)));
   }
-  function removeLine(setter: React.Dispatch<React.SetStateAction<EditLine[]>>, key: number) {
-    setter((rows) => (rows.length > 1 ? rows.filter((r) => r.key !== key) : rows));
+  const [lineDelete, setLineDelete] = useState<{ which: 'out' | 'in'; key: number; puzzle: MathsPuzzle | null } | null>(null);
+  const [puzzleAnswer, setPuzzleAnswer] = useState('');
+  const [puzzleError, setPuzzleError] = useState('');
+  function requestDeleteLine(which: 'out' | 'in', line: EditLine) {
+    setPuzzleAnswer(''); setPuzzleError('');
+    setLineDelete({ which, key: line.key, puzzle: line.saved ? newMathsPuzzle() : null });
+  }
+  function confirmDeleteLine() {
+    if (!lineDelete) return;
+    if (lineDelete.puzzle) {
+      const given = Number(puzzleAnswer.trim());
+      if (puzzleAnswer.trim() === '' || !Number.isInteger(given) || given !== lineDelete.puzzle.answer) {
+        setPuzzleError('Wrong answer — line not deleted. Solve the new puzzle.');
+        setPuzzleAnswer('');
+        setLineDelete({ ...lineDelete, puzzle: newMathsPuzzle() });
+        return;
+      }
+    }
+    const setter = lineDelete.which === 'out' ? setOutLines : setInLines;
+    setter((rows) => {
+      const next = rows.filter((r) => r.key !== lineDelete.key);
+      return next.length > 0 ? next : [blankLine()];
+    });
+    setLineDelete(null); setPuzzleAnswer(''); setPuzzleError('');
+  }
+  function focusLineProduct(which: 'out' | 'in', key: number) {
+    const input = document.querySelector<HTMLInputElement>(`tr[data-gv-line="${which}:${key}"] input`);
+    input?.focus(); input?.select();
   }
 
   function validateLineSet(lines: EditLine[], label: string): { productId: string; qty: string; weight: string }[] | null {
@@ -458,10 +504,28 @@ export default function StockConversionsPage() {
     };
   }
 
+  // Esc clears the line holding focus (else the first OUT line) and
+  // returns focus to its Product field — Gold Cast Clear line.
+  function clearFocusedLine() {
+    const row = (document.activeElement as HTMLElement | null)?.closest?.('tr[data-gv-line]') as HTMLElement | null;
+    const [whichRaw, keyRaw] = (row?.dataset.gvLine ?? '').split(':');
+    const which: 'out' | 'in' = whichRaw === 'in' ? 'in' : 'out';
+    const lines = which === 'out' ? outLines : inLines;
+    const target = lines.find((l) => l.key === Number(keyRaw)) ?? lines[0];
+    if (!target) return;
+    (which === 'out' ? setOutLines : setInLines)((rows) =>
+      rows.map((r) => (r.key === target.key ? { ...r, productId: '', qty: '', weight: '' } : r)));
+    setTimeout(() => focusLineProduct(which, target.key), 0);
+  }
+
+  // Gold Cast shortcut scheme: F2 Save Record, F4 Date, F8 OUT Product,
+  // Esc Clear line, Enter Next field. No party/Paid Amount here.
   usePageShortcuts({
     onSave: tab === 'create' ? () => formRef.current?.requestSubmit() : undefined,
     saveEnabled: !busy,
-    onF8: tab === 'create' ? () => { firstOutProductRef.current?.focus(); } : undefined,
+    onF4: tab === 'create' ? () => { dateRef.current?.focus(); dateRef.current?.select(); } : undefined,
+    onF8: tab === 'create' ? () => { (firstOutProductRef.current as HTMLInputElement | null)?.focus(); (firstOutProductRef.current as HTMLInputElement | null)?.select?.(); } : undefined,
+    onEsc: tab === 'create' ? clearFocusedLine : undefined,
   });
 
   function changeTab(next: RecordTabKey) {
@@ -528,10 +592,18 @@ export default function StockConversionsPage() {
         <h4 style={{ margin: '0.75rem 0 0.5rem' }}>{title}</h4>
         <div className="gv-table-wrap">
           <table className="gv-table" data-line-table={which}>
-            <thead><tr><th>Product</th><th className="gv-num">Qty</th><th className="gv-num">Weight (g)</th><th></th></tr></thead>
+            <thead>
+              <tr><th>Product</th><th className="gv-num">Qty</th><th className="gv-num">Weight (g)</th><th></th></tr>
+              <tr className="gv-gc-cart-totals">
+                <th></th>
+                <th className="gv-num" aria-label={`Total Qty ${fmtQty(totals.qty)}`}>{fmtQty(totals.qty)}</th>
+                <th className="gv-num" aria-label={`Total Weight ${fmtGold(totals.weight)} g`}>{fmtGold(totals.weight)} g</th>
+                <th></th>
+              </tr>
+            </thead>
             <tbody>
               {lines.map((l, i) => (
-                <tr key={l.key}>
+                <tr key={l.key} data-gv-line={`${which}:${l.key}`}>
                   <td>
                     <div className="gv-field" style={{ marginBottom: 0 }} ref={which === 'out' && i === 0 ? (el) => { firstOutProductRef.current = el?.querySelector('input') ?? null; } : undefined} onKeyDown={lineEnter(which)}>
                       <SearchSelect
@@ -547,23 +619,22 @@ export default function StockConversionsPage() {
                   </td>
                   <td><NumericInput kind="qty" label="Quantity" value={l.qty} onChange={(e) => updateLine(setter, l.key, { qty: e.target.value })} placeholder="0.000" style={cellInput} onKeyDown={lineEnter(which)} /></td>
                   <td><NumericInput kind="weight" label="Weight (g)" value={l.weight} onChange={(e) => updateLine(setter, l.key, { weight: e.target.value })} placeholder="0.000" style={cellInput} onKeyDown={lineEnter(which)} /></td>
-                  <td>
-                    <button type="button" className="gv-btn-secondary" disabled={lines.length <= 1} onClick={() => removeLine(setter, l.key)}>Remove</button>
+                  <td style={{ whiteSpace: 'nowrap' }}>
+                    <ActionButton action="edit" noEditFocus onClick={() => focusLineProduct(which, l.key)}>Edit</ActionButton>{' '}
+                    <ActionButton action="delete" onClick={() => requestDeleteLine(which, l)}>Delete</ActionButton>
                   </td>
                 </tr>
               ))}
             </tbody>
-            <tfoot>
-              <tr>
-                <td><strong>Total</strong></td>
-                <td className="gv-num"><strong>{fmtQty(totals.qty)}</strong></td>
-                <td className="gv-num"><strong>{fmtGold(totals.weight)} g</strong></td>
-                <td></td>
-              </tr>
-            </tfoot>
           </table>
         </div>
-        <button type="button" className="gv-btn-secondary" style={{ marginTop: '0.5rem' }} onClick={() => setter((rows) => [...rows, blankLine()])}>Add line</button>
+        <div style={{ marginTop: '0.5rem' }}>
+          <ActionButton action="add" noSaveConfirm onClick={() => {
+            const line = blankLine();
+            setter((rows) => [...rows, line]);
+            setTimeout(() => focusLineProduct(which, line.key), 0);
+          }}>Add</ActionButton>
+        </div>
       </div>
     );
   }
@@ -605,12 +676,20 @@ export default function StockConversionsPage() {
         active={tab}
         onChange={changeTab}
       />
+      {tab === 'create' && (
+        <ShortcutStrip bold separator=" || " keys={[
+          { kbd: 'F2', label: 'Save Record' },
+          { kbd: 'F4', label: 'Date' },
+          { kbd: 'F8', label: 'OUT Product' },
+          { kbd: 'Esc', label: 'Clear line' },
+          { kbd: 'Enter', label: 'Next field' },
+        ]} />
+      )}
       {tab === 'existing' && <EmployeeGuide mode="existing" />}
 
       {/* ================= CREATE TAB ================= */}
       <div style={{ display: tab === 'create' ? undefined : 'none' }}>
         <form ref={formRef} onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
-          <ShortcutStrip keys={entryStripKeys({ saveLabel: 'Save', f8Label: 'Product field', escLabel: null })} />
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field">
               <label>Date</label>
@@ -626,11 +705,6 @@ export default function StockConversionsPage() {
 
           {lineEditor('OUT — stock leaving', 'out', outLines, setOutLines, outTotals)}
           {lineEditor('IN — stock entering', 'in', inLines, setInLines, inTotals)}
-          <p className="gv-muted" style={{ fontSize: '0.85rem' }}>
-            OUT total {fmtGold(outTotals.weight)} g → IN total {fmtGold(inTotals.weight)} g. The difference is
-            expected whenever metal is lost in melting or making — it is not an error.
-          </p>
-
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.5rem' }}>
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>
               {busy ? <><VaultWheel size="sm" /> Saving…</> : editingId ? 'Save changes' : 'Create draft'}
@@ -639,6 +713,42 @@ export default function StockConversionsPage() {
           </div>
         </form>
       </div>
+
+      {/* ---------- line delete guard (Gold Cast standard) ---------- */}
+      {lineDelete && (() => {
+        const lines = lineDelete.which === 'out' ? outLines : inLines;
+        const l = lines.find((x) => x.key === lineDelete.key);
+        if (!l) return null;
+        const prod = products.find((pr) => pr.id === l.productId);
+        const lineText = <><strong>{lineDelete.which.toUpperCase()}</strong> — <strong>{prod?.name ?? 'blank line'}</strong>{l.qty ? <>, Qty <strong>{fmtQty(l.qty)}</strong></> : null}{l.weight ? <>, Weight <strong>{fmtGold(l.weight)} g</strong></> : null}</>;
+        return (
+          <ConfirmDialog
+            title={lineDelete.puzzle ? 'Saved line — solve to delete' : 'Delete this line?'}
+            onCancel={() => { setLineDelete(null); setPuzzleAnswer(''); setPuzzleError(''); }}
+          >
+            {lineDelete.puzzle ? (
+              <>
+                <p style={{ margin: '0 0 0.7rem' }}>This line is from the saved record: {lineText}. Solve the maths puzzle to delete it.</p>
+                <div className="gv-field" style={{ marginBottom: '0.5rem' }}>
+                  <label htmlFor="gv-sc-puzzle">What is {lineDelete.puzzle.a} {lineDelete.puzzle.op} {lineDelete.puzzle.b}?</label>
+                  <input id="gv-sc-puzzle" aria-label="Maths puzzle answer" inputMode="numeric" autoComplete="off"
+                    value={puzzleAnswer}
+                    onChange={(e) => { setPuzzleAnswer(e.target.value); setPuzzleError(''); }}
+                    onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); confirmDeleteLine(); } }}
+                    placeholder="Answer" />
+                </div>
+                {puzzleError && <p className="gv-error" role="alert" style={{ margin: '0 0 0.5rem' }}>{puzzleError}</p>}
+              </>
+            ) : (
+              <p style={{ margin: '0 0 0.9rem' }}>Delete {lineText}? This record is not saved yet.</p>
+            )}
+            <div className="gv-dialog-actions">
+              <ActionButton action="cancel" onClick={() => { setLineDelete(null); setPuzzleAnswer(''); setPuzzleError(''); }}>Cancel</ActionButton>
+              <ActionButton action="delete" onClick={confirmDeleteLine}>Delete</ActionButton>
+            </div>
+          </ConfirmDialog>
+        );
+      })()}
 
       {/* ================= EXISTING TAB ================= */}
       <div style={{ display: tab === 'existing' ? undefined : 'none' }}>

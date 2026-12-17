@@ -11,6 +11,7 @@ import { AuthedUser } from '../auth/auth.types';
 import { resolveAccountBranch } from '../auth/branch-resolution';
 import { requireRight } from '../auth/rights';
 import { assertCounterSessionLive, assertReferencesLive, lineReferences, ref, refs } from '../posting/deleted-reference.guard';
+import { PreservedLineFactors, resolveProductFactors } from '../common/product-factors';
 
 /**
  * Jewellery Receive (spec section 4) + Jewellery Receive Return (section 5A,
@@ -99,7 +100,7 @@ export class JewelleryReceiveService {
 
   /** Create-time line computation + insert (shared by create and draft edit):
    *  computed values always come from computeJrLine, never the client. */
-  private async insertLines(client: any, companyId: string, docId: string, lines: any[], goldRate: string) {
+  private async insertLines(client: any, companyId: string, docId: string, lines: any[], goldRate: string, preservedPool: PreservedLineFactors[] = []) {
     // REQ-125: validate every line's labour amount up front — the line
     // chain divides by the gold rate to convert labour into gold, so a
     // rate of 0 is refused whenever any line carries labour.
@@ -113,8 +114,11 @@ export class JewelleryReceiveService {
       // cast weight > 0, mul factor >= 0, div factor > 0 (it is a divisor).
       const castWeight = vPositive(line.castWeight, 'Cast weight');
       vInt(line.noOfPieces ?? '0', 'Number of pieces', { min: 0 });
-      const mulFactor = vWholeFactor(line.mulFactor ?? String(prod.rows[0].mul_factor ?? '0'), 'Multiplication factor');
-      const divFactor = vWholeFactor(line.divFactor ?? String(prod.rows[0].div_factor ?? '96'), 'Div factor', { positive: true });
+      // Owner (18 Dec 2026): factors calculate from the Product; only a
+      // line already saved on this document keeps its stored factors.
+      const factors = resolveProductFactors(line, prod.rows[0], preservedPool);
+      const mulFactor = vWholeFactor(factors.mulFactor, 'Multiplication factor');
+      const divFactor = vWholeFactor(factors.divFactor, 'Div factor', { positive: true });
       const computed = computeJrLine({
         productId: line.productId,
         castWeight,
@@ -372,11 +376,18 @@ export class JewelleryReceiveService {
           dto.counterSessionId ?? null, dto.narration ?? null, user.companyId,
         ],
       );
+      const existingLines = await client.query(
+        'SELECT product_id, mul_factor, div_factor FROM jewellery_receive_lines WHERE document_id = $1',
+        [id],
+      );
+      const preservedPool: PreservedLineFactors[] = existingLines.rows.map((r: any) => ({
+        productId: r.product_id, mulFactor: String(r.mul_factor), divFactor: String(r.div_factor),
+      }));
       await client.query(
         `DELETE FROM jewellery_receive_lines WHERE document_id = $1
            AND EXISTS (SELECT 1 FROM jewellery_receive_documents d WHERE d.id = document_id AND d.company_id = $2)`,
         [id, user.companyId]);
-      await this.insertLines(client, user.companyId, id, dto.lines ?? [], rate.rate);
+      await this.insertLines(client, user.companyId, id, dto.lines ?? [], rate.rate, preservedPool);
       await this.audit.log(client, { ...this.ctx(user), branchId: doc.branch_id, entityId: id, action: 'update', newValue: appendGoldRateAuditNote(`${(dto.lines ?? []).length} lines`, rate) });
       return { id, status: 'draft' };
     });

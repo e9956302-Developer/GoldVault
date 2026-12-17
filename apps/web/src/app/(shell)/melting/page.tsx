@@ -12,7 +12,7 @@ import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { SummaryStrip } from '@/components/summary-strip';
 import { PrintButton } from '@/components/print-button';
 import {
-  ActionButton, ActionStack, ConfirmAction, DeletedBadge, DetailsDialog,
+  ActionButton, ActionStack, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsDialog,
   InlineDeleteConfirm, ListEmpty, ListLoading,
   ShowDeletedToggle, ToneBadge,
 } from '@/components/record-actions';
@@ -20,6 +20,7 @@ import { NumericInput } from '@/components/numeric-input';
 import { SearchSelect } from '@/components/search-select';
 import { numericFieldErrors } from '@/lib/numeric';
 import { VaultWheel, WaitState } from '@/components/vault-wheel';
+import { usePartyBalance } from '@/components/use-party-balance';
 
 // Melting & Refining (spec section 9.6) + Return (section 5A) — ML / MLR.
 // The workshop pattern applied to a refiner party: issuing a job takes the
@@ -79,7 +80,14 @@ interface JobDetail extends JobRow {
   receipt_totals: { returned_pure: string; charges_gold: string; charges_cash: string };
 }
 
-interface EditLine { key: number; productId: string; qty: string; grossWeight: string; purity: string }
+interface EditLine {
+  key: number; productId: string; qty: string; grossWeight: string; purity: string;
+  /** True when this line came from a saved melting record (loaded via
+   *  Edit). Deleting a saved line needs the maths puzzle; a line only
+   *  added in this unsaved session needs a plain confirm (Gold Cast
+   *  standard, owner 17 Dec 2026). */
+  saved?: boolean;
+}
 
 // SearchSelect invalid-text tracking (owner, 16 Dec 2026): typed text that
 // was not selected from the list blocks saving. Keys are namespaced by
@@ -157,6 +165,26 @@ function purePreview(gross: string, purity: string): number | null {
   return roundHalfEven((g * p) / 96, 4);
 }
 
+interface MathsPuzzle { a: number; b: number; op: '+' | '−' | '×'; answer: number }
+/** Random maths puzzle guarding deletion of a saved line (Gold Cast). */
+function newMathsPuzzle(): MathsPuzzle {
+  const ops = ['+', '−', '×'] as const;
+  const op = ops[Math.floor(Math.random() * ops.length)];
+  if (op === '×') {
+    const a = 3 + Math.floor(Math.random() * 10); // 3–12
+    const b = 3 + Math.floor(Math.random() * 7); // 3–9
+    return { a, b, op, answer: a * b };
+  }
+  const a = 12 + Math.floor(Math.random() * 78); // 12–89
+  const b = 7 + Math.floor(Math.random() * (op === '−' ? a - 6 : 78));
+  return { a, b, op, answer: op === '+' ? a + b : a - b };
+}
+function balanceColor(v: number): string {
+  if (v > 0) return 'var(--gv-danger)';
+  if (v < 0) return 'var(--gv-ok)';
+  return 'var(--gv-ink)';
+}
+
 const STATUS_LABEL: Record<string, string> = {
   draft: 'Draft', open: 'Open (issued)', partially_received: 'Partially received', closed: 'Closed',
 };
@@ -203,6 +231,11 @@ export default function MeltingPage() {
   const [returnDate, setReturnDate] = useState(today());
   const [returnNarration, setReturnNarration] = useState('');
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  // Line delete guard (Gold Cast standard): unsaved line -> confirm
+  // prompt; saved-record line -> random maths puzzle, correct answer only.
+  const [lineDelete, setLineDelete] = useState<{ index: number; puzzle: MathsPuzzle | null } | null>(null);
+  const [puzzleAnswer, setPuzzleAnswer] = useState('');
+  const [puzzleError, setPuzzleError] = useState('');
   const [deleteReason, setDeleteReason] = useState('');
   const [restoreConfirm, setRestoreConfirm] = useState<JobRow | null>(null);
 
@@ -286,6 +319,22 @@ export default function MeltingPage() {
     pure: linePreviews.reduce((s: number, p) => s + (p ?? 0), 0),
   }), [lines, linePreviews]);
 
+  // Refiner balance panel (Gold Cast standard): always visible, zeros
+  // before a refiner is chosen. Expected gold adds this job's issued
+  // pure content (it posts to the refiner's gold balance on issue);
+  // the amount balance does not move at issue.
+  const partyBalance = usePartyBalance(fPartyId);
+  const balanceView = useMemo(() => {
+    if (!fPartyId || !partyBalance) return null;
+    const curGold = Number(partyBalance.gold_balance);
+    const curAmount = Number(partyBalance.amount_balance);
+    return {
+      curGold, curAmount,
+      updGold: roundHalfEven(curGold + formTotals.pure, 3),
+      updAmount: curAmount,
+    };
+  }, [fPartyId, partyBalance, formTotals]);
+
   function resetForm() {
     setEditingId(null); setEditBranchId('');
     setFPartyId(''); setFReturnProductId('');
@@ -306,7 +355,7 @@ export default function MeltingPage() {
       setFDate(String(d.doc_date).slice(0, 10));
       setFExpectedDate(d.expected_return_date ? String(d.expected_return_date).slice(0, 10) : '');
       setFChargeBasis(d.charge_basis ?? ''); setFNarration(d.narration ?? '');
-      setLines(d.lines.map((l) => ({ key: ++lineKey, productId: l.product_id, qty: String(l.qty), grossWeight: String(l.gross_weight), purity: String(l.purity) })));
+      setLines(d.lines.map((l) => ({ key: ++lineKey, productId: l.product_id, qty: String(l.qty), grossWeight: String(l.gross_weight), purity: String(l.purity), saved: true })));
       setPanelOpen(true); setView(null); setIssueConfirm(null); setReturnFor(null);
       setTab('create');
     } catch (err: any) { fail(err.message); }
@@ -526,6 +575,37 @@ export default function MeltingPage() {
       if (e.key === 'Enter') { e.preventDefault(); focusRow(i, cell); }
     };
   }
+  function requestRemoveLine(i: number) {
+    setPuzzleAnswer(''); setPuzzleError('');
+    setLineDelete({ index: i, puzzle: lines[i]?.saved ? newMathsPuzzle() : null });
+  }
+  function confirmRemoveLine() {
+    if (!lineDelete) return;
+    if (lineDelete.puzzle) {
+      const given = Number(puzzleAnswer.trim());
+      if (puzzleAnswer.trim() === '' || !Number.isInteger(given) || given !== lineDelete.puzzle.answer) {
+        // Wrong answer: line stays, fresh puzzle so it cannot be brute-forced.
+        setPuzzleError('Wrong answer — line not deleted. Solve the new puzzle.');
+        setPuzzleAnswer('');
+        setLineDelete({ ...lineDelete, puzzle: newMathsPuzzle() });
+        return;
+      }
+    }
+    setLines((ls) => ls.filter((_, j) => j !== lineDelete.index));
+    setLineDelete(null); setPuzzleAnswer(''); setPuzzleError('');
+  }
+  // Esc Clear line: clears the last line row. A saved-record line is
+  // never cleared this way — deleting it needs the maths puzzle.
+  function clearLastLine() {
+    setLines((ls) => {
+      const last = ls[ls.length - 1];
+      if (!last || last.saved) return ls;
+      const next = [...ls];
+      next[next.length - 1] = { ...newLine(), key: last.key };
+      return next;
+    });
+    focusRow(lines.length - 1, 'product');
+  }
   const addLineAndFocus = () => {
     const idx = lines.length;
     setLines((ls) => [...ls, newLine()]);
@@ -546,10 +626,11 @@ export default function MeltingPage() {
         ? () => { void saveDraft({ preventDefault: () => undefined } as unknown as React.FormEvent); }
         : undefined,
     saveEnabled: !busy,
-    // First editable field is the Refiner (branch is fixed, unlabelled).
-    onF8: formOpen ? () => { refinerRef.current?.focus(); } : undefined,
-    // No F9/F10 (no discount or payment area on this page) and no Esc: the
-    // line rows ARE the cart here — there is no separate entry row to clear.
+    // Gold Cast scheme: F4 Refiner, F8 Product (first line-entry field),
+    // Esc Clear line, Enter Next field. No F9: no paid settlement here.
+    onF4: formOpen && !lineDelete ? () => { refinerRef.current?.focus(); } : undefined,
+    onF8: formOpen && !lineDelete ? () => { focusRow(0, 'product'); } : undefined,
+    onEsc: formOpen && !lineDelete ? clearLastLine : undefined,
   });
 
   // Existing-tab keys (owner scheme): F2 New / F8 Search / Esc Clear
@@ -605,9 +686,11 @@ export default function MeltingPage() {
   const existingCount = showDeleted ? deletedJobs?.length : jobs?.length;
 
   const mlStripKeys: StripKey[] = [
-    { kbd: 'Enter', label: 'Next field · on the last line field, adds the line' },
-    { kbd: 'F2', label: 'Save Transaction' },
-    { kbd: 'F8', label: 'Refiner' },
+    { kbd: 'F2', label: 'Save Record' },
+    { kbd: 'F4', label: 'Refiner' },
+    { kbd: 'F8', label: 'Product' },
+    { kbd: 'Esc', label: 'Clear line' },
+    { kbd: 'Enter', label: 'Next field' },
   ];
 
   return (
@@ -621,6 +704,7 @@ export default function MeltingPage() {
         active={tab}
         onChange={changeTab}
       />
+      {tab === 'create' && panelOpen && <ShortcutStrip bold separator=" || " keys={mlStripKeys} />}
 
       {/* ================= CREATE TAB ================= */}
       <div style={{ display: tab === 'create' ? undefined : 'none' }}>
@@ -629,7 +713,6 @@ export default function MeltingPage() {
       {panelOpen && (
         <form onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
           <h3 className="gv-visually-hidden">{editingId ? 'Edit draft melting job' : 'New Melting Job'}</h3>
-          <ShortcutStrip keys={mlStripKeys} />
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field">
               <label>Refiner (party)</label>
@@ -677,11 +760,28 @@ export default function MeltingPage() {
             </div>
           </div>
 
+          {(() => { const bv = balanceView ?? { curGold: 0, curAmount: 0, updGold: 0, updAmount: 0 }; return (
+            <div className="gv-gc-balcompact" aria-live="polite">
+              <div><strong>Balance</strong><span style={{ color: balanceColor(bv.curGold) }}>{fmtGold(bv.curGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(bv.curAmount) }}>{fmtRs(bv.curAmount)} PKR</span></div>
+              <div><strong>Expected</strong><span style={{ color: balanceColor(bv.updGold) }}>{fmtGold(bv.updGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(bv.updAmount) }}>{fmtRs(bv.updAmount)} PKR</span></div>
+            </div>
+          ); })()}
+
           <h4 style={{ marginBottom: '0.5rem' }}>Material issued</h4>
           <div style={{ overflowX: 'auto' }}>
             <div className="gv-table-wrap">
             <table className="gv-table">
-              <thead><tr><th>Product</th><th className="gv-num">Qty</th><th className="gv-num">Gross weight (g)</th><th className="gv-num">Purity (of 96)</th><th className="gv-num">Pure content (g)</th><th></th></tr></thead>
+              <thead>
+                <tr><th>Product</th><th className="gv-num">Qty</th><th className="gv-num">Gross weight (g)</th><th className="gv-num">Purity (of 96)</th><th className="gv-num">Pure content (g)</th><th></th></tr>
+                <tr className="gv-gc-cart-totals">
+                  <th></th>
+                  <th></th>
+                  <th className="gv-num" aria-label={`Total Gross ${fmtGold(formTotals.gross)} g`}>{fmtGold(formTotals.gross)} g</th>
+                  <th></th>
+                  <th className="gv-num" aria-label={`Total Pure ${fmtGold4(formTotals.pure)} g`}>{fmtGold4(formTotals.pure)} g</th>
+                  <th></th>
+                </tr>
+              </thead>
               <tbody>
                 {lines.map((l, i) => (
                   <tr key={l.key}>
@@ -701,21 +801,17 @@ export default function MeltingPage() {
                     <td><NumericInput kind="qty" label="Quantity" ref={rowRef(i, 'qty')} value={l.qty} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, qty: e.target.value } : x))} onKeyDown={enterToRow(i, 'gross')} style={inputStyle} placeholder="0.000" /></td>
                     <td><NumericInput kind="weight" label="Gross weight (g)" ref={rowRef(i, 'gross')} value={l.grossWeight} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, grossWeight: e.target.value } : x))} onKeyDown={enterToRow(i, 'purity')} style={inputStyle} placeholder="0.000" /></td>
                     <td><NumericInput kind="purity96" label="Purity (of 96)" ref={rowRef(i, 'purity')} value={l.purity} onChange={(e) => setLines((ls) => ls.map((x, j) => j === i ? { ...x, purity: e.target.value } : x))} onKeyDown={(e) => { if (e.key !== 'Enter') return; e.preventDefault(); if (i < lines.length - 1) focusRow(i + 1, 'product'); else addLineAndFocus(); }} style={inputStyle} placeholder="e.g. 88" /></td>
-                    <td className="gv-num">{linePreviews[i] === null ? '—' : fmtGold4(linePreviews[i]!)}</td>
+                    <td className="gv-num"><div className="gv-gc-netfield" aria-label="Pure content (g)" style={{ height: '2.25rem', minHeight: '2.25rem', boxSizing: 'border-box', paddingBlock: '0.35rem' }}>{linePreviews[i] === null ? '—' : fmtGold4(linePreviews[i]!)}</div></td>
                     <td>
-                      <button type="button" className="gv-btn-secondary" disabled={lines.length === 1} onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}>Remove</button>
+                      <ActionButton action="delete" disabled={lines.length === 1} onClick={() => requestRemoveLine(i)}>Delete</ActionButton>
                     </td>
                   </tr>
                 ))}
               </tbody>
               <tfoot>
                 <tr>
-                  <td><button type="button" className="gv-btn-secondary" onClick={() => setLines((ls) => [...ls, newLine()])}>Add line</button></td>
-                  <td></td>
-                  <td className="gv-num"><strong>{fmtGold(formTotals.gross)}</strong></td>
-                  <td></td>
-                  <td className="gv-num"><strong>{fmtGold4(formTotals.pure)}</strong></td>
-                  <td></td>
+                  <td><span className="gv-gc-entry2" style={{ display: 'inline-flex' }}><span className="gv-gc-add-field"><ActionButton action="add" noSaveConfirm onClick={() => setLines((ls) => [...ls, newLine()])}>Add</ActionButton></span></span></td>
+                  <td colSpan={5}></td>
                 </tr>
               </tfoot>
             </table>
@@ -731,6 +827,46 @@ export default function MeltingPage() {
       )}
 
       </div>
+
+      {/* ---------- line delete guard (Gold Cast standard) ---------- */}
+      {lineDelete && lines[lineDelete.index] && (() => {
+        const l = lines[lineDelete.index];
+        const prod = products.find((pr) => pr.id === l.productId);
+        const pure = linePreviews[lineDelete.index];
+        const lineText = <><strong>{prod?.name ?? 'this line'}</strong>{l.grossWeight ? <> — Gross <strong>{fmtGold(l.grossWeight)} g</strong></> : null}{pure !== null && pure !== undefined ? <>, Pure <strong>{fmtGold4(pure)} g</strong></> : null}</>;
+        return (
+          <ConfirmDialog
+            title={lineDelete.puzzle ? 'Saved line — solve to delete' : 'Delete this line?'}
+            onCancel={() => { setLineDelete(null); setPuzzleAnswer(''); setPuzzleError(''); }}
+          >
+            {lineDelete.puzzle ? (
+              <>
+                <p style={{ margin: '0 0 0.7rem' }}>This line is from the saved record: {lineText}. Solve the maths puzzle to delete it.</p>
+                <div className="gv-field" style={{ marginBottom: '0.5rem' }}>
+                  <label htmlFor="gv-ml-puzzle">What is {lineDelete.puzzle.a} {lineDelete.puzzle.op} {lineDelete.puzzle.b}?</label>
+                  <input
+                    id="gv-ml-puzzle"
+                    aria-label="Maths puzzle answer"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    value={puzzleAnswer}
+                    onChange={(e) => { setPuzzleAnswer(e.target.value); setPuzzleError(''); }}
+                    onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); confirmRemoveLine(); } }}
+                    placeholder="Answer"
+                  />
+                </div>
+                {puzzleError && <p className="gv-error" role="alert" style={{ margin: '0 0 0.5rem' }}>{puzzleError}</p>}
+              </>
+            ) : (
+              <p style={{ margin: '0 0 0.9rem' }}>Delete {lineText}? This record is not saved yet.</p>
+            )}
+            <div className="gv-dialog-actions">
+              <ActionButton action="cancel" onClick={() => { setLineDelete(null); setPuzzleAnswer(''); setPuzzleError(''); }}>Cancel</ActionButton>
+              <ActionButton action="delete" onClick={confirmRemoveLine}>Delete</ActionButton>
+            </div>
+          </ConfirmDialog>
+        );
+      })()}
 
       {/* ================= EXISTING TAB ================= */}
       <div style={{ display: tab === 'existing' ? undefined : 'none' }}>
