@@ -57,11 +57,13 @@ export function Avatar({ name, size = 'md' }: { name: string; size?: 'sm' | 'md'
   );
 }
 
-// Bottom of the side menu: avatar, package name above the user
-// name (owner, 17 Dec 2026), designation below it. Pinned below the
-// scrolling nav; rail shows the avatar only (the shell tooltip
-// carries package + name + designation); the mobile drawer shows
-// the full block. Clicking opens Edit Profile.
+// Bottom of the side menu: avatar, user name and designation. The
+// package name has its own full-width placeholder immediately above
+// this footer/person block (owner, 17 Dec 2026), so a long package
+// name can wrap readably instead of competing with the avatar for
+// width. Pinned below the scrolling nav; rail shows the avatar only
+// (the shell tooltip carries package + name + designation); the
+// mobile drawer shows the full block. Clicking opens Edit Profile.
 export function SidebarIdentity({ identity, collapsed, onOpen, onHover }: {
   identity: ShellIdentity;
   collapsed: boolean;
@@ -83,9 +85,6 @@ export function SidebarIdentity({ identity, collapsed, onOpen, onHover }: {
     >
       <Avatar name={identity.name} />
       <span className="gv-nav-identity-text">
-        {identity.packageName && (
-          <span className="gv-nav-identity-package">{identity.packageName}</span>
-        )}
         <span className="gv-nav-identity-name">{identity.name}</span>
         <span className="gv-nav-identity-role">{identity.designation}</span>
       </span>

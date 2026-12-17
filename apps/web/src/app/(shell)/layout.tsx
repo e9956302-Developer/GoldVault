@@ -755,10 +755,19 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
   // single branch's package; management sees the one package when
   // every branch shares it, else "Multiple packages"; SaaS Admin
   // (platform, no company package) reads "Platform".
+  // Correct the stored-plan spelling "Trail" at display time so the
+  // side menu reads "Trial" in every portal, even before any stored
+  // plan/snapshot name is renamed.
+  const normalizePackageName = (name?: string | null) =>
+    name?.trim().replace(/\bTrail\b/gi, 'Trial') || null;
   const branchPackageNames = [...new Set(
-    profile.branches.map((b) => b.plan_name?.trim()).filter((n): n is string => !!n),
+    profile.branches
+      .map((b) => normalizePackageName(b.plan_name))
+      .filter((n): n is string => !!n),
   )];
-  const ownPackageName = profile.branches.find((b) => b.id === ownBranchId)?.plan_name?.trim() || null;
+  const ownPackageName = normalizePackageName(
+    profile.branches.find((b) => b.id === ownBranchId)?.plan_name,
+  );
   const packageName = isAdmin
     ? 'Platform'
     : !isOwner && ownPackageName
@@ -978,6 +987,13 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
           })}
           </div>
           {favNotice && <p className="gv-nav-fav-notice" role="status">{favNotice}</p>}
+          {/* Separate package placeholder above the menu footer/person
+              (owner, 17 Dec 2026): full menu width, reserved three-line
+              height, wraps without truncation in every portal. The
+              collapsed rail hides it; the person tooltip carries it. */}
+          <div className="gv-nav-package" aria-label={`Package: ${packageName}`}>
+            <span>{packageName}</span>
+          </div>
           <div className="gv-sidebar-foot">
             {/* Name + designation at the bottom of the side menu
                 (owner, 15 Dec 2026), pinned below the scrolling nav. */}
