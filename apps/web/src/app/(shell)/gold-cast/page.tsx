@@ -118,9 +118,29 @@ interface CartLine {
   castWeight: string;
   wastePerTen: string;
   impurityFactor: string;
+  /** True when this line came from a saved Gold Cast record (loaded via
+   *  Edit). Deleting a saved line from the cart needs the maths puzzle;
+   *  a line only added in this unsaved session needs a plain confirm
+   *  (owner, 17 Dec 2026). Preserved through cart Edit + re-Add. */
+  saved?: boolean;
 }
-interface EntryState { productId: string; castWeight: string; wastePerTen: string; impurityFactor: string }
+interface EntryState { productId: string; castWeight: string; wastePerTen: string; impurityFactor: string; saved?: boolean }
 const EMPTY_ENTRY: EntryState = { productId: '', castWeight: '', wastePerTen: '', impurityFactor: '' };
+
+interface MathsPuzzle { a: number; b: number; op: '+' | '−' | '×'; answer: number }
+/** Random maths puzzle guarding deletion of a saved cart line. */
+function newMathsPuzzle(): MathsPuzzle {
+  const ops = ['+', '−', '×'] as const;
+  const op = ops[Math.floor(Math.random() * ops.length)];
+  if (op === '×') {
+    const a = 3 + Math.floor(Math.random() * 10); // 3–12
+    const b = 3 + Math.floor(Math.random() * 7); // 3–9
+    return { a, b, op, answer: a * b };
+  }
+  const a = 12 + Math.floor(Math.random() * 78); // 12–89
+  const b = 7 + Math.floor(Math.random() * (op === '−' ? a - 6 : 78));
+  return { a, b, op, answer: op === '+' ? a + b : a - b };
+}
 
 // SearchSelect invalid-text tracking (owner, 16 Dec 2026): typed text that
 // was not selected from the list blocks saving. Keys are namespaced by
@@ -257,6 +277,11 @@ export default function GoldCastPage() {
   const [returnSessionId, setReturnSessionId] = useState('');
   const [returnNarration, setReturnNarration] = useState('');
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  // Cart-line delete guard (owner, 17 Dec 2026): unsaved line -> confirm
+  // prompt; saved-record line -> random maths puzzle, correct answer only.
+  const [cartDelete, setCartDelete] = useState<{ index: number; puzzle: MathsPuzzle | null } | null>(null);
+  const [puzzleAnswer, setPuzzleAnswer] = useState('');
+  const [puzzleError, setPuzzleError] = useState('');
   const [deleteReason, setDeleteReason] = useState('');
 
   const partyRef = useRef<HTMLInputElement>(null);
@@ -496,6 +521,7 @@ export default function GoldCastPage() {
       castWeight: entry.castWeight.trim(),
       wastePerTen: entry.wastePerTen.trim(),
       impurityFactor: entry.impurityFactor.trim(),
+      saved: entry.saved === true,
     }, ...cur]);
     setEntry({ ...EMPTY_ENTRY });
     requestAnimationFrame(() => { productRef.current?.focus(); productRef.current?.select(); });
@@ -505,12 +531,29 @@ export default function GoldCastPage() {
   function editCartLine(i: number) {
     const l = cart[i];
     setCart((cur) => cur.filter((_, idx) => idx !== i));
-    setEntry({ productId: l.productId, castWeight: l.castWeight, wastePerTen: l.wastePerTen, impurityFactor: l.impurityFactor });
+    setEntry({ productId: l.productId, castWeight: l.castWeight, wastePerTen: l.wastePerTen, impurityFactor: l.impurityFactor, saved: l.saved === true });
     requestAnimationFrame(() => { productRef.current?.focus(); productRef.current?.select(); });
   }
 
-  function removeCartLine(i: number) {
-    setCart((cur) => cur.filter((_, idx) => idx !== i));
+  function requestRemoveCartLine(i: number) {
+    setPuzzleAnswer(''); setPuzzleError('');
+    setCartDelete({ index: i, puzzle: cart[i]?.saved ? newMathsPuzzle() : null });
+  }
+
+  function confirmRemoveCartLine() {
+    if (!cartDelete) return;
+    if (cartDelete.puzzle) {
+      const given = Number(puzzleAnswer.trim());
+      if (puzzleAnswer.trim() === '' || !Number.isInteger(given) || given !== cartDelete.puzzle.answer) {
+        // Wrong answer: line stays, fresh puzzle so it cannot be brute-forced.
+        setPuzzleError('Wrong answer — line not deleted. Solve the new puzzle.');
+        setPuzzleAnswer('');
+        setCartDelete({ ...cartDelete, puzzle: newMathsPuzzle() });
+        return;
+      }
+    }
+    setCart((cur) => cur.filter((_, idx) => idx !== cartDelete.index));
+    setCartDelete(null); setPuzzleAnswer(''); setPuzzleError('');
   }
 
   // ---------- form lifecycle ----------
@@ -539,6 +582,7 @@ export default function GoldCastPage() {
         castWeight: String(l.cast_weight),
         wastePerTen: String(l.waste_per_ten),
         impurityFactor: String(l.purity_factor),
+        saved: true,
       })));
       setEntry({ ...EMPTY_ENTRY });
       setFAmount(Number(d.receive_amount) !== 0 ? String(d.receive_amount) : '');
@@ -945,7 +989,7 @@ export default function GoldCastPage() {
                   <thead>
                     <tr><th>Product</th><th className="gv-num">Cast (g)</th><th className="gv-num">Waste/10g</th><th className="gv-num">Impurity</th><th className="gv-num">Net (g)</th><th></th></tr>
                     <tr className="gv-gc-cart-totals">
-                      <th scope="row">Total Wt</th>
+                      <th></th>
                       <th className="gv-num" aria-label={`Total Cast Wt ${fmtGold(totals.cast)} g`}>{fmtGold(totals.cast)} g</th>
                       <th></th>
                       <th></th>
@@ -966,7 +1010,7 @@ export default function GoldCastPage() {
                           <td className="gv-num">{p ? fmtGold4(p.net) : '—'}</td>
                           <td style={{ whiteSpace: 'nowrap' }}>
                             <ActionButton action="edit" noEditFocus onClick={() => editCartLine(i)}>Edit</ActionButton>{' '}
-                            <ActionButton action="delete" onClick={() => removeCartLine(i)}>Delete</ActionButton>
+                            <ActionButton action="delete" onClick={() => requestRemoveCartLine(i)}>Delete</ActionButton>
                           </td>
                         </tr>
                       );
@@ -1061,6 +1105,46 @@ export default function GoldCastPage() {
         </div>
       </div>
       )}
+
+      {/* ---------- cart-line delete guard (owner, 17 Dec 2026) ---------- */}
+      {cartDelete && cart[cartDelete.index] && (() => {
+        const l = cart[cartDelete.index];
+        const prod = productById.get(l.productId);
+        const p = cartPreviews[cartDelete.index];
+        const lineText = <><strong>{prod?.name ?? l.productId}</strong> — Cast <strong>{fmtGold(l.castWeight)} g</strong>{p ? <>, Net <strong>{fmtGold4(p.net)} g</strong></> : null}</>;
+        return (
+          <ConfirmDialog
+            title={cartDelete.puzzle ? 'Saved line — solve to delete' : 'Delete this cast line?'}
+            onCancel={() => { setCartDelete(null); setPuzzleAnswer(''); setPuzzleError(''); }}
+          >
+            {cartDelete.puzzle ? (
+              <>
+                <p style={{ margin: '0 0 0.7rem' }}>This line is from the saved record: {lineText}. Solve the maths puzzle to delete it from the cart.</p>
+                <div className="gv-field" style={{ marginBottom: '0.5rem' }}>
+                  <label htmlFor="gv-gc-puzzle">What is {cartDelete.puzzle.a} {cartDelete.puzzle.op} {cartDelete.puzzle.b}?</label>
+                  <input
+                    id="gv-gc-puzzle"
+                    aria-label="Maths puzzle answer"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    value={puzzleAnswer}
+                    onChange={(e) => { setPuzzleAnswer(e.target.value); setPuzzleError(''); }}
+                    onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); confirmRemoveCartLine(); } }}
+                    placeholder="Answer"
+                  />
+                </div>
+                {puzzleError && <p className="gv-error" role="alert" style={{ margin: '0 0 0.5rem' }}>{puzzleError}</p>}
+              </>
+            ) : (
+              <p style={{ margin: '0 0 0.9rem' }}>Delete {lineText} from the cart? This record is not saved yet.</p>
+            )}
+            <div className="gv-dialog-actions">
+              <ActionButton action="cancel" onClick={() => { setCartDelete(null); setPuzzleAnswer(''); setPuzzleError(''); }}>Cancel</ActionButton>
+              <ActionButton action="delete" onClick={confirmRemoveCartLine}>Delete</ActionButton>
+            </div>
+          </ConfirmDialog>
+        );
+      })()}
 
       {/* ================= EXISTING TAB ================= */}
       <div style={{ display: tab === 'existing' && !noBranch ? undefined : 'none' }}>

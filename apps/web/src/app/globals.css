@@ -17,6 +17,13 @@
   --gv-radius: 0.375rem;
   --gv-font-sans: "Fira Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --gv-font-mono: "Fira Code", ui-monospace, "SF Mono", Consolas, monospace;
+  /* Side-menu widths (owner, 18 Dec 2026): expanded menu widened
+     13.5rem -> 16.5rem so long labels (Opening Balances (OB),
+     Roles & Permissions, SaaS Admin Accounts) are not trimmed.
+     One variable drives the header brand block and the sidebar so
+     they always line up; collapsed rail unchanged at 3.5rem. */
+  --gv-menu-w: 16.5rem;
+  --gv-rail-w: 3.5rem;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
@@ -85,11 +92,12 @@ button, input, select, textarea { font-family: inherit; }
 .gv-header .gv-brand { font-weight: 700; font-size: 1.15rem; color: var(--gv-accent-strong); letter-spacing: 0.01em; flex: none; white-space: nowrap; }
 /* GoldVault icon + name above the menu (owner, 15 Dec 2026): the brand
    block sits in the top panel where only the name was written, and its
-   width is exactly the menu width (13.5rem expanded, 3.5rem rail) so
-   it lines up with the sidebar below it. Collapsed rail: icon centred,
-   name hidden (tooltip carries it). Mobile: compact icon + name. */
+   width is exactly the menu width (--gv-menu-w expanded, --gv-rail-w
+   rail) so it lines up with the sidebar below it. Collapsed rail:
+   icon centred, name hidden (tooltip carries it). Mobile: compact
+   icon + name. */
 .gv-header-brand {
-  flex: 0 0 13.5rem; width: 13.5rem; min-width: 0;
+  flex: 0 0 var(--gv-menu-w); width: var(--gv-menu-w); min-width: 0;
   display: flex; align-items: center; gap: 0.45rem;
   padding-inline: 0.45rem; margin-right: -0.4rem;
   border-right: 1px solid var(--gv-line); align-self: stretch;
@@ -113,7 +121,7 @@ button, input, select, textarea { font-family: inherit; }
 .gv-header-brand .gv-tagline, .gv-nav-drawer-brand .gv-tagline {
   font-size: clamp(0.52rem, 0.62vw, 0.58rem); letter-spacing: 0;
 }
-.gv-header-brand.is-rail { flex-basis: 3.5rem; width: 3.5rem; justify-content: center; padding-inline: 0.45rem; }
+.gv-header-brand.is-rail { flex-basis: var(--gv-rail-w); width: var(--gv-rail-w); justify-content: center; padding-inline: 0.45rem; }
 .gv-header-brand.is-rail .gv-brand-text { display: none; }
 /* Page name in the top panel (owner, 11 Dec 2026): app name · page
    name; the page name is the page's single <h1>. Roles yield first on
@@ -147,7 +155,7 @@ button, input, select, textarea { font-family: inherit; }
 .gv-menu-btn svg { width: 1.25rem; height: 1.25rem; }
 .gv-menu-btn:hover { background: var(--gv-surface-2); }
 .gv-sidebar {
-  flex: 0 0 13.5rem; width: 13.5rem; background: var(--gv-surface);
+  flex: 0 0 var(--gv-menu-w); width: var(--gv-menu-w); background: var(--gv-surface);
   border-right: 1px solid var(--gv-line);
   padding: 0.55rem 0.6rem 0.45rem; display: flex; flex-direction: column;
   position: sticky; top: 3rem; align-self: flex-start;
@@ -256,7 +264,7 @@ button, input, select, textarea { font-family: inherit; }
 /* Collapsed icon rail (desktop): headings become dividers, every
    granted link shows as an icon grouped by spacing, labels move to
    tooltips. The SaaS Admin flat list simply shows its page icons. */
-.gv-sidebar.is-rail { flex-basis: 3.5rem; width: 3.5rem; padding-inline: 0.45rem; }
+.gv-sidebar.is-rail { flex-basis: var(--gv-rail-w); width: var(--gv-rail-w); padding-inline: 0.45rem; }
 .gv-sidebar.is-rail .gv-nav-heading { display: none; }
 .gv-sidebar.is-rail .gv-nav-links { grid-template-rows: 1fr; visibility: visible; }
 .gv-sidebar.is-rail .gv-nav-group + .gv-nav-group {
@@ -859,7 +867,12 @@ html { scroll-behavior: smooth; }
 .gv-gc-entry .gv-field { flex: 1 1 min(11rem, 100%); min-width: min(11rem, 100%); }
 .gv-gc-entry .gv-field.gv-gc-prod { flex-grow: 2; }
 .gv-gc-totals { display: flex; gap: 2rem; flex-wrap: wrap; border-top: 1px solid var(--gv-line); margin-top: 1rem; padding-top: 0.75rem; font-family: var(--gv-font-mono); font-variant-numeric: tabular-nums; }
-.gv-table thead tr.gv-gc-cart-totals th { background: var(--gv-accent-soft); color: var(--gv-accent-strong); font-size: 0.92rem; font-weight: 800; text-transform: none; letter-spacing: normal; border-bottom: 2px solid var(--gv-accent); font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* Cart totals are part of the header itself (owner, 18 Dec 2026): same
+   header ground/colour/size as the heading row above, no separate accent
+   band and no divider between the two rows — only the figures are bold.
+   No "Total Wt" label at the start of the row. */
+.gv-table thead tr:has(+ tr.gv-gc-cart-totals) th { border-bottom: 0; padding-bottom: 0.05rem; }
+.gv-table thead tr.gv-gc-cart-totals th { font-weight: 800; text-transform: none; letter-spacing: normal; padding-top: 0.05rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
 @media (min-width: 64rem) {
   .gv-gc-wrap { flex-direction: row; align-items: flex-start; }
   .gv-gc-left { flex: 7 1 0; min-width: 0; }
