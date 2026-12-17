@@ -859,6 +859,7 @@ html { scroll-behavior: smooth; }
 .gv-gc-entry .gv-field { flex: 1 1 min(11rem, 100%); min-width: min(11rem, 100%); }
 .gv-gc-entry .gv-field.gv-gc-prod { flex-grow: 2; }
 .gv-gc-totals { display: flex; gap: 2rem; flex-wrap: wrap; border-top: 1px solid var(--gv-line); margin-top: 1rem; padding-top: 0.75rem; font-family: var(--gv-font-mono); font-variant-numeric: tabular-nums; }
+.gv-table thead tr.gv-gc-cart-totals th { background: var(--gv-accent-soft); color: var(--gv-accent-strong); font-size: 0.92rem; font-weight: 800; text-transform: none; letter-spacing: normal; border-bottom: 2px solid var(--gv-accent); font-variant-numeric: tabular-nums; white-space: nowrap; }
 @media (min-width: 64rem) {
   .gv-gc-wrap { flex-direction: row; align-items: flex-start; }
   .gv-gc-left { flex: 7 1 0; min-width: 0; }
@@ -887,6 +888,19 @@ html { scroll-behavior: smooth; }
 .gv-gc-f-prod { flex: 1 1 auto; min-width: min(14rem, 100%); }
 .gv-gc-f-narrow { flex: 0 1 6.5rem; min-width: 4.75rem; }
 .gv-gc-netfield { padding: 0.5rem 0.65rem; border: 1px solid var(--gv-line); border-radius: var(--gv-radius); background: var(--gv-surface-2); font-family: var(--gv-font-mono); font-variant-numeric: tabular-nums; text-align: right; min-height: 2.55rem; display: flex; align-items: center; justify-content: flex-end; }
+/* Gold Cast entry row (owner, 17 Dec 2026): Net Wt and Add are the
+   same height as the Product/Cast/Waste/Impurity fields beside them
+   (the shared 2.25rem field height), so neither looks left out of
+   the row. Coarse pointers follow the fields' 2.75rem touch height. */
+.gv-gc-entry2 .gv-gc-netfield,
+.gv-gc-entry2 .gv-gc-add-field .gv-action-btn {
+  box-sizing: border-box; height: 2.25rem; min-height: 2.25rem; padding-block: 0.35rem;
+}
+.gv-gc-entry2 .gv-gc-add-field .gv-action-btn { justify-content: center; }
+@media (pointer: coarse) {
+  .gv-gc-entry2 .gv-gc-netfield,
+  .gv-gc-entry2 .gv-gc-add-field .gv-action-btn { height: 2.75rem; min-height: 2.75rem; }
+}
 @media (max-width: 36rem) {
   .gv-gc-entry-scroll { overflow-x: auto; }
   .gv-gc-entry2 { min-width: 34rem; }
@@ -897,10 +911,10 @@ html { scroll-behavior: smooth; }
    and text all flow from the company-theme/mode tokens — accent-soft
    ground, accent border, ink text, accent-strong labels; the signed
    figures keep the mode-adjusted danger/ok tokens. */
-.gv-gc-balcompact { grid-column: 1 / -1; align-self: stretch; margin-bottom: 0.65rem; padding: 0.3rem 0.5rem; border: 1px solid var(--gv-accent); border-radius: var(--gv-radius); background: var(--gv-accent-soft); color: var(--gv-ink); font-size: 0.8rem; line-height: 1.35; font-variant-numeric: tabular-nums; white-space: normal; overflow-wrap: anywhere; }
-.gv-gc-balcompact > div { display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: baseline; }
-.gv-gc-balcompact strong { font-weight: 700; margin-right: auto; color: var(--gv-accent-strong); }
-.gv-gc-balcompact span { font-family: var(--gv-font-mono); font-weight: 600; }
+.gv-gc-balcompact { grid-column: 1 / -1; align-self: stretch; margin-bottom: 0.65rem; padding: 0.45rem 0.65rem; border: 1px solid var(--gv-accent); border-radius: var(--gv-radius); background: var(--gv-accent-soft); color: var(--gv-ink); font-size: clamp(0.88rem, 0.82rem + 0.35vw, 0.98rem); line-height: 1.45; font-variant-numeric: tabular-nums; white-space: normal; overflow-wrap: anywhere; }
+.gv-gc-balcompact > div { display: flex; flex-wrap: wrap; gap: 0.45rem; align-items: baseline; }
+.gv-gc-balcompact strong { font-size: 1.02em; font-weight: 700; margin-right: auto; color: var(--gv-accent-strong); }
+.gv-gc-balcompact span { font-family: var(--gv-font-mono); font-size: 1.04em; font-weight: 700; }
 .gv-gc-balcompact span[aria-hidden="true"] { color: var(--gv-muted); }
 /* Paid Amount / Paid Gold: label and field in the same row (owner,
    17 Dec 2026); notes/errors wrap under the field, aligned with it. */

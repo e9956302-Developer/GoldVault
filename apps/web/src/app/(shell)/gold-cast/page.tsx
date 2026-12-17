@@ -929,7 +929,7 @@ export default function GoldCastPage() {
                 <label>Net (g)</label>
                 <div className="gv-gc-netfield" aria-label="Net (g)">{entryPreview ? fmtGold4(entryPreview.net) : '—'}</div>
               </div>
-              <div className="gv-field" style={{ flex: '0 0 auto', minWidth: 'auto' }}>
+              <div className="gv-field gv-gc-add-field" style={{ flex: '0 0 auto', minWidth: 'auto' }}>
                 <label>&nbsp;</label>
                 <ActionButton action="add" noSaveConfirm onClick={() => addToCart()}>Add</ActionButton>
               </div>
@@ -944,6 +944,14 @@ export default function GoldCastPage() {
                 <table className="gv-table">
                   <thead>
                     <tr><th>Product</th><th className="gv-num">Cast (g)</th><th className="gv-num">Waste/10g</th><th className="gv-num">Impurity</th><th className="gv-num">Net (g)</th><th></th></tr>
+                    <tr className="gv-gc-cart-totals">
+                      <th scope="row">Total Wt</th>
+                      <th className="gv-num" aria-label={`Total Cast Wt ${fmtGold(totals.cast)} g`}>{fmtGold(totals.cast)} g</th>
+                      <th></th>
+                      <th></th>
+                      <th className="gv-num" aria-label={`Total Net Wt ${fmtGold4(totals.net)} g`}>{fmtGold4(totals.net)} g</th>
+                      <th></th>
+                    </tr>
                   </thead>
                   <tbody>
                     {cart.map((l, i) => {
@@ -968,22 +976,24 @@ export default function GoldCastPage() {
               </div>
             )}
 
-            <div className="gv-gc-totals">
-              <span>Total Cast: {fmtGold(totals.cast)} g</span>
-              <span>Total Net: {fmtGold4(totals.net)} g</span>
-            </div>
+            {cart.length === 0 && (
+              <div className="gv-gc-totals">
+                <span>Total Cast: {fmtGold(totals.cast)} g</span>
+                <span>Total Net: {fmtGold4(totals.net)} g</span>
+              </div>
+            )}
             </div>
           </div>
 
           {/* ---------- right panel ---------- */}
           <div className="gv-gc-right">
             <div className="gv-gc-settle">
-              {selectedParty && balanceView && (
+              {(() => { const bv = balanceView ?? { curGold: 0, curAmount: 0, updGold: 0, updAmount: 0 }; return (
                 <div className="gv-gc-balcompact" aria-live="polite">
-                  <div><strong>Previous Balance</strong><span style={{ color: balanceColor(balanceView.curGold) }}>{fmtGold(balanceView.curGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(balanceView.curAmount) }}>{fmtRs(balanceView.curAmount)} PKR</span></div>
-                  <div><strong>Expected Balance</strong><span style={{ color: balanceColor(balanceView.updGold) }}>{fmtGold(balanceView.updGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(balanceView.updAmount) }}>{fmtRs(balanceView.updAmount)} PKR</span></div>
+                  <div><strong>Balance</strong><span style={{ color: balanceColor(bv.curGold) }}>{fmtGold(bv.curGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(bv.curAmount) }}>{fmtRs(bv.curAmount)} PKR</span></div>
+                  <div><strong>Expected</strong><span style={{ color: balanceColor(bv.updGold) }}>{fmtGold(bv.updGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(bv.updAmount) }}>{fmtRs(bv.updAmount)} PKR</span></div>
                 </div>
-              )}
+              ); })()}
               <div className="gv-field gv-gc-paid-row">
                 <label>Paid Amount (Rs)</label>
                 <NumericInput kind="amount" label="Paid Amount (Rs)" aria-label="Paid Amount (Rs)" ref={amountRef} value={fAmount} onChange={(e) => setFAmount(e.target.value)}
