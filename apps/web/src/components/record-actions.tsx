@@ -74,6 +74,7 @@ export const ACTION_REGISTRY = {
   discard: { color: '#b91c1c', icon: actionIcon(['M3 6h18', 'M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2', 'm10 11 4 4', 'm14 11-4 4']) },
   stopSharing: { color: '#9f1239', icon: actionIcon(['M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z', 'm4 4 16 16']) },
   // Constructive — greens and teals
+  add: { color: '#16a34a', icon: actionIcon(['M12 5v14', 'M5 12h14']) },
   restore: { color: '#16a34a', icon: actionIcon(['M3 12a9 9 0 1 0 3-6.7L3 8', 'M3 3v5h5']) },
   reactivate: { color: '#059669', icon: actionIcon(['m6 4 14 8-14 8Z']) },
   activate: { color: '#047857', icon: actionIcon(['m6 4 14 8-14 8Z', 'M20 4v16']) },
@@ -113,11 +114,15 @@ export const ACTION_REGISTRY = {
 
 export type ActionKey = keyof typeof ACTION_REGISTRY;
 
-export function ActionButton({ action, onClick, disabled, children, pageKey }: {
+export function ActionButton({ action, onClick, disabled, children, pageKey, noSaveConfirm, noEditFocus }: {
   action: ActionKey | (string & {});
   onClick: () => void;
   disabled?: boolean;
   children: React.ReactNode;
+  /** Cart line Add: not a record save — no save-confirmation pop-up. */
+  noSaveConfirm?: boolean;
+  /** Cart line Edit: page focuses its own field (Product), not first field. */
+  noEditFocus?: boolean;
   // When set, the button is hidden if that action permission is not
   // granted for the page (owner, 15 Dec 2026).
   pageKey?: string;
@@ -132,6 +137,8 @@ export function ActionButton({ action, onClick, disabled, children, pageKey }: {
     <button
       type="button"
       data-action={action}
+      {...(noSaveConfirm ? { 'data-gv-no-save-confirm': '' } : {})}
+      {...(noEditFocus ? { 'data-gv-no-edit-focus': '' } : {})}
       className={action === 'confirm' ? 'gv-action-btn gv-action-btn-confirm' : 'gv-action-btn'}
       onClick={onClick}
       disabled={disabled}

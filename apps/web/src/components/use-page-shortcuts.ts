@@ -25,6 +25,7 @@ export interface PageShortcuts {
   onSave?: () => void;
   /** Extra gate for F2 (e.g. not while a save is in flight). Default true. */
   saveEnabled?: boolean;
+  onF4?: () => void;
   onF8?: () => void;
   onF9?: () => void;
   onF10?: () => void;
@@ -36,6 +37,7 @@ export function usePageShortcuts(opts: PageShortcuts) {
     onSave: opts.onSave,
     saveEnabled: opts.saveEnabled,
     onSearch: opts.onF8,
+    onF4: opts.onF4,
     onF9: opts.onF9,
     onF10: opts.onF10,
     onClear: opts.onEsc,

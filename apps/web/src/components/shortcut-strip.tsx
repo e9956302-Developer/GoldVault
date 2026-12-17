@@ -12,13 +12,17 @@ export interface StripKey {
   label: string;
 }
 
-export function ShortcutStrip({ keys }: { keys: StripKey[] }) {
+export function ShortcutStrip({ keys, separator = ' — ', bold = false }: {
+  keys: StripKey[];
+  separator?: string;
+  bold?: boolean;
+}) {
   if (keys.length === 0) return null;
   return (
-    <p className="gv-gc-strip">
+    <p className={bold ? 'gv-gc-strip gv-gc-strip-bold' : 'gv-gc-strip'}>
       {keys.map((k, i) => (
         <span key={k.kbd}>
-          {i > 0 && ' — '}
+          {i > 0 && separator}
           <kbd>{k.kbd}</kbd> {k.label}
         </span>
       ))}

@@ -52,6 +52,7 @@ export interface ShortcutKeysOptions {
    *  Confirm before discarding unsaved changes (page's job). */
   onClear?: () => void;
   /** Legacy page-specific keys, kept where they exist. */
+  onF4?: () => void;
   onF9?: () => void;
   onF10?: () => void;
   /** Enter moves to the next field inside the page form. Default
@@ -163,6 +164,7 @@ export function useRecordTabShortcuts(opts: {
   extraGuideKeys?: GuideKey[];
   guideKeys?: GuideKey[] | null;
   enabled?: boolean;
+  onF4?: () => void;
   onF9?: () => void;
   onF10?: () => void;
 }) {
@@ -185,6 +187,7 @@ export function useRecordTabShortcuts(opts: {
     enterLastField: opts.enterLastField,
     extraGuideKeys: opts.extraGuideKeys,
     guideKeys: opts.guideKeys,
+    onF4: opts.onF4,
     onF9: opts.onF9,
     onF10: opts.onF10,
   });
@@ -294,7 +297,7 @@ export function ShortcutKeysHost() {
             if (primary) { e.preventDefault(); primary.click(); }
           }
           // Focus on a button: native Enter click, untouched.
-        } else if (e.key === 'F8' || e.key === 'F9' || e.key === 'F10') {
+        } else if (e.key === 'F4' || e.key === 'F8' || e.key === 'F9' || e.key === 'F10') {
           e.preventDefault();
         }
         return;
@@ -315,6 +318,8 @@ export function ShortcutKeysHost() {
             }
             return;
           }
+        } else if (e.key === 'F4' && o.onF4) {
+          e.preventDefault(); o.onF4(); return;
         } else if (e.key === 'F8' && o.onSearch) {
           e.preventDefault(); o.onSearch(); return;
         } else if (e.key === 'F9' && o.onF9) {
@@ -330,10 +335,10 @@ export function ShortcutKeysHost() {
 
       // 3. Legacy data-hotkey fallback (unmigrated pages, Confirm-post
       // pop-ups rendered inline rather than as modal dialogs).
-      if (e.key === 'F2' || e.key === 'F8' || e.key === 'F9' || e.key === 'F10') {
+      if (e.key === 'F2' || e.key === 'F4' || e.key === 'F8' || e.key === 'F9' || e.key === 'F10') {
         if (legacyHotkey(e)) return;
         // F2/F8 browser defaults never fire inside the app.
-        if (e.key === 'F2' || e.key === 'F8') e.preventDefault();
+        if (e.key === 'F2' || e.key === 'F4' || e.key === 'F8') e.preventDefault();
       }
     };
     window.addEventListener('keydown', onKey);

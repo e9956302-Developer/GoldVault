@@ -875,7 +875,9 @@ html { scroll-behavior: smooth; }
 /* ---- Gold Cast refinements (REQ-136) ---- */
 .gv-gc-title-row { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; }
 .gv-gc-title-row .gv-gc-modes { margin-bottom: 0; }
-.gv-gc-strip { font-size: 0.8rem; color: var(--gv-muted); margin: 0.25rem 0 0.5rem; line-height: 1.4; }
+.gv-gc-strip { font-size: 0.8rem; color: var(--gv-muted); margin: 0.25rem 0 0.5rem; line-height: 1.4; text-align: left; }
+.gv-gc-strip-bold { font-weight: 700; color: var(--gv-ink); }
+.gv-gc-strip-bold kbd { font-weight: 700; }
 .gv-gc-strip kbd { font-family: var(--gv-font-mono); background: var(--gv-surface-2); border: 1px solid var(--gv-line); border-radius: var(--gv-radius); padding: 0.05rem 0.35rem; font-size: 0.78rem; color: var(--gv-ink); }
 .gv-gc-left { background: none; border: 0; padding: 0; display: flex; flex-direction: column; gap: 0.75rem; }
 .gv-gc-card { background: var(--gv-surface); border: 1px solid var(--gv-line); border-radius: var(--gv-radius); padding: 0.75rem 1rem; }
@@ -891,11 +893,25 @@ html { scroll-behavior: smooth; }
 }
 /* Compact party balance at the top of the right settlement panel, above
    the Paid Amount / Gold fields (owner 16 Dec 2026). */
-.gv-gc-balcompact { grid-column: 1 / -1; align-self: stretch; margin-bottom: 0.65rem; padding: 0.3rem 0.5rem; border: 1px solid var(--gv-accent); border-radius: var(--gv-radius); background: var(--gv-accent-soft); font-size: 0.8rem; line-height: 1.35; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* Theme-matched in Light and Dark (owner, 17 Dec 2026): panel, border
+   and text all flow from the company-theme/mode tokens — accent-soft
+   ground, accent border, ink text, accent-strong labels; the signed
+   figures keep the mode-adjusted danger/ok tokens. */
+.gv-gc-balcompact { grid-column: 1 / -1; align-self: stretch; margin-bottom: 0.65rem; padding: 0.3rem 0.5rem; border: 1px solid var(--gv-accent); border-radius: var(--gv-radius); background: var(--gv-accent-soft); color: var(--gv-ink); font-size: 0.8rem; line-height: 1.35; font-variant-numeric: tabular-nums; white-space: normal; overflow-wrap: anywhere; }
 .gv-gc-balcompact > div { display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: baseline; }
-.gv-gc-balcompact strong { font-weight: 700; margin-right: auto; }
+.gv-gc-balcompact strong { font-weight: 700; margin-right: auto; color: var(--gv-accent-strong); }
 .gv-gc-balcompact span { font-family: var(--gv-font-mono); font-weight: 600; }
-@media (max-width: 36rem) { .gv-gc-balcompact { white-space: normal; } }
+.gv-gc-balcompact span[aria-hidden="true"] { color: var(--gv-muted); }
+/* Paid Amount / Paid Gold: label and field in the same row (owner,
+   17 Dec 2026); notes/errors wrap under the field, aligned with it. */
+.gv-gc-paid-row { flex-direction: row; flex-wrap: wrap; align-items: center; column-gap: 0.6rem; }
+.gv-gc-paid-row > label { flex: 0 0 8.25rem; min-width: 0; }
+.gv-gc-paid-row > input { flex: 1 1 7rem; min-width: 0; width: auto; }
+.gv-gc-paid-row > span { flex: 1 1 100%; padding-left: 8.85rem; }
+@media (max-width: 24rem) {
+  .gv-gc-paid-row > label { flex-basis: 6.75rem; }
+  .gv-gc-paid-row > span { padding-left: 7.35rem; }
+}
 .gv-gc-prevline { font-size: 0.9rem; margin-top: 0.3rem; font-variant-numeric: tabular-nums; }
 .gv-gc-since { font-size: 0.85rem; color: var(--gv-muted); margin-top: 0.3rem; display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
 .gv-gc-textbtn { background: none; border: 0; padding: 0; color: var(--gv-accent-strong); font: inherit; font-size: 0.85rem; font-weight: 600; cursor: pointer; text-decoration: underline; }

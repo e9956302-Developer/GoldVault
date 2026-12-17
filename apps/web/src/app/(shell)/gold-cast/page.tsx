@@ -14,7 +14,7 @@ import {
   ShowDeletedToggle, ToneBadge,
 } from '@/components/record-actions';
 import { usePageShortcuts } from '@/components/use-page-shortcuts';
-import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
+import { ShortcutStrip } from '@/components/shortcut-strip';
 import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
 import { NumericInput } from '@/components/numeric-input';
 import { SearchSelect } from '@/components/search-select';
@@ -794,9 +794,15 @@ export default function GoldCastPage() {
     };
   }
 
+  // Owner shortcut scheme for this page (17 Dec 2026), printed bold
+  // left-aligned under the tabs: F2 Save Record, F4 Party, F8 Product,
+  // F9 Paid Amount, Esc Clear line, Enter Next field (field chains).
   usePageShortcuts({
     onSave: tab === 'create' ? () => { void saveTransaction(); } : undefined,
-    onF8: tab === 'create' ? () => { productRef.current?.focus(); } : undefined,
+    onF4: tab === 'create' ? () => { partyRef.current?.focus(); partyRef.current?.select(); } : undefined,
+    onF8: tab === 'create' ? () => { productRef.current?.focus(); productRef.current?.select(); } : undefined,
+    onF9: tab === 'create' ? () => { amountRef.current?.focus(); amountRef.current?.select(); } : undefined,
+    onEsc: tab === 'create' ? () => { setEntry({ ...EMPTY_ENTRY }); productRef.current?.focus(); } : undefined,
   });
 
   function changeTab(next: RecordTabKey) {
@@ -825,7 +831,14 @@ export default function GoldCastPage() {
         onChange={changeTab}
       />
       {tab === 'create' && !noBranch && (
-        <ShortcutStrip keys={entryStripKeys({ saveLabel: 'Save', f8Label: 'Product field' })} />
+        <ShortcutStrip bold separator=" || " keys={[
+          { kbd: 'F2', label: 'Save Record' },
+          { kbd: 'F4', label: 'Party' },
+          { kbd: 'F8', label: 'Product' },
+          { kbd: 'F9', label: 'Paid Amount' },
+          { kbd: 'Esc', label: 'Clear line' },
+          { kbd: 'Enter', label: 'Next field' },
+        ]} />
       )}
       {tab === 'existing' && !noBranch && <EmployeeGuide mode="existing" />}
 
@@ -918,7 +931,7 @@ export default function GoldCastPage() {
               </div>
               <div className="gv-field" style={{ flex: '0 0 auto', minWidth: 'auto' }}>
                 <label>&nbsp;</label>
-                <button type="button" data-gv-no-save-confirm="" className="gv-btn-secondary" style={{ width: 'auto' }} onClick={() => addToCart()}>Add</button>
+                <ActionButton action="add" noSaveConfirm onClick={() => addToCart()}>Add</ActionButton>
               </div>
             </div>
             </div>
@@ -944,8 +957,8 @@ export default function GoldCastPage() {
                           <td className="gv-num">{l.impurityFactor !== '' ? l.impurityFactor : (prod?.impurity ?? '0')}</td>
                           <td className="gv-num">{p ? fmtGold4(p.net) : '—'}</td>
                           <td style={{ whiteSpace: 'nowrap' }}>
-                            <button type="button" data-gv-no-edit-focus="" className="gv-btn-secondary" onClick={() => editCartLine(i)}>Edit</button>{' '}
-                            <button type="button" className="gv-btn-secondary" onClick={() => removeCartLine(i)}>Remove</button>
+                            <ActionButton action="edit" noEditFocus onClick={() => editCartLine(i)}>Edit</ActionButton>{' '}
+                            <ActionButton action="delete" onClick={() => removeCartLine(i)}>Delete</ActionButton>
                           </td>
                         </tr>
                       );
@@ -971,14 +984,14 @@ export default function GoldCastPage() {
                   <div><strong>Expected Balance</strong><span style={{ color: balanceColor(balanceView.updGold) }}>{fmtGold(balanceView.updGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(balanceView.updAmount) }}>{fmtRs(balanceView.updAmount)} PKR</span></div>
                 </div>
               )}
-              <div className="gv-field">
-                <label>Amount (Rs)</label>
-                <NumericInput kind="amount" label="Amount (Rs)" ref={amountRef} value={fAmount} onChange={(e) => setFAmount(e.target.value)}
+              <div className="gv-field gv-gc-paid-row">
+                <label>Paid Amount (Rs)</label>
+                <NumericInput kind="amount" label="Paid Amount (Rs)" aria-label="Paid Amount (Rs)" ref={amountRef} value={fAmount} onChange={(e) => setFAmount(e.target.value)}
                   onKeyDown={enterTo(goldRef)} placeholder="0" />
               </div>
-              <div className="gv-field">
-                <label>Gold (g)</label>
-                <NumericInput kind="gold" label="Gold (g)" ref={goldRef} value={goldText}
+              <div className="gv-field gv-gc-paid-row">
+                <label>Paid Gold (g)</label>
+                <NumericInput kind="gold" label="Paid Gold (g)" aria-label="Paid Gold (g)" ref={goldRef} value={goldText}
                   onChange={(e) => onGoldChange(e.target.value)}
                   onFocus={() => setGoldEditing(true)}
                   onBlur={() => setGoldEditing(false)}
