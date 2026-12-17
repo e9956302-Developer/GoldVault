@@ -1,6 +1,7 @@
 'use client';
 
 import { useShortcutKeys } from './shortcut-keys';
+import { findScopePrimaryButton } from './save-confirm';
 
 /**
  * The one shared page-shortcut hook (REQ-139). Extracted from the Gold Cast
@@ -54,8 +55,11 @@ export function focusField(ref: { current: { focus: () => void; select?: () => v
 
 /**
  * Enter chain for master create/edit forms: Enter in a field moves to the
- * next field in DOM order (never submits). Attach to the form container's
- * onKeyDown. Textareas keep their newline (Enter is not intercepted there).
+ * next field in DOM order (never submits); Enter on the LAST field moves
+ * control to the form's Save/primary button (owner, 17 Dec 2026 —
+ * Counters single-field form dead-ended here), and Enter again on that
+ * button saves through the confirmation pop-up. Attach to the form
+ * container's onKeyDown. Textareas keep their newline (Ctrl+Enter moves).
  */
 export function formEnterChain(e: React.KeyboardEvent) {
   if (e.key !== 'Enter') return;
@@ -63,12 +67,13 @@ export function formEnterChain(e: React.KeyboardEvent) {
   if (target.tagName === 'BUTTON') return;
   // Textarea keeps Enter for newline; Ctrl+Enter moves to next field.
   if (target.tagName === 'TEXTAREA' && !(e.ctrlKey || e.metaKey)) return;
-  if (!(target instanceof HTMLInputElement) && !(target instanceof HTMLSelectElement)) return;
+  if (!(target instanceof HTMLInputElement) && !(target instanceof HTMLSelectElement) && !(target instanceof HTMLTextAreaElement)) return;
+  if (target instanceof HTMLInputElement && ['file', 'submit', 'button'].includes(target.type)) return;
   const form = target.closest('form, [data-enter-chain]') as HTMLElement | null;
   if (!form) return;
   const fields = Array.from(
     form.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
-      'input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled])',
+      'input:not([type="hidden"]):not([disabled]):not([readonly]), select:not([disabled]), textarea:not([disabled]):not([readonly])',
     ),
   ).filter((el) => el.offsetParent !== null || el === target);
   const idx = fields.indexOf(target as any);
@@ -76,4 +81,5 @@ export function formEnterChain(e: React.KeyboardEvent) {
   e.preventDefault();
   const next = fields[idx + 1];
   if (next) { next.focus(); if (next instanceof HTMLInputElement) next.select?.(); }
+  else findScopePrimaryButton(form)?.focus();
 }

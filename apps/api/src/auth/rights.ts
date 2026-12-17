@@ -5,8 +5,11 @@ import { AuthedUser } from './auth.types';
  *  refused when the company's package does not grant that module — build
  *  rule 7 (access = company grant INTERSECT role right), enforced at the
  *  one place every service already calls. Prefixes not in this map are
- *  foundation rights (counters, openings, company_admin, dashboard,
- *  gold_rate) and are never module-gated. A company with NO module rows is
+ *  foundation rights (counters, opening_balances, opening_stock,
+ *  company_admin, dashboard, gold_rate) and are never module-gated —
+ *  Opening Balances (OB) and Opening Stock (OS) stay foundation pages
+ *  exactly as the combined Openings page was (owner, 17 Dec 2026):
+ *  separate rights, no package widening. A company with NO module rows is
  *  a legacy/grandfathered company and is not gated (SB2 posture). */
 export const RIGHT_MODULE: Record<string, string> = {
   gold_cash: 'gold_cash',
@@ -75,6 +78,18 @@ export function canonicalRightKey(key: string): string {
     [/^ready_made_sales\.counter\./, 'sales.'],
     [/^ready_made_sales\.stock_items\./, 'stock_items.'],
     [/^ready_made_sales\./, 'sales.'],
+    // Separate Opening Balances / Opening Stock pages (owner,
+    // 17 Dec 2026): nested spellings land on their own page; a
+    // combined openings.<action> write canonicalises to Opening
+    // Balances here, and expandCanonicalRightKeys below expands it
+    // to BOTH pages on the write paths (migration 0072 expands rows
+    // already stored). opening_balance.* is the print doc-type
+    // spelling of the OB page.
+    [/^openings\.balance\./, 'opening_balances.'],
+    [/^openings\.stock\./, 'opening_stock.'],
+    [/^opening_balance\./, 'opening_balances.'],
+    [/^openings\./, 'opening_balances.'],
+    [/^openings$/, 'opening_balances.view'],
     [/^workshop\.(job_cards|karigar_balances|charges|loss_entries)\./, 'workshop.'],
     [/^crm_reminders\.[a-z_]+\./, 'crm.'],
     [/^photos_attachments\..*/, 'attachments.upload'],
@@ -90,6 +105,22 @@ export function canonicalRightKey(key: string): string {
   return key;
 }
 
+/** Every canonical key a stored/written right expands to. Only the
+ *  legacy combined Openings family expands: openings.<action> (and
+ *  bare openings) granted BOTH opening documents, so it becomes
+ *  opening_balances.<action> + opening_stock.<action> — access
+ *  preserved, never widened beyond the two pages it already opened.
+ *  Nested openings.balance./openings.stock. spellings stay single.
+ *  Used on the rights write paths, in computeEffectiveRights and in
+ *  expandPermissionStatus so a legacy row that slips past migration
+ *  0072 still grants/revokes both pages and counts stay truthful. */
+export function expandCanonicalRightKeys(key: string): string[] {
+  if (key === 'openings') return ['opening_balances.view', 'opening_stock.view'];
+  const m = /^openings\.([a-z_]+)$/.exec(key);
+  if (m) return [`opening_balances.${m[1]}`, `opening_stock.${m[1]}`];
+  return [canonicalRightKey(key)];
+}
+
 export function moduleForRight(right: string): string | null {
   const prefix = canonicalRightKey(right).split('.')[0];
   return RIGHT_MODULE[prefix] ?? null;
@@ -100,7 +131,7 @@ export function moduleForRight(right: string): string | null {
  *  company_admin, audit, dashboard, gold_rate (D1), reports (D3 — incl.
  *  stock status + receivable/payable view/export), and hr_payroll.salary
  *  only (D2 salary setup). Every other right is an OPERATION right:
- *  transactions, masters create/edit, counters, openings, CRM, sharing,
+ *  transactions, masters create/edit, counters, opening balances/stock, CRM, sharing,
  *  attachments, attendance/advances/bonus/payroll processing. */
 export function isManagementRight(right: string): boolean {
   // Salary Setup incl. action rights hr_payroll.salary_setup.<action>
@@ -136,10 +167,12 @@ export function computeEffectiveRights(
   roleRights: string[],
   overrides: { right_key: string; effect: string }[],
 ): { rights: string[]; revokedRights: string[] } {
-  const revoked = [...new Set(overrides.filter((o) => o.effect === 'revoke').map((o) => o.right_key))];
+  const revoked = [...new Set(overrides.filter((o) => o.effect === 'revoke')
+    .flatMap((o) => expandCanonicalRightKeys(o.right_key)))];
   const rights = [...new Set([
-    ...roleRights,
-    ...overrides.filter((o) => o.effect === 'grant').map((o) => o.right_key),
+    ...roleRights.flatMap((k) => expandCanonicalRightKeys(k)),
+    ...overrides.filter((o) => o.effect === 'grant')
+      .flatMap((o) => expandCanonicalRightKeys(o.right_key)),
   ])].filter((k) => k === '*' || !revoked.includes(k));
   return { rights, revokedRights: revoked };
 }
@@ -165,7 +198,8 @@ export function expandPermissionStatus(
   expanded_effective_rights: string[];
   counts: { allowed: number; granted_individually: number; revoked_individually: number; pages_with_access: number };
 } {
-  const revoked = new Set(overrides.filter((o) => o.effect === 'revoke').map((o) => o.right_key));
+  const revoked = new Set(overrides.filter((o) => o.effect === 'revoke')
+    .flatMap((o) => expandCanonicalRightKeys(o.right_key)));
   const entries = new Map<string, PermissionStatusEntry>();
   const put = (e: PermissionStatusEntry) => {
     const prev = entries.get(e.right_key);
@@ -187,8 +221,12 @@ export function expandPermissionStatus(
       if (d !== key && !revoked.has(d)) put({ right_key: d, allowed: true, source, state, derived_from: key });
     }
   };
-  for (const r of roleRights) expand(r.right_key, `Role: ${r.role_name}`, 'role');
-  for (const o of overrides.filter((x) => x.effect === 'grant')) expand(o.right_key, 'Granted individually', 'granted');
+  for (const r of roleRights) {
+    for (const k of expandCanonicalRightKeys(r.right_key)) expand(k, `Role: ${r.role_name}`, 'role');
+  }
+  for (const o of overrides.filter((x) => x.effect === 'grant')) {
+    for (const k of expandCanonicalRightKeys(o.right_key)) expand(k, 'Granted individually', 'granted');
+  }
   for (const key of revoked) {
     entries.set(key, { right_key: key, allowed: false, source: 'Revoked individually', state: 'revoked' });
   }
@@ -205,7 +243,9 @@ export function expandPermissionStatus(
     expanded_effective_rights: allowedEntries.map((p) => p.right_key),
     counts: {
       allowed: allowedEntries.length,
-      granted_individually: overrides.filter((o) => o.effect === 'grant' && !revoked.has(o.right_key)).length,
+      granted_individually: new Set(overrides.filter((o) => o.effect === 'grant')
+        .flatMap((o) => expandCanonicalRightKeys(o.right_key))
+        .filter((k) => !revoked.has(k))).size,
       revoked_individually: revoked.size,
       pages_with_access: new Set(allowedEntries.filter((p) => p.right_key !== '*').map((p) => pageOf(p.right_key))).size,
     },
@@ -296,7 +336,7 @@ const OPERATION_PREFIXES = [
   'old-gold-purchase', 'gold-cash', 'sales', 'stock-items', 'expenses',
   'expense-types', 'gold-expenses', 'gold-conversions', 'stock-conversions',
   'transfers', 'counter-transfers', 'melting', 'repairs', 'workshop',
-  'counters', 'openings', 'sharing', 'payroll', 'visits',
+  'counters', 'openings', 'opening-balances', 'opening-stock', 'sharing', 'payroll', 'visits',
 ];
 const SHARED_PREFIXES = ['auth', 'modules', 'notifications', 'market', 'health', 'trial-requests'];
 
@@ -421,7 +461,13 @@ const ROUTE_RIGHT_PREFIX: Record<string, string> = {
   // Categories are a separate page (owner, 15 Dec 2026): writes need
   // products.categories.<action>, not products rights.
   'product-categories': 'products.categories',
-  counters: 'counters', openings: 'openings', sharing: 'sharing',
+  counters: 'counters', sharing: 'sharing',
+  // Opening Balances / Opening Stock are separate pages/grants
+  // (owner, 17 Dec 2026) over the one openings API family:
+  // openings/balance/* needs opening_balances.<action>,
+  // openings/stock/* needs opening_stock.<action> (actionForRoute
+  // below). The web-route spellings map the same way.
+  'opening-balances': 'opening_balances', 'opening-stock': 'opening_stock',
   crm: 'crm', // attachments gated in service (attachments.upload)
 };
 export function actionForRoute(method: string, rawPath: string): string | null {
@@ -446,6 +492,8 @@ export function actionForRoute(method: string, rawPath: string): string | null {
       gold_expense: 'expenses.print',
       payslip: 'hr_payroll.prepare',
       visit_summary: 'visits.print',
+      opening_balance: 'opening_balances.print',
+      opening_stock: 'opening_stock.print',
     };
     if (DOC_RIGHT[doc]) return DOC_RIGHT[doc];
     return doc ? `${doc}.print` : null;
@@ -459,7 +507,13 @@ export function actionForRoute(method: string, rawPath: string): string | null {
     if (['sharing/flag', 'sharing/import', 'sharing/grants'].includes(path)) return 'sharing.share';
   }
   const head = path.split('/')[0];
-  const prefix = ROUTE_RIGHT_PREFIX[head];
+  // Openings family: the document type in the second segment picks
+  // the page grant — balance docs never ride the stock grant and
+  // vice versa. A bare/unknown openings route fails closed on the
+  // balances grant rather than opening either page.
+  const prefix = head === 'openings'
+    ? (path.split('/')[1] === 'stock' ? 'opening_stock' : 'opening_balances')
+    : ROUTE_RIGHT_PREFIX[head];
   if (!prefix) return null;
   if (verb === 'GET') return `${prefix}.view`;
   if (verb === 'DELETE') return `${prefix}.delete`;
@@ -481,7 +535,7 @@ export const PICKER_OPERATION_PREFIXES = [
   'gold_cast','gold_cast_jewellery','jewellery_order','jewellery_receive',
   'gold_cash','old_gold_purchase','sales','stock_items','expenses','gold_expense',
   'gold_conversion','stock_conversion','inter_branch_transfer','counter_transfer',
-  'melting_refining','repair_jobs','workshop','visits','openings',
+  'melting_refining','repair_jobs','workshop','visits','opening_balances','opening_stock',
 ];
 export function hasPickerOperationRight(user: AuthedUser): boolean {
   if (user.isPlatform) return true;

@@ -479,9 +479,7 @@ export default function CrmPage() {
         {tplTab === 'existing' && (
         <>
         <SummaryStrip items={tplSummaryItems} loading={templates === null} />
-        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
-          <h3 style={{ margin: 0 }}>Existing message templates</h3>
-        </div>
+        <h3 className="gv-visually-hidden">Existing message templates</h3>
         {!templates && <ListLoading />}
         {templates && templates.length === 0 && <ListEmpty>No templates yet.</ListEmpty>}
         {templates && templates.length > 0 && (

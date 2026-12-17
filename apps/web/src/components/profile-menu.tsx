@@ -32,6 +32,9 @@ import { RecoveryCodes } from './recovery-codes';
 export interface ShellIdentity {
   name: string;
   designation: string;
+  /** Package (plan) name printed above the user name at the bottom
+   *  of the side menu (owner, 17 Dec 2026). */
+  packageName?: string | null;
   email?: string | null;
   phone?: string | null;
   totpEnrolled?: boolean;
@@ -54,9 +57,10 @@ export function Avatar({ name, size = 'md' }: { name: string; size?: 'sm' | 'md'
   );
 }
 
-// Bottom of the side menu: avatar, name line 1, designation line 2.
-// Pinned below the scrolling nav; rail shows the avatar only (the
-// shell tooltip carries name + designation); the mobile drawer shows
+// Bottom of the side menu: avatar, package name above the user
+// name (owner, 17 Dec 2026), designation below it. Pinned below the
+// scrolling nav; rail shows the avatar only (the shell tooltip
+// carries package + name + designation); the mobile drawer shows
 // the full block. Clicking opens Edit Profile.
 export function SidebarIdentity({ identity, collapsed, onOpen, onHover }: {
   identity: ShellIdentity;
@@ -64,7 +68,7 @@ export function SidebarIdentity({ identity, collapsed, onOpen, onHover }: {
   onOpen: () => void;
   onHover?: (label: string | null, top?: number) => void;
 }) {
-  const label = `${identity.name} — ${identity.designation}`;
+  const label = `${identity.packageName ? `${identity.packageName} · ` : ''}${identity.name} — ${identity.designation}`;
   return (
     <button
       type="button"
@@ -79,6 +83,9 @@ export function SidebarIdentity({ identity, collapsed, onOpen, onHover }: {
     >
       <Avatar name={identity.name} />
       <span className="gv-nav-identity-text">
+        {identity.packageName && (
+          <span className="gv-nav-identity-package">{identity.packageName}</span>
+        )}
         <span className="gv-nav-identity-name">{identity.name}</span>
         <span className="gv-nav-identity-role">{identity.designation}</span>
       </span>

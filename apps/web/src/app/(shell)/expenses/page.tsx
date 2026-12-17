@@ -6,7 +6,7 @@ import { NO_BRANCH_MESSAGE, preferredBranchId, type MeBranchInfo } from '@/lib/a
 import { useBranchGoldRatePrefill } from '@/lib/branch-gold-rate';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { ListExportButtons } from '@/components/list-export-buttons';
-import { usePageShortcuts } from '@/components/use-page-shortcuts';
+import { formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
 import { ShortcutStrip, entryStripKeys } from '@/components/shortcut-strip';
 import { EmployeeGuide, useExistingShortcuts } from '@/components/employee-shortcuts';
 import {
@@ -654,7 +654,7 @@ export default function ExpensesPage() {
           in-progress form survives tab switches) ---------- */}
       <div style={{ display: tab === 'create' ? undefined : 'none' }}>
         <form ref={formRef} onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
-          <h3 style={{ marginTop: 0 }}>{editingId ? `Edit draft — ${KIND_LABEL[kind]}` : `New ${KIND_LABEL[kind]}`}</h3>
+          <h3 className="gv-visually-hidden">{editingId ? `Edit draft — ${KIND_LABEL[kind]}` : `New ${KIND_LABEL[kind]}`}</h3>
           <ShortcutStrip keys={entryStripKeys({ saveLabel: 'Save', f8Label: 'First field', enterLabel: 'Next field', escLabel: null })} />
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field">
@@ -769,7 +769,7 @@ export default function ExpensesPage() {
           ]} />;
         })()}
         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
-          <h3 style={{ margin: 0 }}>{showDeleted ? `Deleted ${KIND_LABEL[kind]} documents` : `Existing ${KIND_LABEL[kind]} documents`}</h3>
+          <h3 className="gv-visually-hidden">{showDeleted ? `Deleted ${KIND_LABEL[kind]} documents` : `Existing ${KIND_LABEL[kind]} documents`}</h3>
           <span style={{ flex: 1 }} />
           
           {!showDeleted && (
@@ -936,7 +936,7 @@ export default function ExpensesPage() {
       {/* ---------- expense types manager ---------- */}
       <div className="gv-card" style={{ padding: '1.25rem', marginTop: '1.25rem' }}>
         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
-          <h3 style={{ margin: 0 }}>{showDeletedTypes ? 'Deleted expense types' : 'Existing expense types'}</h3>
+          <h3 style={{ margin: 0 }}>Expense types</h3>
           <span style={{ flex: 1 }} />
           <ShowDeletedToggle
             showDeleted={showDeletedTypes}
@@ -1023,7 +1023,7 @@ export default function ExpensesPage() {
             </div>
           </>
         )}
-        <form onSubmit={addType} style={{ display: 'flex', gap: '0.5rem', alignItems: 'end', flexWrap: 'wrap' }}>
+        <form onSubmit={addType} onKeyDown={formEnterChain} data-enter-chain style={{ display: 'flex', gap: '0.5rem', alignItems: 'end', flexWrap: 'wrap' }}>
           <div className="gv-field" style={{ flex: '1 1 14rem', marginBottom: 0 }}>
             <label>New type name</label>
             <input value={newTypeName} onChange={(e) => setNewTypeName(e.target.value)} placeholder="e.g. Rent" />

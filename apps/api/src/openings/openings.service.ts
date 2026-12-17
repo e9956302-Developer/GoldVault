@@ -23,6 +23,11 @@ export interface StockLine { productId: string; qty: string; weight: string }
  * will own all later movements). After a branch is opened, further changes
  * are only dated Opening Adjustments with a reason.
  *
+ * Separate pages/grants (owner, 17 Dec 2026): OB actions need
+ * opening_balances.<action>, OS actions opening_stock.<action> —
+ * one page's grant never opens the other. Legacy openings.* rows
+ * are translated by migration 0072 (and expanded in rights.ts).
+ *
  * Tenant isolation: every query carries an explicit company_id filter.
  * RLS is ENABLEd but not FORCEd and the app connects as table owner, so
  * RLS alone does NOT scope these queries (see company-admin). The branch
@@ -97,7 +102,7 @@ export class OpeningsService {
   }
 
   async createBalanceDoc(user: AuthedUser, dto: { branchId: string; asOfDate: string; isAdjustment?: boolean; adjustmentReason?: string; lines: BalanceLine[] }) {
-    requireRight(user, 'openings.manage');
+    requireRight(user, 'opening_balances.add');
     // Single branch (owner, 16 Dec 2026): branch staff act only in
     // their one branch — a different client-sent branchId is refused.
     dto.branchId = resolveAccountBranch(user, dto.branchId);
@@ -130,7 +135,7 @@ export class OpeningsService {
   }
 
   async postBalanceDoc(user: AuthedUser, id: string) {
-    requireRight(user, 'openings.post');
+    requireRight(user, 'opening_balances.post');
     return this.db.withTenant(user.companyId, async (client) => {
       const docRes = await client.query('SELECT * FROM opening_balance_documents WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL FOR UPDATE', [id, user.companyId]);
       const doc = docRes.rows[0];
@@ -221,7 +226,7 @@ export class OpeningsService {
   }
 
   async createStockDoc(user: AuthedUser, dto: { branchId: string; asOfDate: string; isAdjustment?: boolean; adjustmentReason?: string; lines: StockLine[] }) {
-    requireRight(user, 'openings.manage');
+    requireRight(user, 'opening_stock.add');
     // Single branch (owner, 16 Dec 2026): branch staff act only in
     // their one branch — a different client-sent branchId is refused.
     dto.branchId = resolveAccountBranch(user, dto.branchId);
@@ -254,7 +259,7 @@ export class OpeningsService {
   }
 
   async postStockDoc(user: AuthedUser, id: string) {
-    requireRight(user, 'openings.post');
+    requireRight(user, 'opening_stock.post');
     return this.db.withTenant(user.companyId, async (client) => {
       const docRes = await client.query('SELECT * FROM opening_stock_documents WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL FOR UPDATE', [id, user.companyId]);
       const doc = docRes.rows[0];
@@ -307,6 +312,7 @@ export class OpeningsService {
   }
 
   async listBalanceDocs(user: AuthedUser, filter: { branchId?: string; status?: string; deleted?: boolean } = {}) {
+    requireRight(user, 'opening_balances.view');
     const branchId = branchScopeForList(user, filter.branchId);
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
@@ -327,6 +333,7 @@ export class OpeningsService {
   }
 
   async listStockDocs(user: AuthedUser, filter: { branchId?: string; status?: string; deleted?: boolean } = {}) {
+    requireRight(user, 'opening_stock.view');
     const branchId = branchScopeForList(user, filter.branchId);
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
@@ -351,6 +358,7 @@ export class OpeningsService {
   // a posted opening is corrected by a dated Opening Adjustment.
 
   async getBalanceDoc(user: AuthedUser, id: string) {
+    requireRight(user, 'opening_balances.view');
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await client.query('SELECT * FROM opening_balance_documents WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [id, user.companyId]);
       if (!doc.rows[0]) throw new NotFoundException('Opening document not found');
@@ -374,6 +382,7 @@ export class OpeningsService {
   }
 
   async getStockDoc(user: AuthedUser, id: string) {
+    requireRight(user, 'opening_stock.view');
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await client.query('SELECT * FROM opening_stock_documents WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [id, user.companyId]);
       if (!doc.rows[0]) throw new NotFoundException('Opening document not found');
@@ -406,7 +415,7 @@ export class OpeningsService {
   }
 
   async updateBalanceDoc(user: AuthedUser, id: string, dto: { asOfDate: string; isAdjustment?: boolean; adjustmentReason?: string; lines: BalanceLine[] }) {
-    requireRight(user, 'openings.manage');
+    requireRight(user, 'opening_balances.edit');
     this.validateBalanceLines(dto);
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await this.loadDraft(client, user.companyId, 'opening_balance_documents', id);
@@ -436,7 +445,7 @@ export class OpeningsService {
   }
 
   async updateStockDoc(user: AuthedUser, id: string, dto: { asOfDate: string; isAdjustment?: boolean; adjustmentReason?: string; lines: StockLine[] }) {
-    requireRight(user, 'openings.manage');
+    requireRight(user, 'opening_stock.edit');
     this.validateStockLines(dto);
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await this.loadDraft(client, user.companyId, 'opening_stock_documents', id);
@@ -466,20 +475,20 @@ export class OpeningsService {
   }
 
   async deleteBalanceDoc(user: AuthedUser, id: string, reason: string) {
-    return this.deleteDoc(user, 'opening_balance_documents', id, reason);
+    return this.deleteDoc(user, 'opening_balance_documents', 'opening_balances', id, reason);
   }
   async deleteStockDoc(user: AuthedUser, id: string, reason: string) {
-    return this.deleteDoc(user, 'opening_stock_documents', id, reason);
+    return this.deleteDoc(user, 'opening_stock_documents', 'opening_stock', id, reason);
   }
   async restoreBalanceDoc(user: AuthedUser, id: string) {
-    return this.restoreDoc(user, 'opening_balance_documents', id);
+    return this.restoreDoc(user, 'opening_balance_documents', 'opening_balances', id);
   }
   async restoreStockDoc(user: AuthedUser, id: string) {
-    return this.restoreDoc(user, 'opening_stock_documents', id);
+    return this.restoreDoc(user, 'opening_stock_documents', 'opening_stock', id);
   }
 
-  private async deleteDoc(user: AuthedUser, table: 'opening_balance_documents' | 'opening_stock_documents', id: string, reason: string) {
-    requireRight(user, 'openings.manage');
+  private async deleteDoc(user: AuthedUser, table: 'opening_balance_documents' | 'opening_stock_documents', page: 'opening_balances' | 'opening_stock', id: string, reason: string) {
+    requireRight(user, `${page}.delete`);
     if (!reason?.trim()) throw new BadRequestException('A reason is required to delete a document');
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await this.loadDraft(client, user.companyId, table, id);
@@ -495,8 +504,8 @@ export class OpeningsService {
     });
   }
 
-  private async restoreDoc(user: AuthedUser, table: 'opening_balance_documents' | 'opening_stock_documents', id: string) {
-    requireRight(user, 'openings.manage');
+  private async restoreDoc(user: AuthedUser, table: 'opening_balance_documents' | 'opening_stock_documents', page: 'opening_balances' | 'opening_stock', id: string) {
+    requireRight(user, `${page}.restore`);
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await client.query(`SELECT * FROM ${table} WHERE id = $1 AND company_id = $2 FOR UPDATE`, [id, user.companyId]);
       if (!doc.rows[0] || !doc.rows[0].deleted_at) throw new NotFoundException('Deleted opening document not found');

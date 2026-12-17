@@ -1815,7 +1815,15 @@ html[data-gv-mode="dark"] .gv-summary-value {
 }
 .gv-nav-identity:hover { background: var(--gv-accent-soft); border-color: var(--gv-line); }
 .gv-nav-identity:focus-visible { outline: 2px solid var(--gv-accent); outline-offset: 1px; }
-.gv-nav-identity-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
+.gv-nav-identity-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+/* Package name above the user name (owner, 17 Dec 2026): theme
+   accent tokens only, so every colour scheme and Light/Dark mode
+   carries it; rail hides the text and the tooltip carries it. */
+.gv-nav-identity-package {
+  font-size: 0.72rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase;
+  color: var(--gv-accent-strong);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 .gv-nav-identity-name {
   font-weight: 650; font-size: 0.95rem;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;

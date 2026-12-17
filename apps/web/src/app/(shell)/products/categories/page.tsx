@@ -378,7 +378,7 @@ export default function ProductCategoriesPage() {
 
       {tab === 'existing' && (<>
         <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.75rem', flexWrap: 'wrap' }}>
-          <h4 style={{ margin: '0.25rem 0' }}>{showDeleted ? 'Deleted categories' : 'Existing categories'}</h4>
+          <h4 className="gv-visually-hidden">{showDeleted ? 'Deleted categories' : 'Existing categories'}</h4>
           <span style={{ flex: 1 }} />
           <ShowDeletedToggle
             showDeleted={showDeleted}

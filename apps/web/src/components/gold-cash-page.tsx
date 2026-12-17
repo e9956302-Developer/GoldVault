@@ -552,7 +552,7 @@ export function GoldCashPage({ kind }: { kind: GoldCashKind }) {
       <div style={{ display: tab === 'create' ? undefined : 'none' }}>
       {/* ---------- create / edit panel ---------- */}
         <form ref={formRef} onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
-          <h3 style={{ marginTop: 0 }}>{editingId ? `Edit draft — ${KIND_LABEL[fKind]}` : `New Gold/Cash ${kindName}`}</h3>
+          <h3 className="gv-visually-hidden">{editingId ? `Edit draft — ${KIND_LABEL[fKind]}` : `New Gold/Cash ${kindName}`}</h3>
           <ShortcutStrip keys={entryStripKeys({ saveLabel: 'Save', f8Label: 'First field', enterLabel: 'Next field', escLabel: null })} />
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field">
@@ -698,7 +698,7 @@ export function GoldCashPage({ kind }: { kind: GoldCashKind }) {
           ]} />;
         })()}
         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
-          <h3 style={{ margin: 0 }}>{showDeleted ? `Deleted Gold/Cash ${kindPlural}` : `Existing Gold/Cash ${kindPlural}`}</h3>
+          <h3 className="gv-visually-hidden">{showDeleted ? `Deleted Gold/Cash ${kindPlural}` : `Existing Gold/Cash ${kindPlural}`}</h3>
           <span style={{ flex: 1 }} />
           {!showDeleted && (
             <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }} aria-label="Status filter">

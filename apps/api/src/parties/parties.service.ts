@@ -146,7 +146,7 @@ export class PartiesService {
     let openingGold = '0';
     let openingAmount = '0';
     if (opening && ((opening.gold ?? '').trim() !== '' || (opening.amount ?? '').trim() !== '')) {
-      requireRight(user, 'openings.post');
+      requireRight(user, 'opening_balances.post');
       openingGold = vDec(opening.gold ?? '0', 'Opening gold');
       openingAmount = vDec(opening.amount ?? '0', 'Opening amount');
       if (Number(openingGold) < 0 || Number(openingAmount) < 0) {

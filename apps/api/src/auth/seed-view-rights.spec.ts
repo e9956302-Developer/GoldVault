@@ -35,7 +35,7 @@ describe('0058 seed view rights from manage/create', () => {
   });
 
   it('role templates carry the master view rights for new companies', () => {
-    for (const k of ['parties.view', 'products.view', 'products.categories.view', 'counters.view', 'openings.view', 'crm.view', 'company_admin.view']) {
+    for (const k of ['parties.view', 'products.view', 'products.categories.view', 'counters.view', 'opening_balances.view', 'opening_stock.view', 'crm.view', 'company_admin.view']) {
       expect(seed).toContain(`'${k}'`);
     }
   });

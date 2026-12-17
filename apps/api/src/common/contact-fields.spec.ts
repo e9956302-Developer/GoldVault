@@ -103,8 +103,8 @@ describe('company profile contact + generatedBy', () => {
           address: 'HQ Road', phone: '053-111', email: 'hq@gujrat.example', website: 'www.gujrat.example',
         }];
       }
-      if (sql.includes('FROM branches WHERE company_id')) {
-        return [{ id: 'br-1', name: 'Main Branch', code: 'MB-001', address: '12 Sarafa Bazaar', phone: '0300-1', email: null, is_opened: true }];
+      if (sql.includes('FROM branches b')) {
+        return [{ id: 'br-1', name: 'Main Branch', code: 'MB-001', address: '12 Sarafa Bazaar', phone: '0300-1', email: null, is_opened: true, plan_name: 'Enterprise' }];
       }
       if (sql.includes('FROM employees WHERE id')) {
         return [{ full_name: 'Waqar', designation: 'Manager' }];
@@ -117,6 +117,13 @@ describe('company profile contact + generatedBy', () => {
     expect(res.company.website).toBe('www.gujrat.example');
     expect(res.branches[0].address).toBe('12 Sarafa Bazaar');
     expect(res.branches[0].phone).toBe('0300-1');
+    // Package name rides the profile for the side-menu identity
+    // block (owner, 17 Dec 2026), snapshot name first.
+    expect(res.branches[0].plan_name).toBe('Enterprise');
+    const branchQuery = db.calls.find((c) => c.sql.includes('FROM branches b'))!;
+    expect(branchQuery.sql).toContain("COALESCE(bs.snapshot->>'plan_name', p.name) AS plan_name");
+    expect(branchQuery.sql).toContain('bs.deleted_at IS NULL');
+    expect(branchQuery.params).toEqual(['co-1']);
     expect(res.generatedBy).toEqual({ name: 'Waqar', designation: 'Manager' });
     // generatedBy lookup is tenant-scoped to the caller's company.
     const me = db.calls.find((c) => c.sql.includes('FROM employees WHERE id'))!;

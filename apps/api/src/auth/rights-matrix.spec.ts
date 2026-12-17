@@ -228,7 +228,9 @@ describe('rights matrix — web extraction invariants', () => {
   });
 
   it('matrix offers foundation rights and the visits row; counts dedupe keys', () => {
-    for (const frag of ["['counters', 'Counters']", "['openings', 'Openings']",
+    for (const frag of ["['counters', 'Counters']",
+      "['opening_balances', 'Opening Balances (OB)']",
+      "['opening_stock', 'Opening Stock (OS)']",
       "['company_admin', 'Company Admin']", "['audit', 'Audit Log']",
       "['gold_rate', 'Gold Rate']", "page_key: 'visits'"]) {
       expect(matrix).toContain(frag);

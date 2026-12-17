@@ -38,6 +38,10 @@ const TXN: PermissionAction[] = ['use', 'manage', 'view', 'add', 'edit', 'delete
 const MASTER: PermissionAction[] = ['use', 'manage', 'view', 'add', 'edit', 'delete', 'restore'];
 const REPORT: PermissionAction[] = ['use', 'view', 'print', 'export'];
 const SIMPLE: PermissionAction[] = ['use', 'manage', 'view', 'add', 'edit', 'delete'];
+// Opening Balances / Opening Stock (owner, 17 Dec 2026): separate
+// pages, each with view/add/edit/delete/restore/print/export/post
+// (plus the legacy use/manage columns every foundation page carries).
+const OPENING: PermissionAction[] = ['use', 'manage', 'view', 'add', 'edit', 'delete', 'restore', 'print', 'export', 'post'];
 
 // Canonical right prefix per registry page (FULL AUDIT, 16 Dec 2026).
 // The matrix used to write page-key rights (party_accounts.edit,
@@ -87,7 +91,8 @@ function actionsForPage(pageKey: string): PermissionAction[] {
   if (pageKey === 'visits') return ['use', 'manage', 'view', 'add', 'edit', 'delete', 'print', 'restore', 'export'];
   // Foundation pages (audit): not package modules, but Manager holds
   // them and a custom role must be able to grant/revoke them too.
-  if (pageKey === 'counters' || pageKey === 'openings') return MASTER;
+  if (pageKey === 'counters') return MASTER;
+  if (pageKey === 'opening_balances' || pageKey === 'opening_stock') return OPENING;
   if (pageKey === 'company_admin') return ['view', 'manage'];
   if (pageKey === 'audit') return ['view'];
   if (pageKey === 'gold_rate') return ['view', 'edit'];
@@ -117,7 +122,7 @@ const BANDS: { name: string; pageKeys: string[] }[] = [
   { name: 'Reports & Printing', pageKeys: ['reports.party_balances', 'reports.party_ledger', 'reports.stock_report', 'reports.cash_in_hand', 'reports.daily_summary', 'reports.registers', 'reports.print_voucher', 'reports.print_templates'] },
   { name: 'CRM Reminders', pageKeys: ['crm_reminders.message_templates', 'crm_reminders.balance_followups', 'crm_reminders.occasions', 'crm_reminders.ready_for_collection', 'crm_reminders.owner_summary'] },
   { name: 'Business', pageKeys: ['expenses', 'photos_attachments', 'sharing', 'crm_reminders.message_log'] },
-  { name: 'Company & Masters', pageKeys: ['counters', 'openings', 'company_admin', 'audit', 'gold_rate'] },
+  { name: 'Company & Masters', pageKeys: ['counters', 'opening_balances', 'opening_stock', 'company_admin', 'audit', 'gold_rate'] },
 ];
 
 export interface MatrixPage { page_key: string; display_name: string; module_key: string }
@@ -140,6 +145,18 @@ export function grantedPages(modules: MatrixModule[]): MatrixPage[] {
         continue;
       }
       if (p.page_key === 'gold_cash') continue; // split pages present — drop legacy row
+      // Opening Balances and Opening Stock are separate pages (owner,
+      // 17 Dec 2026): a legacy combined openings registry page expands
+      // into the two rows until the registry split lands; split pages
+      // are labelled by type. Never both — counts stay truthful.
+      if (p.page_key === 'openings' && !list.some((x) => x.page_key === 'opening_balances' || x.page_key === 'opening_stock')) {
+        pages.push(
+          { page_key: 'opening_balances', display_name: 'Opening Balances (OB)', module_key: m.module_key },
+          { page_key: 'opening_stock', display_name: 'Opening Stock (OS)', module_key: m.module_key },
+        );
+        continue;
+      }
+      if (p.page_key === 'openings') continue; // split pages present — drop legacy row
       pages.push({
         page_key: p.page_key,
         // Products and Product Categories are separate pages (owner,
@@ -150,6 +167,8 @@ export function grantedPages(modules: MatrixModule[]): MatrixPage[] {
           : (p.page_key === 'parties.types' || p.page_key === 'party_accounts.types') ? 'Party Types'
           : p.page_key === 'gold_cash.receive' ? 'Gold/Cash Receive'
           : p.page_key === 'gold_cash.payment' ? 'Gold/Cash Payment'
+          : p.page_key === 'opening_balances' ? 'Opening Balances (OB)'
+          : p.page_key === 'opening_stock' ? 'Opening Stock (OS)'
           : p.display_name,
         module_key: m.module_key,
       });
@@ -177,13 +196,16 @@ export function grantedPages(modules: MatrixModule[]): MatrixPage[] {
   if (modules.length > 0 && !pages.some((p) => p.page_key === 'visits')) {
     pages.push({ page_key: 'visits', display_name: 'Customer Visits', module_key: 'visits' });
   }
-  // Foundation rights (audit 16 Dec 2026): counters/openings/company
-  // admin/audit/gold rate are not package modules, so no registry row
-  // ever offered them — a custom role could never be granted what
-  // the Manager template holds. Always grantable, never package-cut.
+  // Foundation rights (audit 16 Dec 2026): counters/opening
+  // balances/opening stock/company admin/audit/gold rate are not
+  // package modules, so no registry row ever offered them — a custom
+  // role could never be granted what the Manager template holds.
+  // Always grantable, never package-cut.
   if (modules.length > 0) {
     for (const [page_key, display_name] of [
-      ['counters', 'Counters'], ['openings', 'Openings'],
+      ['counters', 'Counters'],
+      ['opening_balances', 'Opening Balances (OB)'],
+      ['opening_stock', 'Opening Stock (OS)'],
       ['company_admin', 'Company Admin'], ['audit', 'Audit Log'],
       ['gold_rate', 'Gold Rate'],
     ] as const) {
@@ -199,7 +221,7 @@ export function grantedPages(modules: MatrixModule[]): MatrixPage[] {
 // one — Products/Product Categories (15 Dec 2026), Party Types and
 // Gold/Cash Receive/Payment (16 Dec 2026) are granted separately, so
 // ticking one page's Use must not grant the other.
-const OWN_USE_MANAGE = new Set(['products.products', 'products.categories', 'parties.types', 'party_accounts.types', 'party_accounts', 'gold_cash.receive', 'gold_cash.payment', 'ready_made_sales.counter', 'ready_made_sales.stock_items']);
+const OWN_USE_MANAGE = new Set(['products.products', 'products.categories', 'parties.types', 'party_accounts.types', 'party_accounts', 'gold_cash.receive', 'gold_cash.payment', 'ready_made_sales.counter', 'ready_made_sales.stock_items', 'opening_balances', 'opening_stock']);
 const MODULE_RIGHT_PREFIX: Record<string, string> = {
   party_accounts: 'parties', crm_reminders: 'crm', photos_attachments: 'attachments',
 };
@@ -528,6 +550,14 @@ export function useMyRoles(): string[] | null {
     return () => { alive = false; };
   }, []);
   return roles;
+}
+
+/** True when this page's action is individually revoked (revoke wins
+ * over role, grant and '*'), resolving the page's right prefix the
+ * same way hasActionRight does. */
+export function isActionRevoked(pageKey: string, action: string, revoked: string[] = []): boolean {
+  const prefix = PAGE_RIGHT_PREFIX[pageKey] ?? pageKey;
+  return revoked.includes(`${prefix}.${action}`);
 }
 
 export function hasActionRight(

@@ -872,7 +872,7 @@ export default function WorkshopPage() {
           ]} />;
         })()}
       <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
-        <h3 style={{ margin: 0 }}>{showDeleted ? 'Deleted job cards' : 'Existing job cards'}</h3>
+        <h3 className="gv-visually-hidden">{showDeleted ? 'Deleted job cards' : 'Existing job cards'}</h3>
         <span style={{ flex: 1 }} />
         {!showDeleted && (
           <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }} aria-label="Status filter">

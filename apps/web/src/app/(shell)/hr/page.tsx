@@ -1531,7 +1531,8 @@ export default function HrPage() {
             <>
             <SummaryStrip items={salHistorySummaryItems} loading={salHistory === null} />
             <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
-              <h3 style={{ margin: 0 }}>{salShowDeleted ? 'Deleted salary entries' : 'Existing salary entries'}</h3>
+              <h3 className="gv-visually-hidden">{salShowDeleted ? 'Deleted salary entries' : 'Existing salary entries'}</h3>
+              <span style={{ flex: 1 }} />
               <ShowDeletedToggle showDeleted={salShowDeleted} onToggle={() => setSalShowDeleted((v) => !v)} noun="entries" />
             </div>
             {salShownHistory === null && <ListLoading />}
@@ -2015,7 +2016,7 @@ export default function HrPage() {
       {advTab === 'existing' && (
       <>
       <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
-        <h3 style={{ margin: 0 }}>{advShowDeleted ? 'Deleted salary advances' : 'Existing salary advances'}</h3>
+        <h3 className="gv-visually-hidden">{advShowDeleted ? 'Deleted salary advances' : 'Existing salary advances'}</h3>
         <span style={{ flex: 1 }} />
         {!advShowDeleted && (
           <select value={advStatusFilter} onChange={(e) => setAdvStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }} aria-label="Status filter">
@@ -2224,7 +2225,7 @@ export default function HrPage() {
       <>
       <SummaryStrip items={bonusSummaryItems} loading={bonusRows === null || (bonusShowDeleted && bonusDeleted === null)} />
       <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
-        <h3 style={{ margin: 0 }}>{bonusShowDeleted ? 'Deleted bonuses' : 'Existing bonuses'}</h3>
+        <h3 className="gv-visually-hidden">{bonusShowDeleted ? 'Deleted bonuses' : 'Existing bonuses'}</h3>
         <span style={{ flex: 1 }} />
         <ShowDeletedToggle
           showDeleted={bonusShowDeleted}
@@ -2353,7 +2354,7 @@ export default function HrPage() {
       <>
       <SummaryStrip items={paySummaryItems} loading={payRows === null || (payShowDeleted && payDeleted === null)} />
       <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
-        <h3 style={{ margin: 0 }}>{payShowDeleted ? 'Deleted payrolls' : 'Existing payrolls'}</h3>
+        <h3 className="gv-visually-hidden">{payShowDeleted ? 'Deleted payrolls' : 'Existing payrolls'}</h3>
         <span style={{ flex: 1 }} />
         {!payShowDeleted && (
           <select value={payStatusFilter} onChange={(e) => setPayStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }} aria-label="Status filter">

@@ -870,7 +870,7 @@ export default function SalesStockItemsPage({ mode }: { mode: 'sales' | 'stock-i
 
       {/* ================= STOCK ITEMS (TAGS) — /stock-items only ================= */}
       {isStock && sectionOn && (<>
-      <h2 style={{ marginBottom: '0.5rem' }}>Stock Items (Tags)</h2>
+      <h2 className="gv-visually-hidden">Stock Items (Tags)</h2>
       <RecordTabs
         createLabel={itemEditingId ? 'Edit Stock Item' : 'Create New Stock Item'}
         existingLabel={`Existing Stock Items (Tags)${(showDeletedItems ? deletedItems : items) ? ` (${(showDeletedItems ? deletedItems : items)!.length})` : ''}`}
@@ -943,7 +943,7 @@ export default function SalesStockItemsPage({ mode }: { mode: 'sales' | 'stock-i
           ]} />;
         })()}
       <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
-        <h3 style={{ margin: 0 }}>{showDeletedItems ? 'Deleted stock items (tags)' : 'Existing stock items (tags)'}</h3>
+        <h3 className="gv-visually-hidden">{showDeletedItems ? 'Deleted stock items (tags)' : 'Existing stock items (tags)'}</h3>
         <span style={{ flex: 1 }} />
         {!showDeletedItems && (
           <select value={itemStatusFilter} onChange={(e) => setItemStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }} aria-label="Status filter">
@@ -1065,7 +1065,7 @@ export default function SalesStockItemsPage({ mode }: { mode: 'sales' | 'stock-i
 
       {/* ================= SALES — /sales only ================= */}
       {isSales && sectionOn && (<>
-      <h2 style={{ marginBottom: '0.5rem' }}>Sales</h2>
+      <h2 className="gv-visually-hidden">Sales</h2>
       <RecordTabs
         createLabel="Create New Sale"
         existingLabel={`Existing Sales${(showDeleted ? deletedDocs : docs) ? ` (${(showDeleted ? deletedDocs : docs)!.length})` : ''}`}
@@ -1077,7 +1077,7 @@ export default function SalesStockItemsPage({ mode }: { mode: 'sales' | 'stock-i
       {/* ---------- create / edit panel ---------- */}
       <div style={{ display: saleTab === 'create' ? undefined : 'none' }}>
         <form onSubmit={saveDraft} className="gv-card" style={{ padding: '1rem', marginBottom: '1rem' }}>
-          <h3 style={{ marginTop: 0 }}>{editingId ? 'Edit draft — Ready-made Sale (SL)' : 'New Ready-made Sale (SL)'}</h3>
+          <h3 className="gv-visually-hidden">{editingId ? 'Edit draft — Ready-made Sale (SL)' : 'New Ready-made Sale (SL)'}</h3>
           <ShortcutStrip keys={entryStripKeys({ saveLabel: 'Save', f8Label: 'Tag number', f9Label: 'Discount', f10Label: 'Payment' })} />
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field">
@@ -1248,7 +1248,7 @@ export default function SalesStockItemsPage({ mode }: { mode: 'sales' | 'stock-i
           ]} />;
         })()}
       <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
-        <h3 style={{ margin: 0 }}>{showDeleted ? 'Deleted sales' : 'Existing sales'}</h3>
+        <h3 className="gv-visually-hidden">{showDeleted ? 'Deleted sales' : 'Existing sales'}</h3>
         <span style={{ flex: 1 }} />
         {!showDeleted && (
           <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }} aria-label="Status filter">

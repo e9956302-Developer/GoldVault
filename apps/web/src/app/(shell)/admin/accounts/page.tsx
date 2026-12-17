@@ -198,7 +198,7 @@ export default function AdminAccountsPage() {
       {tab === 'existing' && (
       <>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.75rem', flexWrap: 'wrap' }}>
-        <h3>{showDeleted ? 'Deleted SaaS Admin accounts' : 'Existing SaaS Admin accounts'}</h3>
+        <h3 className="gv-visually-hidden">{showDeleted ? 'Deleted SaaS Admin accounts' : 'Existing SaaS Admin accounts'}</h3>
         <span style={{ flex: 1 }} />
         <ShowDeletedToggle
           showDeleted={showDeleted}

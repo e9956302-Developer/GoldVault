@@ -38,6 +38,32 @@ export function findSaveButton(): HTMLButtonElement | null {
   return buttons.find((b) => b.dataset.gvSave !== undefined) ?? buttons[0] ?? null;
 }
 
+/**
+ * The primary action button INSIDE one form/panel (Enter on the last
+ * field focuses it — owner, 17 Dec 2026, Counters page). Scoped to the
+ * form so a page with several forms (HR) never focuses another form's
+ * Save. Priority: [data-gv-save], submit with a save label, save label,
+ * any submit, then the first enabled button that is not Cancel/Delete/
+ * add-line style (inline panels: Open session, Verify, Preview…).
+ */
+export function findScopePrimaryButton(scope: HTMLElement): HTMLButtonElement | null {
+  const buttons = Array.from(scope.querySelectorAll<HTMLButtonElement>('button:not([disabled])'))
+    .filter((b) => b.offsetParent !== null && b.getAttribute('role') !== 'tab');
+  if (buttons.length === 0) return null;
+  const labelled = buttons.filter((b) => {
+    const label = buttonLabel(b);
+    return label !== '' && !EXCLUDE_TEXT.test(label);
+  });
+  return buttons.find((b) => b.dataset.gvSave !== undefined)
+    ?? labelled.find((b) => b.type === 'submit' && SAVE_TEXT.test(buttonLabel(b)))
+    ?? labelled.find((b) => SAVE_TEXT.test(buttonLabel(b)))
+    ?? labelled.find((b) => b.type === 'submit')
+    // Inline-panel primaries the save-confirm excludes (Open session,
+    // Close session, Verify): first button that is not Cancel/Delete.
+    ?? buttons.find((b) => !/^(cancel|delete|remove|close pop|back)\b/i.test(buttonLabel(b)))
+    ?? null;
+}
+
 function formScope(b: HTMLElement): HTMLElement {
   return (b.closest('form') ?? b.closest('.gv-card') ?? document.querySelector('main.gv-main') ?? document.body) as HTMLElement;
 }

@@ -138,7 +138,7 @@ export default function NotificationsPage() {
       {notice && <p className="gv-ok">{notice}</p>}
       <div className="gv-card" style={{ padding: '1rem' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
-          <h3 style={{ margin: 0 }}>{showDeleted ? 'Deleted notifications' : 'Existing notifications'}</h3>
+          <h3 className="gv-visually-hidden">{showDeleted ? 'Deleted notifications' : 'Existing notifications'}</h3>
           <span className="spacer" style={{ flex: 1 }} />
           <label>
             State{' '}

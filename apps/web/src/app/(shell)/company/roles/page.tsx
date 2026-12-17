@@ -248,7 +248,7 @@ export default function CompanyRolesPage() {
       {tab === 'existing' && (
         <>
           <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.75rem', flexWrap: 'wrap' }}>
-            <h3>{showDeleted ? 'Deleted roles' : 'Existing roles'}</h3>
+            <h3 className="gv-visually-hidden">{showDeleted ? 'Deleted roles' : 'Existing roles'}</h3>
             <span style={{ flex: 1 }} />
             <ShowDeletedToggle
               showDeleted={showDeleted}

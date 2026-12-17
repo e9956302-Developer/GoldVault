@@ -24,7 +24,7 @@
 // the active registration — applicable keys only, never a key that
 // does nothing in the current view.
 import { useEffect, useRef, useState } from 'react';
-import { findSaveButton } from '@/components/save-confirm';
+import { findSaveButton, findScopePrimaryButton } from '@/components/save-confirm';
 
 export interface GuideKey {
   kbd: string;
@@ -238,14 +238,15 @@ function enterNextField(e: KeyboardEvent, opts: ShortcutKeysOptions): boolean {
     if (next instanceof HTMLInputElement) next.select?.();
   } else if (opts.enterLastField === 'save') {
     // Route through the Save button so the save-confirmation pop-up
-    // (owner, 16 Dec 2026) applies exactly as on click.
+    // (owner, 16 Dec 2026) applies exactly as on click. The form's own
+    // Save first — a page-wide search can hit another form's button.
     if (opts.saveEnabled !== false) {
-      const btn = findSaveButton();
+      const btn = findScopePrimaryButton(form) ?? findSaveButton();
       if (btn) btn.click();
       else if (opts.onSave) opts.onSave();
     }
   } else if (opts.enterLastField !== 'none') {
-    (document.querySelector<HTMLElement>('[data-gv-save]') ?? findSaveButton())?.focus();
+    (findScopePrimaryButton(form) ?? findSaveButton())?.focus();
   }
   return true;
 }

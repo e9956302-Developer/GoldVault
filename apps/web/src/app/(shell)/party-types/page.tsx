@@ -335,7 +335,7 @@ export default function PartyTypesPage() {
 
       {tab === 'existing' && (<>
         <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.75rem', flexWrap: 'wrap' }}>
-          <h4 style={{ margin: '0.25rem 0' }}>{showDeleted ? 'Deleted party types' : 'Existing party types'}</h4>
+          <h4 className="gv-visually-hidden">{showDeleted ? 'Deleted party types' : 'Existing party types'}</h4>
           <span style={{ flex: 1 }} />
           <ShowDeletedToggle
             showDeleted={showDeleted}

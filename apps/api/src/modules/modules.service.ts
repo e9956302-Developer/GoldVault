@@ -664,7 +664,15 @@ export class ModulesService {
         [user.companyId],
       );
       const branches = await client.query(
-        'SELECT id, name, code, address, phone, email, is_opened FROM branches WHERE company_id = $1 AND deleted_at IS NULL ORDER BY code',
+        `SELECT b.id, b.name, b.code, b.address, b.phone, b.email, b.is_opened,
+                -- Package name for the side-menu identity block (owner,
+                -- 17 Dec 2026): the branch subscription's snapshot name
+                -- (what was bought), falling back to the plan's name.
+                COALESCE(bs.snapshot->>'plan_name', p.name) AS plan_name
+           FROM branches b
+           LEFT JOIN branch_subscriptions bs ON bs.branch_id = b.id AND bs.deleted_at IS NULL
+           LEFT JOIN subscription_plans p ON p.id = bs.plan_id
+          WHERE b.company_id = $1 AND b.deleted_at IS NULL ORDER BY b.code`,
         [user.companyId],
       );
       // Who is generating exports/prints (professional header/footer,

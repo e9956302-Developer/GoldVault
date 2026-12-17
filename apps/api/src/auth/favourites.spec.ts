@@ -80,7 +80,7 @@ const manager: any = {
   deviceId: null, isPlatform: false, roles: ['Manager'],
   rights: ['dashboard.view', 'gold_cast.create', 'gold_cash.receive.create','gold_cash.payment.create', 'parties.view',
     'expenses.create', 'sales.view', 'sales.create', 'stock_items.view', 'products.view',
-    'products.categories.view', 'counters.view', 'openings.view', 'company_admin.manage'],
+    'products.categories.view', 'counters.view', 'opening_balances.view', 'opening_stock.view', 'company_admin.manage'],
   revokedRights: [], modules: [], pages: [], totpPending: false,
 };
 
@@ -154,7 +154,7 @@ describe('pin / list / unpin', () => {
     const hrefs = ['/company', '/gold-cast', '/gold-cash', '/parties', '/expenses',
       '/products', '/products/categories', '/counters'];
     const { svc } = harness(hrefs.map((href, i) => ({ href, sort_order: i + 1 })));
-    await expect(svc.pin(manager, '/openings')).rejects.toThrow('already have 8 favourites');
+    await expect(svc.pin(manager, '/opening-balances')).rejects.toThrow('already have 8 favourites');
   });
 
   it('revoked grant hides favourite on read and frees the slot', async () => {

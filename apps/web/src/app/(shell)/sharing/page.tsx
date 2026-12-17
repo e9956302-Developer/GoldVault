@@ -435,7 +435,7 @@ export default function SharingPage() {
       <>
       <SummaryStrip items={sharingSummaryItems} loading={cards === null || savedSettings === null || myCompanyId === null} />
       <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
-        <h3 style={{ margin: 0 }}>Existing designs</h3>
+        <h3 className="gv-visually-hidden">Existing designs</h3>
         <span style={{ flex: 1 }} />
         <div className="gv-field" style={{ marginBottom: 0, width: '14rem' }}>
           <label>Category</label>

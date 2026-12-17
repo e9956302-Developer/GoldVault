@@ -30,7 +30,8 @@ export const FAVOURITE_PAGES: FavouritePage[] = [
   { href: '/products', label: 'Products', page_key: 'products.products' },
   { href: '/products/categories', label: 'Product Categories', page_key: 'products.categories' },
   { href: '/counters', label: 'Counters', page_key: null },
-  { href: '/openings', label: 'Openings', page_key: null },
+  { href: '/opening-balances', label: 'Opening Balances (OB)', page_key: null },
+  { href: '/opening-stock', label: 'Opening Stock (OS)', page_key: null },
   { href: '/gold-cash/receive', label: 'Gold/Cash Receive', page_key: 'gold_cash.receive' },
   { href: '/gold-cash/payment', label: 'Gold/Cash Payment', page_key: 'gold_cash.payment' },
   { href: '/visits', label: 'Customer Visits', page_key: 'visits' },
@@ -90,6 +91,10 @@ export function favouritePage(input: string | null | undefined): FavouritePage |
   // Legacy combined Gold/Cash pin (pre-split) resolves to Receive so an
   // existing favourite never disappears; new pins are per direction.
   if (key === '/gold-cash' || key === 'gold_cash') return BY_HREF.get('/gold-cash/receive') ?? null;
+  // Legacy combined Openings pin (pre-split) resolves to Opening
+  // Balances so an existing favourite never disappears; new pins are
+  // per page (owner, 17 Dec 2026).
+  if (key === '/openings' || key === 'openings') return BY_HREF.get('/opening-balances') ?? null;
   return BY_HREF.get(key) ?? BY_PAGE_KEY.get(key) ?? null;
 }
 
@@ -107,7 +112,10 @@ const MANAGEMENT_HREFS = new Set([
 ]);
 
 const RIGHT_FAMILIES: Record<string, string[]> = {
-  '/parties': ['parties'], '/counters': ['counters'], '/openings': ['openings'],
+  '/parties': ['parties'], '/counters': ['counters'],
+  // Separate pages/grants (owner, 17 Dec 2026): revoking one page's
+  // rights hides only that page's pin.
+  '/opening-balances': ['opening_balances'], '/opening-stock': ['opening_stock'],
   '/gold-cash/receive': ['gold_cash.receive'], '/gold-cash/payment': ['gold_cash.payment'],
   '/visits': ['visits'], '/gold-cast': ['gold_cast'],
   '/gold-cast-jewellery': ['gold_cast_jewellery'],
@@ -234,6 +242,8 @@ export function canOpenFavourite(user: AuthedUser, rawHref: string): boolean {
   // action rights survive; the other page is untouched.
   if (href === '/sales' && (user.revokedRights ?? []).includes('sales.view')) return false;
   if (href === '/stock-items' && (user.revokedRights ?? []).includes('stock_items.view')) return false;
+  if (href === '/opening-balances' && (user.revokedRights ?? []).includes('opening_balances.view')) return false;
+  if (href === '/opening-stock' && (user.revokedRights ?? []).includes('opening_stock.view')) return false;
 
   const mods = user.modules ?? [];
   if (mods.length > 0) {

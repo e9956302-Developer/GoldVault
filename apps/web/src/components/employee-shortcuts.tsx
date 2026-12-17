@@ -11,6 +11,7 @@
 // the shared ShortcutStrip markup so every page reads identically.
 import { useEffect, useRef } from 'react';
 import { ShortcutStrip, type StripKey } from './shortcut-strip';
+import { findSaveButton, findScopePrimaryButton } from './save-confirm';
 
 function dialogOpen(): boolean {
   return !!document.querySelector('[role="dialog"]');
@@ -91,8 +92,9 @@ export function useExistingShortcuts(opts: { active: boolean; onNew?: () => void
 
 /**
  * Enter = next field for pages without their own Enter chain.
- * Textareas keep newline; buttons keep native Enter; last field blurs
- * to the form's primary submit button when one exists.
+ * Textareas keep newline; buttons keep native Enter; Enter on the last
+ * field moves control to the form's Save/primary button (submit or
+ * type=button alike — owner, 17 Dec 2026).
  */
 export function useEnterNextField(active = true) {
   const ref = useRef(active);
@@ -121,8 +123,10 @@ export function useEnterNextField(active = true) {
       if (next) {
         next.focus();
         if (next instanceof HTMLInputElement) next.select?.();
+      } else if (scope.tagName === 'MAIN') {
+        findSaveButton()?.focus();
       } else {
-        scope.querySelector<HTMLButtonElement>('button[type="submit"]:not([disabled])')?.focus();
+        findScopePrimaryButton(scope)?.focus();
       }
     };
     window.addEventListener('keydown', onKey);

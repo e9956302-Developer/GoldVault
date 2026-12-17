@@ -293,7 +293,7 @@ export default function CompanyBranchesPage() {
       )}
 
       <>
-      <h3>Existing branches{rows ? ` (${rows.length})` : ''}</h3>
+      <h3 className="gv-visually-hidden">Existing branches{rows ? ` (${rows.length})` : ''}</h3>
       {(!error || rows) && (
         <SummaryStrip
           loading={!rows || (canViewRate && !(rows ?? []).every((b) => b.id in currentRates))}

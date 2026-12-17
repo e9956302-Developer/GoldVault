@@ -41,7 +41,8 @@ const NAV_ICON_PATHS: Record<string, ReactNode> = {
   '/products': <><path d="M12.6 2.6 21.4 11.4a2 2 0 0 1 0 2.8l-7.2 7.2a2 2 0 0 1-2.8 0L2.6 12.6A2 2 0 0 1 2 11.2V4a2 2 0 0 1 2-2h7.2a2 2 0 0 1 1.4.6Z" /><circle cx="7.5" cy="7.5" r="1" fill="currentColor" /></>,
   '/products/categories': <><path d="M4 6h16M4 12h16M4 18h10" /><circle cx="19" cy="18" r="2.2" /></>,
   '/counters': <><rect x="2.5" y="6" width="19" height="12" rx="2" /><circle cx="12" cy="12" r="2.6" /><path d="M6 12h.01M18 12h.01" /></>,
-  '/openings': <><path d="M12 3v18" /><path d="M5 21h14" /><path d="M12 6 5 6l-2.2 5a3.4 3.4 0 0 0 6.4 0L7 6" /><path d="M12 6l7 0 2.2 5a3.4 3.4 0 0 1-6.4 0L17 6" /></>,
+  '/opening-balances': <><path d="M12 3v18" /><path d="M5 21h14" /><path d="M12 6 5 6l-2.2 5a3.4 3.4 0 0 0 6.4 0L7 6" /><path d="M12 6l7 0 2.2 5a3.4 3.4 0 0 1-6.4 0L17 6" /></>,
+  '/opening-stock': <><path d="M12 2.8 21 7.5v9L12 21.2 3 16.5v-9Z" /><path d="M3 7.5 12 12l9-4.5" /><path d="M12 12v9.2" /></>,
   '/visits': <><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20c.8-3.2 3.4-5 6.5-5s5.7 1.8 6.5 5" /><path d="M16 3.5h5.5V9" /><path d="M21.5 3.5 15 10" /></>,
   '/gold-cash/receive': <><path d="M12 3v10M7.5 8.5 12 13l4.5-4.5" /><path d="M4 17v2.5A1.5 1.5 0 0 0 5.5 21h13a1.5 1.5 0 0 0 1.5-1.5V17" /></>,
   '/gold-cash/payment': <><path d="M12 13V3M7.5 7.5 12 3l4.5 4.5" /><path d="M4 17v2.5A1.5 1.5 0 0 0 5.5 21h13a1.5 1.5 0 0 0 1.5-1.5V17" /></>,
@@ -106,13 +107,16 @@ function NavIcon({ href }: { href: string }) {
 // name is never blank.
 const ROUTE_TITLES: Record<string, string> = {
   '/notifications': 'Notifications',
+  // Legacy combined route: redirects to /opening-balances or
+  // /opening-stock (owner, 17 Dec 2026); named while it redirects.
+  '/openings': 'Openings',
   '/reports': 'Reports',
   ...Object.fromEntries(REPORT_PAGES.map((p) => [p.href, p.label])),
 };
 
 interface Profile {
   company: { id: string; name: string; status: string; code?: string | null; software_name?: string | null; tagline?: string | null; theme_key?: string | null; logo_attachment_id?: string | null; logo_url?: string | null } | null;
-  branches: { id: string; name: string; code: string; is_opened: boolean }[];
+  branches: { id: string; name: string; code: string; is_opened: boolean; plan_name?: string | null }[];
   device: { id: string; label: string | null } | null;
   canSetTheme?: boolean;
   homeBranch?: { id: string; name: string; code: string } | null;
@@ -383,7 +387,8 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
         ['/products/categories', 'Product Categories'],
         ['/stock-items', 'Stock Items (Tags)'],
         ['/counters', 'Counters'],
-        ['/openings', 'Openings'],
+        ['/opening-balances', 'Opening Balances (OB)'],
+        ['/opening-stock', 'Opening Stock (OS)'],
       ],
     },
     {
@@ -582,8 +587,20 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
       if (!reportGrants.ready || !reportGrants.granted.has(pageKey)) return false;
       if (!hasActionRight(myRights, pageKey, 'view', me?.revokedRights ?? [])) return false;
     }
+    // Opening Balances / Opening Stock are separate pages with
+    // separate grants (owner, 17 Dec 2026): each needs its own
+    // rights family (opening_balances.* / opening_stock.*),
+    // revoke-aware — an opening_balances.view revoke hides Opening
+    // Balances only, never Opening Stock, and vice versa. Owner
+    // (management-only) never reaches here: neither page is in
+    // MANAGEMENT_HREFS, so the menu hides both and the typed-URL
+    // guard refuses both.
+    if (href === '/opening-balances' || href === '/opening-stock') {
+      const famKey = href === '/opening-balances' ? 'opening_balances' : 'opening_stock';
+      if (!hasActionRight(myRights, famKey, 'view', me?.revokedRights ?? [])) return false;
+    }
     const fam: Record<string, string[]> = {
-      '/parties': ['parties'], '/party-types': ['parties.types'], '/counters': ['counters'], '/openings': ['openings'], '/visits': ['visits'],
+      '/parties': ['parties'], '/party-types': ['parties.types'], '/counters': ['counters'], '/opening-balances': ['opening_balances'], '/opening-stock': ['opening_stock'], '/visits': ['visits'],
       '/gold-cash/receive': ['gold_cash'], '/gold-cash/payment': ['gold_cash'], '/gold-cast': ['gold_cast'], '/gold-cast-jewellery': ['gold_cast_jewellery'],
       '/jewellery-order': ['jewellery_order'], '/jewellery-receive': ['jewellery_receive'],
       '/old-gold-purchase': ['old_gold_purchase'], '/sales': ['sales'], '/stock-items': ['stock_items'], '/expenses': ['expenses'],
@@ -733,9 +750,28 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
   const favouriteLinks = favourites
     .map((favHref) => navGroups.flatMap((g) => g.links).find(([href]) => href === favHref))
     .filter((l): l is [string, string] => !!l && l[0] !== '/company' && l[0] !== '/admin' && linkVisible(l[0]));
+  // Package name above the user name in the side menu (owner,
+  // 17 Dec 2026), every portal/theme/mode: branch staff see their
+  // single branch's package; management sees the one package when
+  // every branch shares it, else "Multiple packages"; SaaS Admin
+  // (platform, no company package) reads "Platform".
+  const branchPackageNames = [...new Set(
+    profile.branches.map((b) => b.plan_name?.trim()).filter((n): n is string => !!n),
+  )];
+  const ownPackageName = profile.branches.find((b) => b.id === ownBranchId)?.plan_name?.trim() || null;
+  const packageName = isAdmin
+    ? 'Platform'
+    : !isOwner && ownPackageName
+      ? ownPackageName
+      : branchPackageNames.length === 1
+        ? branchPackageNames[0]
+        : branchPackageNames.length > 1
+          ? 'Multiple packages'
+          : 'No package';
   const identity: ShellIdentity = {
     name: identityPatch.name ?? me.name ?? me.fullName ?? me.displayName ?? me.roles[0] ?? 'My Account',
     designation: identityPatch.designation ?? me.designation ?? me.roles.join(' · '),
+    packageName,
     email: identityPatch.email ?? me.email ?? null,
     phone: identityPatch.phone !== undefined ? identityPatch.phone : (me.phone ?? null),
     totpEnrolled: me.totpEnrolled,

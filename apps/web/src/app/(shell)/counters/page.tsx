@@ -440,7 +440,7 @@ export default function CountersPage() {
       {tab === 'existing' && (
       <>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.75rem', flexWrap: 'wrap' }}>
-        <h3>{showDeleted ? 'Deleted counters' : 'Existing counters'}</h3>
+        <h3 className="gv-visually-hidden">{showDeleted ? 'Deleted counters' : 'Existing counters'}</h3>
         <span style={{ flex: 1 }} />
         <ShowDeletedToggle
           showDeleted={showDeleted}
@@ -485,7 +485,7 @@ export default function CountersPage() {
               <tr>
                 <td>
                   {renamingId === c.id
-                    ? <input autoFocus aria-label={`New name for ${c.name}`} value={renameText} onChange={(e) => setRenameText(e.target.value)} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />
+                    ? <input autoFocus aria-label={`New name for ${c.name}`} value={renameText} onChange={(e) => setRenameText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.closest('tr')?.querySelector<HTMLButtonElement>('button[data-action="confirm"]:not([disabled])')?.focus(); } }} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />
                     : <strong>{c.name}</strong>}
                   <div className="gv-muted">{branchName(c.branch_id)}</div>
                 </td>
@@ -527,7 +527,7 @@ export default function CountersPage() {
                       </ActionButton>
                     </ActionStack>
                   ) : panelId === c.id && !c.open_session_id ? (
-                    <div style={{ minWidth: 'min(14rem, 70vw)', whiteSpace: 'normal' }}>
+                    <div data-enter-chain onKeyDown={formEnterChain} style={{ minWidth: 'min(14rem, 70vw)', whiteSpace: 'normal' }}>
                       <NumericInput kind="gold" label="Opening gold in grams" autoFocus aria-label="Opening gold in grams" placeholder="Opening gold (g)" value={of.gold} onChange={(e) => setOpenForm((s) => ({ ...s, [c.id]: { ...of, gold: e.target.value } }))} style={{ ...panelInput, marginBottom: '0.45rem' }} />
                       <NumericInput kind="amount" label="Opening cash in rupees" aria-label="Opening cash in rupees" placeholder="Opening cash (Rs)" value={of.cash} onChange={(e) => setOpenForm((s) => ({ ...s, [c.id]: { ...of, cash: e.target.value } }))} style={{ ...panelInput, marginBottom: '0.45rem' }} />
                       <ActionStack>
@@ -547,7 +547,7 @@ export default function CountersPage() {
                       </ActionStack>
                     </div>
                   ) : panelId === c.id && c.open_session_id ? (
-                    <div style={{ minWidth: 'min(14rem, 70vw)', whiteSpace: 'normal' }}>
+                    <div data-enter-chain onKeyDown={formEnterChain} style={{ minWidth: 'min(14rem, 70vw)', whiteSpace: 'normal' }}>
                       <NumericInput kind="gold" label="Counted gold in grams" autoFocus aria-label="Counted gold in grams" placeholder="Counted gold (g)" value={cf.gold} onChange={(e) => setCloseForm((s) => ({ ...s, [c.open_session_id!]: { ...cf, gold: e.target.value } }))} style={{ ...panelInput, marginBottom: '0.45rem' }} />
                       <NumericInput kind="amount" label="Counted cash in rupees" aria-label="Counted cash in rupees" placeholder="Counted cash (Rs)" value={cf.cash} onChange={(e) => setCloseForm((s) => ({ ...s, [c.open_session_id!]: { ...cf, cash: e.target.value } }))} style={{ ...panelInput, marginBottom: '0.45rem' }} />
                       <input aria-label="Difference note" placeholder="Difference note (if any)" value={cf.note} onChange={(e) => setCloseForm((s) => ({ ...s, [c.open_session_id!]: { ...cf, note: e.target.value } }))} style={{ ...panelInput, marginBottom: '0.45rem' }} />
@@ -647,7 +647,7 @@ export default function CountersPage() {
                 </td>
                 <td style={{ whiteSpace: 'nowrap' }}>
                   {panelId === s.id && s.state === 'pending_verification' ? (
-                    <div style={{ minWidth: 'min(14rem, 70vw)', whiteSpace: 'normal' }}>
+                    <div data-enter-chain onKeyDown={formEnterChain} style={{ minWidth: 'min(14rem, 70vw)', whiteSpace: 'normal' }}>
                       <input autoFocus aria-label="Verify note" placeholder="Verify note (optional)" value={vf.note} onChange={(e) => setVerifyForm((st) => ({ ...st, [s.id]: { ...vf, note: e.target.value } }))} style={{ ...panelInput, marginBottom: '0.45rem' }} />
                       <input aria-label="Reject reason" placeholder="Reject reason (required to reject)" value={vf.reason} onChange={(e) => setVerifyForm((st) => ({ ...st, [s.id]: { ...vf, reason: e.target.value } }))} style={{ ...panelInput, marginBottom: '0.45rem' }} />
                       <ActionStack>

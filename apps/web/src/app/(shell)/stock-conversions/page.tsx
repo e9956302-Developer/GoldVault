@@ -658,7 +658,7 @@ export default function StockConversionsPage() {
           ]} />;
         })()}
         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
-          <h3 style={{ margin: 0 }}>{showDeleted ? `Deleted ${'Stock Conversion'} documents` : `Existing ${'Stock Conversion'} documents`}</h3>
+          <h3 className="gv-visually-hidden">{showDeleted ? `Deleted ${'Stock Conversion'} documents` : `Existing ${'Stock Conversion'} documents`}</h3>
           <span style={{ flex: 1 }} />
           
           {!showDeleted && (

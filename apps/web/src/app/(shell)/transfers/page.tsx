@@ -748,7 +748,7 @@ export default function TransfersPage() {
       />
       <div style={{ display: trTab === 'create' ? undefined : 'none' }}>
         <form onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
-          <h3 style={{ marginTop: 0 }}>{editingId ? 'Edit draft transfer' : 'New Inter-Branch Transfer'}</h3>
+          <h3 className="gv-visually-hidden">{editingId ? 'Edit draft transfer' : 'New Inter-Branch Transfer'}</h3>
           <ShortcutStrip keys={trStripKeys} />
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field">
@@ -840,7 +840,7 @@ export default function TransfersPage() {
           ]} />;
         })()}
       <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
-        <h3 style={{ margin: 0 }}>{showDeleted ? 'Deleted inter-branch transfers' : 'Existing inter-branch transfers'}</h3>
+        <h3 className="gv-visually-hidden">{showDeleted ? 'Deleted inter-branch transfers' : 'Existing inter-branch transfers'}</h3>
         <span style={{ flex: 1 }} />
         {!showDeleted && (
           <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }} aria-label="Status filter">
@@ -1127,7 +1127,7 @@ export default function TransfersPage() {
       />
       <div style={{ display: ctTab === 'create' ? undefined : 'none' }}>
         <form onSubmit={saveCtDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
-          <h3 style={{ marginTop: 0 }}>
+          <h3 className="gv-visually-hidden">
             {ctEditingId ? 'Edit draft counter transfer' : ctCorrectsId ? 'New counter transfer — transfer back' : 'New Counter Transfer'}
           </h3>
           <ShortcutStrip keys={ctStripKeys} />
@@ -1223,7 +1223,7 @@ export default function TransfersPage() {
           ]} />;
         })()}
       <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
-        <h3 style={{ margin: 0 }}>{ctShowDeleted ? 'Deleted counter transfers' : 'Existing counter transfers'}</h3>
+        <h3 className="gv-visually-hidden">{ctShowDeleted ? 'Deleted counter transfers' : 'Existing counter transfers'}</h3>
         <span style={{ flex: 1 }} />
         {!ctShowDeleted && (
           <select value={ctStatusFilter} onChange={(e) => setCtStatusFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }} aria-label="Status filter">

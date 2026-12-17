@@ -58,7 +58,7 @@ describe('Company Admin = management only (owner 14/15 Dec 2026)', () => {
     for (const r of ['company_admin.manage', 'audit.view', 'dashboard.view', 'gold_rate.set', 'gold_rate.view', 'reports.templates', 'hr_payroll.salary']) {
       expect(isManagementRight(r)).toBe(true);
     }
-    for (const r of ['gold_cast.create', 'parties.manage', 'products.manage', 'counters.verify', 'openings.post', 'crm.send', 'sharing.share', 'attachments.upload', 'hr_payroll.attendance', 'hr_payroll.advance', 'hr_payroll.prepare', 'hr_payroll.finalise']) {
+    for (const r of ['gold_cast.create', 'parties.manage', 'products.manage', 'counters.verify', 'opening_balances.post', 'opening_stock.post', 'crm.send', 'sharing.share', 'attachments.upload', 'hr_payroll.attendance', 'hr_payroll.advance', 'hr_payroll.prepare', 'hr_payroll.finalise']) {
       expect(isManagementRight(r)).toBe(false);
     }
   });

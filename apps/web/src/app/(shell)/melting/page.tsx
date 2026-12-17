@@ -628,7 +628,7 @@ export default function MeltingPage() {
       {/* ---------- create / edit panel ---------- */}
       {panelOpen && (
         <form onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
-          <h3 style={{ marginTop: 0 }}>{editingId ? 'Edit draft melting job' : 'New Melting Job'}</h3>
+          <h3 className="gv-visually-hidden">{editingId ? 'Edit draft melting job' : 'New Melting Job'}</h3>
           <ShortcutStrip keys={mlStripKeys} />
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field">
@@ -751,7 +751,7 @@ export default function MeltingPage() {
           ]} />;
         })()}
       <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap', marginBottom: '1rem' }}>
-        <h3 style={{ margin: 0 }}>{showDeleted ? 'Deleted melting jobs' : 'Existing melting jobs'}</h3>
+        <h3 className="gv-visually-hidden">{showDeleted ? 'Deleted melting jobs' : 'Existing melting jobs'}</h3>
         <span style={{ flex: 1 }} />
         {!showDeleted && (
           <>

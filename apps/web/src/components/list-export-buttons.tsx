@@ -16,7 +16,7 @@ import {
   type ListColumn, type ListExportMeta,
 } from '@/lib/list-export';
 import { ActionButton } from './record-actions';
-import { hasActionRight, useMyRevokedRights, useMyRights } from './permission-matrix';
+import { hasActionRight, isActionRevoked, useMyRevokedRights, useMyRights } from './permission-matrix';
 import { VaultWheel } from './vault-wheel';
 import { PrintPopup, type PrintPaper } from './print-popup';
 
@@ -180,8 +180,14 @@ export function ListExportButtons<T>({
   // right also qualifies; action rights alone (add/edit/…) do not hide
   // the buttons from someone who can view the list.
   const canView = !pageKey || hasActionRight(rights, pageKey, 'view', revoked);
-  const canExport = canView || (!!pageKey && hasActionRight(rights, pageKey, 'export', revoked));
-  const canPrint = canView || (!!pageKey && hasActionRight(rights, pageKey, 'print', revoked));
+  // An individual export/print revoke wins even over view access
+  // (revoke wins over everything) — otherwise revoking
+  // opening_balances.export (17 Dec 2026 separate pages) would leave
+  // the Export button standing on the view right alone.
+  const canExport = (!pageKey || !isActionRevoked(pageKey, 'export', revoked))
+    && (canView || (!!pageKey && hasActionRight(rights, pageKey, 'export', revoked)));
+  const canPrint = (!pageKey || !isActionRevoked(pageKey, 'print', revoked))
+    && (canView || (!!pageKey && hasActionRight(rights, pageKey, 'print', revoked)));
   if (!canExport && !canPrint) return null;
 
   async function meta(): Promise<ListExportMeta> {
