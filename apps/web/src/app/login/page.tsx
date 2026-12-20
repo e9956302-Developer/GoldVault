@@ -6,6 +6,8 @@ import { useRouter } from 'next/navigation';
 import { api, landingPathFor, login, setToken } from '@/lib/api';
 import { ModeToggle } from '@/components/mode-toggle';
 import { VaultWheel, WaitOverlay } from '@/components/vault-wheel';
+import { formEnterChain } from '@/components/use-page-shortcuts';
+import { FirstErrorFocusHost } from '@/components/save-confirm';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -87,7 +89,8 @@ export default function LoginPage() {
       </div>
       <div className="gv-auth-pane">
         <span className="gv-auth-mode-corner"><ModeToggle /></span>
-      <form className="gv-card gv-auth-card" onSubmit={submit} noValidate>
+      <form className="gv-card gv-auth-card" onSubmit={submit} onKeyDown={formEnterChain} noValidate>
+        <FirstErrorFocusHost />
         <div className="gv-auth-brandline">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/brand/icon-192.webp" alt="" width={192} height={192} />
@@ -127,6 +130,15 @@ export default function LoginPage() {
               padding: '1rem',
             }}
             onClick={(e) => { if (e.target === e.currentTarget) backToCredentials(); }}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') { e.preventDefault(); backToCredentials(); return; }
+              if (e.key !== 'Tab') return;
+              const items = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled])'));
+              if (items.length === 0) return;
+              const idx = items.indexOf(document.activeElement as HTMLElement);
+              if (idx < 0 || (e.shiftKey && idx === 0)) { e.preventDefault(); items[items.length - 1].focus(); }
+              else if (!e.shiftKey && idx === items.length - 1) { e.preventDefault(); items[0].focus(); }
+            }}
           >
             <div className="gv-card" style={{ width: 'min(24rem, 100%)', padding: '1.5rem' }}>
               <h2 style={{ marginTop: 0, marginBottom: '0.25rem' }}>Authenticator code</h2>

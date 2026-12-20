@@ -501,7 +501,7 @@ export default function GoldConversionsPage() {
 
       {/* ---------- create / edit tab ---------- */}
       <div style={{ display: tab === 'create' ? undefined : 'none' }}>
-        <form ref={formRef} onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
+        <form noValidate ref={formRef} onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
           {editingId && <h3 className="gv-visually-hidden">Edit draft — Gold Conversion</h3>}
           {(() => {
             const curGold = partyBalance ? Number(partyBalance.gold_balance) : 0;

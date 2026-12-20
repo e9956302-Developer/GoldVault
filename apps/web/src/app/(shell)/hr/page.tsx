@@ -1362,7 +1362,7 @@ export default function HrPage() {
         {bulkOpen && (
           <div style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginBottom: '1rem' }}>
             <h3 style={{ marginTop: 0 }}>Bulk increment</h3>
-            <form onSubmit={(e) => { e.preventDefault(); void doBulkPreview(); }} onKeyDown={formEnterChain}>
+            <form noValidate onSubmit={(e) => { e.preventDefault(); void doBulkPreview(); }} onKeyDown={formEnterChain}>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(14rem, 100%), 1fr))', gap: '0 1rem' }}>
                 <div className="gv-field">
                   <label>Increment type</label>
@@ -1623,7 +1623,7 @@ export default function HrPage() {
               </DetailsDialog>
             )}
             {salTab === 'create' && (
-            <form onSubmit={saveSalary} onFocus={() => setActiveForm('salary')} onKeyDown={formEnterChain}>
+            <form noValidate onSubmit={saveSalary} onFocus={() => setActiveForm('salary')} onKeyDown={formEnterChain}>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(14rem, 100%), 1fr))', gap: '0 1rem' }}>
                 <div className="gv-field">
                   <label>Current salary (Rs)</label>
@@ -1857,7 +1857,7 @@ export default function HrPage() {
 
       {attTab === 'create' && (
       <>
-      <form onSubmit={saveAttEntry} onFocus={() => setActiveForm('attendance')} onKeyDown={formEnterChain} className="gv-card" style={{ padding: '1.25rem' }}>
+      <form noValidate onSubmit={saveAttEntry} onFocus={() => setActiveForm('attendance')} onKeyDown={formEnterChain} className="gv-card" style={{ padding: '1.25rem' }}>
         <h4 style={{ marginTop: 0 }}>Record / correct a day</h4>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
           <div className="gv-field">
@@ -1973,7 +1973,7 @@ export default function HrPage() {
       )}
 
       {advTab === 'create' && (
-        <form onSubmit={saveAdvance} onFocus={() => setActiveForm('advance')} onKeyDown={formEnterChain} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
+        <form noValidate onSubmit={saveAdvance} onFocus={() => setActiveForm('advance')} onKeyDown={formEnterChain} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field">
               <label>Employee</label>
@@ -2162,7 +2162,7 @@ export default function HrPage() {
       />
 
       {bonusTab === 'create' && (
-        <form onSubmit={saveBonus} onFocus={() => setActiveForm('bonus')} onKeyDown={formEnterChain} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
+        <form noValidate onSubmit={saveBonus} onFocus={() => setActiveForm('bonus')} onKeyDown={formEnterChain} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             {!bonusEditingId && (
               <>

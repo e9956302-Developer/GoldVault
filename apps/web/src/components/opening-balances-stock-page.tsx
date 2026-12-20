@@ -702,7 +702,7 @@ function BalanceSection(props: SectionShared & {
       )}
 
       {effectiveTab === 'create' && (
-            <form onSubmit={saveDraft} onKeyDown={formEnterChain} data-enter-chain style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginBottom: '1rem' }}>
+            <form noValidate onSubmit={saveDraft} onKeyDown={formEnterChain} data-enter-chain style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginBottom: '1rem' }}>
               {!editingId && branchOpened && <h4 style={{ marginTop: 0 }}>New adjustment document</h4>}
 
               {editingId === null && existingDrafts.length > 0 && (
@@ -1400,7 +1400,7 @@ function StockSection(props: SectionShared & {
       )}
 
       {effectiveTab === 'create' && (
-            <form onSubmit={saveDraft} onKeyDown={formEnterChain} data-enter-chain style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginBottom: '1rem' }}>
+            <form noValidate onSubmit={saveDraft} onKeyDown={formEnterChain} data-enter-chain style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginBottom: '1rem' }}>
               {!editingId && branchOpened && <h4 style={{ marginTop: 0 }}>New adjustment document</h4>}
 
               {editingId === null && existingDrafts.length > 0 && (

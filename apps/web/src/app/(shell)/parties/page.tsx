@@ -300,7 +300,7 @@ export default function PartiesPage() {
         ? cancelEdit
         : tab === 'existing'
           ? () => pager.setQuery('')
-          : undefined,
+          : () => { setForm(emptyForm()); setOpening({ amount: '', gold: '', direction: 'party_owes' }); focusField(nameRef); },
   });
 
   // Existing-tab keys (owner scheme): F2 New / F8 Search / Esc Clear
@@ -432,7 +432,7 @@ export default function PartiesPage() {
 
       {tab === 'create' && (
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
-        <form onSubmit={save} onKeyDown={formEnterChain} data-enter-chain>
+        <form noValidate onSubmit={save} onKeyDown={formEnterChain} data-enter-chain>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(15rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field"><label>Name</label><input ref={nameRef} required value={form.name} onChange={(e) => set('name', e.target.value)} /></div>
             <div className="gv-field"><label>Mobile</label><ContactInput kind="mobile" label="Mobile" value={form.mobile} onChange={(e) => set('mobile', e.target.value)} /></div>

@@ -247,8 +247,8 @@ export default function CountersPage() {
     onSave: tab === 'create' && !renamingId && !deletingId ? () => { void create({ preventDefault: () => {} } as React.FormEvent); } : undefined,
     saveEnabled: !busy,
     onF8: tab === 'create' ? () => focusField(nameRef) : undefined,
-    onEsc: tab !== 'existing'
-      ? undefined
+    onEsc: tab === 'create'
+      ? () => { setNewName(''); focusField(nameRef); }
       : renamingId
         ? () => setRenamingId(null)
         : deletingId
@@ -427,7 +427,7 @@ export default function CountersPage() {
 
       {tab === 'create' && (
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
-        <form onSubmit={create} onKeyDown={formEnterChain} data-enter-chain style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'end' }}>
+        <form noValidate onSubmit={create} onKeyDown={formEnterChain} data-enter-chain style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'end' }}>
           <div className="gv-field" style={{ marginBottom: 0 }}>
             <label>Counter name</label>
             <input ref={nameRef} required value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="e.g. Counter 1" />

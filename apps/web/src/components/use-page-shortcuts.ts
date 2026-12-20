@@ -67,15 +67,22 @@ export function formEnterChain(e: React.KeyboardEvent) {
   if (e.key !== 'Enter') return;
   const target = e.target as HTMLElement;
   if (target.tagName === 'BUTTON') return;
+  // An open search dropdown owns Enter (select); unselected typed
+  // text reopens it instead of moving on.
+  if (target.getAttribute?.('role') === 'combobox' &&
+      (target.getAttribute('aria-expanded') === 'true' || target.getAttribute('aria-invalid') === 'true')) return;
   // Textarea keeps Enter for newline; Ctrl+Enter moves to next field.
-  if (target.tagName === 'TEXTAREA' && !(e.ctrlKey || e.metaKey)) return;
+  // Ctrl+Enter elsewhere is Save (shell host), never next-field.
+  if (target.tagName === 'TEXTAREA' ? !(e.ctrlKey || e.metaKey) : (e.ctrlKey || e.metaKey)) return;
   if (!(target instanceof HTMLInputElement) && !(target instanceof HTMLSelectElement) && !(target instanceof HTMLTextAreaElement)) return;
   if (target instanceof HTMLInputElement && ['file', 'submit', 'button'].includes(target.type)) return;
-  const form = target.closest('form, [data-enter-chain]') as HTMLElement | null;
+  // Inside a pop-up the chain stays inside it (last field focuses its
+  // primary button); otherwise the form / enter-chain container.
+  const form = target.closest('[role="dialog"], form, [data-enter-chain]') as HTMLElement | null;
   if (!form) return;
   const fields = Array.from(
     form.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
-      'input:not([type="hidden"]):not([disabled]):not([readonly]), select:not([disabled]), textarea:not([disabled]):not([readonly])',
+      'input:not([type="hidden"]):not([type="file"]):not([disabled]):not([readonly]), select:not([disabled]), textarea:not([disabled]):not([readonly])',
     ),
   ).filter((el) => el.offsetParent !== null || el === target);
   const idx = fields.indexOf(target as any);

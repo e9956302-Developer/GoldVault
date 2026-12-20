@@ -64,6 +64,33 @@ export function findScopePrimaryButton(scope: HTMLElement): HTMLButtonElement | 
     ?? null;
 }
 
+const DIALOG_PRIMARY_TEXT = /^(confirm|save|create|post|submit|apply|update|extend|assign|change plan|reset|verify|open session|start visit|pay|receive|dispatch|deliver|print|finalise|finalize|record|add (role|staff|plan|branch|company|account|employee))\b/i;
+
+/**
+ * The committing button of an open pop-up, for Enter-on-last-field and
+ * F2 (owner shortcut audit, 20 Dec 2026): an explicit
+ * [data-gv-dialog-primary] or legacy [data-hotkey="post"] wins; else a
+ * confirm/save-style label — the last one when a Cancel button marks
+ * this as a confirmation, or the only one in a form-bearing Details
+ * pop-up (e.g. Create trial company). View-only Details footers
+ * (Edit/Delete/Print/Restore…) never resolve, so Enter/F2 can never
+ * fire a record action by accident.
+ */
+export function findDialogPrimaryButton(dialog: HTMLElement): HTMLButtonElement | null {
+  const marked = dialog.querySelector<HTMLButtonElement>(
+    '[data-gv-dialog-primary], [data-hotkey="post"]',
+  );
+  if (marked) return marked;
+  const buttons = Array.from(dialog.querySelectorAll<HTMLButtonElement>('button'));
+  const matches = buttons.filter((b) => DIALOG_PRIMARY_TEXT.test(buttonLabel(b)));
+  if (matches.length === 0) return null;
+  if (buttons.some((b) => buttonLabel(b) === 'Cancel')) return matches[matches.length - 1];
+  const hasField = dialog.querySelector(
+    'input:not([type="hidden"]):not([disabled]):not([readonly]), select:not([disabled]), textarea:not([disabled]):not([readonly])',
+  );
+  return hasField && matches.length === 1 ? matches[0] : null;
+}
+
 function formScope(b: HTMLElement): HTMLElement {
   return (b.closest('form') ?? b.closest('.gv-card') ?? document.querySelector('main.gv-main') ?? document.body) as HTMLElement;
 }
@@ -95,7 +122,177 @@ function collectFigures(scope: HTMLElement): [string, string][] {
   return out;
 }
 
+
+// ---------------------------------------------------------------------------
+// Auto-focus first error (owner, 20 Dec 2026): a failed save/validation
+// anywhere — form, pop-up, search selector — lands focus on the FIRST
+// invalid field in DOM order, text selected, scrolled into view, while
+// every error stays shown together. One shared host watches save
+// attempts (Save/Post/… button clicks, dialog Confirm clicks, form
+// submits, F2/Ctrl+Enter) and, once the page has rendered its errors,
+// focuses: marked-invalid fields (aria-invalid, numeric/contact guard
+// errors, unselected selector text), required-empty fields in the
+// form, or — for a plain error banner — the field its text names.
+// A successful save is left alone (no error banner, form cleared or
+// closed), and the operator typing/clicking elsewhere cancels the
+// pending focus so it never steals the cursor mid-correction.
+type ErrorField = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+
+function errorTexts(): Set<string> {
+  const out = new Set<string>();
+  document.querySelectorAll<HTMLElement>('.gv-error, [role="alert"]:not(.gv-num-error)').forEach((el) => {
+    const text = (el.textContent ?? '').replace(/\s+/g, ' ').trim();
+    if (text && el.getClientRects().length > 0) out.add(text);
+  });
+  return out;
+}
+
+function fieldVisible(el: ErrorField): boolean {
+  return !el.disabled && !(el as HTMLInputElement).readOnly &&
+    el.getClientRects().length > 0 &&
+    !(el instanceof HTMLInputElement && ['hidden', 'file', 'submit', 'button', 'search'].includes(el.type));
+}
+
+function fieldLabel(el: ErrorField): string {
+  const labelled = el.getAttribute('aria-label')
+    ?? (el.id ? document.querySelector(`label[for="${CSS.escape(el.id)}"]`)?.textContent : null)
+    ?? el.closest('.gv-field')?.querySelector('label')?.textContent
+    ?? el.closest('label')?.textContent
+    ?? (el as HTMLInputElement).placeholder
+    ?? '';
+  return labelled.replace(/\s+/g, ' ').replace(/\*/g, '').replace(/\(optional\)/i, '').trim().toLowerCase();
+}
+
+export function focusFirstInvalidField(scope: HTMLElement, newErrors: string[]): boolean {
+  const main = (document.querySelector('main.gv-main') ?? document.body) as HTMLElement;
+  // Never focus a field behind an open pop-up (or in another pop-up).
+  const inScopeDialog = (el: ErrorField) => {
+    const dialog = el.closest('[role="dialog"]');
+    return !dialog || scope === dialog || scope.contains(el);
+  };
+  const marked = Array.from(main.querySelectorAll<ErrorField>(
+    '[aria-invalid="true"], [data-numeric-error], [data-contact-error]',
+  )).filter((el) => fieldVisible(el) && inScopeDialog(el));
+  const requiredEmpty = Array.from(scope.querySelectorAll<ErrorField>('[required]'))
+    .filter((el) => fieldVisible(el) && !String(el.value ?? '').trim());
+  // Fields named by the error banner join the candidates (an empty
+  // selector has no required/marked flag of its own): per error
+  // segment, the longest label it starts with / names before a colon
+  // wins, so "Company name is required" never matches a "Company"
+  // picker sitting earlier in the form.
+  const labelMatched: ErrorField[] = [];
+  if (newErrors.length > 0) {
+    const fields = Array.from(main.querySelectorAll<ErrorField>('input, select, textarea'))
+      .filter((el) => fieldVisible(el) && inScopeDialog(el));
+    for (const segment of newErrors.join(' ').toLowerCase().split(/\.\s+/)) {
+      let best: ErrorField | undefined;
+      let bestLen = 2;
+      for (const el of fields) {
+        const label = fieldLabel(el);
+        if (label.length > bestLen && (segment.startsWith(label) || segment.includes(`${label}:`))) {
+          best = el; bestLen = label.length;
+        }
+      }
+      if (best) labelMatched.push(best);
+    }
+  }
+  const candidates = [...new Set([...marked, ...requiredEmpty, ...labelMatched])]
+    .sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0 ? -1 : 1);
+  let target: ErrorField | undefined = candidates[0];
+  if (!target && newErrors.length > 0) {
+    target = Array.from(scope.querySelectorAll<ErrorField>('[role="combobox"]'))
+      .find((el) => fieldVisible(el) && !String(el.value ?? '').trim());
+  }
+  if (!target) return false;
+  target.dispatchEvent(new CustomEvent('gv-numeric-show'));
+  target.dispatchEvent(new CustomEvent('gv-contact-show'));
+  target.focus({ preventScroll: true });
+  if ((target instanceof HTMLInputElement && !['date', 'checkbox', 'radio'].includes(target.type)) ||
+      target instanceof HTMLTextAreaElement) {
+    target.select?.();
+  }
+  const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  target.scrollIntoView({ block: 'center', behavior: reduced ? 'auto' : 'smooth' });
+  return true;
+}
+
+function useFirstErrorFocus() {
+  useEffect(() => {
+    let timers: number[] = [];
+    let cancelled = false;
+    const cancel = () => { cancelled = true; timers.forEach((id) => window.clearTimeout(id)); timers = []; };
+    const onUserKey = (e: KeyboardEvent) => {
+      if (e.key === 'Tab' || e.key === 'Backspace' || e.key === 'Delete' || e.key.length === 1) cancel();
+    };
+    const schedule = (scope: HTMLElement, requireErrorText: boolean) => {
+      cancel();
+      cancelled = false;
+      const before = errorTexts();
+      // Validation renders synchronously or after a server round-trip;
+      // check a few times, stop at the first focus or user takeover.
+      for (const delay of [60, 350, 1000, 2200]) {
+        timers.push(window.setTimeout(() => {
+          if (cancelled) return;
+          // Save-confirmation (or any) pop-up open over the form:
+          // its own Confirm click re-schedules with the pop-up scope.
+          const openDialog = document.querySelector('[role="dialog"][aria-modal="true"]');
+          if (openDialog && scope !== openDialog && !openDialog.contains(scope)) return;
+          const now = errorTexts();
+          const fresh = [...now].filter((text) => !before.has(text));
+          const markedInScope = !!scope.querySelector('[aria-invalid="true"], [data-numeric-error], [data-contact-error]');
+          if (requireErrorText && now.size === 0) return;
+          if (now.size === 0 && !markedInScope) return;
+          if (focusFirstInvalidField(scope, fresh.length ? fresh : [...now])) cancel();
+        }, delay));
+      }
+    };
+    const onClick = (e: MouseEvent) => {
+      const button = (e.target as HTMLElement).closest?.('button') as HTMLButtonElement | null;
+      if (!button || button.disabled) return;
+      const dialog = button.closest<HTMLElement>('[role="dialog"][aria-modal="true"]');
+      if (dialog) {
+        if (button.dataset.gvDialogPrimary !== undefined || button.dataset.hotkey === 'post') {
+          schedule(dialog, false);
+        }
+        return;
+      }
+      if (isSaveButton(button)) schedule(formScope(button), false);
+    };
+    const onSubmit = (e: Event) => {
+      const form = e.target as HTMLElement;
+      if (form instanceof HTMLFormElement) schedule(form, false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'F2' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) {
+        const dialog = document.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]');
+        schedule(dialog ?? (document.querySelector('main.gv-main') ?? document.body) as HTMLElement, true);
+      }
+    };
+    document.addEventListener('click', onClick, true);
+    document.addEventListener('submit', onSubmit, true);
+    document.addEventListener('keydown', onKey, true);
+    document.addEventListener('keydown', onUserKey, true);
+    document.addEventListener('pointerdown', cancel, true);
+    return () => {
+      cancel();
+      document.removeEventListener('click', onClick, true);
+      document.removeEventListener('submit', onSubmit, true);
+      document.removeEventListener('keydown', onKey, true);
+      document.removeEventListener('keydown', onUserKey, true);
+      document.removeEventListener('pointerdown', cancel, true);
+    };
+  }, []);
+}
+
+/** Mounted by the shell (inside SaveConfirmHost) and by the auth
+ *  pages, which live outside the shell. */
+export function FirstErrorFocusHost() {
+  useFirstErrorFocus();
+  return null;
+}
+
 export function SaveConfirmHost() {
+  useFirstErrorFocus();
   const [pending, setPending] = useState<Pending | null>(null);
   const pendingRef = useRef<Pending | null>(null);
   pendingRef.current = pending;
@@ -153,7 +350,7 @@ export function SaveConfirmHost() {
       )}
       <div className="gv-dialog-actions">
         <ActionButton action="cancel" onClick={cancel}>Cancel</ActionButton>
-        <ActionButton action="confirm" onClick={confirm}>Confirm</ActionButton>
+        <ActionButton action="confirm" dialogPrimary onClick={confirm}>Confirm</ActionButton>
       </div>
     </ConfirmDialog>
   );

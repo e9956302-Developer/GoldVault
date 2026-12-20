@@ -824,7 +824,7 @@ export default function WorkshopPage() {
       {/* ================= CREATE TAB ================= */}
       <div style={{ display: tab === 'create' ? undefined : 'none' }}>
       {(
-        <form ref={jobFormRef} onSubmit={saveDraft} onKeyDown={formEnterChain} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
+        <form noValidate ref={jobFormRef} onSubmit={saveDraft} onKeyDown={formEnterChain} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field">
               <label>Karigar type</label>

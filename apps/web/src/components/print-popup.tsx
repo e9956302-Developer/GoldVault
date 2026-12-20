@@ -206,7 +206,7 @@ export function PrintPopup({ title, papers = ['thermal80', 'A5'], loadHtml, onCl
         >
           <ActionButton action="cancel" onClick={onClose}>Close</ActionButton>
           <span data-gv-print-now-wrap>
-            <ActionButton action="print" onClick={printNow} disabled={!html || busy}>
+            <ActionButton action="print" dialogPrimary onClick={printNow} disabled={!html || busy}>
               Print {PRINT_PAPER_LABEL[paper]}
             </ActionButton>
           </span>

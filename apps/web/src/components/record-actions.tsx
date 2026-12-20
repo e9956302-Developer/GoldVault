@@ -114,7 +114,7 @@ export const ACTION_REGISTRY = {
 
 export type ActionKey = keyof typeof ACTION_REGISTRY;
 
-export function ActionButton({ action, onClick, disabled, children, pageKey, noSaveConfirm, noEditFocus }: {
+export function ActionButton({ action, onClick, disabled, children, pageKey, noSaveConfirm, noEditFocus, dialogPrimary }: {
   action: ActionKey | (string & {});
   onClick: () => void;
   disabled?: boolean;
@@ -123,6 +123,8 @@ export function ActionButton({ action, onClick, disabled, children, pageKey, noS
   noSaveConfirm?: boolean;
   /** Cart line Edit: page focuses its own field (Product), not first field. */
   noEditFocus?: boolean;
+  /** The pop-up's committing button: Enter on the last field / F2 clicks it. */
+  dialogPrimary?: boolean;
   // When set, the button is hidden if that action permission is not
   // granted for the page (owner, 15 Dec 2026).
   pageKey?: string;
@@ -139,6 +141,7 @@ export function ActionButton({ action, onClick, disabled, children, pageKey, noS
       data-action={action}
       {...(noSaveConfirm ? { 'data-gv-no-save-confirm': '' } : {})}
       {...(noEditFocus ? { 'data-gv-no-edit-focus': '' } : {})}
+      {...(dialogPrimary ? { 'data-gv-dialog-primary': '' } : {})}
       className={action === 'confirm' ? 'gv-action-btn gv-action-btn-confirm' : 'gv-action-btn'}
       onClick={onClick}
       disabled={disabled}
@@ -295,7 +298,8 @@ export function useDialogShell(onClose: () => void, pickInitialFocus: (box: HTML
     }
     const box = boxRef.current;
     const focusables = () =>
-      box ? Array.from(box.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])')) : [];
+      box ? Array.from(box.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'))
+        .filter((el) => el.getClientRects().length > 0) : [];
     if (box) {
       const initial = pickRef.current(box) ?? focusables()[0];
       if (initial) focusEditableField(initial);
@@ -311,7 +315,12 @@ export function useDialogShell(onClose: () => void, pickInitialFocus: (box: HTML
         const items = focusables();
         if (items.length === 0) return;
         const idx = items.indexOf(document.activeElement as HTMLElement);
-        if (event.shiftKey && idx <= 0) {
+        // Focus outside the pop-up (backdrop click, programmatic blur)
+        // must not let Tab escape to the page behind: wrap it back in.
+        if (idx < 0) {
+          event.preventDefault();
+          items[event.shiftKey ? items.length - 1 : 0].focus();
+        } else if (event.shiftKey && idx === 0) {
           event.preventDefault();
           items[items.length - 1].focus();
         } else if (!event.shiftKey && idx === items.length - 1) {
@@ -354,7 +363,8 @@ export function ConfirmDialog({ title, onCancel, initialFocus, children }: {
   const { boxRef, zIndex } = useDialogShell(onCancel, (box) => {
     const items = Array.from(box.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled])'));
     if (initialFocus === 'confirm') {
-      return items.find((el) => el.textContent?.trim() === 'Confirm') ?? items[items.length - 1];
+      return box.querySelector<HTMLElement>('[data-gv-dialog-primary]:not([disabled])') ??
+        items.find((el) => el.textContent?.trim() === 'Confirm') ?? items[items.length - 1];
     }
     // First EDITABLE field (owner, 16 Dec 2026): read-only/disabled/
     // hidden skipped, checkbox/select/date focused as-is — so an edit
@@ -526,7 +536,7 @@ export function InlineDeleteConfirm({ impact, reason, onReasonChange, onConfirm,
         <ActionButton action="cancel" onClick={onCancel}>
           Cancel
         </ActionButton>
-        <ActionButton action={CONFIRM_LABEL_ACTIONS[confirmLabel] ?? 'confirm'} onClick={onConfirm} disabled={busy || reason.trim().length < 3}>
+        <ActionButton action={CONFIRM_LABEL_ACTIONS[confirmLabel] ?? 'confirm'} dialogPrimary onClick={onConfirm} disabled={busy || reason.trim().length < 3}>
           {busy ? <><VaultWheel size="sm" /> {busyLabel}</> : confirmLabel}
         </ActionButton>
       </div>
@@ -555,7 +565,7 @@ export function ConfirmAction({ title, impact, confirmLabel = 'Confirm', busyLab
         <ActionButton action="cancel" onClick={onCancel}>
           Cancel
         </ActionButton>
-        <ActionButton action={confirmAction ?? CONFIRM_LABEL_ACTIONS[confirmLabel] ?? 'confirm'} onClick={onConfirm} disabled={busy}>
+        <ActionButton action={confirmAction ?? CONFIRM_LABEL_ACTIONS[confirmLabel] ?? 'confirm'} dialogPrimary onClick={onConfirm} disabled={busy}>
           {busy ? <><VaultWheel size="sm" /> {busyLabel ?? 'Working…'}</> : confirmLabel}
         </ActionButton>
       </div>
@@ -588,7 +598,7 @@ export function useEscapeClose(active: boolean, onClose: () => void) {
   useEffect(() => {
     if (!active) return;
     const handler = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
+      if (event.key === 'Escape') { event.stopPropagation(); onClose(); }
     };
     document.addEventListener('keydown', handler);
     return () => document.removeEventListener('keydown', handler);

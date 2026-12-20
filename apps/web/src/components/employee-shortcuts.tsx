@@ -79,6 +79,8 @@ export function useExistingShortcuts(opts: { active: boolean; onNew?: () => void
         }
       } else if (e.key === 'Escape') {
         if ((e.target as HTMLElement)?.closest?.('.gv-profile-wrap, .gv-notif-wrap')) return;
+        // An open search dropdown owns Esc (close + restore value).
+        if (document.querySelector('[role="combobox"][aria-expanded="true"]')) return;
         if (clearSearchField()) {
           e.preventDefault();
           e.stopPropagation();
@@ -107,13 +109,19 @@ export function useEnterNextField(active = true) {
       // Textarea keeps Enter for newline; Ctrl+Enter moves on. Other
       // fields ignore Ctrl+Enter (that is F2 Save in the shell host).
       if (target.tagName === 'TEXTAREA' ? !(e.ctrlKey || e.metaKey) : (e.ctrlKey || e.metaKey)) return;
+      if (target.getAttribute?.('role') === 'combobox' &&
+          (target.getAttribute('aria-expanded') === 'true' || target.getAttribute('aria-invalid') === 'true')) return;
+      if (target instanceof HTMLInputElement && target.type === 'search') {
+        e.preventDefault();
+        target.blur(); // results are already filtered live
+        return;
+      }
       if (!(target instanceof HTMLInputElement) && !(target instanceof HTMLSelectElement) && !(target instanceof HTMLTextAreaElement)) return;
-      if (target instanceof HTMLInputElement && target.type === 'search') return;
       const scope = target.closest('form, [data-enter-chain], main') as HTMLElement | null;
       if (!scope) return;
       const fields = Array.from(
         scope.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
-          'input:not([type="hidden"]):not([type="search"]):not([disabled]), select:not([disabled]), textarea:not([disabled])',
+          'input:not([type="hidden"]):not([type="search"]):not([type="file"]):not([disabled]):not([readonly]), select:not([disabled]), textarea:not([disabled]):not([readonly])',
         ),
       ).filter(visible);
       const idx = fields.indexOf(target as any);

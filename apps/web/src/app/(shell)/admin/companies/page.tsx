@@ -100,6 +100,18 @@ function fmtDate(v: string | null | undefined): string {
   return Number.isNaN(d.getTime()) ? String(v) : d.toLocaleDateString();
 }
 
+// Readable date for the company-created pop-up (owner, 20 Dec 2026):
+// "20 Jan 2027", never the raw ISO timestamp. The date part is taken
+// as-is so a midnight-UTC period end never shifts a day by timezone.
+function fmtReadableDate(v: string | null | undefined): string {
+  if (!v) return '—';
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(v));
+  const d = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date(v);
+  return Number.isNaN(d.getTime())
+    ? String(v)
+    : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
 function fmtMoney(v: string | number | null | undefined): string {
   const n = Number(v ?? 0);
   return `Rs ${n.toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
@@ -114,6 +126,9 @@ export default function AdminCompaniesPage() {
   const [companies, setCompanies] = useState<Company[] | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  // Company-created message (owner, 20 Dec 2026): shown whole in a
+  // centred pop-up, not as an inline notice line.
+  const [createdMessage, setCreatedMessage] = useState('');
 
   // create form
   const [form, setForm] = useState({ name: '', branchName: '', adminName: '', adminEmail: '', adminPassword: '', planId: '' });
@@ -231,9 +246,9 @@ export default function AdminCompaniesPage() {
         method: 'POST',
         body: JSON.stringify({ ...form, code: companyCode.code.trim() || undefined, branchCode: branchCode.code.trim(), planId: form.planId || undefined }),
       });
-      setNotice(
+      setCreatedMessage(
         res.subscription
-          ? `Company “${form.name}” created on its plan — modules and pages granted from the plan, subscription ${res.subscription.status} until ${res.subscription.periodEnds}` +
+          ? `Company “${form.name}” created on its plan — modules and pages granted from the plan, subscription ${res.subscription.status} until ${fmtReadableDate(res.subscription.periodEnds)}` +
             `${res.subscription.invoiceNo ? `, invoice ${res.subscription.invoiceNo} raised` : ''}. Its admin can now sign in with ${form.adminEmail} ` +
             `and the password you set (authenticator setup on first login).`
           : `Company “${form.name}” created. Its admin can now sign in with ${form.adminEmail} and the password you set ` +
@@ -551,6 +566,16 @@ export default function AdminCompaniesPage() {
     <div>
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)', margin: '0.5rem 0' }}>{notice}</p>}
+      {createdMessage && (
+        <ConfirmDialog title="Company created" initialFocus="confirm" onCancel={() => setCreatedMessage('')}>
+          <p style={{ margin: '0 0 1rem', lineHeight: 1.55, maxWidth: '34rem' }}>{createdMessage}</p>
+          <div className="gv-dialog-actions">
+            <button type="button" className="gv-btn" style={{ width: 'auto' }} onClick={() => setCreatedMessage('')}>
+              OK
+            </button>
+          </div>
+        </ConfirmDialog>
+      )}
 
       <ShortcutGuide tab={tab} setTab={setTab} />
       <RecordTabs
@@ -562,7 +587,7 @@ export default function AdminCompaniesPage() {
 
       {tab === 'create' && !editingCompanyId && (
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
-        <form onSubmit={createCompany}>
+        <form noValidate onSubmit={createCompany}>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field">
               <label>Company name</label>
@@ -617,7 +642,7 @@ export default function AdminCompaniesPage() {
 
       {tab === 'create' && editingCompanyId && (
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
-        <form onSubmit={saveBranding}>
+        <form noValidate onSubmit={saveBranding}>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field">
               <label>Company name</label>

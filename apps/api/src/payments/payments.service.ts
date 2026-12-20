@@ -12,13 +12,37 @@ import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
 import { NotificationsService, NotificationRow } from '../notifications/notifications.service';
 import { vAmount } from '../common/validate';
+import { dAdd, dIsNegative, dIsZero, dSub } from '../posting/dec';
 
 export interface PaymentInput {
   invoiceId: string;
-  amount: number;
+  // The numeric guard normalises money fields to strings before the
+  // ValidationPipe, so amounts arrive as number OR numeric string.
+  amount: number | string;
   method: string;
   reference?: string;
   paidOn?: string; // ISO date; defaults to today when omitted
+}
+
+/**
+ * SaaS Admin record-verified payment (owner, 20 Dec 2026): Amount is
+ * LOCKED to the invoice outstanding (package/invoice amount +
+ * adjustment − already paid) and is derived on the server from the
+ * locked invoice row — the client never sets it. `amount` may still
+ * be sent by older clients, but only as an assertion: anything other
+ * than the locked Amount is refused. `discount` is whole rupees,
+ * 0..Amount; payable = Amount − Discount is what is actually paid
+ * (stored as the payment amount), and the discount is stored on the
+ * payment row so the invoice settles in full and the audit shows
+ * Amount / Discount / Payable.
+ */
+export interface RecordPaymentInput {
+  invoiceId: string;
+  amount?: number | string;
+  discount?: number | string;
+  method: string;
+  reference?: string;
+  paidOn?: string;
 }
 
 export const PAYMENT_METHODS = ['cash', 'bank_transfer', 'jazzcash', 'easypaisa', 'card', 'other'] as const;
@@ -61,8 +85,15 @@ export class PaymentsService {
     };
   }
 
-  private assertPayableAmount(amount: unknown) {
-    vAmount(amount, 'Amount', { positive: true, required: true });
+  private assertPayableAmount(amount: unknown): string {
+    return vAmount(amount, 'Amount', { positive: true, required: true });
+  }
+
+  /** Discount: whole rupees, >= 0 (upper bound is the locked Amount,
+   *  checked against the locked invoice row in recordPayment). */
+  private assertDiscount(discount: unknown): string {
+    if (discount === undefined || discount === null || discount === '') return '0';
+    return vAmount(discount, 'Discount', { required: true });
   }
 
   private assertReason(reason: unknown, action: string) {
@@ -167,6 +198,11 @@ export class PaymentsService {
     branchSubs: any[],
   ): Promise<{ invoice: any; extended: boolean; newPeriodEnd: string | null }> {
     const wasPaid = invoice.status === 'paid';
+    // Settlement credit is cash paid PLUS any SaaS discount granted on
+    // the payment (owner, 20 Dec 2026): payable + discount = the
+    // locked invoice Amount, so a discounted payment settles the
+    // invoice in full. Company-submitted payments carry discount 0.
+    const credit = dAdd(String(payment.amount ?? '0'), String(payment.discount ?? '0'), 2);
     const upd = await client.query(
       `UPDATE subscription_invoices
           SET paid_amount = paid_amount + $2::numeric,
@@ -179,7 +215,7 @@ export class PaymentsService {
               updated_at = now()
         WHERE id = $1
         RETURNING *`,
-      [invoice.id, String(payment.amount)],
+      [invoice.id, credit],
     );
     const settled = upd.rows[0];
     await this.audit.logDiff(
@@ -190,7 +226,9 @@ export class PaymentsService {
       ['paid_amount', 'status'],
     );
 
-    const transitioned = !wasPaid && settled.status === 'paid' && Number(payment.amount) > 0;
+    // A full discount (payable 0) still settles and extends: the
+    // credit, not the cash, decides the transition.
+    const transitioned = !wasPaid && settled.status === 'paid' && !dIsNegative(credit, 2) && !dIsZero(credit, 2);
     if (!transitioned) return { invoice: settled, extended: false, newPeriodEnd: null };
 
     let newPeriodEnd: string | null = null;
@@ -249,7 +287,7 @@ export class PaymentsService {
   async paymentQueue(user: AuthedUser) {
     this.requirePlatform(user);
     return this.db.platformQuery(
-      `SELECT p.id, p.invoice_id, p.company_id, p.amount, p.method, p.reference,
+      `SELECT p.id, p.invoice_id, p.company_id, p.amount, p.discount, p.method, p.reference,
               p.paid_on::text AS paid_on, p.status, p.reverses_payment_id, p.is_reversal,
               p.submitted_by, p.reviewed_by, p.reviewed_at, p.review_note, p.created_at, p.updated_at,
               sb.full_name AS submitted_by_name, rb.full_name AS reviewed_by_name,
@@ -311,7 +349,7 @@ export class PaymentsService {
   ) {
     this.requirePlatform(user);
     return this.db.platformQuery(
-      `SELECT p.id, p.invoice_id, p.company_id, p.amount, p.method, p.reference,
+      `SELECT p.id, p.invoice_id, p.company_id, p.amount, p.discount, p.method, p.reference,
               p.paid_on::text AS paid_on, p.status, p.reverses_payment_id, p.is_reversal,
               p.submitted_by, p.reviewed_by, p.reviewed_at, p.review_note, p.created_at, p.updated_at,
               sb.full_name AS submitted_by_name, rb.full_name AS reviewed_by_name,
@@ -339,28 +377,67 @@ export class PaymentsService {
 
   // ---------- platform mutations ----------
 
-  /** SaaS-recorded payment: created directly as verified and settled at once. */
-  async recordPayment(user: AuthedUser, dto: PaymentInput) {
+  /**
+   * SaaS-recorded payment: created directly as verified and settled at
+   * once. Amount is locked to the invoice outstanding and derived
+   * here from the locked invoice row (owner, 20 Dec 2026) — a client
+   * amount that differs is refused, never honoured. Discount is
+   * whole rupees 0..Amount; payable = Amount − Discount is stored as
+   * the payment amount and the discount alongside it, so settlement
+   * credits payable + discount and the invoice closes in full.
+   */
+  async recordPayment(user: AuthedUser, dto: RecordPaymentInput) {
     this.requirePlatform(user);
-    this.assertPayableAmount(dto.amount);
+    const discount = this.assertDiscount(dto.discount);
+    const assertedAmount =
+      dto.amount === undefined || dto.amount === null || dto.amount === ''
+        ? null
+        : vAmount(dto.amount, 'Amount', { required: true });
     let noteRows: NotificationRow[] = [];
     const result = await this.db.withTransaction(async (client) => {
       const invoice = await this.lockInvoice(client, dto.invoiceId);
       if (invoice.status === 'void') throw new ConflictException('This invoice is void and cannot accept payments');
+      // Locked Amount: package/invoice amount + adjustment − paid,
+      // exact decimal arithmetic on the locked row.
+      const amount = dSub(
+        dAdd(String(invoice.amount), String(invoice.adjustment ?? '0'), 2),
+        String(invoice.paid_amount ?? '0'),
+        2,
+      );
+      if (dIsNegative(amount, 2) || dIsZero(amount, 2)) {
+        throw new ConflictException('This invoice is already fully paid and cannot accept another payment');
+      }
+      // Money is whole rupees (owner rule); a legacy paisa balance
+      // must be corrected on the invoice, not silently rounded here.
+      const wholeAmount = vAmount(amount, 'Amount', { positive: true, required: true });
+      const lockedAmount = dSub(wholeAmount, '0', 0);
+      if (assertedAmount !== null && !dIsZero(dSub(assertedAmount, lockedAmount, 2), 2)) {
+        throw new BadRequestException(
+          `Amount is locked to the invoice amount (${this.fmt(lockedAmount)}) and cannot be changed`,
+        );
+      }
+      if (dIsNegative(dSub(lockedAmount, discount, 0), 0)) {
+        throw new BadRequestException(
+          `Discount cannot be more than the Amount (${this.fmt(lockedAmount)})`,
+        );
+      }
+      const payable = dSub(lockedAmount, discount, 0);
       const branchSubs = await this.lockBranchSubs(client, invoice);
       const ins = await client.query(
         `INSERT INTO subscription_payments
-           (invoice_id, company_id, amount, method, reference, paid_on, status, submitted_by, reviewed_by, reviewed_at)
-         VALUES ($1,$2,$3,$4,$5,COALESCE($6::date, CURRENT_DATE),'verified',$7,$7,now())
+           (invoice_id, company_id, amount, discount, method, reference, paid_on, status, submitted_by, reviewed_by, reviewed_at)
+         VALUES ($1,$2,$3,$4,$5,$6,COALESCE($7::date, CURRENT_DATE),'verified',$8,$8,now())
          RETURNING *`,
-        [invoice.id, invoice.company_id, String(dto.amount), dto.method, dto.reference ?? null, dto.paidOn ?? null, user.employeeId],
+        [invoice.id, invoice.company_id, payable, discount, dto.method, dto.reference ?? null, dto.paidOn ?? null, user.employeeId],
       );
       const payment = ins.rows[0];
       await this.audit.log(client, {
         ...this.ctx(user, invoice.company_id, 'subscription_payments'),
         entityId: payment.id,
         action: 'create',
-        newValue: `${this.fmt(dto.amount)} via ${dto.method} against invoice ${invoice.invoice_no} (recorded verified by SaaS admin)`,
+        newValue:
+          `Amount ${this.fmt(lockedAmount)} − Discount ${this.fmt(discount)} = Payable ${this.fmt(payable)} ` +
+          `via ${dto.method} against invoice ${invoice.invoice_no} (recorded verified by SaaS admin)`,
       });
       const { invoice: settled, extended, newPeriodEnd } = await this.settle(client, user, payment, invoice, branchSubs);
       noteRows = await this.notify(
@@ -369,11 +446,12 @@ export class PaymentsService {
         branchSubs[0]?.branch_id ?? null,
         'payment_verified',
         `Payment verified — ${invoice.invoice_no}`,
-        `${this.fmt(dto.amount)} was recorded against invoice ${invoice.invoice_no}.` +
+        `${this.fmt(payable)} was recorded against invoice ${invoice.invoice_no}` +
+          (dIsZero(discount, 0) ? '.' : ` (Amount ${this.fmt(lockedAmount)} − Discount ${this.fmt(discount)}).`) +
           (extended && newPeriodEnd ? ` Your subscription now runs until ${newPeriodEnd}.` : ''),
         payment.id,
       );
-      return { payment, invoice: settled, extended, newPeriodEnd };
+      return { payment, invoice: settled, extended, newPeriodEnd, amount: lockedAmount, discount, payable };
     });
     await this.notifications.emit(noteRows);
     return result;
@@ -505,9 +583,9 @@ export class PaymentsService {
       // event, so its paid_on is the day it is recorded.
       const ins = await client.query(
         `INSERT INTO subscription_payments
-           (invoice_id, company_id, amount, method, reference, paid_on, status,
+           (invoice_id, company_id, amount, discount, method, reference, paid_on, status,
             reverses_payment_id, is_reversal, submitted_by, reviewed_by, reviewed_at, review_note)
-         SELECT invoice_id, company_id, -amount, method, reference, CURRENT_DATE, 'verified',
+         SELECT invoice_id, company_id, -amount, -discount, method, reference, CURRENT_DATE, 'verified',
                 id, true, $2, $2, now(), $3
            FROM subscription_payments WHERE id = $1
           RETURNING *`,
@@ -518,7 +596,7 @@ export class PaymentsService {
         ...this.ctx(user, invoice.company_id, 'subscription_payments'),
         entityId: paymentId,
         action: 'reverse',
-        newValue: `reversed by row ${reversal.id} (${this.fmt(reversal.amount)})`,
+        newValue: `reversed by row ${reversal.id} (Payable ${this.fmt(reversal.amount)}, Discount ${this.fmt(reversal.discount ?? '0')})`,
         reason: clean,
       });
       await this.audit.log(client, {
@@ -541,7 +619,7 @@ export class PaymentsService {
                 updated_at = now()
           WHERE id = $1
           RETURNING *`,
-        [invoice.id, String(reversal.amount)],
+        [invoice.id, dAdd(String(reversal.amount ?? '0'), String(reversal.discount ?? '0'), 2)],
       );
       const settled = upd.rows[0];
       await this.audit.logDiff(
@@ -552,7 +630,9 @@ export class PaymentsService {
         ['paid_amount', 'status'],
       );
 
-      const droppedOutOfPaid = wasPaid && settled.status !== 'paid' && Number(payment.amount) > 0;
+      const originalCredit = dAdd(String(payment.amount ?? '0'), String(payment.discount ?? '0'), 2);
+      const droppedOutOfPaid =
+        wasPaid && settled.status !== 'paid' && !dIsNegative(originalCredit, 2) && !dIsZero(originalCredit, 2);
       let periodRolledBack = false;
       let newPeriodEnd: string | null = null;
       if (droppedOutOfPaid) {
@@ -643,7 +723,7 @@ export class PaymentsService {
         [user.companyId],
       );
       const pays = await client.query(
-        `SELECT id, invoice_id, amount, method, reference, paid_on::text AS paid_on, status,
+        `SELECT id, invoice_id, amount, discount, method, reference, paid_on::text AS paid_on, status,
                 is_reversal, review_note, created_at
            FROM subscription_payments
           WHERE company_id = $1 AND deleted_at IS NULL
@@ -669,7 +749,7 @@ export class PaymentsService {
    */
   async submitCompanyPayment(user: AuthedUser, dto: PaymentInput) {
     requireRight(user, MANAGE);
-    this.assertPayableAmount(dto.amount);
+    const amount = this.assertPayableAmount(dto.amount);
     let noteRows: NotificationRow[] = [];
     const payment = await this.db.withTenant(user.companyId, async (client) => {
       const inv = await client.query(
@@ -685,19 +765,19 @@ export class PaymentsService {
            (invoice_id, company_id, amount, method, reference, paid_on, status, submitted_by)
          VALUES ($1,$2,$3,$4,$5,COALESCE($6::date, CURRENT_DATE),'pending',$7)
          RETURNING *`,
-        [invoice.id, user.companyId, String(dto.amount), dto.method, dto.reference ?? null, dto.paidOn ?? null, user.employeeId],
+        [invoice.id, user.companyId, amount, dto.method, dto.reference ?? null, dto.paidOn ?? null, user.employeeId],
       );
       const payment = ins.rows[0];
       await this.audit.log(client, {
         ...this.ctx(user, user.companyId, 'subscription_payments'),
         entityId: payment.id,
         action: 'create',
-        newValue: `${this.fmt(dto.amount)} via ${dto.method} against invoice ${invoice.invoice_no} (pending verification)`,
+        newValue: `${this.fmt(amount)} via ${dto.method} against invoice ${invoice.invoice_no} (pending verification)`,
       });
       const company = await client.query('SELECT name FROM companies WHERE id = $1', [user.companyId]);
       noteRows = await this.notifications.notify(client, 'payment_submitted', {
         title: 'Payment submitted',
-        body: `${this.fmt(dto.amount)} · ${company.rows[0]?.name ?? ''} · invoice ${invoice.invoice_no}`,
+        body: `${this.fmt(amount)} · ${company.rows[0]?.name ?? ''} · invoice ${invoice.invoice_no}`,
         linkPath: '/admin/payments',
         companyId: user.companyId,
         entityTable: 'subscription_payments',

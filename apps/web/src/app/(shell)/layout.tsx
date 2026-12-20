@@ -10,6 +10,7 @@ import { ProfileMenu, SidebarIdentity, type ProfileAction, type ShellIdentity } 
 import { ShortcutKeysHost } from '@/components/shortcut-keys';
 import { SaveConfirmHost } from '@/components/save-confirm';
 import { VisitBar } from '@/components/visit-bar';
+import { AnnouncementBanner } from '@/components/announcement-banner';
 import { WaitState } from '@/components/vault-wheel';
 import { assignedBranchesOf, singleBranchIdOf, type MeBranchInfo } from '@/lib/assigned-branch';
 import { hasActionRight } from '@/components/permission-matrix';
@@ -87,6 +88,14 @@ const NAV_ICON_PATHS: Record<string, ReactNode> = {
   '/admin/payments': <><rect x="2.5" y="6" width="19" height="12" rx="2" /><circle cx="12" cy="12" r="2.6" /><path d="M12 9.8v4.4M13 10.8c-.3-.4-1.7-.4-1.7.4 0 1 2.4.5 2.4 1.5 0 .8-1.5.9-2 .3" /></>,
   '/admin/deleted': <><path d="M4 6.5h16" /><path d="M9.5 6V4a1.5 1.5 0 0 1 1.5-1.5h2A1.5 1.5 0 0 1 14.5 4v2" /><path d="M6 6.5l.8 13A1.5 1.5 0 0 0 8.3 21h7.4a1.5 1.5 0 0 0 1.5-1.5l.8-13" /><path d="M10 11v6M14 11v6" /></>,
   '/admin/accounts': <><path d="M12 3 5 5.5v5c0 4.6 3 8.4 7 10 4-1.6 7-5.4 7-10v-5Z" /><circle cx="12" cy="10" r="2.2" /><path d="M8.8 16.2c.7-1.4 1.9-2.1 3.2-2.1s2.5.7 3.2 2.1" /></>,
+  '/admin/reminders': <><path d="M6 9a6 6 0 0 1 12 0c0 5 2 6 2 6H4s2-1 2-6" /><path d="M10 20a2.2 2.2 0 0 0 4 0" /></>,
+  '/admin/leads': <><circle cx="10" cy="8" r="3.5" /><path d="M3.5 20c.8-3.2 3.4-5 6.5-5 1.6 0 3 .5 4.1 1.4" /><path d="M18.5 8v6M15.5 11h6" /></>,
+  '/admin/renewals': <><path d="M20 12a8 8 0 1 1-2.3-5.6" /><path d="M20 3v4h-4" /><path d="M12 8v4.5l3 2" /></>,
+  '/admin/support-tickets': <><path d="M4 5a1.5 1.5 0 0 1 1.5-1.5h13A1.5 1.5 0 0 1 20 5v9a1.5 1.5 0 0 1-1.5 1.5H9l-5 4Z" /><path d="M8 8h8M8 11.5h5" /></>,
+  '/admin/announcements': <><path d="m3 11 14-5v12L3 13Z" /><path d="M7 13.5V18a1.5 1.5 0 0 0 3 0v-3.2" /><path d="M20 9.5a3.5 3.5 0 0 1 0 5" /></>,
+  '/admin/platform-reports': <><path d="M4 20V10M10 20V4M16 20v-8M21 20H3" /></>,
+  '/admin/activity': <><path d="M3 12h4l2.5-6 4 12 2.5-6H21" /></>,
+  '/admin/backup-status': <><ellipse cx="12" cy="5.5" rx="7.5" ry="2.8" /><path d="M4.5 5.5v13c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8v-13" /><path d="M4.5 12c0 1.5 3.4 2.8 7.5 2.8s7.5-1.3 7.5-2.8" /></>,
   '/admin/login-logs': <><path d="M4.5 12a7.5 7.5 0 1 1 2.2 5.3" /><path d="M4 20.5v-4h4" /><path d="M12 8v4.5l3 2" /></>,
 };
 
@@ -189,6 +198,7 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
   });
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [railTip, setRailTip] = useState<{ label: string; top: number } | null>(null);
+  const [reminderDue, setReminderDue] = useState(0);
   const menuBtnRef = useRef<HTMLButtonElement>(null);
   const drawerCloseRef = useRef<HTMLButtonElement>(null);
   const navScrollRef = useRef<HTMLDivElement>(null);
@@ -221,7 +231,18 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
     const raf = requestAnimationFrame(() => drawerCloseRef.current?.focus());
     const timer = setTimeout(() => drawerCloseRef.current?.focus(), 60);
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') closeDrawer(true);
+      if (e.key === 'Escape') { closeDrawer(true); return; }
+      if (e.key !== 'Tab') return;
+      // Drawer is modal on small screens: Tab stays inside it.
+      const drawer = document.querySelector<HTMLElement>('.gv-sidebar');
+      if (!drawer) return;
+      const items = Array.from(drawer.querySelectorAll<HTMLElement>('button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'))
+        .filter((el) => el.getClientRects().length > 0);
+      if (items.length === 0) return;
+      const idx = items.indexOf(document.activeElement as HTMLElement);
+      if (idx < 0) { e.preventDefault(); items[e.shiftKey ? items.length - 1 : 0].focus(); }
+      else if (e.shiftKey && idx === 0) { e.preventDefault(); items[items.length - 1].focus(); }
+      else if (!e.shiftKey && idx === items.length - 1) { e.preventDefault(); items[0].focus(); }
     };
     document.addEventListener('keydown', onKey);
     return () => {
@@ -355,6 +376,15 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
 
   const homeBranch = profile.branches[0];
   const isAdmin = me.roles.includes('SaaS Admin');
+  // Reminders due badge (SaaS Admin options 1, 20 Dec 2026).
+  useEffect(() => {
+    if (!isAdmin) return;
+    let live = true;
+    const load = () => { api<{ due: number }>('/admin/reminders/due-count').then((r) => { if (live) setReminderDue(r.due ?? 0); }).catch(() => {}); };
+    load();
+    const t = setInterval(load, 60000);
+    return () => { live = false; clearInterval(t); };
+  }, [isAdmin, pathname]);
   // Company Admin = management only (owner, 14-15 Dec 2026): an Owner
   // account manages people/access and views Reports (incl. stock status
   // and receivable/payable); employees run every operation. Owner '*'
@@ -448,7 +478,15 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
             ['/admin/owner-accounts', 'Owner Accounts'],
             ['/admin/plans', 'Plans'],
             ['/admin/trial-requests', 'Trial Requests'],
+            ['/admin/leads', 'Leads'],
+            ['/admin/reminders', 'Reminders'],
+            ['/admin/renewals', 'Renewals'],
             ['/admin/payments', 'Payments'],
+            ['/admin/support-tickets', 'Support Tickets'],
+            ['/admin/announcements', 'Announcements'],
+            ['/admin/platform-reports', 'Platform Reports'],
+            ['/admin/activity', 'Activity'],
+            ['/admin/backup-status', 'Backup Status'],
             ['/admin/deleted', 'Deleted Records'],
             ['/admin/accounts', 'SaaS Admin Accounts'],
             ['/admin/login-logs', 'Login Logs'],
@@ -908,7 +946,7 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
                     onBlur={() => setRailTip(null)}
                   >
                     <NavIcon href={href} />
-                    <span className="gv-nav-label">{text}</span>
+                    <span className="gv-nav-label">{text}</span>{href === '/admin/reminders' && reminderDue > 0 && <span className="gv-nav-badge" aria-label={`${reminderDue} reminders due`}>{reminderDue}</span>}
                   </a>
                   {pinnable && (
                     <button
@@ -1080,6 +1118,7 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
           <main className="gv-main">
             {!routeDenied && !reportPending && pathname !== '/home' && <ShortcutKeysHost />}
             <SaveConfirmHost />
+            {!routeDenied && <AnnouncementBanner />}
             {!routeDenied && ['/gold-cash/receive', '/gold-cash/payment', '/gold-cast', '/gold-cast-jewellery', '/jewellery-order', '/jewellery-receive', '/old-gold-purchase', '/sales'].includes(pathname) && <VisitBar />}
             {pathname === '/home' ? (
               !homeReady ? (

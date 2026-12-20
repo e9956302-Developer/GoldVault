@@ -10,6 +10,9 @@ import { HealthController } from './health.controller';
 import { MarketModule } from './market/market.module';
 import { TrialRequestsModule } from './trial-requests/trial-requests.module';
 import { NotificationsModule } from './notifications/notifications.module';
+import { AdminCrmModule } from './admin-crm/admin-crm.module';
+import { AdminSupportModule } from './admin-support/admin-support.module';
+import { AdminPlatformModule } from './admin-platform/admin-platform.module';
 import { PostingModule } from './posting/posting.module';
 import { GoldCashModule } from './goldcash/goldcash.module';
 import { GoldCastModule } from './goldcast/goldcast.module';
@@ -44,7 +47,7 @@ import { AuthGuard } from './auth/auth.guard';
 import { SubscriptionGuard } from './subscriptions/subscription.guard';
 
 @Module({
-  imports: [ConfigModule.forRoot({ isGlobal: true }), DbModule, AuditModule, AuthModule, ModulesModule, FoundationModule, PostingModule, GoldCashModule, GoldCastModule, GoldRatesModule, GoldCastJewelleryModule, JewelleryOrderModule, JewelleryReceiveModule, ExpensesModule, ConversionsModule, OldGoldPurchaseModule, ReadyMadeSalesModule, TransfersModule, MeltingModule, RepairsModule, HrModule, PayrollModule, WorkshopModule, ReportsModule, PrintingModule, AttachmentsModule, CrmModule, SharingModule, DashboardModule, VisitsModule, CompanyAdminModule, AdminLifecycleModule, SubscriptionsModule, SubscriptionsOpsModule, PaymentsModule, AdminOverviewModule, MarketModule, TrialRequestsModule, NotificationsModule],
+  imports: [ConfigModule.forRoot({ isGlobal: true }), DbModule, AuditModule, AuthModule, ModulesModule, FoundationModule, PostingModule, GoldCashModule, GoldCastModule, GoldRatesModule, GoldCastJewelleryModule, JewelleryOrderModule, JewelleryReceiveModule, ExpensesModule, ConversionsModule, OldGoldPurchaseModule, ReadyMadeSalesModule, TransfersModule, MeltingModule, RepairsModule, HrModule, PayrollModule, WorkshopModule, ReportsModule, PrintingModule, AttachmentsModule, CrmModule, SharingModule, DashboardModule, VisitsModule, CompanyAdminModule, AdminLifecycleModule, SubscriptionsModule, SubscriptionsOpsModule, PaymentsModule, AdminOverviewModule, MarketModule, TrialRequestsModule, NotificationsModule, AdminCrmModule, AdminSupportModule, AdminPlatformModule],
   controllers: [HealthController],
   providers: [
     { provide: APP_GUARD, useClass: AuthGuard },

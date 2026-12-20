@@ -208,7 +208,7 @@ export default function CompanyRolesPage() {
 
       {tab === 'create' && !rightsRole && (
         <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
-          <form onSubmit={create} style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+          <form noValidate onSubmit={create} style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
             <input required placeholder="Role name, e.g. Manager, Cashier" value={newName} onChange={(e) => setNewName(e.target.value)} style={{ ...inputStyle, flex: '0 1 20rem' }} />
             <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>Add role</button>
           </form>

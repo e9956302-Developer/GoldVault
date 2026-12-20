@@ -216,6 +216,11 @@ export default function VisitsPage() {
     saveEnabled: !busy,
     focusFirst: () => focusField(partyRef),
     enterChain: true,
+    onClear: tab === 'existing'
+      ? () => pager.setQuery('')
+      : editing
+        ? () => { setEditing(null); setFNote(''); setTab('existing'); }
+        : () => { setFPartyId(''); setFNote(''); focusField(partyRef); },
   });
 
   async function openDetails(v: Visit) {

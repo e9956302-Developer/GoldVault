@@ -479,7 +479,7 @@ export default function AdminBranchesPage() {
 
       {tab === 'create' && !editing && (
         <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
-          <form onSubmit={createBranch} onKeyDown={formEnterChain} data-enter-chain>
+          <form noValidate onSubmit={createBranch} onKeyDown={formEnterChain} data-enter-chain>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0.85rem 1rem' }}>
               <CompanyPicker label="Company" value={createCompanyId} options={companies} onChange={setCreateCompanyId} />
               <div className="gv-field" style={{ marginBottom: 0 }}>
@@ -534,7 +534,7 @@ export default function AdminBranchesPage() {
 
       {tab === 'create' && editing && (
         <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
-          <form onSubmit={saveEdit} onKeyDown={formEnterChain} data-enter-chain>
+          <form noValidate onSubmit={saveEdit} onKeyDown={formEnterChain} data-enter-chain>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0.85rem 1rem' }}>
               <div className="gv-field" style={{ marginBottom: 0 }}>
                 <label>Company</label>

@@ -24,7 +24,7 @@
 // the active registration — applicable keys only, never a key that
 // does nothing in the current view.
 import { useEffect, useRef, useState } from 'react';
-import { findSaveButton, findScopePrimaryButton } from '@/components/save-confirm';
+import { findDialogPrimaryButton, findSaveButton, findScopePrimaryButton } from '@/components/save-confirm';
 
 export interface GuideKey {
   kbd: string;
@@ -221,17 +221,82 @@ export function ShortcutGuideLine({ keys }: { keys: GuideKey[] }) {
   );
 }
 
+
+type ChainField = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+
+/** Editable fields of a scope in DOM order (read-only/hidden/file and
+ *  the universal Search box are not chain stops). */
+function chainFields(scope: ParentNode): ChainField[] {
+  return Array.from(
+    scope.querySelectorAll<ChainField>(
+      'input:not([type="hidden"]):not([type="file"]):not([type="submit"]):not([type="button"]):not([type="search"]):not([disabled]):not([readonly]), select:not([disabled]), textarea:not([disabled]):not([readonly])',
+    ),
+  ).filter((el) => el.offsetParent !== null || el.getClientRects().length > 0);
+}
+
+function focusChainField(el: ChainField) {
+  el.focus();
+  if (el instanceof HTMLInputElement) el.select?.();
+}
+
+/** An open search dropdown owns Enter/Esc (select / close-restore);
+ *  every other handler must stand aside while it is open or holds
+ *  unselected typed text. */
+function comboboxOwnsKey(target: HTMLElement): boolean {
+  return target.getAttribute?.('role') === 'combobox' &&
+    (target.getAttribute('aria-expanded') === 'true' || target.getAttribute('aria-invalid') === 'true');
+}
+
+function anyComboboxOpen(): boolean {
+  return !!document.querySelector('[role="combobox"][aria-expanded="true"]');
+}
+
+/** Topmost modal pop-up (stacked Details + confirmation: the last
+ *  mounted is on top — querySelector alone would act on the one
+ *  underneath). */
+function topmostDialog(): HTMLElement | null {
+  const dialogs = document.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"]');
+  return dialogs.length ? dialogs[dialogs.length - 1] : null;
+}
+
+/**
+ * Enter inside a modal pop-up: next field within the pop-up, and on
+ * the last field the pop-up's committing button (Enter confirms).
+ * Buttons keep native Enter; textarea keeps its newline (Ctrl+Enter
+ * confirms); an open search dropdown keeps its select/close keys.
+ * Returns true when the key was consumed.
+ */
+function dialogEnter(e: KeyboardEvent, dialog: HTMLElement): boolean {
+  const target = e.target as HTMLElement;
+  if (target.tagName === 'BUTTON' || target.tagName === 'A') return false;
+  if (comboboxOwnsKey(target)) return false;
+  const confirm = () => { findDialogPrimaryButton(dialog)?.click(); };
+  if (target instanceof HTMLTextAreaElement && !(e.ctrlKey || e.metaKey)) return false;
+  if (!(target instanceof HTMLInputElement) && !(target instanceof HTMLSelectElement) && !(target instanceof HTMLTextAreaElement)) {
+    // Focus on the pop-up shell itself: Enter confirms (print pop-up).
+    if (dialog.contains(target)) { e.preventDefault(); confirm(); return true; }
+    return false;
+  }
+  if (target instanceof HTMLInputElement && ['file', 'submit', 'button'].includes(target.type)) return false;
+  e.preventDefault();
+  if (e.ctrlKey || e.metaKey) { confirm(); return true; }
+  const fields = chainFields(dialog);
+  const idx = fields.indexOf(target as ChainField);
+  const next = idx >= 0 ? fields[idx + 1] : undefined;
+  if (next) focusChainField(next);
+  else confirm();
+  return true;
+}
+
 function enterNextField(e: KeyboardEvent, opts: ShortcutKeysOptions): boolean {
   const target = e.target as HTMLElement;
+  if (comboboxOwnsKey(target)) return false;
   if (!(target instanceof HTMLInputElement) && !(target instanceof HTMLSelectElement) && !(target instanceof HTMLTextAreaElement)) return false;
   if (target instanceof HTMLInputElement && ['file', 'submit', 'button'].includes(target.type)) return false;
   const form = target.closest('form, [data-enter-chain]') as HTMLElement | null;
   if (!form) return false;
-  const fields = Array.from(
-    form.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
-      'input:not([type="hidden"]):not([disabled]):not([readonly]), select:not([disabled]), textarea:not([disabled]):not([readonly])',
-    ),
-  ).filter((el) => el.offsetParent !== null || el === target);
+  const fields = chainFields(form);
+  if (!fields.includes(target as ChainField) && target instanceof HTMLElement) fields.push(target as ChainField);
   const idx = fields.indexOf(target as any);
   if (idx < 0) return false;
   e.preventDefault();
@@ -252,6 +317,24 @@ function enterNextField(e: KeyboardEvent, opts: ShortcutKeysOptions): boolean {
     (findScopePrimaryButton(form) ?? findSaveButton())?.focus();
   }
   return true;
+}
+
+
+/** Arrow Up/Down on a native <select> wraps at both ends and fires
+ *  the same change a native arrow press would (React onChange). */
+function wrapNativeSelect(e: KeyboardEvent, select: HTMLSelectElement) {
+  if (select.disabled || select.multiple || e.altKey || e.metaKey || e.ctrlKey) return;
+  const options = Array.from(select.options).filter((op) => !op.disabled);
+  if (options.length === 0) return;
+  e.preventDefault();
+  const current = options.findIndex((op) => op.value === select.value);
+  const d = e.key === 'ArrowDown' ? 1 : -1;
+  const next = options[(current + d + options.length) % options.length];
+  if (!next || next.value === select.value) return;
+  const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
+  setter?.call(select, next.value);
+  select.dispatchEvent(new Event('input', { bubbles: true }));
+  select.dispatchEvent(new Event('change', { bubbles: true }));
 }
 
 function legacyHotkey(e: KeyboardEvent): boolean {
@@ -283,23 +366,32 @@ export function ShortcutKeysHost() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // A page/field handler that already consumed the key (its own
+      // Enter chain, a selector) is never second-guessed.
+      if (e.defaultPrevented) return;
+      const target = e.target as HTMLElement;
+
       // 1. Modal pop-up priority. Esc never reaches here (dialog
       // shell capture handler stops it); guard anyway.
-      const dialog = document.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]');
+      const dialog = topmostDialog();
       if (dialog) {
-        if (e.key === 'F2' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) {
+        if (e.key === 'F2' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !(target instanceof HTMLTextAreaElement))) {
           e.preventDefault();
-          dialog.querySelector<HTMLElement>('[data-gv-dialog-primary], [data-hotkey="post"]')?.click();
+          findDialogPrimaryButton(dialog)?.click();
         } else if (e.key === 'Enter') {
-          const target = e.target as HTMLElement;
-          if (target instanceof HTMLInputElement || target instanceof HTMLSelectElement) {
-            const primary = dialog.querySelector<HTMLElement>('[data-gv-dialog-primary]');
-            if (primary) { e.preventDefault(); primary.click(); }
-          }
-          // Focus on a button: native Enter click, untouched.
+          dialogEnter(e, dialog);
         } else if (e.key === 'F4' || e.key === 'F8' || e.key === 'F9' || e.key === 'F10') {
           e.preventDefault();
+        } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && target instanceof HTMLSelectElement) {
+          wrapNativeSelect(e, target);
         }
+        return;
+      }
+
+      // Native <select>: arrows browse with wrap-around, like the
+      // search dropdowns (the browser stops at both ends).
+      if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && target instanceof HTMLSelectElement) {
+        wrapNativeSelect(e, target);
         return;
       }
 
@@ -327,7 +419,7 @@ export function ShortcutKeysHost() {
         } else if (e.key === 'F10' && o.onF10) {
           e.preventDefault(); o.onF10(); return;
         } else if (e.key === 'Escape' && o.onClear) {
-          o.onClear(); return;
+          if (!anyComboboxOpen()) { o.onClear(); return; }
         } else if (e.key === 'Enter' && o.enterChain && (!(e.ctrlKey || e.metaKey) || e.target instanceof HTMLTextAreaElement)) {
           if (enterNextField(e, o)) return;
         }
@@ -337,8 +429,40 @@ export function ShortcutKeysHost() {
       // pop-ups rendered inline rather than as modal dialogs).
       if (e.key === 'F2' || e.key === 'F4' || e.key === 'F8' || e.key === 'F9' || e.key === 'F10') {
         if (legacyHotkey(e)) return;
-        // F2/F8 browser defaults never fire inside the app.
-        if (e.key === 'F2' || e.key === 'F4' || e.key === 'F8') e.preventDefault();
+        // Function-key browser defaults never fire inside the app,
+        // even where the key has no page action in this view.
+        e.preventDefault();
+        return;
+      }
+
+      // 4. Enter = next field, app-wide fallback for fields with no
+      // chain of their own (filter selectors, inline panels, forms
+      // the page did not wire): never an implicit form submit from a
+      // mid-form field. Last field moves to the Save/primary button;
+      // Enter again there saves. Search boxes blur (results are
+      // already filtered live).
+      if (e.key === 'Enter' && !(e.ctrlKey || e.metaKey)) {
+        if (comboboxOwnsKey(target)) return;
+        if (target instanceof HTMLInputElement && target.type === 'search') {
+          e.preventDefault();
+          target.blur();
+          return;
+        }
+        if (!(target instanceof HTMLInputElement) && !(target instanceof HTMLSelectElement) && !(target instanceof HTMLTextAreaElement)) return;
+        if (target instanceof HTMLTextAreaElement) return; // newline
+        if (target instanceof HTMLInputElement && ['file', 'submit', 'button'].includes(target.type)) return;
+        const scope = (target.closest('form, [data-enter-chain], .gv-card, main') ?? document.body) as HTMLElement;
+        const fields = chainFields(scope);
+        const idx = fields.indexOf(target as ChainField);
+        if (idx < 0) return;
+        e.preventDefault();
+        const next = fields[idx + 1];
+        if (next) focusChainField(next);
+        // Last field of a form/card moves to its Save/primary button;
+        // a lone filter field in main simply stays (no stray button).
+        else if (scope.tagName !== 'MAIN' && scope !== document.body) {
+          (findScopePrimaryButton(scope) ?? findSaveButton())?.focus();
+        }
       }
     };
     window.addEventListener('keydown', onKey);

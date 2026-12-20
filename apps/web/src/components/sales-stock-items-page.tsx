@@ -946,7 +946,7 @@ export default function SalesStockItemsPage({ mode }: { mode: 'sales' | 'stock-i
       />
       <EmployeeGuide mode={itemTab === 'create' ? 'create' : 'existing'} saveLabel={itemEditingId ? 'Save changes' : 'Tag item'} f8Label="Product" />
       <div style={{ display: itemTab === 'create' ? undefined : 'none' }}>
-        <form onSubmit={saveTag} onKeyDown={formEnterChain} data-enter-chain className="gv-card" style={{ padding: '1rem', marginBottom: '1rem' }}>
+        <form noValidate onSubmit={saveTag} onKeyDown={formEnterChain} data-enter-chain className="gv-card" style={{ padding: '1rem', marginBottom: '1rem' }}>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field">
               <label>Product</label>
@@ -1154,7 +1154,7 @@ export default function SalesStockItemsPage({ mode }: { mode: 'sales' | 'stock-i
 
       {/* ---------- create / edit panel ---------- */}
       <div style={{ display: saleTab === 'create' ? undefined : 'none' }}>
-        <form onSubmit={saveDraft} className="gv-card" style={{ padding: '1rem', marginBottom: '1rem' }}>
+        <form noValidate onSubmit={saveDraft} className="gv-card" style={{ padding: '1rem', marginBottom: '1rem' }}>
           <h3 className="gv-visually-hidden">{editingId ? 'Edit draft — Ready-made Sale (SL)' : 'New Ready-made Sale (SL)'}</h3>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field">

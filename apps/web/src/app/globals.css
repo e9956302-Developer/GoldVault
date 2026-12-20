@@ -235,6 +235,7 @@ button, input, select, textarea { font-family: inherit; }
 .gv-nav-link.active { background: var(--gv-accent-soft); color: var(--gv-accent-strong); font-weight: 600; }
 .gv-nav-icon { width: 1.05rem; height: 1.05rem; flex: none; }
 .gv-nav-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gv-nav-badge { margin-inline-start: auto; min-width: 1.35rem; padding: 0 0.35rem; border-radius: 999px; background: var(--gv-danger, #dc2626); color: #fff; font-size: 0.72rem; font-weight: 700; line-height: 1.35rem; text-align: center; flex: none; }
 .gv-nav-heading:focus-visible, .gv-nav-link:focus-visible,
 .gv-nav-collapse:focus-visible, .gv-menu-btn:focus-visible, .gv-nav-close:focus-visible {
   outline: 2px solid var(--gv-accent); outline-offset: 1px;

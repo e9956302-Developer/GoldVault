@@ -517,7 +517,7 @@ export default function RepairsPage() {
 
       {/* ================= CREATE TAB ================= */}
       <div style={{ display: tab === 'create' ? undefined : 'none' }}>
-        <form onSubmit={doIntake} onKeyDown={formEnterChain} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
+        <form noValidate onSubmit={doIntake} onKeyDown={formEnterChain} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
           <p className="gv-muted" style={{ marginTop: 0 }}>
             The job number is allocated on save — there is no draft.
           </p>

@@ -248,7 +248,7 @@ export default function CompanyBranchesPage() {
   return (
     <div>
       <ShortcutGuide
-        variant="form"
+        variant={editingId || rateFormBranch ? 'form' : 'list'}
         saveEnabled={!busy && !!editingId && !rateFormBranch}
         onSave={() => { void save({ preventDefault: () => {} } as React.FormEvent); }}
         onEscClear={rateFormBranch
@@ -265,7 +265,7 @@ export default function CompanyBranchesPage() {
       {editingId && (
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
         <h3 style={{ marginTop: 0 }}>Edit Branch</h3>
-        <form onSubmit={save} onKeyDown={formEnterChain} data-enter-chain style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'end' }}>
+        <form noValidate onSubmit={save} onKeyDown={formEnterChain} data-enter-chain style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'end' }}>
           <div className="gv-field" style={{ marginBottom: 0 }}>
             <label>Branch name</label>
             <input ref={nameRef} required value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} placeholder="e.g. Saddar Branch" />

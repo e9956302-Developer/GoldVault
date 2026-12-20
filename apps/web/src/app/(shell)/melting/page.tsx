@@ -711,7 +711,7 @@ export default function MeltingPage() {
 
       {/* ---------- create / edit panel ---------- */}
       {panelOpen && (
-        <form onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
+        <form noValidate onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
           <h3 className="gv-visually-hidden">{editingId ? 'Edit draft melting job' : 'New Melting Job'}</h3>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field">
@@ -1109,7 +1109,7 @@ export default function MeltingPage() {
 
           {/* receipt entry */}
           {viewIsOpen && !view.is_return && (
-            <form onSubmit={doReceipt} style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
+            <form noValidate onSubmit={doReceipt} style={{ border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)', padding: '1rem', marginTop: '1rem' }}>
               <h5 style={{ marginTop: 0 }}>Record a receipt</h5>
               <p className="gv-muted" style={{ margin: '0.25rem 0' }}>
                 A receipt <strong>posts immediately</strong> — it cannot be saved as a draft or edited afterwards.

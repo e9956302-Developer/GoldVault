@@ -559,7 +559,7 @@ export default function AdminPlansPage() {
           )}
         </div>
 
-        <form onSubmit={submitPlan}>
+        <form noValidate onSubmit={submitPlan}>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field">
               <label>Plan name</label>

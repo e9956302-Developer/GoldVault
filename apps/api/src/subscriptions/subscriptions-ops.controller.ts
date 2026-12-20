@@ -1,12 +1,14 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
 import { IsBoolean, IsDateString, IsInt, IsOptional, IsString, MaxLength, Min, MinLength } from 'class-validator';
+import { Type } from 'class-transformer';
 import { SubscriptionsOpsService } from './subscriptions-ops.service';
 import { BranchPlanService } from './branch-plan.service';
 import { CurrentUser } from '../auth/decorators';
 import { AuthedUser } from '../auth/auth.types';
 
-class ExtendDto {
-  @IsOptional() @IsInt() @Min(1) months?: number;
+export class ExtendDto {
+  // @Type: numeric guard stringifies months before the pipe (see plans DTO).
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) months?: number;
   @IsOptional() @IsDateString() newPeriodEnd?: string;
   @IsString() @MinLength(1) reason: string;
 }

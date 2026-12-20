@@ -8,37 +8,43 @@ import {
   IsString,
   MinLength,
 } from 'class-validator';
+import { Type } from 'class-transformer';
 import { SubscriptionsService } from './subscriptions.service';
 import { CurrentUser } from '../auth/decorators';
 import { AuthedUser } from '../auth/auth.types';
 
-class CreatePlanDto {
+// Numeric fields carry @Type(() => Number): the app-wide numeric
+// guard normalises price/duration/limits/days to canonical strings
+// before the ValidationPipe, so bare @IsNumber/@IsInt refused every
+// valid value with a false "must be a number" (same owner bug as
+// payments amount, 20 Dec 2026). @Type converts back for the service.
+export class CreatePlanDto {
   @IsString() @MinLength(1) name: string;
   // The service enforces the product rule with a specific error message:
   // durationMonths must be one of 1, 2, 6, or 12 months.
-  @IsInt() durationMonths: number;
-  @IsNumber() price: number;
+  @Type(() => Number) @IsInt() durationMonths: number;
+  @Type(() => Number) @IsNumber() price: number;
   // Per-branch packages: branch cap retired — accepted for old clients,
   // never required; the service stores an effectively-unlimited value.
-  @IsOptional() @IsInt() branchLimit?: number;
-  @IsOptional() @IsInt() employeeLimit?: number | null;
-  @IsOptional() @IsInt() counterLimit?: number | null;
-  @IsOptional() @IsInt() trialDays?: number;
-  @IsOptional() @IsInt() graceDays?: number;
+  @IsOptional() @Type(() => Number) @IsInt() branchLimit?: number;
+  @IsOptional() @Type(() => Number) @IsInt() employeeLimit?: number | null;
+  @IsOptional() @Type(() => Number) @IsInt() counterLimit?: number | null;
+  @IsOptional() @Type(() => Number) @IsInt() trialDays?: number;
+  @IsOptional() @Type(() => Number) @IsInt() graceDays?: number;
   @IsOptional() @IsArray() @IsString({ each: true }) moduleKeys?: string[];
   @IsOptional() @IsArray() @IsString({ each: true }) pageKeys?: string[];
   @IsOptional() @IsObject() featureFlags?: Record<string, unknown>;
 }
 
-class UpdatePlanDto {
+export class UpdatePlanDto {
   @IsOptional() @IsString() @MinLength(1) name?: string;
-  @IsOptional() @IsInt() durationMonths?: number;
-  @IsOptional() @IsNumber() price?: number;
-  @IsOptional() @IsInt() branchLimit?: number;
-  @IsOptional() @IsInt() employeeLimit?: number | null;
-  @IsOptional() @IsInt() counterLimit?: number | null;
-  @IsOptional() @IsInt() trialDays?: number;
-  @IsOptional() @IsInt() graceDays?: number;
+  @IsOptional() @Type(() => Number) @IsInt() durationMonths?: number;
+  @IsOptional() @Type(() => Number) @IsNumber() price?: number;
+  @IsOptional() @Type(() => Number) @IsInt() branchLimit?: number;
+  @IsOptional() @Type(() => Number) @IsInt() employeeLimit?: number | null;
+  @IsOptional() @Type(() => Number) @IsInt() counterLimit?: number | null;
+  @IsOptional() @Type(() => Number) @IsInt() trialDays?: number;
+  @IsOptional() @Type(() => Number) @IsInt() graceDays?: number;
   @IsOptional() @IsArray() @IsString({ each: true }) moduleKeys?: string[];
   @IsOptional() @IsArray() @IsString({ each: true }) pageKeys?: string[];
   @IsOptional() @IsObject() featureFlags?: Record<string, unknown>;

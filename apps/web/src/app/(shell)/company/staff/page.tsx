@@ -385,7 +385,7 @@ export default function CompanyStaffPage() {
       {tab === 'create' && (editing ? (
         <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
           <h3 style={{ marginTop: 0 }}>Edit — {editing.full_name}</h3>
-          <form onSubmit={saveEdit} onKeyDown={formEnterChain} data-enter-chain>
+          <form noValidate onSubmit={saveEdit} onKeyDown={formEnterChain} data-enter-chain>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(14rem, 100%), 1fr))', gap: '0 1rem' }}>
               <div className="gv-field"><label>Full name</label><input ref={editNameRef} required value={editing.full_name} onChange={(e) => setEditing({ ...editing, full_name: e.target.value })} /></div>
               <div className="gv-field">

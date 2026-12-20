@@ -585,7 +585,7 @@ export function GoldCashPage({ kind }: { kind: GoldCashKind }) {
       {/* ================= CREATE TAB ================= */}
       <div style={{ display: tab === 'create' ? undefined : 'none' }}>
       {/* ---------- create / edit panel ---------- */}
-        <form ref={formRef} onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
+        <form noValidate ref={formRef} onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
           <h3 className="gv-visually-hidden">{editingId ? `Edit draft — ${KIND_LABEL[fKind]}` : `New Gold/Cash ${kindName}`}</h3>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field">

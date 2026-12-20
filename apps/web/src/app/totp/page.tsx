@@ -5,6 +5,8 @@ import QRCode from 'qrcode';
 import { api, getToken, setToken } from '@/lib/api';
 import { RecoveryCodes } from '@/components/recovery-codes';
 import { VaultWheel, WaitState } from '@/components/vault-wheel';
+import { formEnterChain } from '@/components/use-page-shortcuts';
+import { FirstErrorFocusHost } from '@/components/save-confirm';
 
 // TOTP enrollment gate (spec section 16): SaaS admin and owner/manager roles
 // must enroll an authenticator before reaching any other screen. The API
@@ -69,7 +71,8 @@ export default function TotpPage() {
 
   return (
     <div className="gv-center">
-      <form className="gv-card gv-auth-card" onSubmit={submit}>
+      <form noValidate className="gv-card gv-auth-card" onSubmit={submit} onKeyDown={formEnterChain}>
+        <FirstErrorFocusHost />
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img className="gv-auth-hero" src="/brand/login-vault-960.webp" alt="GoldVault vault room with gold bars" width={960} height={540} />
         <h1 style={{ marginTop: 0 }}>Set up authenticator</h1>

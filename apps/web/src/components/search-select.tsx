@@ -72,10 +72,19 @@ export function SearchSelect({ value, options, onChange, onInvalidChange, placeh
   function onKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
-      if (!open) { setOpen(true); setHighlight(Math.max(0, matches.findIndex((o) => o.id === value))); return; }
-      if (matches.length === 0) return;
       const d = e.key === 'ArrowDown' ? 1 : -1;
+      if (matches.length === 0) { setOpen(true); return; }
+      if (!open) {
+        // Reopening with an arrow browses from the selected value.
+        const at = matches.findIndex((o) => o.id === value);
+        setOpen(true);
+        setHighlight(at >= 0 ? (at + d + matches.length) % matches.length : (d > 0 ? 0 : matches.length - 1));
+        return;
+      }
       setHighlight((h) => (h + d + matches.length) % matches.length);
+    } else if ((e.key === 'Home' || e.key === 'End') && open && matches.length > 0) {
+      e.preventDefault();
+      setHighlight(e.key === 'Home' ? 0 : matches.length - 1);
     } else if (e.key === 'Enter') {
       if (open) {
         e.preventDefault(); e.stopPropagation();
@@ -122,7 +131,14 @@ export function SearchSelect({ value, options, onChange, onInvalidChange, placeh
           if (e.target.value.trim() === '') onChange('');
         }}
         onFocus={() => { if (!disabled) { setOpen(true); setHighlight(Math.max(0, matches.findIndex((o) => o.id === value))); } }}
-        onBlur={() => { setOpen(false); typingRef.current = false; }}
+        onBlur={() => {
+          setOpen(false);
+          typingRef.current = false;
+          // Filter use (no invalid tracking): never leave unselected
+          // typed text showing as if it were the chosen value. Form
+          // use keeps it, flagged invalid, so saving stays blocked.
+          if (!onInvalidChange) setText(selected?.label ?? '');
+        }}
         onKeyDown={onKeyDown}
         style={{ width: '100%', paddingRight: allowClear && text ? '1.8rem' : undefined }}
       />

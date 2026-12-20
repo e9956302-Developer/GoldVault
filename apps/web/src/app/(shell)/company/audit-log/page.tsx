@@ -29,6 +29,9 @@ interface Staff { id: string; full_name: string }
 // (gold_conversion_documents, inter_branch_documents) and missed
 // most masters, HR, visits, sharing and subscription records.
 const ENTITY_TABLES = [
+      'admin_announcement_reads', 'admin_announcements', 'admin_backup_checks',
+      'admin_leads', 'admin_reminders', 'admin_support_ticket_replies',
+      'admin_support_tickets',
   'advance_documents', 'attachments', 'attendance_records', 'bonus_entries',
   'branch_gold_rates', 'branch_subscriptions', 'branches', 'cash_counters',
   'companies', 'company_modules', 'company_subscriptions', 'conversion_documents',
@@ -46,10 +49,10 @@ const ENTITY_TABLES = [
   'trial_requests', 'workshop_documents', 'workshop_returns',
 ];
 const ACTIONS = [
-  'approve', 'assign_counter', 'assign_plan_all', 'cancel', 'change_password',
-  'convert', 'counter_close', 'counter_open', 'create', 'delete', 'edit',
-  'extend', 'import', 'login', 'logout', 'post', 'reactivate', 'reject',
-  'reject_verification', 'reset_authenticator', 'reset_password', 'reset_totp',
+  'approve', 'assign', 'assign_counter', 'assign_plan_all', 'cancel', 'change_password',
+  'complete', 'convert', 'counter_close', 'counter_open', 'create', 'delete', 'edit',
+  'extend', 'import', 'login', 'logout', 'post', 'reactivate', 'read', 'reject',
+  'reject_verification', 'reopen', 'reset_authenticator', 'reset_password', 'reset_totp',
   'restore', 'restore_sample', 'return', 'reverse', 'share', 'suspend',
   'totp_enrolled', 'totp_reset', 'unshare', 'update', 'verify',
   'visit_backfill', 'visit_close', 'visit_link', 'visit_reopen', 'visit_unlink',

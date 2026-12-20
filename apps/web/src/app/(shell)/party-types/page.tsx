@@ -307,7 +307,7 @@ export default function PartyTypesPage() {
 
       {tab === 'create' && (
         <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
-          <form onSubmit={save} onKeyDown={formEnterChain} data-enter-chain>
+          <form noValidate onSubmit={save} onKeyDown={formEnterChain} data-enter-chain>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(13rem, 100%), 1fr))', gap: '0 1rem' }}>
               <div className="gv-field">
                 <label>Name</label>

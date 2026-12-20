@@ -440,7 +440,7 @@ export default function CrmPage() {
           onChange={setTplTab}
         />
         {tplTab === 'create' && (
-        <form onSubmit={saveTemplate}>
+        <form noValidate onSubmit={saveTemplate}>
           <div style={gridStyle}>
             <div className="gv-field">
               <label>Message type</label>

@@ -140,7 +140,7 @@ export default function BrandingPage() {
 
   return (
     <div>
-      <ShortcutGuide variant="view" />
+      <ShortcutGuide variant="view" hideGuide />
       {error && <p className="gv-error">{error}</p>}
       {!profile && !error && <WaitState size="md" />}
 

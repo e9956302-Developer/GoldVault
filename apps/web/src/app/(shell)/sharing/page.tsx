@@ -356,7 +356,7 @@ export default function SharingPage() {
         <h3 style={{ marginTop: 0 }}>Sharing settings (this company)</h3>
         {!settings && <WaitState size="md" />}
         {settings && (
-          <form onSubmit={saveSettings}>
+          <form noValidate onSubmit={saveSettings}>
             {([
               ['share_within_company', 'Share designs within my company', 'Branches of this company can see each other’s flagged designs.'],
               ['share_cross_company', 'Allow my flagged designs to go to other companies', 'Only designs you also flag “across companies”, and only while the operator’s share-out grant is in force.'],
@@ -390,7 +390,7 @@ export default function SharingPage() {
 
       {/* ---------- Flag a design ---------- */}
       {tab === 'create' && (
-      <form className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}
+      <form noValidate className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}
         onSubmit={(e) => { e.preventDefault(); confirmApplyFlag(true); }}>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(15rem, 100%), 1fr))', gap: '0 1rem' }}>
           <div className="gv-field">

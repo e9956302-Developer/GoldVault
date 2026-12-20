@@ -258,7 +258,7 @@ export default function TrialRequestsPage() {
 
   return (
     <div>
-      <ShortcutGuide variant="form" />
+      <ShortcutGuide variant="list" />
       <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'center', marginBottom: '1rem' }}>
         <label>
           Status{' '}

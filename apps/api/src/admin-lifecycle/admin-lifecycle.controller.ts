@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Param, Patch, Post } from '@nestjs/common';
 import { IsBoolean, IsInt, IsOptional, IsString, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { Type } from 'class-transformer';
 import { AdminLifecycleService } from './admin-lifecycle.service';
 import { CurrentUser } from '../auth/decorators';
 import { AuthedUser } from '../auth/auth.types';
@@ -19,17 +20,18 @@ class UpdateCompanyDto {
 class SuspendDto {
   @IsString() @MinLength(3) reason: string;
 }
-class ExtendDto {
-  @IsInt() @Min(1) @Max(366) days: number;
+export class ExtendDto {
+  // @Type: numeric guard stringifies days before the pipe (see plans DTO).
+  @Type(() => Number) @IsInt() @Min(1) @Max(366) days: number;
   @IsOptional() @IsString() reason?: string;
 }
 class ResetOwnerPasswordDto {
   @IsString() @MinLength(8) newPassword: string;
   @IsOptional() @IsBoolean() resetTotp?: boolean;
 }
-class OverridesDto {
+export class OverridesDto {
   // null clears the override back to the plan's snapshotted limit.
-  @IsOptional() @IsInt() @Min(0) branchLimitOverride?: number | null;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(0) branchLimitOverride?: number | null;
   @IsString() @MinLength(1) reason: string;
 }
 

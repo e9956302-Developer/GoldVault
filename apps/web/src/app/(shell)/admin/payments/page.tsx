@@ -26,6 +26,7 @@ interface PaymentRow {
   branch_name: string | null;
   branch_code: string | null;
   amount: string;
+  discount?: string;
   method: string;
   reference: string | null;
   paid_on: string;
@@ -158,7 +159,11 @@ export default function AdminPaymentsPage() {
   const [recCompanyId, setRecCompanyId] = useState('');
   const [recInvoices, setRecInvoices] = useState<InvoiceRow[]>([]);
   const [recInvoiceId, setRecInvoiceId] = useState('');
-  const [recAmount, setRecAmount] = useState('');
+  const [recInvoicesLoading, setRecInvoicesLoading] = useState(false);
+  // Discount (whole rupees, 0..Amount). Amount itself is locked to the
+  // selected invoice's outstanding balance and derived below — it is
+  // never typed and never sent; the server re-derives it (20 Dec 2026).
+  const [recDiscount, setRecDiscount] = useState('0');
   const [recMethod, setRecMethod] = useState('bank_transfer');
   const [recReference, setRecReference] = useState('');
   const [recPaidOn, setRecPaidOn] = useState(today());
@@ -230,23 +235,42 @@ export default function AdminPaymentsPage() {
     if (!recCompanyId) {
       setRecInvoices([]);
       setRecInvoiceId('');
+      setRecDiscount('0');
       return;
     }
+    let live = true;
+    setRecInvoicesLoading(true);
     api<InvoiceRow[]>(`/admin/invoices?companyId=${recCompanyId}`)
       .then((rows) => {
+        if (!live) return;
         const payable = rows.filter((r) => ['unpaid', 'part_paid', 'overdue'].includes(r.status));
         setRecInvoices(payable);
         setRecInvoiceId(payable[0]?.id ?? '');
-        setRecAmount(payable[0] ? String(Math.max(Number(payable[0].outstanding), 0)) : '');
+        setRecDiscount('0');
       })
-      .catch((err: any) => setError(err.message));
+      .catch((err: any) => { if (live) setError(err.message); })
+      .finally(() => { if (live) setRecInvoicesLoading(false); });
+    return () => { live = false; };
   }, [recCompanyId]);
 
   function pickRecordInvoice(invoiceId: string) {
     setRecInvoiceId(invoiceId);
-    const inv = recInvoices.find((r) => r.id === invoiceId);
-    if (inv) setRecAmount(String(Math.max(Number(inv.outstanding), 0)));
+    setRecDiscount('0');
   }
+
+  // Locked Amount = selected invoice outstanding (package/invoice
+  // amount + adjustment − already paid), whole rupees. Payable =
+  // Amount − Discount. Both are shown read-only; only Discount is typed.
+  const recInvoice = recInvoices.find((r) => r.id === recInvoiceId) ?? null;
+  const recAmountNum = recInvoice ? Number(recInvoice.outstanding) : null;
+  const recAmountText = recInvoice
+    ? String(recInvoice.outstanding).replace(/\.0+$/, '')
+    : '';
+  const recDiscountNum = recDiscount.trim() === '' ? 0 : Number(recDiscount);
+  const recPayableNum =
+    recAmountNum !== null && Number.isFinite(recAmountNum) && Number.isFinite(recDiscountNum)
+      ? recAmountNum - recDiscountNum
+      : null;
 
   async function approve(p: PaymentRow) {
     setBusyId(p.id);
@@ -347,34 +371,44 @@ export default function AdminPaymentsPage() {
   async function recordPayment(e: React.FormEvent) {
     e.preventDefault();
     { const numErrs = numericFieldErrors(); if (numErrs.length) { setError(numErrs.join(' ')); return; } }
-    e.preventDefault();
     setError('');
     setNotice('');
     if (recCompanyInvalid || !recCompanyId) { setError('Select a company from the list.'); return; }
-    if (recInvoiceInvalid || !recInvoiceId) { setError('Select an invoice from the list.'); return; }
-    const amount = Number(recAmount);
-    if (!Number.isFinite(amount) || amount <= 0) {
-      setError('Payment amount must be greater than zero.');
+    if (recInvoiceInvalid || !recInvoiceId || !recInvoice) { setError('Select an invoice from the list.'); return; }
+    if (recAmountNum === null || !Number.isFinite(recAmountNum) || recAmountNum <= 0) {
+      setError('This invoice has no outstanding amount to pay.');
+      return;
+    }
+    if (!Number.isInteger(recDiscountNum) || recDiscountNum < 0) {
+      setError('Discount must be a whole number of rupees, 0 or more.');
+      return;
+    }
+    if (recDiscountNum > recAmountNum) {
+      setError(`Discount cannot be more than the Amount (${fmtMoney(recAmountNum)}).`);
       return;
     }
     setRecording(true);
     try {
-      const res = await api<{ newPeriodEnd: string | null }>('/admin/payments', {
+      // Amount is locked and derived on the server from the invoice;
+      // only the discount is sent. Payable = Amount − Discount.
+      const res = await api<{ newPeriodEnd: string | null; amount: string; discount: string; payable: string }>('/admin/payments', {
         method: 'POST',
         body: JSON.stringify({
           invoiceId: recInvoiceId,
-          amount: Number(recAmount),
+          discount: recDiscountNum,
           method: recMethod,
           reference: recReference.trim() || undefined,
           paidOn: recPaidOn || undefined,
         }),
       });
-      const inv = recInvoices.find((r) => r.id === recInvoiceId);
       setNotice(
-        `Verified payment of ${fmtMoney(recAmount)} recorded${inv ? ` against invoice ${inv.invoice_no}` : ''}.` +
+        `Verified payment of ${fmtMoney(res.payable)} recorded against invoice ${recInvoice.invoice_no}` +
+          (Number(res.discount) > 0 ? ` (Amount ${fmtMoney(res.amount)} − Discount ${fmtMoney(res.discount)})` : '') +
+          '.' +
           (res.newPeriodEnd ? ` The subscription now runs until ${fmtDate(res.newPeriodEnd)}.` : ''),
       );
       setRecReference('');
+      setRecDiscount('0');
       await Promise.all([loadLedger(), loadSummary()]);
       if (recCompanyId) {
         const rows = await api<InvoiceRow[]>(`/admin/invoices?companyId=${recCompanyId}`);
@@ -382,7 +416,6 @@ export default function AdminPaymentsPage() {
         setRecInvoices(payable);
         if (!payable.some((r) => r.id === recInvoiceId)) {
           setRecInvoiceId(payable[0]?.id ?? '');
-          setRecAmount(payable[0] ? String(Math.max(Number(payable[0].outstanding), 0)) : '');
         }
       }
     } catch (err: any) {
@@ -408,7 +441,7 @@ export default function AdminPaymentsPage() {
     setFStatus((current) => (current === status ? '' : status));
 
   const paymentText = (p: PaymentRow) => [
-    p.company_name, p.branch_name ?? '', p.branch_code ?? '', p.invoice_no, fmtMoney(p.amount), methodLabel(p.method), p.reference ?? '',
+    p.company_name, p.branch_name ?? '', p.branch_code ?? '', p.invoice_no, fmtMoney(p.amount), fmtMoney(p.discount ?? 0), methodLabel(p.method), p.reference ?? '',
     fmtDate(p.paid_on), p.status, p.is_reversal ? 'reversal' : '', p.review_note ?? '',
   ].join(' ');
   const queuePager = useRecordPager(queue ?? [], paymentText);
@@ -430,6 +463,9 @@ export default function AdminPaymentsPage() {
         <span><span className="gv-muted">Branch: </span>{p.branch_name ? `${p.branch_name}${p.branch_code ? ` (${p.branch_code})` : ''}` : 'Company-level'}</span>
         <span><span className="gv-muted">Invoice: </span>{p.invoice_no}</span>
         <span><span className="gv-muted">Amount: </span>{fmtMoney(p.amount)}{p.is_reversal ? ' (reversal)' : ''}</span>
+        {Number(p.discount ?? 0) !== 0 && (
+          <span><span className="gv-muted">Discount: </span>{fmtMoney(p.discount ?? 0)}</span>
+        )}
         <span><span className="gv-muted">Method: </span>{methodLabel(p.method)}</span>
         {p.reference && <span><span className="gv-muted">Reference: </span>{p.reference}</span>}
         <span><span className="gv-muted">Paid on: </span>{fmtDate(p.paid_on)}</span>
@@ -472,6 +508,7 @@ export default function AdminPaymentsPage() {
     { header: 'Payment', value: (p) => `Invoice ${p.invoice_no} — ${p.company_name}${p.branch_name ? ` · ${p.branch_name}` : ''}`, width: 40 },
     { header: 'Status', value: (p) => `${p.status.charAt(0).toUpperCase() + p.status.slice(1)}${p.is_reversal ? ' (reversal)' : ''}`, width: 18 },
     { header: 'Amount', value: (p) => Number(p.amount), kind: 'money', total: true, width: 16 },
+    { header: 'Discount', value: (p) => Number(p.discount ?? 0), kind: 'money', total: true, width: 16 },
     { header: 'Method', value: (p) => `${methodLabel(p.method)}${p.reference ? ` — ${p.reference}` : ''}`, width: 28 },
     { header: 'Paid on', value: (p) => p.paid_on, kind: 'date', width: 16 },
   ];
@@ -492,7 +529,10 @@ export default function AdminPaymentsPage() {
         {statusBadge(p)}
         {p.review_note && p.status === 'rejected' && <div className="gv-muted">{p.review_note}</div>}
       </td>
-      <td className="gv-num">{fmtMoney(p.amount)}{p.is_reversal ? ' (reversal)' : ''}</td>
+      <td className="gv-num">
+        {fmtMoney(p.amount)}{p.is_reversal ? ' (reversal)' : ''}
+        {Number(p.discount ?? 0) !== 0 && <div className="gv-muted">Discount {fmtMoney(p.discount ?? 0)}</div>}
+      </td>
       <td>{methodLabel(p.method)}{p.reference ? <span className="gv-muted"> — {p.reference}</span> : null}</td>
       <td style={{ whiteSpace: 'nowrap' }}>{fmtDate(p.paid_on)}</td>
     </>
@@ -632,7 +672,7 @@ export default function AdminPaymentsPage() {
         <p className="gv-muted" style={{ marginTop: 0 }}>
           Recorded as verified; settles the invoice immediately.
         </p>
-        <form onSubmit={recordPayment}>
+        <form onSubmit={recordPayment} noValidate>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field">
               <label>Company</label>
@@ -649,7 +689,7 @@ export default function AdminPaymentsPage() {
             <div className="gv-field">
               <label>Invoice</label>
               <SearchSelect
-                ariaLabel="Invoice" disabled={!recCompanyId}
+                ariaLabel="Invoice" disabled={!recCompanyId} loading={recInvoicesLoading}
                 placeholder={recCompanyId ? (recInvoices.length ? 'Select an invoice…' : 'No unpaid invoices') : 'Select a company first'}
                 emptyText={recCompanyId ? 'No invoice found' : 'Select a company first'}
                 value={recInvoiceId}
@@ -664,7 +704,29 @@ export default function AdminPaymentsPage() {
             </div>
             <div className="gv-field">
               <label>Amount (Rs)</label>
-              <NumericInput kind="amount" label="Amount (Rs)" required min="1" value={recAmount} onChange={(e) => setRecAmount(e.target.value)} />
+              <NumericInput
+                kind="amount" label="Amount (Rs)" readOnly aria-readonly="true"
+                placeholder="Select an invoice"
+                value={recAmountText} onChange={() => undefined}
+              />
+            </div>
+            <div className="gv-field">
+              <label>Discount (Rs)</label>
+              <NumericInput
+                kind="amount" label="Discount (Rs)" min="0"
+                maxValue={recAmountNum !== null && Number.isFinite(recAmountNum) ? recAmountNum : undefined}
+                disabled={!recInvoice}
+                value={recDiscount} onChange={(e) => setRecDiscount(e.target.value)}
+              />
+            </div>
+            <div className="gv-field">
+              <label>Payable (Rs)</label>
+              <NumericInput
+                kind="amount" label="Payable (Rs)" readOnly aria-readonly="true"
+                placeholder="—"
+                value={recPayableNum !== null && recPayableNum >= 0 ? String(recPayableNum) : ''}
+                onChange={() => undefined}
+              />
             </div>
             <div className="gv-field">
               <label>Method</label>

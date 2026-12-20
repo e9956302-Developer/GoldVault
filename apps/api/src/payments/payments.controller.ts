@@ -1,20 +1,29 @@
 import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
-import { IsDateString, IsIn, IsNumber, IsOptional, IsString, IsUUID, MinLength } from 'class-validator';
+import { IsDateString, IsIn, IsNumberString, IsOptional, IsString, IsUUID, MinLength } from 'class-validator';
 import { PaymentsService, PAYMENT_METHODS } from './payments.service';
 import { CurrentUser } from '../auth/decorators';
 import { AuthedUser } from '../auth/auth.types';
 
-class RecordPaymentDto {
+// Money fields are number-STRINGS here: the app-wide numeric guard
+// normalises every money field to a canonical string ("2500") before
+// the ValidationPipe runs, so @IsNumber() refused every valid amount
+// with a false "amount must be a number" (owner bug, 20 Dec 2026).
+// Whole-rupee/range rules stay with the guard + service (vAmount).
+export class RecordPaymentDto {
   @IsUUID() invoiceId: string;
-  @IsNumber() amount: number;
+  // Optional assertion only — Amount is locked to the invoice and
+  // derived on the server; a differing amount is refused there.
+  @IsOptional() @IsNumberString() amount?: string;
+  // Whole rupees 0..Amount; payable = Amount − Discount.
+  @IsOptional() @IsNumberString() discount?: string;
   @IsIn(PAYMENT_METHODS) method: string;
   @IsOptional() @IsString() reference?: string;
   @IsOptional() @IsDateString() paidOn?: string;
 }
 
-class SubmitPaymentDto {
+export class SubmitPaymentDto {
   @IsUUID() invoiceId: string;
-  @IsNumber() amount: number;
+  @IsNumberString() amount: string;
   @IsIn(PAYMENT_METHODS) method: string;
   @IsOptional() @IsString() reference?: string;
   @IsOptional() @IsDateString() paidOn?: string;

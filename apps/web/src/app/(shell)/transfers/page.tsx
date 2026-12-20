@@ -820,7 +820,7 @@ export default function TransfersPage() {
         onChange={(next) => { setTrTab(next); if (next === 'existing') setNewTarget('tr'); }}
       />
       <div style={{ display: trTab === 'create' ? undefined : 'none' }}>
-        <form onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
+        <form noValidate onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
           <h3 className="gv-visually-hidden">{editingId ? 'Edit draft transfer' : 'New Inter-Branch Transfer'}</h3>
           <ShortcutStrip bold separator=" || " keys={trStripKeys} />
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
@@ -1236,7 +1236,7 @@ export default function TransfersPage() {
         onChange={(next) => { setCtTab(next); if (next === 'existing') setNewTarget('ct'); }}
       />
       <div style={{ display: ctTab === 'create' ? undefined : 'none' }}>
-        <form onSubmit={saveCtDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
+        <form noValidate onSubmit={saveCtDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
           <h3 className="gv-visually-hidden">
             {ctEditingId ? 'Edit draft counter transfer' : ctCorrectsId ? 'New counter transfer — transfer back' : 'New Counter Transfer'}
           </h3>
