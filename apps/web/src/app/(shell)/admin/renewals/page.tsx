@@ -163,7 +163,7 @@ export default function RenewalsPage() {
         <Link href="/admin/payments">Record a payment in Payments</Link>
       </div>
       {error && <p role="alert" className="gv-error">{error}</p>}
-      {notice && <p role="status" className="gv-notice">{notice}</p>}
+      {notice && <p data-gv-success role="status" className="gv-notice">{notice}</p>}
 
       {!(error && data === null) && (
         <SummaryStrip

@@ -349,7 +349,7 @@ export default function SharingPage() {
   return (
     <div>
       {error && <p className="gv-error">{error}</p>}
-      {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
+      {notice && <p data-gv-success style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
       {/* ---------- Settings ---------- */}
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>

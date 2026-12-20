@@ -892,7 +892,7 @@ export default function JewelleryOrderPage() {
       )}
       {tab === 'existing' && !noBranch && <EmployeeGuide mode="existing" />}
       {error && <p className="gv-error">{error}</p>}
-      {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
+      {notice && <p data-gv-success style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
       {noBranch && <NoBranchGuidance />}
 
       {/* ================= CREATE TAB ================= */}

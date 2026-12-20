@@ -260,7 +260,7 @@ export default function CompanyBranchesPage() {
               : undefined}
       />
       {error && <p className="gv-error">{error}</p>}
-      {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
+      {notice && <p data-gv-success style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
       {editingId && (
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>

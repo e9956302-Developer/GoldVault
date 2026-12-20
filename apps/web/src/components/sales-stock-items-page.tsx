@@ -933,7 +933,7 @@ export default function SalesStockItemsPage({ mode }: { mode: 'sales' | 'stock-i
   return (
     <div>
       {error && <p className="gv-error">{error}</p>}
-      {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
+      {notice && <p data-gv-success style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
       {/* ================= STOCK ITEMS (TAGS) — /stock-items only ================= */}
       {isStock && sectionOn && (<>

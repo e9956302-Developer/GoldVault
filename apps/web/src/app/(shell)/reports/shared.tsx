@@ -178,7 +178,7 @@ export function ReportMessages({ error, notice }: { error: string; notice: strin
   return (
     <>
       {error && <p className="gv-error">{error}</p>}
-      {notice && <p style={{ color: 'var(--gv-accent)', margin: '0.5rem 0' }}>{notice}</p>}
+      {notice && <p data-gv-success style={{ color: 'var(--gv-accent)', margin: '0.5rem 0' }}>{notice}</p>}
     </>
   );
 }

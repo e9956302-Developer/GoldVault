@@ -163,7 +163,7 @@ export default function AdminAccountsPage() {
   return (
     <div>
       {error && <p className="gv-error">{error}</p>}
-      {notice && <p className="gv-notice">{notice}</p>}
+      {notice && <p data-gv-success className="gv-notice">{notice}</p>}
 
       <ShortcutGuide tab={tab} setTab={setTab} />
       <RecordTabs

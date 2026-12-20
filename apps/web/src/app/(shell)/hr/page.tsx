@@ -1325,7 +1325,7 @@ export default function HrPage() {
         ? <ShortcutStrip keys={hrKeys} />
         : hrExistingActive && <ShortcutStrip keys={hrExistingKeys} />}
       {error && <p className="gv-error">{error}</p>}
-      {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
+      {notice && <p data-gv-success style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
       {/* ================= SALARY SETUP ================= */}
       {sectionVisible(pages, 'hr_payroll.salary_setup') && (<>
@@ -1911,7 +1911,7 @@ export default function HrPage() {
         <textarea value={importText} onChange={(e) => setImportText(e.target.value)} rows={6}
           style={{ ...inputStyle, fontFamily: 'monospace', fontSize: '0.85rem' }}
           placeholder={'EMP001,2026-12-01,present,09:02,18:05,\nEMP002,2026-12-01,leave_unpaid,,,'} />
-        {importResult && <p style={{ margin: '0.5rem 0 0' }}>{importResult}</p>}
+        {importResult && <p data-gv-success style={{ margin: '0.5rem 0 0' }}>{importResult}</p>}
         <div style={{ marginTop: '0.75rem' }}>
           <button className="gv-btn" disabled={busy} style={{ width: 'auto' }} onClick={() => {
             const rows = importText.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length > 0 && !l.toLowerCase().startsWith('employeecode'));

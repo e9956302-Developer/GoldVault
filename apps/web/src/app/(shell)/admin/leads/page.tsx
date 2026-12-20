@@ -336,7 +336,7 @@ export default function LeadsPage() {
         onChange={(t) => { if (t === 'create' && tab !== 'create') startCreate(); else setTab(t); }}
       />
       {error && <p role="alert" className="gv-error">{error}</p>}
-      {notice && <p role="status" className="gv-notice">{notice}</p>}
+      {notice && <p data-gv-success role="status" className="gv-notice">{notice}</p>}
       {duplicateWarning && (
         <div role="alert" className="gv-card" style={{ padding: '0.75rem 1rem', marginBottom: '1rem' }}>
           <p style={{ margin: '0 0 0.5rem' }}>{duplicateWarning}</p>

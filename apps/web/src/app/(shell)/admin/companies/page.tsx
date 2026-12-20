@@ -565,7 +565,7 @@ export default function AdminCompaniesPage() {
   return (
     <div>
       {error && <p className="gv-error">{error}</p>}
-      {notice && <p style={{ color: 'var(--gv-accent)', margin: '0.5rem 0' }}>{notice}</p>}
+      {notice && <p data-gv-success style={{ color: 'var(--gv-accent)', margin: '0.5rem 0' }}>{notice}</p>}
       {createdMessage && (
         <ConfirmDialog title="Company created" initialFocus="confirm" onCancel={() => setCreatedMessage('')}>
           <p style={{ margin: '0 0 1rem', lineHeight: 1.55, maxWidth: '34rem' }}>{createdMessage}</p>

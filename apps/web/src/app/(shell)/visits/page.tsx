@@ -310,7 +310,7 @@ export default function VisitsPage() {
   return (
     <div>
       {error && <p className="gv-error" role="alert">{error}</p>}
-      {notice && <p role="status" style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
+      {notice && <p data-gv-success role="status" style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
       <RecordTabs
         createLabel={editing ? 'Edit Visit' : 'Create New Visit'}
         existingLabel={`Existing Visits${visits ? ` (${visits.length})` : ''}`}

@@ -148,7 +148,7 @@ export default function BrandingPage() {
         <>
           <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
             <h3 style={{ marginTop: 0 }}>Company icon</h3>
-            {logoMsg && <p className="gv-ok" role="status">{logoMsg}</p>}
+            {logoMsg && <p data-gv-success className="gv-ok" role="status">{logoMsg}</p>}
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem', flexWrap: 'wrap' }}>
               {logoPreview ? (
                 // eslint-disable-next-line @next/next/no-img-element
@@ -196,7 +196,7 @@ export default function BrandingPage() {
 
           <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
             <h3 style={{ marginTop: 0 }}>Website theme</h3>
-            {themeMsg && <p className="gv-ok" role="status">{themeMsg}</p>}
+            {themeMsg && <p data-gv-success className="gv-ok" role="status">{themeMsg}</p>}
             <div className="gv-form-grid-3" role="radiogroup" aria-label="Website theme">
               {GV_THEMES.map((t) => {
                 const selected = (c.theme_key ?? 'gold') === t.key;

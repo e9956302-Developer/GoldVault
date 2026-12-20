@@ -358,7 +358,7 @@ export default function SupportTicketsPage() {
   return (
     <div>
       {error && <p className="gv-error" role="alert">{error}</p>}
-      {notice && <p className="gv-notice" role="status">{notice}</p>}
+      {notice && <p data-gv-success className="gv-notice" role="status">{notice}</p>}
 
       <ShortcutGuide tab={tab} setTab={setTab} />
       <RecordTabs

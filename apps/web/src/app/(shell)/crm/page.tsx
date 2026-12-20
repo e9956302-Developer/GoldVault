@@ -422,7 +422,7 @@ export default function CrmPage() {
   return (
     <div>
       {error && <p className="gv-error">{error}</p>}
-      {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
+      {notice && <p data-gv-success style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
       {/* ---------- Templates ---------- */}
       {sectionVisible(pages, 'crm_reminders.message_templates') && (<>

@@ -2264,3 +2264,6 @@ td .gv-num-error { white-space: normal; }
   .gv-nav-link, .gv-nav-collapse { padding-block: 0.5rem; }
   .gv-summary-card-btn { min-height: 2.75rem; }
 }
+
+/* Success messages show in the centred success pop-up only. */
+[data-gv-success] { display: none !important; }

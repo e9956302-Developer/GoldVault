@@ -135,7 +135,7 @@ export default function NotificationsPage() {
     <div>
       {rows !== null && rows.length > 0 && <EmployeeGuide mode="view" />}
       {error && <p className="gv-error">{error}</p>}
-      {notice && <p className="gv-ok">{notice}</p>}
+      {notice && <p data-gv-success className="gv-ok">{notice}</p>}
       <div className="gv-card" style={{ padding: '1rem' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
           <h3 className="gv-visually-hidden">{showDeleted ? 'Deleted notifications' : 'Existing notifications'}</h3>

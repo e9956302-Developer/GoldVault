@@ -416,7 +416,7 @@ export default function CountersPage() {
       <EmployeeGuide mode={tab === 'create' ? 'create' : 'existing'} />
       {returnTo && <p style={{ margin: '0 0 0.75rem' }}><Link href={returnTo} style={{ fontWeight: 600 }}>← Back to transaction</Link></p>}
       {error && <p className="gv-error">{error}</p>}
-      {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
+      {notice && <p data-gv-success style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
       <RecordTabs
         createLabel="Create New Counter"

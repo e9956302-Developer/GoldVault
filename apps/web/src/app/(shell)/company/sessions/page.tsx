@@ -91,7 +91,7 @@ export default function SessionsPage() {
     <div>
       <ShortcutGuide variant="list" />
       {error && <p className="gv-error">{error}</p>}
-      {notice && <p className="gv-muted">{notice}</p>}
+      {notice && <p data-gv-success className="gv-muted">{notice}</p>}
       {(!error || rows) && (
         <SummaryStrip
           loading={rows === null}

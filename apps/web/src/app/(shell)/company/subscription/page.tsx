@@ -402,7 +402,7 @@ export default function CompanySubscriptionPage() {
     <div>
       <ShortcutGuide variant={payingId ? 'form' : 'list'} />
       {error && <p className="gv-error">{error}</p>}
-      {notice && <p style={{ color: 'var(--gv-accent)', margin: '0.5rem 0' }}>{notice}</p>}
+      {notice && <p data-gv-success style={{ color: 'var(--gv-accent)', margin: '0.5rem 0' }}>{notice}</p>}
 
       {viewError && <p className="gv-error">Could not load the subscription summary: {viewError}</p>}
       {!view && !viewError && (

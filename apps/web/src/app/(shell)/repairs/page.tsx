@@ -505,7 +505,7 @@ export default function RepairsPage() {
   return (
     <div>
       {error && <p className="gv-error">{error}</p>}
-      {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
+      {notice && <p data-gv-success style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
       <RecordTabs
         createLabel="Create New Repair Job"

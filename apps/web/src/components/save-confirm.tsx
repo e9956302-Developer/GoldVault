@@ -291,8 +291,68 @@ export function FirstErrorFocusHost() {
   return null;
 }
 
+// Success popup (owner, 20 Dec 2026): every successful save/post/draft/
+// delete/restore/complete shows its message in a centred pop-up, never
+// as a duplicate inline line. Pages tag their success notice with
+// data-gv-success (hidden by CSS); this host observes it app-wide.
+// Closing (OK/Enter/Esc/backdrop) returns a create/save flow to a fresh
+// Create/New form with control in the first field; update/delete/restore
+// flows return to Existing with Search focused; settings stay in place.
+function useSuccessPopup() {
+  const [queue, setQueue] = useState<{ text: string; mode: 'new' | 'list' | 'stay' }[]>([]);
+  useEffect(() => {
+    const scan = () => {
+      document.querySelectorAll<HTMLElement>('[data-gv-success]').forEach((el) => {
+        const text = (el.textContent ?? '').replace(/\s+/g, ' ').trim();
+        if (!text || el.dataset.gvSuccessSeen === text) return;
+        el.dataset.gvSuccessSeen = text;
+        const list = /\b(updated|deleted|restored|completed|snoozed|marked|activated|deactivated|suspended|reactivated|cancelled|rejected|verified|closed|reopened|assigned|extended|renewed|converted|reset|renamed|revoked|approved)\b/i.test(text);
+        const fresh = /\b(created|added|posted|draft|recorded|opened|started|dispatched|delivered|finalised|finalized)\b/i.test(text);
+        const activeTab = document.querySelector<HTMLElement>('[data-gv-record-tabs] [aria-selected="true"]');
+        const mode = list && !fresh ? 'list' : fresh || activeTab?.dataset.gvTab === 'create' ? 'new' : activeTab ? 'list' : 'stay';
+        setQueue((q) => [...q, { text, mode }]);
+      });
+    };
+    const observer = new MutationObserver(scan);
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+    scan();
+    return () => observer.disconnect();
+  }, []);
+  const current = queue[0];
+  if (!current) return null;
+  const close = () => {
+    setQueue((q) => q.slice(1));
+    window.setTimeout(() => {
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      const tab = current.mode === 'stay' ? null :
+        document.querySelector<HTMLButtonElement>(`[data-gv-tab="${current.mode === 'new' ? 'create' : 'existing'}"]`);
+      tab?.click();
+      window.setTimeout(() => {
+        if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+        const main = document.querySelector('main.gv-main') ?? document.body;
+        const fields = Array.from(main.querySelectorAll<HTMLElement>('input, select, textarea'))
+          .filter((el) => !(el as HTMLInputElement).disabled && !(el as HTMLInputElement).readOnly && el.getClientRects().length > 0 && !(el instanceof HTMLInputElement && ['hidden','file','submit','button'].includes(el.type)));
+        const target = current.mode === 'list'
+          ? fields.find((el) => el.dataset.hotkey === 'search' || (el as HTMLInputElement).type === 'search' || (el as HTMLInputElement).placeholder?.startsWith('Search')) ?? fields[0]
+          : main.querySelector<HTMLElement>('[data-autofocus]') ?? fields.find((el) => (el as HTMLInputElement).type !== 'search') ?? fields[0];
+        target?.focus();
+        if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) target.select?.();
+      }, 220);
+    }, 60);
+  };
+  return (
+    <ConfirmDialog title="Success" onCancel={close} initialFocus="confirm">
+      <p role="status" style={{ margin: '0 0 0.9rem', maxWidth: '34rem' }}>{current.text}</p>
+      <div className="gv-dialog-actions">
+        <ActionButton action="confirm" dialogPrimary onClick={close}>OK</ActionButton>
+      </div>
+    </ConfirmDialog>
+  );
+}
+
 export function SaveConfirmHost() {
   useFirstErrorFocus();
+  const success = useSuccessPopup();
   const [pending, setPending] = useState<Pending | null>(null);
   const pendingRef = useRef<Pending | null>(null);
   pendingRef.current = pending;
@@ -328,7 +388,7 @@ export function SaveConfirmHost() {
     return () => document.removeEventListener('click', onClick, true);
   }, []);
 
-  if (!pending) return null;
+  if (!pending) return success;
   const cancel = () => { setPending(null); pending.button.focus(); };
   const confirm = () => {
     const button = pending.button;
@@ -336,7 +396,7 @@ export function SaveConfirmHost() {
     button.dataset.gvSaveConfirmed = '1';
     button.click();
   };
-  return (
+  return (<>{success}
     <ConfirmDialog title={pending.title} onCancel={cancel} initialFocus="confirm">
       {pending.figures.length > 0 && (
         <div style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '0.25rem 1rem', marginBottom: '0.9rem' }}>
@@ -352,6 +412,6 @@ export function SaveConfirmHost() {
         <ActionButton action="cancel" onClick={cancel}>Cancel</ActionButton>
         <ActionButton action="confirm" dialogPrimary onClick={confirm}>Confirm</ActionButton>
       </div>
-    </ConfirmDialog>
+    </ConfirmDialog></>
   );
 }

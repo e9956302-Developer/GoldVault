@@ -295,7 +295,7 @@ export default function PartyTypesPage() {
   return (
     <div>
       {error && <p className="gv-error">{error}</p>}
-      {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
+      {notice && <p data-gv-success style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
       <RecordTabs
         createLabel={editingId ? 'Edit Party Type' : 'Create New Party Type'}

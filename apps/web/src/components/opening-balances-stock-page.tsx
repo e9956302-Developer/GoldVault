@@ -229,7 +229,7 @@ export default function OpeningBalancesStockPage({ mode }: { mode: 'balances' | 
   return (
     <div>
       {error && <p className="gv-error">{error}</p>}
-      {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
+      {notice && <p data-gv-success style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
       {!loaded && <WaitState size="md" />}
       {noBranch && <p className="gv-error">{NO_BRANCH_MESSAGE}</p>}

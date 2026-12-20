@@ -799,7 +799,7 @@ export default function WorkshopPage() {
   return (
     <div>
       {error && <p className="gv-error">{error}</p>}
-      {notice && <p style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
+      {notice && <p data-gv-success style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
       {/* ================= JOB CARDS ================= */}
       {jobCardsVisible && (<>

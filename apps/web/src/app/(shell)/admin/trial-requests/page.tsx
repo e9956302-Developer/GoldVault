@@ -283,7 +283,7 @@ export default function TrialRequestsPage() {
         />
       </div>
       {error && <p role="alert" style={{ color: 'var(--gv-danger, #b3261e)' }}>{error}</p>}
-      {notice && <p role="status" style={{ color: 'var(--gv-gold, #8a6d1f)' }}>{notice}</p>}
+      {notice && <p data-gv-success role="status" style={{ color: 'var(--gv-gold, #8a6d1f)' }}>{notice}</p>}
       {!summaryError && !(error && rows === null) && (
         <SummaryStrip loading={!agg && summary === null} items={summaryItems} />
       )}
