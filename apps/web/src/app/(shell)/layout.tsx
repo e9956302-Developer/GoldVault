@@ -343,6 +343,19 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
   // Close/Clear, pop-up priority, guide line. The old shell
   // data-hotkey handler is subsumed as its legacy fallback.
 
+  // Reminders due badge (SaaS Admin options 1, 20 Dec 2026). Hook
+  // lives above every early return — below one it changed the hook
+  // count once profile/me loaded (React #310, found 20 Dec 2026).
+  const reminderIsAdmin = !!me?.roles.includes('SaaS Admin');
+  useEffect(() => {
+    if (!reminderIsAdmin) return;
+    let live = true;
+    const load = () => { api<{ due: number }>('/admin/reminders/due-count').then((r) => { if (live) setReminderDue(r.due ?? 0); }).catch(() => {}); };
+    load();
+    const t = setInterval(load, 60000);
+    return () => { live = false; clearInterval(t); };
+  }, [reminderIsAdmin, pathname]);
+
   // Public mode: render the landing page bare — no header, sidebar or
   // loading gate. All other routes keep the full shell below.
   if (pathname === '/') {
@@ -376,15 +389,6 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
 
   const homeBranch = profile.branches[0];
   const isAdmin = me.roles.includes('SaaS Admin');
-  // Reminders due badge (SaaS Admin options 1, 20 Dec 2026).
-  useEffect(() => {
-    if (!isAdmin) return;
-    let live = true;
-    const load = () => { api<{ due: number }>('/admin/reminders/due-count').then((r) => { if (live) setReminderDue(r.due ?? 0); }).catch(() => {}); };
-    load();
-    const t = setInterval(load, 60000);
-    return () => { live = false; clearInterval(t); };
-  }, [isAdmin, pathname]);
   // Company Admin = management only (owner, 14-15 Dec 2026): an Owner
   // account manages people/access and views Reports (incl. stock status
   // and receivable/payable); employees run every operation. Owner '*'

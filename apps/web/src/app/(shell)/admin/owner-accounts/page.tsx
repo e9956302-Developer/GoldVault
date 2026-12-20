@@ -1,5 +1,6 @@
 'use client';
 import { ShortcutGuide } from '../page-shortcuts';
+import { LockedInput } from '@/components/locked-input';
 import { ContactInput } from '@/components/contact-input';
 import { contactFieldErrors } from '@/lib/contact';
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
@@ -429,7 +430,7 @@ export default function AdminOwnerAccountsPage() {
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0.85rem 1rem' }}>
               <div className="gv-field" style={{ marginBottom: 0 }}>
                 <label>Company</label>
-                <input value={editing.companyName} readOnly aria-label="Company" />
+                <LockedInput value={editing.companyName} aria-label="Company" />
               </div>
               <div className="gv-field" style={{ marginBottom: 0 }}>
                 <label>Full name</label>

@@ -618,9 +618,6 @@ export default function CompanySubscriptionPage() {
                       <input type="file" accept="image/*,.pdf" onChange={(e) => setPayFile(e.target.files?.[0] ?? null)} />
                     </div>
                   </div>
-                  <p className="gv-muted" style={{ margin: '0 0 0.75rem' }}>
-                    Recorded as <strong>Pending</strong> until the operator verifies it.
-                  </p>
                   <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
                     <button
                       type="button"

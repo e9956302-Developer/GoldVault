@@ -79,9 +79,6 @@ export default function PartyBalancesPage() {
 
   return (
     <ReportGate ready={ready} granted={granted}>
-      <p className="gv-muted" style={{ margin: '-0.5rem 0 0.5rem' }}>
-        Positive balances mean the party owes the shop.
-      </p>
       <ReportMessages error={error} notice={notice} />
       <SummaryStrip
         loading={balances === null}

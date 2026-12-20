@@ -17,13 +17,14 @@ export interface NumericInputProps extends Omit<React.InputHTMLAttributes<HTMLIn
 }
 
 export const NumericInput = forwardRef<HTMLInputElement, NumericInputProps>(function NumericInput(
-  { kind = 'decimal', label, minValue, maxValue, decimals, value, onChange, onBlur, onFocus, required, min, max, ...rest },
+  { kind = 'decimal', label, minValue, maxValue, decimals, value, onChange, onBlur, onFocus, onKeyDown, onPaste, onCut, readOnly, required, min, max, ...rest },
   forwardedRef,
 ) {
   const innerRef = useRef<HTMLInputElement | null>(null);
   const dotRejectedRef = useRef(false);
   const [touched, setTouched] = useState(false);
   const [rejected, setRejected] = useState<string | null>(null);
+  const [lockedWarn, setLockedWarn] = useState(false);
   const opts = {
     kind,
     label: label || rest['aria-label'] || rest.placeholder || 'Value',
@@ -128,15 +129,21 @@ export const NumericInput = forwardRef<HTMLInputElement, NumericInputProps>(func
         type="text"
         inputMode={kind === 'count' || kind === 'amount' || kind === 'signedAmount' || kind === 'rate' || kind === 'integerFactor' || kind === 'integerFactorOrZero' ? 'numeric' : 'decimal'}
         value={displayValue}
+        readOnly={readOnly}
+        aria-readonly={readOnly || undefined}
         required={required}
         aria-invalid={showError || undefined}
         data-numeric-kind={kind}
         data-numeric-error={guardError ?? undefined}
         className={`${rest.className ?? ''}${showError ? ' gv-num-invalid' : ''}`.trim() || undefined}
         onChange={handleChange}
+        onKeyDown={(e) => { onKeyDown?.(e); if (readOnly && (e.key.length === 1 || e.key === 'Backspace' || e.key === 'Delete')) setLockedWarn(true); }}
+        onPaste={(e) => { onPaste?.(e); if (readOnly) setLockedWarn(true); }}
+        onCut={(e) => { onCut?.(e); if (readOnly) setLockedWarn(true); }}
         onFocus={(e) => { focusedRef.current = true; onFocus?.(e); }}
         onBlur={(e) => {
           focusedRef.current = false;
+          setLockedWarn(false);
           // Moving away resolves a rejected-keystroke message: the
           // value in the field is what counts now. A genuine value
           // error (range/required) still shows via touched.
@@ -155,6 +162,7 @@ export const NumericInput = forwardRef<HTMLInputElement, NumericInputProps>(func
         }}
       />
       {showError && <span className="gv-num-error" role="alert">{error}</span>}
+      {lockedWarn && <span className="gv-num-error" role="alert">Locked — cannot be changed.</span>}
     </>
   );
 });

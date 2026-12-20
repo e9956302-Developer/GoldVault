@@ -405,7 +405,6 @@ export default function WorkshopPage() {
         <div className="gv-field">
           <label>Charge in gold (g)</label>
           <NumericInput kind="gold" label="Charge in gold (g)" value={s.chargeGold} onChange={(e) => set({ ...s, chargeGold: e.target.value })} placeholder="0.000" style={inputStyle} />
-          <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Goes back onto the karigar&apos;s material balance as gold he owes.</span>
         </div>
         <div className="gv-field">
           <label>Charge in cash (g of gold)</label>
@@ -832,9 +831,6 @@ export default function WorkshopPage() {
                 <option value="employee">Employee (in-house karigar)</option>
                 <option value="party">Outside worker (party)</option>
               </select>
-              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>
-                Cash loss charges: an employee&apos;s waits for payroll; a party&apos;s posts to his cash balance.
-              </span>
             </div>
             <div className="gv-field">
               <label>Karigar</label>

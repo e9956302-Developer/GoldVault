@@ -1136,7 +1136,6 @@ export default function MeltingPage() {
                 <div className="gv-field">
                   <label>Pure weight received (g)</label>
                   <NumericInput kind="weight" label="Pure weight received (g)" value={rPureWeight} onChange={(e) => setRPureWeight(e.target.value)} placeholder="0.000" />
-                  <span className="gv-muted" style={{ fontSize: '0.85rem' }}>Enter the pure weight as weighed — no purity conversion.</span>
                 </div>
                 <div className="gv-field">
                   <label>Charges taken in gold (g)</label>

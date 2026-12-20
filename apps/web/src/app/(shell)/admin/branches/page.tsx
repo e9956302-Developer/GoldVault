@@ -1,5 +1,6 @@
 'use client';
 import { ShortcutGuide } from '../page-shortcuts';
+import { LockedInput } from '@/components/locked-input';
 import { ContactInput } from '@/components/contact-input';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
@@ -538,7 +539,7 @@ export default function AdminBranchesPage() {
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0.85rem 1rem' }}>
               <div className="gv-field" style={{ marginBottom: 0 }}>
                 <label>Company</label>
-                <input value={editing.companyName} readOnly aria-label="Company" />
+                <LockedInput value={editing.companyName} aria-label="Company" />
               </div>
               <div className="gv-field" style={{ marginBottom: 0 }}>
                 <label>Branch name</label>
@@ -842,7 +843,7 @@ export default function AdminBranchesPage() {
                         {preview.trialEndsOn && <span><span className="gv-muted">Trial ends: </span>{fmtDate(preview.trialEndsOn)}</span>}
                       </div>
                     )
-                    : <p className="gv-muted" style={{ margin: '0 0 0.7rem' }}>Select a plan to see the price.</p>
+                    : null
               )}
             </>
           )}

@@ -906,7 +906,6 @@ export default function StockConversionsPage() {
           {lineSetTable('IN — stock entering', view.inLines, view.totals.in_qty, view.totals.in_weight)}
           <p style={{ margin: '0.5rem 0 0' }}>
             Net weight change: {fmtGold(Number(view.totals.in_weight) - Number(view.totals.out_weight))} g
-            <span className="gv-muted"> — a negative figure is metal lost in the conversion; expected, not an error.</span>
           </p>
           {view.narration && <p style={{ margin: '0.5rem 0 0' }}>Narration: {view.narration}</p>}
                             </>

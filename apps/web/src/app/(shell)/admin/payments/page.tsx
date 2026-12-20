@@ -579,10 +579,6 @@ export default function AdminPaymentsPage() {
 
   return (
     <div>
-      <p className="gv-muted" style={{ marginTop: '-0.5rem' }}>
-        The subscription period extends only when an invoice is paid in full.
-      </p>
-
       {error && <p className="gv-error">{error}</p>}
       {notice && <p style={{ color: 'var(--gv-accent)', margin: '0.5rem 0' }}>{notice}</p>}
 
@@ -669,9 +665,6 @@ export default function AdminPaymentsPage() {
       )}
       {tab === 'create' && (
       <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.5rem' }}>
-        <p className="gv-muted" style={{ marginTop: 0 }}>
-          Recorded as verified; settles the invoice immediately.
-        </p>
         <form onSubmit={recordPayment} noValidate>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field">

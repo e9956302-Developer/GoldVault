@@ -675,7 +675,6 @@ function BalanceSection(props: SectionShared & {
           }}
         />
       </div>
-      <p className="gv-muted" style={{ marginTop: '0.35rem' }}>Positive = the party owes the shop.</p>
 
       {(canCreate || editingId) && (
       <RecordTabs

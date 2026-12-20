@@ -1,5 +1,6 @@
 'use client';
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
+import { LockedInput } from '@/components/locked-input';
 import { api } from '@/lib/api';
 import { AttachmentsSection } from '@/components/attachments';
 import { focusField, formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
@@ -320,7 +321,7 @@ export default function ProductsPage() {
         <form noValidate onSubmit={save} onKeyDown={formEnterChain} data-enter-chain>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(13rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field"><label>Name</label><input ref={nameRef} required value={form.name} onChange={(e) => set('name', e.target.value)} /></div>
-            <div className="gv-field"><label>SKU</label><input disabled aria-readonly="true" value={editingId ? (form.sku || '—') : 'Auto'} /></div>
+            <div className="gv-field"><label>SKU</label><LockedInput aria-label="SKU" value={editingId ? (form.sku || '—') : 'Auto'} /></div>
             <div className="gv-field">
               <label>Category</label>
               <SearchSelect

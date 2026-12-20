@@ -1,5 +1,6 @@
 'use client';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { LockedInput } from '@/components/locked-input';
 import { api } from '@/lib/api';
 import { NoCounterSessionText } from '@/components/no-counter-session';
 import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
@@ -1627,7 +1628,7 @@ export default function HrPage() {
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(14rem, 100%), 1fr))', gap: '0 1rem' }}>
                 <div className="gv-field">
                   <label>Current salary (Rs)</label>
-                  <input value={salCurrentAmt === null ? 'Not set' : fmtRs(salCurrentAmt)} readOnly aria-label="Current salary" />
+                  <LockedInput value={salCurrentAmt === null ? 'Not set' : fmtRs(salCurrentAmt)} aria-label="Current salary" />
                 </div>
                 <div className="gv-field">
                   <label>Increase by (Rs)</label>

@@ -220,7 +220,6 @@ export default function RegistersPage() {
           </div>
         </div>
         {register === 'transfers' && isManagement && <p className="gv-muted">All branches.</p>}
-        {register === 'melting' && <p className="gv-muted">Loss = issued pure − returned pure − gold charges.</p>}
         {register === 'repairs' && <p className="gv-muted"></p>}
 
         {rows && rows.length === 0 && <p className="gv-muted">No rows for these filters.</p>}

@@ -1,5 +1,6 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { LockedInput } from '@/components/locked-input';
 import { ContactInput } from '@/components/contact-input';
 import { contactFieldErrors } from '@/lib/contact';
 import QRCode from 'qrcode';
@@ -544,7 +545,7 @@ function ResetAuthenticatorDialog({ identity, onClose, onDone }: {
           )}
           <div className="gv-field">
             <label htmlFor="gv-auth-secret">Can&apos;t scan? Enter this secret key manually in the app</label>
-            <input id="gv-auth-secret" readOnly value={secret} onFocus={(e) => e.target.select()} />
+            <LockedInput id="gv-auth-secret" value={secret} onFocus={(e) => e.target.select()} />
           </div>
           <div className="gv-field">
             <label htmlFor="gv-auth-new-code">New authenticator code</label>

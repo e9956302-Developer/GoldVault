@@ -1,5 +1,6 @@
 'use client';
 import { useState } from 'react';
+import { LockedInput } from '@/components/locked-input';
 import { api } from '@/lib/api';
 import { useMyRevokedRights, useMyRights, useMyRoles } from './permission-matrix';
 import { ConfirmDialog } from './record-actions';
@@ -186,7 +187,7 @@ function OpenCounterPopup({ counters, branchId, onClose, onOpened }: {
         ) : closed.length === 1 ? (
           <div className="gv-field">
             <label>Counter</label>
-            <input value={closed[0].name ?? 'Counter'} readOnly aria-label="Counter" />
+            <LockedInput value={closed[0].name ?? 'Counter'} aria-label="Counter" />
           </div>
         ) : (
           <div className="gv-field">

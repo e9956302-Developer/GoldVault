@@ -518,9 +518,6 @@ export default function RepairsPage() {
       {/* ================= CREATE TAB ================= */}
       <div style={{ display: tab === 'create' ? undefined : 'none' }}>
         <form noValidate onSubmit={doIntake} onKeyDown={formEnterChain} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
-          <p className="gv-muted" style={{ marginTop: 0 }}>
-            The job number is allocated on save — there is no draft.
-          </p>
           {(() => { const curGold = intakeBalance ? Number(intakeBalance.gold_balance) : 0; const curAmount = intakeBalance ? Number(intakeBalance.amount_balance) : 0; return (
             <div className="gv-gc-balcompact" aria-live="polite">
               <div><strong>Balance</strong><span style={{ color: balanceColor(curGold) }}>{fmtGold(curGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(curAmount) }}>{fmtRs(curAmount)} PKR</span></div>
@@ -541,7 +538,6 @@ export default function RepairsPage() {
                 onInvalidChange={markPickerInvalid('form:party')}
               />
               </div>
-              <span className="gv-muted" style={{ fontSize: '0.85rem' }}>A repair needs a customer record — add a new customer as a party first.</span>
             </div>
             <div className="gv-field">
               <label>Intake date</label>

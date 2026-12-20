@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
+import { LockedInput } from '@/components/locked-input';
 import { useRouter } from 'next/navigation';
 import QRCode from 'qrcode';
 import { api, getToken, setToken } from '@/lib/api';
@@ -89,7 +90,7 @@ export default function TotpPage() {
         )}
         <div className="gv-field">
           <label>Can&apos;t scan? Enter this secret key manually in the app</label>
-          <input readOnly value={secret} onFocus={(e) => e.target.select()} />
+          <LockedInput value={secret} onFocus={(e) => e.target.select()} />
         </div>
         <div className="gv-field">
           <label htmlFor="code">Authenticator code</label>

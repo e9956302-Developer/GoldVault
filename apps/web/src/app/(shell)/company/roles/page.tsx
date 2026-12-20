@@ -373,7 +373,7 @@ export default function CompanyRolesPage() {
                     {showDeleted && detailsRole.delete_reason && <span><span className="gv-muted">Delete reason: </span>{detailsRole.delete_reason}</span>}
                   </div>
                   {detailsRole.rights.includes('*') ? (
-                    <span className="gv-muted">Every module and right in the company package.</span>
+                    <span className="gv-muted">All rights (*)</span>
                   ) : detailsRole.rights.length === 0 ? (
                     <span className="gv-muted">No rights granted.</span>
                   ) : (
