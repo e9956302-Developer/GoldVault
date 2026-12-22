@@ -250,9 +250,9 @@ export default function AdminCompaniesPage() {
         res.subscription
           ? `Company “${form.name}” created on its plan — modules and pages granted from the plan, subscription ${res.subscription.status} until ${fmtReadableDate(res.subscription.periodEnds)}` +
             `${res.subscription.invoiceNo ? `, invoice ${res.subscription.invoiceNo} raised` : ''}. Its admin can now sign in with ${form.adminEmail} ` +
-            `and the password you set (authenticator setup on first login).`
+            `and the password you set.`
           : `Company “${form.name}” created. Its admin can now sign in with ${form.adminEmail} and the password you set ` +
-            `(they will be asked to set up an authenticator app on first login).`,
+            `.`,
       );
       setForm({ name: '', branchName: '', adminName: '', adminEmail: '', adminPassword: '', planId: '' });
       companyCode.resetCode();

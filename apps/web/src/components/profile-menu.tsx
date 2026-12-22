@@ -38,7 +38,7 @@ export interface ShellIdentity {
   packageName?: string | null;
   email?: string | null;
   phone?: string | null;
-  totpEnrolled?: boolean;
+  totpEnrolled?: boolean; totpSuspended?: boolean;
 }
 
 export type ProfileAction = 'edit' | 'password' | 'authenticator' | 'logout';
@@ -109,6 +109,7 @@ export function ProfileMenu({ identity, companyLine, branchLine, onIdentityChang
   requestedAction: ProfileAction | null;
   onRequestedHandled: () => void;
 }) {
+  const visibleItems = MENU_ITEMS.filter((i) => !(identity.totpSuspended && i.action === 'authenticator'));
   const [open, setOpen] = useState(false);
   const [dialog, setDialog] = useState<ProfileAction | null>(null);
   const [notice, setNotice] = useState('');
@@ -163,7 +164,7 @@ export function ProfileMenu({ identity, companyLine, branchLine, onIdentityChang
       e.preventDefault();
       setOpen(true);
       const last = e.key === 'ArrowUp';
-      requestAnimationFrame(() => focusItem(last ? MENU_ITEMS.length : 0));
+      requestAnimationFrame(() => focusItem(last ? visibleItems.length : 0));
     } else if (e.key === 'Escape' && open) {
       e.preventDefault();
       close(true);
@@ -240,7 +241,7 @@ export function ProfileMenu({ identity, companyLine, branchLine, onIdentityChang
             </span>
           </div>
           <div className="gv-profile-items">
-            {MENU_ITEMS.map((item, i) => (
+            {visibleItems.map((item, i) => (
               <button
                 key={item.action}
                 ref={(el) => { itemRefs.current[i] = el; }}
@@ -256,7 +257,7 @@ export function ProfileMenu({ identity, companyLine, branchLine, onIdentityChang
             ))}
             <div className="gv-profile-sep" role="separator" />
             <button
-              ref={(el) => { itemRefs.current[MENU_ITEMS.length] = el; }}
+              ref={(el) => { itemRefs.current[visibleItems.length] = el; }}
               type="button"
               role="menuitem"
               className="gv-profile-item gv-profile-item-logout"

@@ -142,7 +142,7 @@ interface Me {
   // settles; designation falls back to the role list.
   name?: string | null; fullName?: string | null; displayName?: string | null;
   email?: string | null; phone?: string | null;
-  designation?: string | null; totpEnrolled?: boolean;
+  designation?: string | null; totpEnrolled?: boolean; totpSuspended?: boolean;
   uiMode?: string | null;
   // Single fixed branch (owner ruling, 16 Dec 2026).
   branchId?: string | null;
@@ -825,7 +825,7 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
     packageName,
     email: identityPatch.email ?? me.email ?? null,
     phone: identityPatch.phone !== undefined ? identityPatch.phone : (me.phone ?? null),
-    totpEnrolled: me.totpEnrolled,
+    totpEnrolled: me.totpEnrolled, totpSuspended: me.totpSuspended,
   };
   return (
     <div>

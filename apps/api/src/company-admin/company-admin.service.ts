@@ -3,6 +3,7 @@ import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthService } from '../auth/auth.service';
 import { AuthedUser } from '../auth/auth.types';
+import { totpSuspended, TOTP_SUSPENDED_MESSAGE } from '../auth/totp-suspension';
 import { requireRight, moduleForRight, computeEffectiveRights, expandPermissionStatus, expandCanonicalRightKeys } from '../auth/rights';
 import { assertReferencesLive, refs } from '../posting/deleted-reference.guard';
 import { NotificationsService, NotificationRow } from '../notifications/notifications.service';
@@ -507,6 +508,7 @@ export class CompanyAdminService {
    *  next sign-in. Audited; the secret itself is never logged. */
   async resetStaffTotp(user: AuthedUser, id: string) {
     requireRight(user, MANAGE);
+    if (totpSuspended()) throw new BadRequestException(TOTP_SUSPENDED_MESSAGE);
     let noteRows: NotificationRow[] = [];
     const result = await this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(

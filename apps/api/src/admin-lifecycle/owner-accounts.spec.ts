@@ -1,3 +1,4 @@
+process.env.TOTP_SUSPENDED = 'false'; // reset tests run with authenticator enabled
 import { AdminLifecycleService } from './admin-lifecycle.service';
 
 /**

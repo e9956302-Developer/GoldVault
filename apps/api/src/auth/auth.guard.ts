@@ -6,6 +6,7 @@ import { IS_PUBLIC_KEY } from './decorators';
 import { AssignedBranch, AuthedUser } from './auth.types';
 import { isBranchManagementAccount, pickResolvedBranchId } from './branch-resolution';
 import { snapshotModules, snapshotPages } from '../subscriptions/branch-plan-terms';
+import { totpSuspended } from './totp-suspension';
 import { assertActionAccess, assertPanelAccess, computeEffectiveRights } from './rights';
 
 const TOTP_ALLOWED_PATHS = ['/api/auth/me', '/api/auth/logout', '/api/auth/totp/enroll', '/api/auth/totp/confirm', '/api/auth/totp/recovery-codes'];
@@ -210,7 +211,7 @@ export class AuthGuard implements CanActivate {
       revokedRights,
       modules,
       pages,
-      totpPending: !!payload.totpPending,
+      totpPending: !totpSuspended() && !!payload.totpPending,
     };
     req.user = user;
 

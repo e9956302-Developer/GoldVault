@@ -7,6 +7,7 @@ import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthedUser } from './auth.types';
 import { vPhone } from '../common/validate';
+import { totpSuspended, TOTP_SUSPENDED_MESSAGE } from './totp-suspension';
 
 export interface LoginContext {
   ip: string | null;
@@ -134,7 +135,8 @@ export class AuthService {
     const roles = await this.rolesOf(emp.id);
     const totpGateApplies = roles.some((r) => TOTP_GATE_ROLES.includes(r));
 
-    if (emp.totp_secret) {
+    const suspended = totpSuspended();
+    if (!suspended && emp.totp_secret) {
       if (!totpCode) throw new UnauthorizedException('TOTP code required');
       const totpOk = authenticator.verify({ token: totpCode, secret: emp.totp_secret });
       if (!totpOk && !(await this.verifyRecoveryCode(emp.id, totpCode))) {
@@ -142,7 +144,7 @@ export class AuthService {
         throw new UnauthorizedException('Invalid TOTP code');
       }
     }
-    const totpPending = totpGateApplies && !emp.totp_secret;
+    const totpPending = !suspended && totpGateApplies && !emp.totp_secret;
 
     return this.db.withTenant(emp.company_id, async (client) => {
       // Device: upsert by the browser's persistent token; label is set later by an admin/user.
@@ -175,7 +177,7 @@ export class AuthService {
       await this.logAttempt(emp, email, ctx, true, null);
       await this.audit.log(client, {
         companyId: emp.company_id, branchId: emp.branch_id, employeeId: emp.id, sessionId, deviceId,
-        ipAddress: ctx.ip, entityTable: 'employees', entityId: emp.id, action: 'login',
+        ipAddress: ctx.ip, entityTable: 'employees', entityId: emp.id, action: 'login', newValue: suspended ? 'authenticator suspended (TOTP_SUSPENDED)' : undefined,
       });
       const token = await this.jwt.signAsync(
         { sub: emp.id, companyId: emp.company_id, sid: sessionId, deviceId, totpPending },
@@ -184,7 +186,7 @@ export class AuthService {
       return {
         accessToken: token,
         refreshToken,
-        totpPending,
+        totpPending, totpSuspended: suspended,
         user: { id: emp.id, name: emp.full_name, companyId: emp.company_id, branchId: emp.branch_id, roles },
       };
     });
@@ -229,7 +231,8 @@ export class AuthService {
       throw new UnauthorizedException('Session expired — please sign in again');
     }
     const roles = await this.rolesOf(row.employee_id);
-    const totpPending = roles.some((r) => TOTP_GATE_ROLES.includes(r)) && !row.totp_secret;
+    const suspended = totpSuspended();
+    const totpPending = !suspended && roles.some((r) => TOTP_GATE_ROLES.includes(r)) && !row.totp_secret;
     return this.db.withTenant(row.company_id, async (client) => {
       const ses = await client.query(
         `INSERT INTO sessions (employee_id, device_id, ip_address, user_agent, rotated_from, last_seen_at)
@@ -247,7 +250,7 @@ export class AuthService {
         { sub: row.employee_id, companyId: row.company_id, sid: sessionId, deviceId: row.device_id, totpPending },
         { expiresIn: '30m' },
       );
-      return { accessToken: token, refreshToken: newRefresh, totpPending };
+      return { accessToken: token, refreshToken: newRefresh, totpPending, totpSuspended: suspended };
     });
   }
 
@@ -295,7 +298,7 @@ export class AuthService {
       branch: r.branch_id
         ? { id: r.branch_id, name: r.branch_name, code: r.branch_code ?? null }
         : null,
-      totpEnrolled: r.totp_enrolled === true,
+      totpEnrolled: r.totp_enrolled === true, totpSuspended: totpSuspended(),
       uiMode: r.ui_mode === 'dark' ? 'dark' : 'light',
     };
   }
@@ -458,6 +461,7 @@ export class AuthService {
     dto: { currentPassword: string; totpCode?: string },
     ctx: ProfileContext = {},
   ) {
+    if (totpSuspended()) throw new BadRequestException(TOTP_SUSPENDED_MESSAGE);
     const row = await this.verifyCurrentPassword(user, dto.currentPassword, ctx);
     if (row.totp_secret) {
       const code = (dto.totpCode ?? '').trim();
@@ -494,6 +498,7 @@ export class AuthService {
     dto: { secret?: string; code: string },
     ctx: ProfileContext = {},
   ) {
+    if (totpSuspended()) throw new BadRequestException(TOTP_SUSPENDED_MESSAGE);
     const rows = await this.db.platformQuery<{
       pending_totp_secret: string | null; pending_totp_expires_at: string | null;
       pending_totp_attempts: number; totp_secret: string | null;
@@ -623,6 +628,7 @@ export class AuthService {
    *  unused codes. Entering one at sign-in works in place of the
    *  authenticator code and consumes it. */
   async generateRecoveryCodes(user: { employeeId: string; companyId: string }) {
+    if (totpSuspended()) throw new BadRequestException(TOTP_SUSPENDED_MESSAGE);
     const rows = await this.db.platformQuery<{ totp_secret: string | null }>(
       'SELECT totp_secret FROM employees WHERE id = $1 AND company_id = $2',
       [user.employeeId, user.companyId],
@@ -679,6 +685,7 @@ export class AuthService {
    *  First enrollment only — an enrolled account must use the reset flow
    *  (current password + current code), never a bare session. */
   async totpEnroll(user: { employeeId: string; companyId: string }) {
+    if (totpSuspended()) throw new BadRequestException(TOTP_SUSPENDED_MESSAGE);
     const existing = await this.db.platformQuery<{ totp_secret: string | null }>(
       'SELECT totp_secret FROM employees WHERE id = $1 AND company_id = $2',
       [user.employeeId, user.companyId],
@@ -698,6 +705,7 @@ export class AuthService {
   }
 
   async totpConfirm(user: { employeeId: string; companyId: string }, secret: string, code: string) {
+    if (totpSuspended()) throw new BadRequestException(TOTP_SUSPENDED_MESSAGE);
     // First enrollment only (see totpEnroll): confirming over an existing
     // secret would let a bare session replace the authenticator without
     // the reset flow's password + current-code verification.

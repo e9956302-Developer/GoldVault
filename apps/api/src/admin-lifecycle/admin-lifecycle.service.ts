@@ -4,6 +4,7 @@ import * as bcrypt from 'bcryptjs';
 import { DbService } from '../db/db.service';
 import { AuditService } from '../audit/audit.service';
 import { AuthedUser } from '../auth/auth.types';
+import { totpSuspended, TOTP_SUSPENDED_MESSAGE } from '../auth/totp-suspension';
 import { NotificationsService, NotificationRow } from '../notifications/notifications.service';
 import { contactUpdates } from '../common/contact-fields';
 
@@ -818,6 +819,7 @@ export class AdminLifecycleService {
   /** Reset authenticator: clears TOTP + unused recovery codes only. */
   async resetOwnerAccountAuthenticator(user: AuthedUser, id: string) {
     this.requirePlatform(user);
+    if (totpSuspended()) throw new BadRequestException(TOTP_SUSPENDED_MESSAGE);
     let noteRows: NotificationRow[] = [];
     const result = await this.db.withTransaction(async (client) => {
       const owner = await this.loadOwnerAccount(client, id);

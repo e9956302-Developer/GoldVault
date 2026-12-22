@@ -9,6 +9,7 @@ import { AuthService } from './auth.service';
  * pending secret, old valid until confirm), lockout counting, audit.
  */
 
+process.env.TOTP_SUSPENDED = 'false'; // reset-flow tests run with authenticator enabled
 const user: any = {
   employeeId: 'emp-1', companyId: 'co-1', branchId: 'br-1', sessionId: 'ses-1',
   deviceId: null, isPlatform: false, roles: ['Manager'], rights: [],

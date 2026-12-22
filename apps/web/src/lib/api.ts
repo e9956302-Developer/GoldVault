@@ -117,7 +117,7 @@ export async function apiRaw(path: string, options: RequestInit = {}): Promise<R
 export interface LoginResult {
   accessToken: string;
   refreshToken?: string;
-  totpPending: boolean;
+  totpPending: boolean; totpSuspended?: boolean;
   user: { id: string; name: string; companyId: string; branchId: string | null; roles: string[] };
 }
 
