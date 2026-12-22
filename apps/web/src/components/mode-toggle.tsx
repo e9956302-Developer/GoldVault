@@ -1,9 +1,11 @@
 'use client';
-// Light / Dark mode toggle (owner, 16 Dec 2026): Light = current
-// design, Dark = login-page vault navy + gold. Used in the shell
-// top bar, always visible (saved per account via
-// PATCH /auth/profile { uiMode }), and on the login page
-// (localStorage only until sign-in).
+// Light / Dark mode toggle (owner, 16 Dec 2026; one-button switch
+// with slide animation, 22 Dec 2026): Light = current design,
+// Dark = login-page vault navy + gold. Used in the shell top bar,
+// always visible (saved per account via PATCH /auth/profile
+// { uiMode }), and on the login page (localStorage only until
+// sign-in). Clicking anywhere on the button switches to the other
+// state; the accent thumb slides between Light and Dark.
 import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { applyGvMode, currentGvMode, GV_MODE_EVENT, type GvMode } from '@/lib/theme';
@@ -30,8 +32,8 @@ export function ModeToggle({ saveToAccount = false }: { saveToAccount?: boolean 
     return () => window.removeEventListener(GV_MODE_EVENT, onChange);
   }, []);
 
-  const choose = (next: GvMode) => {
-    if (next === mode) return;
+  const toggle = () => {
+    const next: GvMode = mode === 'dark' ? 'light' : 'dark';
     applyGvMode(next);
     setMode(next);
     if (saveToAccount) {
@@ -44,13 +46,23 @@ export function ModeToggle({ saveToAccount = false }: { saveToAccount?: boolean 
   };
 
   return (
-    <span className="gv-mode-toggle" role="group" aria-label="Light or dark mode">
-      <button type="button" aria-pressed={mode === 'light'} aria-label="Light mode" title="Light mode" onClick={() => choose('light')}>
+    <button
+      type="button"
+      role="switch"
+      aria-checked={mode === 'dark'}
+      aria-label={mode === 'dark' ? 'Dark mode on — switch to light mode' : 'Light mode on — switch to dark mode'}
+      title={mode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+      className="gv-mode-toggle"
+      data-mode={mode}
+      onClick={toggle}
+    >
+      <span className="gv-mode-toggle-thumb" aria-hidden="true" />
+      <span className="gv-mode-toggle-option" data-active={mode === 'light'} aria-hidden="true">
         {sun} <span className="gv-mode-toggle-label">Light</span>
-      </button>
-      <button type="button" aria-pressed={mode === 'dark'} aria-label="Dark mode" title="Dark mode" onClick={() => choose('dark')}>
+      </span>
+      <span className="gv-mode-toggle-option" data-active={mode === 'dark'} aria-hidden="true">
         {moon} <span className="gv-mode-toggle-label">Dark</span>
-      </button>
-    </span>
+      </span>
+    </button>
   );
 }
