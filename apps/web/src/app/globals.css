@@ -472,9 +472,11 @@ html[data-gv-mode="light"] .gv-auth-pane .gv-field input:-webkit-autofill {
   position: relative; isolation: isolate; flex: none;
   display: inline-grid; grid-template-columns: 1fr 1fr;
   padding: 0.25rem; cursor: pointer; font: inherit;
+  user-select: none; -webkit-user-select: none; touch-action: manipulation;
   background: var(--gv-surface-2); border: 1px solid var(--gv-line);
   border-radius: 999px; color: var(--gv-muted);
 }
+.gv-mode-toggle-thumb, .gv-mode-toggle-option { pointer-events: none; }
 .gv-mode-toggle-thumb {
   position: absolute; z-index: -1;
   top: 0.25rem; bottom: 0.25rem; left: 0.25rem;
@@ -547,6 +549,9 @@ html[data-gv-mode="light"] .gv-auth-pane .gv-field input:-webkit-autofill {
   .gv-hero-row { flex-direction: column; }
   .gv-hero-row > * { flex: none; width: 100%; }
 }
+.gv-count-link { color: var(--gv-accent); font-weight: 700; text-decoration: underline; text-underline-offset: 0.18em; border-radius: 0.25rem; padding: 0.15rem 0.35rem; }
+.gv-count-link:hover { background: var(--gv-accent-soft, rgba(127,127,127,0.14)); }
+.gv-count-link:focus-visible { outline: 2px solid var(--gv-accent); outline-offset: 2px; }
 .gv-num { text-align: right !important; font-family: var(--gv-font-mono); font-variant-numeric: tabular-nums; font-size: 0.92em; }
 .gv-center { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 1rem; }
 .gv-auth-card { width: min(24rem, 100%); }

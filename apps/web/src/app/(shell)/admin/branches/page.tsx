@@ -619,7 +619,7 @@ export default function AdminBranchesPage() {
           )}
           {shownBranches === null && <ListLoading />}
           {shownBranches !== null && filteredBranches.length === 0 && (
-            <ListEmpty>{summaryFilter !== 'all' ? 'No matching branches.' : showDeleted ? 'No deleted branches.' : 'No branches.'}</ListEmpty>
+            <ListEmpty>{filterCompanyId && companies.length > 0 && !filterCompany ? 'No branches — the selected company was not found. Choose All companies to see all branches.' : summaryFilter !== 'all' ? 'No matching branches.' : showDeleted ? 'No deleted branches.' : filterCompany ? `No branches for ${filterCompany.name}.` : 'No branches.'}</ListEmpty>
           )}
           {shownBranches !== null && filteredBranches.length > 0 && (
             <>
@@ -691,7 +691,7 @@ export default function AdminBranchesPage() {
                             </div>
                           </td>
                           <td>{b.subscription ? fmtDate(b.subscription.periodEnd) : '—'}</td>
-                          <td className="gv-num">{b.counterCount}</td>
+                          <td className="gv-num"><a className="gv-count-link" href={`/admin/counters?company=${encodeURIComponent(b.companyId)}&branch=${encodeURIComponent(b.id)}`} aria-label={`View ${b.counterCount} counters of ${b.name}`} title={`View counters of ${b.name}`}>{b.counterCount}</a></td>
                           <td>
                             <ActionStack>
                               <ActionButton action="details" onClick={() => setDetailsId(b.id)}>
@@ -730,7 +730,7 @@ export default function AdminBranchesPage() {
                           {detailsBranch.phone && <span><span className="gv-muted">Phone: </span>{detailsBranch.phone}</span>}
                           {detailsBranch.email && <span><span className="gv-muted">Email: </span>{detailsBranch.email}</span>}
                           <span><span className="gv-muted">Status: </span>{detailsBranch.isActive ? 'Active' : 'Inactive'} · {detailsBranch.isOpened ? 'Opened' : 'Not opened'}</span>
-                          <span><span className="gv-muted">Counters: </span>{detailsBranch.counterCount}</span>
+                          <span><span className="gv-muted">Counters: </span><a className="gv-count-link" href={`/admin/counters?company=${encodeURIComponent(detailsBranch.companyId)}&branch=${encodeURIComponent(detailsBranch.id)}`}>{detailsBranch.counterCount}</a></span>
                           <span><span className="gv-muted">Staff: </span>{detailsBranch.staffCount}</span>
                           <span>
                             <span className="gv-muted">Gold rate: </span>

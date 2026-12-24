@@ -759,7 +759,7 @@ export default function AdminCompaniesPage() {
                               ? <StatusSwitch checked={false} ariaLabel={`${c.name} inactive`} disabled={manageBusy} onToggle={() => setReactivateId(c.id)} />
                               : <ToneBadge tone="muted">{c.status.charAt(0).toUpperCase() + c.status.slice(1)}</ToneBadge>}
                       </td>
-                      <td className="gv-num">{c.branch_count}</td>
+                      <td className="gv-num"><a className="gv-count-link" href={`/admin/branches?company=${encodeURIComponent(c.id)}`} aria-label={`View ${c.branch_count} branches of ${c.name}`} title={`View branches of ${c.name}`}>{c.branch_count}</a></td>
                       <td>{new Date(c.created_at).toLocaleDateString()}</td>
                       <td>
                         {toggleId === c.id ? (
