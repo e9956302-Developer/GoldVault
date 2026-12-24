@@ -4,7 +4,7 @@ import { AuditService } from '../audit/audit.service';
 import { AuthedUser } from '../auth/auth.types';
 import { canUsePicker, hasRight, isManagementOnlyAccount, requireRight } from '../auth/rights';
 import { vCnic, vDec, vMobile, vText } from '../common/validate';
-import { OpeningsService } from '../openings/openings.service';
+import { OpeningsService, negateOpeningFigure } from '../openings/openings.service';
 import { assertOwnCounter, assertOwnCounterSession, assignedCounter } from '../counters/counter-binding';
 import {
   PARTY_FLAGS, PartyFlag, cleanTypeIds, partyTypeNames,
@@ -239,19 +239,17 @@ export class PartiesService {
     // flags synced from their system_keys; absent = legacy flags
     // drive the system-type joins.
     const typeIds = dto.type_ids === undefined ? undefined : cleanTypeIds(dto.type_ids);
-    // REQ-150: optional opening balance entered on the party form itself.
-    // Magnitudes are typed positive; the direction option signs them
-    // (party_owes = positive, the shop takes from him; we_owe = negative).
-    const opening = dto.opening as { gold?: string; amount?: string; direction?: string; counterId?: string } | undefined;
+    // REQ-150 + owner 24 Dec 2026: optional opening balance on the
+    // party form. Gold and amount are independently signed entered
+    // figures: negative = advance, positive = we owe the client.
+    // Stored party balances use the opposite sign, so negate here.
+    const opening = dto.opening as { gold?: string; amount?: string; counterId?: string } | undefined;
     let openingGold = '0';
     let openingAmount = '0';
     if (opening && ((opening.gold ?? '').trim() !== '' || (opening.amount ?? '').trim() !== '')) {
       requireRight(user, 'opening_balances.post');
-      openingGold = vDec(opening.gold ?? '0', 'Opening gold');
-      openingAmount = vDec(opening.amount ?? '0', 'Opening amount');
-      if (Number(openingGold) < 0 || Number(openingAmount) < 0) {
-        throw new BadRequestException('Opening gold and amount are entered as positive figures — use the direction option for who owes whom.');
-      }
+      openingGold = vDec(opening.gold ?? '0', 'Opening gold', { maxDecimals: 3 });
+      openingAmount = vDec(opening.amount ?? '0', 'Opening amount', { maxDecimals: 0 });
     }
     const hasOpening = Number(openingGold) !== 0 || Number(openingAmount) !== 0;
     if (hasOpening && !user.branchId) {
@@ -291,12 +289,11 @@ export class PartiesService {
       await this.audit.log(client, { ...this.ctx(user), entityId: id, action: 'create', newValue: dto.name });
       let openingDoc: { companyDocNo: string; branchSerialNo: string } | null = null;
       if (hasOpening) {
-        const sign = opening!.direction === 'we_owe' ? -1 : 1;
         openingDoc = await this.openings.recordPartyOpening(client, user, {
           branchId: user.branchId!,
           partyId: id,
-          gold: (Number(openingGold) * sign).toFixed(4),
-          amount: (Number(openingAmount) * sign).toFixed(2),
+          gold: negateOpeningFigure(openingGold),
+          amount: negateOpeningFigure(openingAmount),
           counterId: opening!.counterId ?? null,
           asOfDate: new Date().toISOString().slice(0, 10),
         });

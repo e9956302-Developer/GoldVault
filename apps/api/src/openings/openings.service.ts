@@ -12,6 +12,17 @@ import { assertReferencesLive, lineReferences, ref, refs } from '../posting/dele
 import { mayUseAnyCounter } from '../counters/counter-binding';
 
 export interface BalanceLine { partyId: string; gold: string; amount: string; counterId?: string | null }
+
+/** Owner opening-entry convention (24 Dec 2026): entered negative =
+ * advance, entered positive = we owe the client. Party balances are
+ * stored the other way round (+ party owes shop / - shop owes party),
+ * so opening documents store the negated entered figure and the API
+ * negates again on the way out. Gold and amount sign independently. */
+export function negateOpeningFigure(value: string | number): string {
+  const text = String(value ?? '0').trim();
+  if (!text || /^-?0+(\.0+)?$/.test(text)) return text.startsWith('-') ? text.slice(1) : text;
+  return text.startsWith('-') ? text.slice(1) : `-${text}`;
+}
 export interface StockLine { productId: string; qty: string; weight: string; counterId?: string | null }
 
 /**
@@ -103,13 +114,14 @@ export class OpeningsService {
     }
   }
 
-  /** REQ-125: as-of date sane; OB lines are SIGNED balances (the matrix's
-   *  one exception) so they get a format check only — negatives allowed. */
+  /** REQ-125 + owner 24 Dec 2026: OB gold/amount are independently
+   *  SIGNED entered figures (- advance / + we owe the client), gold
+   *  max 3dp and amount whole rupees. Stored negated (see above). */
   private validateBalanceLines(dto: { asOfDate: string; lines: BalanceLine[] }) {
     vDocDate(dto.asOfDate, 'As-of date');
     for (const line of dto.lines ?? []) {
-      line.gold = vDec(line.gold, 'Opening gold');
-      line.amount = vDec(line.amount, 'Opening amount');
+      line.gold = negateOpeningFigure(vDec(line.gold, 'Opening gold', { maxDecimals: 3 }));
+      line.amount = negateOpeningFigure(vDec(line.amount, 'Opening amount', { maxDecimals: 0 }));
     }
   }
 
@@ -366,8 +378,8 @@ export class OpeningsService {
         `SELECT d.id, d.branch_id, d.company_doc_no, d.branch_serial_no, d.as_of_date, d.status, d.is_adjustment,
                 d.deleted_at, d.delete_reason,
                 (SELECT COUNT(*) FROM opening_balance_lines l WHERE l.document_id = d.id) AS line_count,
-                COALESCE((SELECT SUM(l.gold) FROM opening_balance_lines l WHERE l.document_id = d.id), 0) AS total_gold,
-                COALESCE((SELECT SUM(l.amount) FROM opening_balance_lines l WHERE l.document_id = d.id), 0) AS total_amount
+                COALESCE(-(SELECT SUM(l.gold) FROM opening_balance_lines l WHERE l.document_id = d.id), 0) AS total_gold,
+                COALESCE(-(SELECT SUM(l.amount) FROM opening_balance_lines l WHERE l.document_id = d.id), 0) AS total_amount
            FROM opening_balance_documents d
           WHERE d.company_id = $4
             AND ($3::boolean AND d.deleted_at IS NOT NULL OR NOT $3::boolean AND d.deleted_at IS NULL)
@@ -420,13 +432,17 @@ export class OpeningsService {
         [id, user.companyId],
       );
       const totals = await client.query(
-        `SELECT COALESCE(SUM(l.gold),0) AS gold, COALESCE(SUM(l.amount),0) AS amount
+        `SELECT COALESCE(-SUM(l.gold),0) AS gold, COALESCE(-SUM(l.amount),0) AS amount
            FROM opening_balance_lines l
            JOIN opening_balance_documents d ON d.id = l.document_id AND d.company_id = $2
           WHERE l.document_id = $1`,
         [id, user.companyId],
       );
-      return { ...doc.rows[0], lines: lines.rows, totals: totals.rows[0] };
+      return {
+        ...doc.rows[0],
+        lines: lines.rows.map((l: any) => ({ ...l, gold: negateOpeningFigure(l.gold), amount: negateOpeningFigure(l.amount) })),
+        totals: totals.rows[0],
+      };
     });
   }
 

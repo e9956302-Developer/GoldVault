@@ -73,3 +73,5 @@ Last updated: 16 Dec 2026.
 51. **Pending, owner-gated:** two-company staging (paused), RLS completion (non-owner DB role + FORCE row security, staging first), permanent hosting before real customer data, butterfly jewellery-tag printing (printer/label choice open). Do not start these without an owner decision.
 
 52. **Authenticator temporarily suspended (owner, 22 Dec 2026):** password-only login for SaaS Admin + company admin/owner/manager during testing/production phase; no setup/code prompt; existing TOTP secrets/recovery codes retained; setup/reset blocked while suspended; re-enable with API env `TOTP_SUSPENDED=false` + redeploy (default suspended until then).
+
+53. **Opening signed figures (owner, 24 Dec 2026):** Party/Opening Balances gold and amount each accept independent +/− entered figures: negative = advance, positive = we owe the client. Stored party balances keep the opposite convention (+ party owes shop / − shop owes party); opening API negates on store and again on read so documents/reports/counter balances reconcile.

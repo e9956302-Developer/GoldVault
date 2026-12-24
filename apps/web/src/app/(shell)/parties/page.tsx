@@ -100,7 +100,7 @@ export default function PartiesPage() {
   const [partySummary, setPartySummary] = useState<PartySummary | null>(null);
   const [showDeleted, setShowDeleted] = useState(false);
   const [form, setForm] = useState({ ...EMPTY });
-  const [opening, setOpening] = useState({ amount: '', gold: '', direction: 'party_owes' as 'party_owes' | 'we_owe' });
+  const [opening, setOpening] = useState({ amount: '', gold: '' });
   const [editingId, setEditingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [restoring, setRestoring] = useState<Party | null>(null);
@@ -233,14 +233,14 @@ export default function PartiesPage() {
           body: JSON.stringify({
             ...payload,
             opening: hasOpening
-              ? { amount: opening.amount.trim() || '0', gold: opening.gold.trim() || '0', direction: opening.direction }
+              ? { amount: opening.amount.trim() || '0', gold: opening.gold.trim() || '0' }
               : undefined,
           }),
         });
         setNotice(created.openingDoc ? `Party created. Opening balance posted as ${created.openingDoc.companyDocNo}.` : 'Party created.');
       }
       const wasEditing = Boolean(editingId);
-      setForm(emptyForm()); setOpening({ amount: '', gold: '', direction: 'party_owes' }); setEditingId(null);
+      setForm(emptyForm()); setOpening({ amount: '', gold: '' }); setEditingId(null);
       load(showDeleted);
       if (wasEditing) setTab('existing');
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
@@ -300,7 +300,7 @@ export default function PartiesPage() {
         ? cancelEdit
         : tab === 'existing'
           ? () => pager.setQuery('')
-          : () => { setForm(emptyForm()); setOpening({ amount: '', gold: '', direction: 'party_owes' }); focusField(nameRef); },
+          : () => { setForm(emptyForm()); setOpening({ amount: '', gold: '' }); focusField(nameRef); },
   });
 
   // Existing-tab keys (owner scheme): F2 New / F8 Search / Esc Clear
@@ -312,8 +312,8 @@ export default function PartiesPage() {
     onNew: () => setTab('create'),
   });
 
-  // Positive balance = the party owes the shop (opening direction
-  // party_owes posts positive); negative = the shop owes the party.
+  // Stored positive balance = party owes shop; negative = shop owes
+  // party. Opening entry is opposite: - advance / + we owe client.
   const balanceWord = (v: string) => {
     const n = Number(v);
     if (n > 0) return 'Owes us';
@@ -462,16 +462,8 @@ export default function PartiesPage() {
             <>
               <h4 style={{ margin: '0.25rem 0 0.5rem' }}>Opening balance</h4>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(15rem, 100%), 1fr))', gap: '0 1rem' }}>
-                <div className="gv-field"><label>Opening amount (Rs)</label><NumericInput kind="signedAmount" label="Opening amount (Rs)" value={opening.amount} onChange={(e) => setOpening((o) => ({ ...o, amount: e.target.value }))} /></div>
-                <div className="gv-field"><label>Opening gold (g)</label><NumericInput kind="signedGold" label="Opening gold (g)" value={opening.gold} onChange={(e) => setOpening((o) => ({ ...o, gold: e.target.value }))} /></div>
-              </div>
-              <div style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
-                <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
-                  <input type="radio" name="opening-direction" checked={opening.direction === 'party_owes'} onChange={() => setOpening((o) => ({ ...o, direction: 'party_owes' }))} /> Party owes us
-                </label>
-                <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer' }}>
-                  <input type="radio" name="opening-direction" checked={opening.direction === 'we_owe'} onChange={() => setOpening((o) => ({ ...o, direction: 'we_owe' }))} /> We owe the party
-                </label>
+                <div className="gv-field"><label>Opening amount (Rs) −/+</label><NumericInput kind="signedAmount" label="Opening amount (Rs)" placeholder="- advance / + we owe" value={opening.amount} onChange={(e) => setOpening((o) => ({ ...o, amount: e.target.value }))} /></div>
+                <div className="gv-field"><label>Opening gold (g) −/+</label><NumericInput kind="signedGold" label="Opening gold (g)" placeholder="- advance / + we owe" value={opening.gold} onChange={(e) => setOpening((o) => ({ ...o, gold: e.target.value }))} /></div>
               </div>
             </>
           )}

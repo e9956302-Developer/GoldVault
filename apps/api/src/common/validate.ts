@@ -309,15 +309,15 @@ function typedFieldLabel(key: string): string {
  */
 export function validateTypedPayload(payload: unknown): string[] {
   const errors: string[] = [];
-  const walk = (node: unknown, context: string) => {
+  const walk = (node: unknown, context: string, parentKey = '') => {
     if (Array.isArray(node)) {
-      node.forEach((item, i) => walk(item, `Line ${i + 1} `));
+      node.forEach((item, i) => walk(item, `Line ${i + 1} `, parentKey));
       return;
     }
     if (!node || typeof node !== 'object') return;
     for (const [key, value] of Object.entries(node as Record<string, unknown>)) {
       if (value !== null && typeof value === 'object') {
-        walk(value, context);
+        walk(value, context, key);
         continue;
       }
       if (value === undefined) continue;
@@ -385,11 +385,11 @@ type NumericClass = 'weight' | 'gold' | 'amount' | 'rate' | 'factor' | 'wholeFac
 /** Classify a field name into a numeric class, or null when the field is not
  *  a number the guard owns (ids, codes, phones, dates, free text, ambiguous
  *  generic names like `value` stay with their service checks). */
-export function numericClassFor(key: string, urlPath = ''): NumericClass | null {
+export function numericClassFor(key: string, urlPath = '', parentKey = ''): NumericClass | null {
   const k = key.toLowerCase();
   if (/(^|_)(id|code|sku|phone|mobile|cnic|date|month|year|name|note|reason|status|type|mode|source|reference)$/.test(k)) return null;
   if (k === 'value' || k === 'deductionvalue') return null; // mode-dependent; service-owned
-  const inOpenings = urlPath.includes('/openings');
+  const inOpenings = urlPath.includes('/openings') || parentKey.toLowerCase() === 'opening';
   if (inOpenings && (k === 'gold')) return 'signedGold';
   if (inOpenings && (k === 'amount')) return 'signedAmount';
   if (k === 'adjustment') return 'signedAmount';
@@ -453,15 +453,15 @@ function checkNumericClass(cls: NumericClass, value: unknown, label: string): st
  */
 export function validateNumericPayload(payload: unknown, urlPath = ''): string[] {
   const errors: string[] = [];
-  const walk = (node: unknown, context: string) => {
+  const walk = (node: unknown, context: string, parentKey = '') => {
     if (Array.isArray(node)) {
-      node.forEach((item, i) => walk(item, `Line ${i + 1} `));
+      node.forEach((item, i) => walk(item, `Line ${i + 1} `, parentKey));
       return;
     }
     if (!node || typeof node !== 'object') return;
     for (let [key, value] of Object.entries(node as Record<string, unknown>)) {
       if (value !== null && typeof value === 'object') {
-        walk(value, context);
+        walk(value, context, key);
         continue;
       }
       if (value === undefined || value === null) continue;
@@ -474,7 +474,7 @@ export function validateNumericPayload(payload: unknown, urlPath = ''): string[]
         (node as Record<string, unknown>)[key] = t.startsWith('-.') ? `-0${t.slice(1)}` : `0${t}`;
         value = (node as Record<string, unknown>)[key];
       }
-      const cls = numericClassFor(key, urlPath);
+      const cls = numericClassFor(key, urlPath, parentKey);
       if (!cls) continue;
       // Blank optional numeric (owner bug, 16 Dec 2026: product save
       // "Waste must be a number"): a blank/whitespace string means
@@ -487,7 +487,7 @@ export function validateNumericPayload(payload: unknown, urlPath = ''): string[]
         delete (node as Record<string, unknown>)[key];
         continue;
       }
-      const label = `${context}${numericFieldLabel(key)}`;
+      const label = `${context}${parentKey.toLowerCase() === 'opening' ? `Opening ${key.toLowerCase()}` : numericFieldLabel(key)}`;
       try {
         const normalized = checkNumericClass(cls, value, label);
         (node as Record<string, unknown>)[key] = normalized;

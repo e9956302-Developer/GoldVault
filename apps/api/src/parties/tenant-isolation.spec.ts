@@ -84,7 +84,7 @@ describe('parties tenant isolation', () => {
   it('opening balance refuses a branch outside the caller company', async () => {
     const db = fakeDb(); // branch lookup finds nothing in co-1
     await expect(
-      service(db).create(owner, { name: 'Ali', opening: { gold: '5', direction: 'party_owes' } }),
+      service(db).create(owner, { name: 'Ali', opening: { gold: '-5' } }),
     ).rejects.toThrow('Branch not found');
     expect(db.calls[0].sql).toContain('FROM branches WHERE id = $1 AND company_id = $2');
     expect(db.calls.some((c) => c.sql.includes('INSERT INTO parties'))).toBe(false);

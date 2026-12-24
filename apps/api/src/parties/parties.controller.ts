@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
-import { IsArray, IsBoolean, IsIn, IsNumberString, IsOptional, IsString, IsUUID, MinLength, ValidateNested } from 'class-validator';
+import { IsArray, IsBoolean, IsNumberString, IsOptional, IsString, IsUUID, MinLength, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
 import { PartiesService } from './parties.service';
 import { CurrentUser } from '../auth/decorators';
@@ -8,7 +8,6 @@ import { AuthedUser } from '../auth/auth.types';
 class PartyOpeningDto {
   @IsOptional() @IsNumberString() gold?: string;
   @IsOptional() @IsNumberString() amount?: string;
-  @IsOptional() @IsIn(['party_owes', 'we_owe']) direction?: 'party_owes' | 'we_owe';
   @IsOptional() @IsUUID() counterId?: string;
 }
 

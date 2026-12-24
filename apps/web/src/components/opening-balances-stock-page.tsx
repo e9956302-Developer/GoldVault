@@ -760,7 +760,7 @@ function BalanceSection(props: SectionShared & {
                 <div className="gv-table-wrap">
                 <table className="gv-table">
                   <thead>
-                    <tr><th>Party</th><th>Counter</th><th className="gv-num">Gold (g)</th><th className="gv-num">Amount (Rs)</th><th></th></tr>
+                    <tr><th>Party</th><th>Counter</th><th className="gv-num">Gold (g) −/+</th><th className="gv-num">Amount (Rs) −/+</th><th></th></tr>
                     <tr className="gv-gc-cart-totals">
                       <th aria-label={`${complete.length} line(s)`}>{complete.length} line{complete.length === 1 ? '' : 's'}</th>
                       <th></th>
@@ -804,8 +804,8 @@ function BalanceSection(props: SectionShared & {
                               />
                             </div>
                           </td>
-                          <td><NumericInput kind="signedGold" label="Opening gold (g)" aria-label="Opening gold (g)" ref={i === 0 ? firstGoldRef : undefined} value={l.gold} onChange={(e) => setLines((ls) => ls.map((x) => x.key === l.key ? { ...x, gold: e.target.value } : x))} style={{ ...cellInputStyle, textAlign: 'right' }} placeholder="0.000" /></td>
-                          <td><NumericInput kind="signedAmount" label="Opening amount (Rs)" aria-label="Opening amount (Rs)" ref={i === 0 ? firstAmountRef : undefined} value={l.amount} onChange={(e) => setLines((ls) => ls.map((x) => x.key === l.key ? { ...x, amount: e.target.value } : x))} style={{ ...cellInputStyle, textAlign: 'right' }} placeholder="0" /></td>
+                          <td><NumericInput kind="signedGold" label="Opening gold (g)" aria-label="Opening gold (g)" ref={i === 0 ? firstGoldRef : undefined} value={l.gold} onChange={(e) => setLines((ls) => ls.map((x) => x.key === l.key ? { ...x, gold: e.target.value } : x))} style={{ ...cellInputStyle, textAlign: 'right' }} placeholder="- advance / + we owe" /></td>
+                          <td><NumericInput kind="signedAmount" label="Opening amount (Rs)" aria-label="Opening amount (Rs)" ref={i === 0 ? firstAmountRef : undefined} value={l.amount} onChange={(e) => setLines((ls) => ls.map((x) => x.key === l.key ? { ...x, amount: e.target.value } : x))} style={{ ...cellInputStyle, textAlign: 'right' }} placeholder="- advance / + we owe" /></td>
                           <td style={{ whiteSpace: 'nowrap' }}>
                             <ActionButton action="edit" noEditFocus onClick={() => focusLineParty(l.key)}>Edit</ActionButton>{' '}
                             <ActionButton action="delete" onClick={() => requestDeleteLine(l)}>Delete</ActionButton>
@@ -906,7 +906,7 @@ function BalanceSection(props: SectionShared & {
               </div>
               <div className="gv-table-wrap">
               <table className="gv-table" style={{ width: '100%' }}>
-                <thead><tr><th>Document</th><th>Status</th><th className="gv-num">Lines</th><th className="gv-num">Gold (g)</th><th className="gv-num">Amount (Rs)</th><th>Action</th></tr></thead>
+                <thead><tr><th>Document</th><th>Status</th><th className="gv-num">Lines</th><th className="gv-num">Gold (g) −/+</th><th className="gv-num">Amount (Rs) −/+</th><th>Action</th></tr></thead>
                 <tbody>
                   {pager.pageRows.map((d) => (
                     <Fragment key={d.id}>
@@ -977,7 +977,7 @@ function BalanceSection(props: SectionShared & {
                   </div>
                   <div className="gv-table-wrap">
                   <table className="gv-table">
-                    <thead><tr><th>Party</th><th>Counter</th><th className="gv-num">Gold (g)</th><th className="gv-num">Amount (Rs)</th></tr></thead>
+                    <thead><tr><th>Party</th><th>Counter</th><th className="gv-num">Gold (g) −/+</th><th className="gv-num">Amount (Rs) −/+</th></tr></thead>
                     <tbody>
                       {view.lines.map((l) => (
                         <tr key={l.id ?? l.party_id}><td>{l.party_name ?? partyName(l.party_id)}</td><td>{l.counter_name ?? 'Branch default'}</td><td className="gv-num">{fmtGold(l.gold)}</td><td className="gv-num">{fmtRs(l.amount)}</td></tr>
