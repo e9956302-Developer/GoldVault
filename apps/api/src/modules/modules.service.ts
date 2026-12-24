@@ -8,6 +8,7 @@ import { ALWAYS_GRANTED_PAGE_KEYS, allPagesForModules, pagesForModule } from './
 import { NotificationsService, NotificationRow } from '../notifications/notifications.service';
 import { snapshotModules, snapshotPages } from '../subscriptions/branch-plan-terms';
 import { hasRight, isOwner } from '../auth/rights';
+import { totpSuspended } from '../auth/totp-suspension';
 import { seedStandardPartyTypes } from '../parties/party-types.service';
 import { deriveBranchStatus, daysRemaining, graceEndFor, BranchSubRow } from '../subscriptions/subscription-status';
 import { contactUpdates } from '../common/contact-fields';
@@ -491,24 +492,28 @@ export class ModulesService {
 
   async resetAdminPassword(user: AuthedUser, id: string, dto: { newPassword: string; resetTotp?: boolean }) {
     this.requirePlatform(user);
+    // Authenticator suspended (owner, 22/24 Dec 2026): SaaS Admin login is
+    // password-only and the enrolled secret is retained for re-enable, so a
+    // password reset must never clear it while suspended.
+    const resetTotp = dto.resetTotp === true && !totpSuspended();
     const passwordHash = await this.auth.hashPassword(dto.newPassword);
     return this.db.withTransaction(async (client) => {
       const companyId = await this.platformCompanyId(client);
       const res = await client.query(
         `UPDATE employees SET password_hash = $2, totp_secret = CASE WHEN $3 THEN NULL ELSE totp_secret END
           WHERE id = $1 AND company_id = $4 AND deleted_at IS NULL RETURNING id`,
-        [id, passwordHash, dto.resetTotp === true, companyId]);
+        [id, passwordHash, resetTotp, companyId]);
       if (!res.rows[0]) throw new NotFoundException('SaaS Admin account not found');
-      if (dto.resetTotp) {
+      if (resetTotp) {
         await client.query('DELETE FROM totp_recovery_codes WHERE employee_id = $1 AND used_at IS NULL', [id]);
       }
       const revoked = await client.query(
         'UPDATE sessions SET revoked_at = now() WHERE employee_id = $1 AND revoked_at IS NULL RETURNING id', [id]);
       await this.audit.log(client, {
         companyId, employeeId: user.employeeId, entityTable: 'employees', entityId: id,
-        action: 'reset_password', newValue: `password reset by SaaS Admin${dto.resetTotp ? '; TOTP cleared for re-enrollment' : ''}; ${revoked.rowCount ?? 0} session(s) revoked`,
+        action: 'reset_password', newValue: `password reset by SaaS Admin${resetTotp ? '; TOTP cleared for re-enrollment' : dto.resetTotp ? '; authenticator retained (suspended)' : ''}; ${revoked.rowCount ?? 0} session(s) revoked`,
       });
-      return { ok: true, sessionsRevoked: revoked.rowCount ?? 0, totpReset: dto.resetTotp === true };
+      return { ok: true, sessionsRevoked: revoked.rowCount ?? 0, totpReset: resetTotp };
     });
   }
 

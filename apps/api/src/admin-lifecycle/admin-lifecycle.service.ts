@@ -183,6 +183,7 @@ export class AdminLifecycleService {
     dto: { newPassword: string; resetTotp?: boolean },
   ) {
     this.requirePlatform(user);
+    const resetTotp = dto.resetTotp === true && !totpSuspended(); // secret retained while suspended
     const passwordHash = await bcrypt.hash(dto.newPassword, 12);
     return this.db.withTransaction(async (client) => {
       const owner = await client.query(
@@ -195,7 +196,7 @@ export class AdminLifecycleService {
       if (!owner.rows[0]) throw new NotFoundException('Owner account not found for this company');
       await client.query(
         `UPDATE employees SET password_hash = $2, totp_secret = CASE WHEN $3 THEN NULL ELSE totp_secret END WHERE id = $1`,
-        [employeeId, passwordHash, dto.resetTotp === true],
+        [employeeId, passwordHash, resetTotp],
       );
       const revoked = await client.query(
         'UPDATE sessions SET revoked_at = now() WHERE employee_id = $1 AND revoked_at IS NULL RETURNING id',
@@ -204,9 +205,9 @@ export class AdminLifecycleService {
       await this.audit.log(client, {
         companyId, employeeId: user.employeeId, entityTable: 'employees', entityId: employeeId,
         action: 'reset_password',
-        newValue: `password reset by SaaS Admin${dto.resetTotp ? '; TOTP cleared for re-enrollment' : ''}; ${revoked.rowCount} session(s) revoked`,
+        newValue: `password reset by SaaS Admin${resetTotp ? '; TOTP cleared for re-enrollment' : dto.resetTotp ? '; authenticator retained (suspended)' : ''}; ${revoked.rowCount} session(s) revoked`,
       });
-      return { employeeId, sessionsRevoked: revoked.rowCount ?? 0, totpReset: dto.resetTotp === true };
+      return { employeeId, sessionsRevoked: revoked.rowCount ?? 0, totpReset: resetTotp };
     });
   }
 

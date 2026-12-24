@@ -34,14 +34,14 @@ describe('totp suspension flag', () => {
     delete process.env.TOTP_SUSPENDED;
     const { svc, audit } = await harness(authenticator.generateSecret());
     const res: any = await svc.login('a@example.com', 'password-1', undefined, ctx);
-    expect(res.totpPending).toBe(false); expect(res.totpSuspended).toBe(true);
+    expect(res.totpPending).toBe(false); expect(res.totpSuspended).toBe(true); expect(res.user.roles).toEqual(['SaaS Admin']);
     expect((audit.log as jest.Mock).mock.calls[0][1].newValue).toContain('authenticator suspended');
   });
-  it('suspended: unenrolled owner/manager not forced to setup; setup endpoints blocked', async () => {
+  it('suspended: unenrolled SaaS Admin not forced to setup; setup endpoints blocked', async () => {
     process.env.TOTP_SUSPENDED = 'true';
     const { svc } = await harness(null);
     const res: any = await svc.login('a@example.com', 'password-1', undefined, ctx);
-    expect(res.totpPending).toBe(false);
+    expect(res.totpPending).toBe(false); expect(res.totpSuspended).toBe(true); expect(res.user.roles).toEqual(['SaaS Admin']);
     await expect(svc.totpEnroll({ employeeId: 'emp-1', companyId: 'co-1' })).rejects.toThrow('temporarily suspended');
   });
   it('re-enabled: enrolled requires code, unenrolled pending setup', async () => {

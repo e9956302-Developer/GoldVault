@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { LockedInput } from '@/components/locked-input';
 import { useRouter } from 'next/navigation';
 import QRCode from 'qrcode';
-import { api, getToken, setToken } from '@/lib/api';
+import { api, getToken, landingPathFor, setToken } from '@/lib/api';
 import { RecoveryCodes } from '@/components/recovery-codes';
 import { VaultWheel, WaitState } from '@/components/vault-wheel';
 import { formEnterChain } from '@/components/use-page-shortcuts';
@@ -28,8 +28,16 @@ export default function TotpPage() {
       router.replace('/login');
       return;
     }
-    api<{ secret: string; otpauthUrl: string }>('/auth/totp/enroll', { method: 'POST', body: '{}' })
+    // Authenticator suspended (owner, 22/24 Dec 2026): no setup gate for
+    // anyone, SaaS Admin included — a direct /totp visit goes to the
+    // account's landing page instead of showing enrollment.
+    api<{ totpSuspended?: boolean; roles?: string[]; rights?: string[]; revokedRights?: string[] }>('/auth/me')
+      .then((me) => {
+        if (me.totpSuspended) { router.replace(landingPathFor(me)); return null; }
+        return api<{ secret: string; otpauthUrl: string }>('/auth/totp/enroll', { method: 'POST', body: '{}' });
+      })
       .then(async (r) => {
+        if (!r) return;
         setSecret(r.secret);
         // The QR is generated locally in the browser from the otpauth URL —
         // the secret never leaves this page (no external QR service).
