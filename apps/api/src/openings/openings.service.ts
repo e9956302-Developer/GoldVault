@@ -9,9 +9,10 @@ import { requireRight } from '../auth/rights';
 import { branchScopeForList, resolveAccountBranch } from '../auth/branch-resolution';
 import { vDec, vDocDate, vNonNeg } from '../common/validate';
 import { assertReferencesLive, lineReferences, ref, refs } from '../posting/deleted-reference.guard';
+import { mayUseAnyCounter } from '../counters/counter-binding';
 
-export interface BalanceLine { partyId: string; gold: string; amount: string }
-export interface StockLine { productId: string; qty: string; weight: string }
+export interface BalanceLine { partyId: string; gold: string; amount: string; counterId?: string | null }
+export interface StockLine { productId: string; qty: string; weight: string; counterId?: string | null }
 
 /**
  * Opening Balance (OB) and Opening Stock (OS) documents (spec section 9.11) —
@@ -73,6 +74,26 @@ export class OpeningsService {
     }
   }
 
+  /** Counter-wise opening lines (24 Dec 2026): a line may name the
+   *  counter its balance/stock belongs to; NULL allocates at
+   *  posting (see postBalanceDoc/postStockDoc), preserving totals.
+   *  A named counter must be a live counter of the document's
+   *  branch/company — never another branch's or company's. */
+  private async assertLineCounters(
+    client: PoolClient, companyId: string, branchId: string,
+    lines: { counterId?: string | null }[],
+  ) {
+    const wanted = [...new Set(lines.map((l) => l.counterId).filter((x): x is string => !!x))];
+    if (wanted.length === 0) return;
+    const res = await client.query(
+      `SELECT id FROM cash_counters
+        WHERE company_id = $1 AND branch_id = $2 AND deleted_at IS NULL AND id = ANY($3::uuid[])`,
+      [companyId, branchId, wanted]);
+    if (res.rows.length !== wanted.length) {
+      throw new BadRequestException('Counter does not belong to this branch');
+    }
+  }
+
   private checkAdjustmentRules(branch: { is_opened: boolean }, isAdjustment: boolean, reason?: string) {
     if (branch.is_opened && !isAdjustment) {
       throw new BadRequestException('Branch is already opened — further changes must be an Opening Adjustment with a reason');
@@ -113,6 +134,7 @@ export class OpeningsService {
       ]);
       const branch = await this.branch(client, user.companyId, dto.branchId);
       await this.assertOwned(client, user.companyId, 'parties', dto.lines.map((l) => l.partyId), 'Party');
+      await this.assertLineCounters(client, user.companyId, dto.branchId, dto.lines);
       this.checkAdjustmentRules(branch, !!dto.isAdjustment, dto.adjustmentReason);
       const doc = await client.query(
         `INSERT INTO opening_balance_documents (company_id, branch_id, as_of_date, is_adjustment, adjustment_reason, created_by)
@@ -121,8 +143,8 @@ export class OpeningsService {
       );
       for (const line of dto.lines) {
         await client.query(
-          'INSERT INTO opening_balance_lines (document_id, party_id, gold, amount) VALUES ($1,$2,$3,$4)',
-          [doc.rows[0].id, line.partyId, line.gold, line.amount],
+          'INSERT INTO opening_balance_lines (document_id, party_id, gold, amount, counter_id) VALUES ($1,$2,$3,$4,$5)',
+          [doc.rows[0].id, line.partyId, line.gold, line.amount, line.counterId ?? null],
         );
       }
       await this.audit.log(client, {
@@ -147,10 +169,12 @@ export class OpeningsService {
           WHERE l.document_id = $1`, [id, user.companyId]);
       if (lineCount.rows[0].n === 0) throw new BadRequestException('A document with no lines cannot be posted');
       const lines = await client.query(
-        `SELECT l.party_id, l.gold, l.amount FROM opening_balance_lines l
+        `SELECT l.party_id, l.gold, l.amount, l.counter_id FROM opening_balance_lines l
            JOIN opening_balance_documents d ON d.id = l.document_id AND d.company_id = $2
           WHERE l.document_id = $1`, [id, user.companyId]);
       await this.assertOwned(client, user.companyId, 'parties', lines.rows.map((l: any) => l.party_id), 'Party', false);
+      await this.assertLineCounters(client, user.companyId, doc.branch_id,
+        lines.rows.map((l: any) => ({ counterId: l.counter_id })));
       // Deleted-reference guard: branch + every line party, named together.
       await assertReferencesLive(client, user.companyId, [
         ref('branch', doc.branch_id), ...refs('party', lines.rows.map((l: any) => l.party_id)),
@@ -161,7 +185,14 @@ export class OpeningsService {
         companyId: user.companyId, branchId: doc.branch_id, branchCode: branch.code, docType: 'OB', year,
       });
       for (const line of lines.rows) {
-        await this.posting.applyPartyDelta(client, user.companyId, line.party_id, line.gold, line.amount, { entityTable: 'opening_balance_documents', entityId: id, documentNo: numbers.companyDocNo, docDate: doc.as_of_date });
+        await this.posting.applyPartyDelta(client, user.companyId, line.party_id, line.gold, line.amount, {
+          entityTable: 'opening_balance_documents', entityId: id, documentNo: numbers.companyDocNo, docDate: doc.as_of_date,
+          branchId: doc.branch_id, counterId: line.counter_id ?? null,
+          employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user),
+          // No counter named = branch default allocation, not the
+          // poster's own counter (Manager entering branch openings).
+          preferEmployeeCounter: false,
+        });
       }
       await client.query(
         'UPDATE opening_balance_documents SET status = $1, company_doc_no = $2, branch_serial_no = $3 WHERE id = $4 AND company_id = $5',
@@ -189,10 +220,11 @@ export class OpeningsService {
   async recordPartyOpening(
     client: PoolClient,
     user: AuthedUser,
-    input: { branchId: string; partyId: string; gold: string; amount: string; asOfDate: string },
+    input: { branchId: string; partyId: string; gold: string; amount: string; asOfDate: string; counterId?: string | null },
   ): Promise<{ companyDocNo: string; branchSerialNo: string }> {
     const branch = await this.branch(client, user.companyId, input.branchId);
     await this.assertOwned(client, user.companyId, 'parties', [input.partyId], 'Party');
+    await this.assertLineCounters(client, user.companyId, input.branchId, [{ counterId: input.counterId }]);
     const isAdjustment = branch.is_opened;
     const doc = await client.query(
       `INSERT INTO opening_balance_documents (company_id, branch_id, as_of_date, is_adjustment, adjustment_reason, created_by)
@@ -202,8 +234,8 @@ export class OpeningsService {
     );
     const docId: string = doc.rows[0].id;
     await client.query(
-      'INSERT INTO opening_balance_lines (document_id, party_id, gold, amount) VALUES ($1,$2,$3,$4)',
-      [docId, input.partyId, input.gold, input.amount],
+      'INSERT INTO opening_balance_lines (document_id, party_id, gold, amount, counter_id) VALUES ($1,$2,$3,$4,$5)',
+      [docId, input.partyId, input.gold, input.amount, input.counterId ?? null],
     );
     const year = new Date(input.asOfDate).getFullYear();
     const numbers = await this.numbering.allocate(client, {
@@ -211,6 +243,10 @@ export class OpeningsService {
     });
     await this.posting.applyPartyDelta(client, user.companyId, input.partyId, input.gold, input.amount, {
       entityTable: 'opening_balance_documents', entityId: docId, documentNo: numbers.companyDocNo, docDate: input.asOfDate,
+      branchId: input.branchId, counterId: input.counterId ?? null,
+      employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user),
+      // Party created at the employee's counter: an unnamed counter
+      // is their assigned counter, else the branch default.
     });
     await client.query(
       'UPDATE opening_balance_documents SET status = $1, company_doc_no = $2, branch_serial_no = $3 WHERE id = $4 AND company_id = $5',
@@ -237,6 +273,7 @@ export class OpeningsService {
       ]);
       const branch = await this.branch(client, user.companyId, dto.branchId);
       await this.assertOwned(client, user.companyId, 'products', dto.lines.map((l) => l.productId), 'Product');
+      await this.assertLineCounters(client, user.companyId, dto.branchId, dto.lines);
       this.checkAdjustmentRules(branch, !!dto.isAdjustment, dto.adjustmentReason);
       const doc = await client.query(
         `INSERT INTO opening_stock_documents (company_id, branch_id, as_of_date, is_adjustment, adjustment_reason, created_by)
@@ -245,8 +282,8 @@ export class OpeningsService {
       );
       for (const line of dto.lines) {
         await client.query(
-          'INSERT INTO opening_stock_lines (document_id, product_id, qty, weight) VALUES ($1,$2,$3,$4)',
-          [doc.rows[0].id, line.productId, line.qty, line.weight],
+          'INSERT INTO opening_stock_lines (document_id, product_id, qty, weight, counter_id) VALUES ($1,$2,$3,$4,$5)',
+          [doc.rows[0].id, line.productId, line.qty, line.weight, line.counterId ?? null],
         );
       }
       await this.audit.log(client, {
@@ -271,10 +308,12 @@ export class OpeningsService {
           WHERE l.document_id = $1`, [id, user.companyId]);
       if (lineCount.rows[0].n === 0) throw new BadRequestException('A document with no lines cannot be posted');
       const lines = await client.query(
-        `SELECT l.product_id, l.qty, l.weight FROM opening_stock_lines l
+        `SELECT l.product_id, l.qty, l.weight, l.counter_id FROM opening_stock_lines l
            JOIN opening_stock_documents d ON d.id = l.document_id AND d.company_id = $2
           WHERE l.document_id = $1`, [id, user.companyId]);
       await this.assertOwned(client, user.companyId, 'products', lines.rows.map((l: any) => l.product_id), 'Product', false);
+      await this.assertLineCounters(client, user.companyId, doc.branch_id,
+        lines.rows.map((l: any) => ({ counterId: l.counter_id })));
       await assertReferencesLive(client, user.companyId, [
         ref('branch', doc.branch_id), ...refs('product', lines.rows.map((l: any) => l.product_id)),
       ]);
@@ -284,7 +323,15 @@ export class OpeningsService {
         companyId: user.companyId, branchId: doc.branch_id, branchCode: branch.code, docType: 'OS', year,
       });
       for (const line of lines.rows) {
-        await this.posting.applyStockDelta(client, user.companyId, doc.branch_id, line.product_id, line.qty, line.weight);
+        await this.posting.applyStockDelta(client, user.companyId, doc.branch_id, line.product_id, line.qty, line.weight, {
+          counterId: line.counter_id ?? null,
+          employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user),
+          // No counter named: a plain employee's opening/adjustment
+          // lands on their own counter; a Manager entering branch
+          // openings allocates to the branch default counter.
+          // Either way the branch/company total is preserved.
+          preferEmployeeCounter: !mayUseAnyCounter(user),
+        });
       }
       await client.query(
         'UPDATE opening_stock_documents SET status = $1, company_doc_no = $2, branch_serial_no = $3 WHERE id = $4 AND company_id = $5',
@@ -363,10 +410,12 @@ export class OpeningsService {
       const doc = await client.query('SELECT * FROM opening_balance_documents WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [id, user.companyId]);
       if (!doc.rows[0]) throw new NotFoundException('Opening document not found');
       const lines = await client.query(
-        `SELECT l.id, l.party_id, p.name AS party_name, l.gold, l.amount
+        `SELECT l.id, l.party_id, p.name AS party_name, l.gold, l.amount,
+                l.counter_id, c.name AS counter_name
            FROM opening_balance_lines l
            JOIN opening_balance_documents d ON d.id = l.document_id AND d.company_id = $2
            JOIN parties p ON p.id = l.party_id AND p.company_id = d.company_id
+           LEFT JOIN cash_counters c ON c.id = l.counter_id AND c.company_id = d.company_id
           WHERE l.document_id = $1 ORDER BY l.id`,
         [id, user.companyId],
       );
@@ -387,10 +436,12 @@ export class OpeningsService {
       const doc = await client.query('SELECT * FROM opening_stock_documents WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [id, user.companyId]);
       if (!doc.rows[0]) throw new NotFoundException('Opening document not found');
       const lines = await client.query(
-        `SELECT l.id, l.product_id, p.name AS product_name, p.sku AS product_sku, l.qty, l.weight
+        `SELECT l.id, l.product_id, p.name AS product_name, p.sku AS product_sku, l.qty, l.weight,
+                l.counter_id, c.name AS counter_name
            FROM opening_stock_lines l
            JOIN opening_stock_documents d ON d.id = l.document_id AND d.company_id = $2
            JOIN products p ON p.id = l.product_id AND p.company_id = d.company_id
+           LEFT JOIN cash_counters c ON c.id = l.counter_id AND c.company_id = d.company_id
           WHERE l.document_id = $1 ORDER BY l.id`,
         [id, user.companyId],
       );
@@ -420,6 +471,7 @@ export class OpeningsService {
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await this.loadDraft(client, user.companyId, 'opening_balance_documents', id);
       await this.assertOwned(client, user.companyId, 'parties', dto.lines.map((l) => l.partyId), 'Party');
+      await this.assertLineCounters(client, user.companyId, doc.branch_id, dto.lines);
       const branch = await this.branch(client, user.companyId, doc.branch_id);
       this.checkAdjustmentRules(branch, !!dto.isAdjustment, dto.adjustmentReason);
       await client.query(
@@ -431,8 +483,8 @@ export class OpeningsService {
           WHERE l.document_id = $1 AND d.id = l.document_id AND d.company_id = $2`, [id, user.companyId]);
       for (const line of dto.lines) {
         await client.query(
-          'INSERT INTO opening_balance_lines (document_id, party_id, gold, amount) VALUES ($1,$2,$3,$4)',
-          [id, line.partyId, line.gold, line.amount],
+          'INSERT INTO opening_balance_lines (document_id, party_id, gold, amount, counter_id) VALUES ($1,$2,$3,$4,$5)',
+          [id, line.partyId, line.gold, line.amount, line.counterId ?? null],
         );
       }
       await this.audit.log(client, {
@@ -450,6 +502,7 @@ export class OpeningsService {
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await this.loadDraft(client, user.companyId, 'opening_stock_documents', id);
       await this.assertOwned(client, user.companyId, 'products', dto.lines.map((l) => l.productId), 'Product');
+      await this.assertLineCounters(client, user.companyId, doc.branch_id, dto.lines);
       const branch = await this.branch(client, user.companyId, doc.branch_id);
       this.checkAdjustmentRules(branch, !!dto.isAdjustment, dto.adjustmentReason);
       await client.query(
@@ -461,8 +514,8 @@ export class OpeningsService {
           WHERE l.document_id = $1 AND d.id = l.document_id AND d.company_id = $2`, [id, user.companyId]);
       for (const line of dto.lines) {
         await client.query(
-          'INSERT INTO opening_stock_lines (document_id, product_id, qty, weight) VALUES ($1,$2,$3,$4)',
-          [id, line.productId, line.qty, line.weight],
+          'INSERT INTO opening_stock_lines (document_id, product_id, qty, weight, counter_id) VALUES ($1,$2,$3,$4,$5)',
+          [id, line.productId, line.qty, line.weight, line.counterId ?? null],
         );
       }
       await this.audit.log(client, {

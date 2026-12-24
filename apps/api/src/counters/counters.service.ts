@@ -7,6 +7,7 @@ import { branchScopeForList, resolveAccountBranch } from '../auth/branch-resolut
 import { vNonNeg, vText } from '../common/validate';
 import { NotificationsService, NotificationRow } from '../notifications/notifications.service';
 import { assertCounterSessionLive, assertReferencesLive, ref } from '../posting/deleted-reference.guard';
+import { assignedCounter, mayUseAnyCounter } from './counter-binding';
 
 /**
  * Cash counters (spec section 8). Sessions open with a counted opening and
@@ -47,8 +48,9 @@ export class CountersService {
    *  A '*' employee account likewise; Company Admin (Owner) accounts
    *  never operate. Revokes win via hasRight. */
   private mayOpenAnyCounter(user: AuthedUser): boolean {
-    if (isManagementOnlyAccount(user)) return false;
-    return hasRight(user, 'counters.manage') || user.rights.includes('*');
+    // One definition (counter-binding.ts): Manager (counters.manage)
+    // or '*' employee, never the management-only Owner account.
+    return mayUseAnyCounter(user);
   }
 
   async list(user: AuthedUser, deleted = false, picker = false) {
@@ -60,7 +62,7 @@ export class CountersService {
       return this.db.withTenant(user.companyId, async (client) => {
         const res = await client.query(
           `SELECT c.id, c.branch_id, c.name, os.id AS open_session_id, os.opened_at,
-                  (ec.employee_id IS NOT NULL OR $4) AS i_may_open
+                  (ec.employee_id IS NOT NULL OR $4) AS i_may_open, (ec.employee_id IS NOT NULL) AS is_my_counter
              FROM cash_counters c
              LEFT JOIN employee_counters ec ON ec.counter_id = c.id AND ec.employee_id = $3
              LEFT JOIN counter_sessions os ON os.counter_id=c.id AND os.company_id=c.company_id AND os.closed_at IS NULL
@@ -75,7 +77,7 @@ export class CountersService {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT c.id, c.branch_id, c.name, c.deleted_at, c.delete_reason,
-                (ec.employee_id IS NOT NULL OR $2) AS i_may_open,
+                (ec.employee_id IS NOT NULL OR $2) AS i_may_open, (ec.employee_id IS NOT NULL) AS is_my_counter,
                 os.id AS open_session_id, os.opened_at, os.opening_gold, os.opening_cash,
                 ob.full_name AS opened_by_name,
                 CASE WHEN os.id IS NULL THEN NULL ELSE
@@ -132,17 +134,20 @@ export class CountersService {
                 s.closed_by, cb.full_name AS closed_by_name, s.closed_at, s.counted_gold, s.counted_cash,
                 s.difference_note,
                 s.verified_by, vb.full_name AS verified_by_name, s.verified_at, s.verify_note,
+                (ec.employee_id IS NOT NULL) AS is_my_counter,
+                (ec.employee_id IS NOT NULL OR $4) AS can_operate,
                 ${SESSION_STATE_SQL} AS state
            FROM counter_sessions s
            JOIN cash_counters c ON c.id = s.counter_id AND c.company_id = s.company_id
            LEFT JOIN employees ob ON ob.id = s.opened_by AND ob.company_id = s.company_id
            LEFT JOIN employees cb ON cb.id = s.closed_by AND cb.company_id = s.company_id
            LEFT JOIN employees vb ON vb.id = s.verified_by AND vb.company_id = s.company_id
+           LEFT JOIN employee_counters ec ON ec.counter_id = s.counter_id AND ec.employee_id = $3
           WHERE s.company_id = $1
             AND ($2::uuid IS NULL OR s.branch_id = $2)
           ORDER BY s.opened_at DESC
           LIMIT 10000`,
-        [user.companyId, branchId],
+        [user.companyId, branchId, user.employeeId, this.mayOpenAnyCounter(user)],
       );
       return res.rows;
     });
@@ -201,8 +206,18 @@ export class CountersService {
     });
   }
 
+  /** Staff counter assignment is staff MANAGEMENT (Lane D, 24 Dec
+   *  2026): the Company Admin assigns an employee's one counter from
+   *  the Staff form, so a management-only account holding
+   *  company_admin.manage may assign / read assignments / list
+   *  assignment options — it still may not operate a counter
+   *  (open/close/verify/post stay refused for Owner accounts). */
+  private mayManageAssignments(user: AuthedUser): boolean {
+    return isManagementOnlyAccount(user) && hasRight(user, 'company_admin.manage');
+  }
+
   async assign(user: AuthedUser, counterId: string, employeeId: string) {
-    requireRight(user, 'counters.manage');
+    if (!this.mayManageAssignments(user)) requireRight(user, 'counters.manage');
     return this.db.withTenant(user.companyId, async (client) => {
       await assertReferencesLive(client, user.companyId, [ref('counter', counterId), ref('employee', employeeId)]);
       const counter = await client.query(
@@ -228,16 +243,136 @@ export class CountersService {
         throw new BadRequestException(
           'That employee belongs to another branch — counters are of the employee\'s single branch');
       }
+      // Counter-bound employee (24 Dec 2026): exactly ONE counter.
+      // Assigning replaces any previous counter (reassignment by a
+      // counters.manage holder — Manager, or Owner through their
+      // employee account; Company Admin accounts hold no operation
+      // rights), audited old -> new, effective from the next session.
+      // An open session must close first: the employee's own open
+      // session, or any open session on their current counter.
+      const current = await client.query(
+        `SELECT ec.counter_id, c.name AS counter_name
+           FROM employee_counters ec
+           JOIN cash_counters c ON c.id = ec.counter_id AND c.company_id = $2
+          WHERE ec.employee_id = $1
+          LIMIT 1`,
+        [employeeId, user.companyId],
+      );
+      const previousCounterId: string | null = current.rows[0]?.counter_id ?? null;
+      if (previousCounterId === counterId) {
+        return { ok: true, changed: false, counterId, previousCounterId };
+      }
+      if (previousCounterId) {
+        const open = await client.query(
+          `SELECT s.id, c.name AS counter_name
+             FROM counter_sessions s
+             JOIN cash_counters c ON c.id = s.counter_id AND c.company_id = s.company_id
+            WHERE s.company_id = $1 AND s.closed_at IS NULL
+              AND (s.opened_by = $2 OR s.counter_id = $3)
+            LIMIT 1`,
+          [user.companyId, employeeId, previousCounterId],
+        );
+        if (open.rows[0]) {
+          throw new ConflictException(
+            `That employee has an open session on ${open.rows[0].counter_name} — close the session before reassigning the counter.`,
+          );
+        }
+      }
+      await client.query('DELETE FROM employee_counters WHERE employee_id = $1', [employeeId]);
       await client.query(
-        'INSERT INTO employee_counters (employee_id, counter_id) VALUES ($1,$2) ON CONFLICT DO NOTHING',
-        [employeeId, counterId],
+        'INSERT INTO employee_counters (employee_id, counter_id, assigned_by) VALUES ($1,$2,$3)',
+        [employeeId, counterId, user.employeeId],
       );
       await this.audit.log(client, {
-        companyId: user.companyId, employeeId: user.employeeId, sessionId: user.sessionId, deviceId: user.deviceId,
-        entityTable: 'cash_counters', entityId: counterId, action: 'assign_counter', newValue: employeeId,
+        companyId: user.companyId, branchId: counter.rows[0].branch_id,
+        employeeId: user.employeeId, sessionId: user.sessionId, deviceId: user.deviceId,
+        entityTable: 'employees', entityId: employeeId, action: 'assign_counter',
+        fieldName: 'counter_id', oldValue: previousCounterId, newValue: counterId,
       });
-      return { ok: true };
+      return { ok: true, changed: true, counterId, previousCounterId };
     });
+  }
+
+  /** The signed-in employee's one assigned counter + its open
+   *  session (null counter = unassigned; Manager-authorised accounts
+   *  also carry mayUseAnyCounter for the picker). */
+  async myCounter(user: AuthedUser) {
+    if (isManagementOnlyAccount(user)) throw new ForbiddenException('Company Admin accounts manage the company and do not run operations. Use an employee account for operations.');
+    return this.db.withTenant(user.companyId, async (client) => {
+      const mine = await assignedCounter(client, user.companyId, user.employeeId);
+      let openSessionId: string | null = null;
+      if (mine) {
+        const open = await client.query(
+          'SELECT id FROM counter_sessions WHERE counter_id = $1 AND company_id = $2 AND closed_at IS NULL',
+          [mine.counter_id, user.companyId],
+        );
+        openSessionId = open.rows[0]?.id ?? null;
+      }
+      return {
+        counterId: mine?.counter_id ?? null,
+        counterName: mine?.name ?? null,
+        branchId: mine?.branch_id ?? user.branchId,
+        openSessionId,
+        mayUseAnyCounter: this.mayOpenAnyCounter(user),
+      };
+    });
+  }
+
+  /** Who is bound to which counter in the caller's branch (Manager
+   *  assignment screen): one row per assigned employee. */
+  async assignments(user: AuthedUser) {
+    if (!this.mayManageAssignments(user)) {
+      if (isManagementOnlyAccount(user)) throw new ForbiddenException('Company Admin accounts manage the company and do not run operations. Use an employee account for operations.');
+      if (!user.isPlatform && !hasRight(user, 'counters.view')) throw new ForbiddenException('Missing right: counters.view');
+    }
+    const branchId = branchScopeForList(user);
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query(
+        `SELECT ec.employee_id, e.full_name AS employee_name,
+                ec.counter_id, c.name AS counter_name, c.branch_id, ec.created_at AS assigned_at,
+                os.id AS open_session_id,
+                (os.id IS NOT NULL) AS has_open_session
+           FROM employee_counters ec
+           LEFT JOIN counter_sessions os ON os.counter_id = ec.counter_id
+             AND os.company_id = $1 AND os.closed_at IS NULL
+           JOIN cash_counters c ON c.id = ec.counter_id AND c.company_id = $1 AND c.deleted_at IS NULL
+           JOIN employees e ON e.id = ec.employee_id AND e.company_id = $1 AND e.deleted_at IS NULL
+          WHERE ($2::uuid IS NULL OR c.branch_id = $2)
+          ORDER BY c.name, e.full_name`,
+        [user.companyId, branchId],
+      );
+      return res.rows;
+    });
+  }
+
+  /** Assignment options for the Staff form (Lane D): every live
+   *  counter (branch-scoped for branch staff, all branches for
+   *  Company Admin) with its open session, plus current assignments
+   *  — one read so the form can warn before a reassignment that an
+   *  open session blocks. Read-only; assigning stays assign(). */
+  async assignmentOptions(user: AuthedUser) {
+    if (!this.mayManageAssignments(user)) {
+      if (isManagementOnlyAccount(user)) throw new ForbiddenException('Company Admin accounts manage the company and do not run operations. Use an employee account for operations.');
+      if (!user.isPlatform && !hasRight(user, 'counters.view') && !hasRight(user, 'counters.manage')) {
+        throw new ForbiddenException('Missing right: counters.view');
+      }
+    }
+    const branchId = this.mayManageAssignments(user) ? null : branchScopeForList(user);
+    const counters = await this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query(
+        `SELECT c.id, c.branch_id, c.name, os.id AS open_session_id, os.opened_at
+           FROM cash_counters c
+           LEFT JOIN counter_sessions os ON os.counter_id = c.id
+             AND os.company_id = c.company_id AND os.closed_at IS NULL
+          WHERE c.company_id = $1 AND c.deleted_at IS NULL
+            AND ($2::uuid IS NULL OR c.branch_id = $2)
+          ORDER BY c.name`,
+        [user.companyId, branchId],
+      );
+      return res.rows;
+    });
+    const assignments = await this.assignments(user);
+    return { counters, assignments };
   }
 
   async rename(user: AuthedUser, counterId: string, name: string) {
@@ -268,6 +403,26 @@ export class CountersService {
       this.assertCounterBranch(user, existing.rows[0].branch_id);
       const open = await client.query('SELECT id FROM counter_sessions WHERE counter_id = $1 AND company_id = $2 AND closed_at IS NULL', [counterId, user.companyId]);
       if (open.rows[0]) throw new ConflictException('This counter has an open session — close the session before deleting the counter.');
+      // Counter-bound employees + counter-wise party balances live on
+      // this counter: reassign the employees and transfer the party
+      // balances (explicit transfer document) before deleting it.
+      const bound = await client.query(
+        `SELECT (SELECT COUNT(*)::int FROM employee_counters ec
+                  JOIN employees e ON e.id = ec.employee_id AND e.company_id = $2 AND e.deleted_at IS NULL
+                  WHERE ec.counter_id = $1) AS employees,
+                (SELECT COUNT(*)::int FROM party_counter_balances
+                  WHERE counter_id = $1 AND company_id = $2
+                    AND (gold_balance <> 0 OR amount_balance <> 0)) AS party_balances`,
+        [counterId, user.companyId],
+      );
+      if (bound.rows[0]?.employees > 0) {
+        throw new ConflictException(
+          `${bound.rows[0].employees} employee(s) are assigned to this counter — reassign them before deleting the counter.`);
+      }
+      if (bound.rows[0]?.party_balances > 0) {
+        throw new ConflictException(
+          `${bound.rows[0].party_balances} party balance(s) sit on this counter — transfer them to another counter before deleting it.`);
+      }
       const res = await client.query(
         'UPDATE cash_counters SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1 AND company_id = $4 AND deleted_at IS NULL RETURNING id, branch_id',
         [counterId, user.employeeId, reason, user.companyId],
@@ -347,6 +502,20 @@ export class CountersService {
       }
       if (s.closed_at) {
         throw new BadRequestException('This session is already closed and is pending verification');
+      }
+      // Counter-bound employee: a plain branch employee closes only
+      // their assigned counter's session; a Manager closes any
+      // counter's session in the branch.
+      if (user.branchId) this.assertCounterBranch(user, s.branch_id);
+      if (!this.mayOpenAnyCounter(user)) {
+        const mine = await client.query(
+          'SELECT 1 FROM employee_counters WHERE employee_id = $1 AND counter_id = $2',
+          [user.employeeId, s.counter_id],
+        );
+        if (!mine.rows[0]) {
+          throw new ForbiddenException(
+            'This counter session belongs to another counter — you can only work on your assigned counter. Ask your Manager to reassign you if needed.');
+        }
       }
       // Expected = opening + the session's posted movements (spec section 8).
       // Difference computed in SQL on NUMERICs.

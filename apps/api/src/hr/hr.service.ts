@@ -9,6 +9,7 @@ import { AuthedUser } from '../auth/auth.types';
 import { isManagementOnlyAccount, requireRight } from '../auth/rights';
 import { resolveAccountBranch } from '../auth/branch-resolution';
 import { assertCounterSessionLive, assertReferencesLive, lineReferences, ref, refs } from '../posting/deleted-reference.guard';
+import { assertOwnCounterSession, mayUseAnyCounter } from '../counters/counter-binding';
 import { planFlagEnabled } from '../subscriptions/plan-flags';
 import { vDocDate, vPositive } from '../common/validate';
 
@@ -66,6 +67,7 @@ export class HrService {
   private async assertCounterSession(client: any, user: AuthedUser, sessionId?: string | null) {
     if (!sessionId) return;
     await assertCounterSessionLive(client, user.companyId, sessionId);
+    await assertOwnCounterSession(client, user, sessionId);
     const res = await client.query(
       'SELECT id FROM counter_sessions WHERE id = $1 AND company_id = $2',
       [sessionId, user.companyId]);
@@ -648,7 +650,7 @@ export class HrService {
       });
       if (doc.counter_session_id) {
         await this.posting.applyCounterMovement(client, {
-          companyId: user.companyId, sessionId: doc.counter_session_id, entityTable: 'advance_documents',
+          companyId: user.companyId, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user), sessionId: doc.counter_session_id, entityTable: 'advance_documents',
           entityId: id, documentNo: numbers.companyDocNo, dGold: '0', dAmount: dNeg(doc.amount, MONEY_SCALE),
         });
       }
@@ -795,7 +797,7 @@ export class HrService {
       const id: string = res.rows[0].id;
       if (dto.payMode === 'immediate' && dto.counterSessionId) {
         await this.posting.applyCounterMovement(client, {
-          companyId: user.companyId, sessionId: dto.counterSessionId, entityTable: 'bonus_entries',
+          companyId: user.companyId, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user), sessionId: dto.counterSessionId, entityTable: 'bonus_entries',
           entityId: id, documentNo: null, dGold: '0', dAmount: dNeg(dto.amount, MONEY_SCALE),
         });
       }
@@ -877,7 +879,7 @@ export class HrService {
         [dto.bonusDate, dto.occasion ?? null, dto.amount, dto.payMode, counterSessionId, id, user.companyId]);
       if (dto.payMode === 'immediate' && counterSessionId) {
         await this.posting.applyCounterMovement(client, {
-          companyId: user.companyId, sessionId: counterSessionId, entityTable: 'bonus_entries',
+          companyId: user.companyId, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user), sessionId: counterSessionId, entityTable: 'bonus_entries',
           entityId: id, documentNo: null, dGold: '0', dAmount: dNeg(dto.amount, MONEY_SCALE),
         });
       }

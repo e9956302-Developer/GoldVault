@@ -10,6 +10,7 @@ import { AuthedUser } from '../auth/auth.types';
 import { resolveAccountBranch } from '../auth/branch-resolution';
 import { requireRight } from '../auth/rights';
 import { assertCounterSessionLive, assertReferencesLive, lineReferences, ref, refs } from '../posting/deleted-reference.guard';
+import { assertOwnCounterSession, mayUseAnyCounter } from '../counters/counter-binding';
 import { vCnic, vDec, vDocDate, vPhone, vNonNeg, vPct, vPositive, vPurity96 } from '../common/validate';
 
 /**
@@ -50,9 +51,11 @@ export class OldGoldPurchaseService {
     if (!res.rows[0]) throw new BadRequestException('Party does not belong to this company');
   }
 
-  private async assertCounterSessionOwned(client: any, companyId: string, sessionId?: string | null) {
+  private async assertCounterSessionOwned(client: any, user: AuthedUser, sessionId?: string | null) {
     if (!sessionId) return;
+    const companyId = user.companyId;
     await assertCounterSessionLive(client, companyId, sessionId);
+    await assertOwnCounterSession(client, user, sessionId);
     const res = await client.query('SELECT id FROM counter_sessions WHERE id = $1 AND company_id = $2', [sessionId, companyId]);
     if (!res.rows[0]) throw new BadRequestException('Counter session does not belong to this company');
   }
@@ -137,7 +140,7 @@ export class OldGoldPurchaseService {
     const branchId = resolveAccountBranch(user, dto.branchId);
     return this.db.withTenant(user.companyId, async (client) => {
       await this.assertBranchOwned(client, user.companyId, branchId);
-      await this.assertCounterSessionOwned(client, user.companyId, dto.counterSessionId);
+      await this.assertCounterSessionOwned(client, user, dto.counterSessionId);
       const rate = await resolveBranchGoldRate(client, { companyId: user.companyId, branchId, provided: dto.goldRate, requiredPositive: true });
       const goldRate = rate.rate;
       const lines = this.computeLines(dto.lines, goldRate);
@@ -186,7 +189,7 @@ export class OldGoldPurchaseService {
       await assertReferencesLive(client, user.companyId, [ref('branch', doc.branch_id), ref('party', doc.party_id)]);
       await assertCounterSessionLive(client, user.companyId, doc.counter_session_id);
       await this.assertPartyOwned(client, user.companyId, doc.party_id);
-      await this.assertCounterSessionOwned(client, user.companyId, doc.counter_session_id);
+      await this.assertCounterSessionOwned(client, user, doc.counter_session_id);
       const lineRes = await client.query(
         `SELECT l.* FROM old_gold_purchase_lines l
           WHERE l.document_id = $1
@@ -205,8 +208,8 @@ export class OldGoldPurchaseService {
         companyId: user.companyId, branchId: doc.branch_id, branchCode: branch.rows[0].code,
         docType: 'OP', year: new Date(doc.doc_date).getFullYear(),
       });
-      await this.posting.applyPartyDelta(client, user.companyId, doc.party_id, '0', deltas.dAmount, { entityTable: 'old_gold_purchase_documents', entityId: id, documentNo: numbers.companyDocNo, docDate: doc.doc_date });
-      await this.posting.applyStockDelta(client, user.companyId, doc.branch_id, scrapId, deltas.stock.dQty, deltas.stock.dWeight);
+      await this.posting.applyPartyDelta(client, user.companyId, doc.party_id, '0', deltas.dAmount, { entityTable: 'old_gold_purchase_documents', entityId: id, documentNo: numbers.companyDocNo, docDate: doc.doc_date, branchId: doc.branch_id, counterSessionId: doc.counter_session_id ?? null, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user) });
+      await this.posting.applyStockDelta(client, user.companyId, doc.branch_id, scrapId, deltas.stock.dQty, deltas.stock.dWeight, { counterSessionId: doc.counter_session_id ?? null, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user) });
       await client.query(
         `UPDATE old_gold_purchase_lines SET posted_stock_weight_delta = gross_weight
           WHERE document_id = $1
@@ -214,7 +217,7 @@ export class OldGoldPurchaseService {
         [id, user.companyId]);
       if (doc.counter_session_id) {
         await this.posting.applyCounterMovement(client, {
-          companyId: user.companyId, sessionId: doc.counter_session_id, entityTable: 'old_gold_purchase_documents',
+          companyId: user.companyId, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user), sessionId: doc.counter_session_id, entityTable: 'old_gold_purchase_documents',
           entityId: id, documentNo: numbers.companyDocNo, dGold: '0', dAmount: dNeg(doc.paid_amount, MONEY_SCALE),
         });
       }
@@ -245,7 +248,7 @@ export class OldGoldPurchaseService {
       await assertReferencesLive(client, user.companyId, [ref('branch', orig.branch_id), ref('party', orig.party_id)]);
       await assertCounterSessionLive(client, user.companyId, dto.counterSessionId);
       await this.assertPartyOwned(client, user.companyId, orig.party_id);
-      await this.assertCounterSessionOwned(client, user.companyId, dto.counterSessionId);
+      await this.assertCounterSessionOwned(client, user, dto.counterSessionId);
       const scrapId = await this.scrapProductId(client, user.companyId);
       const dAmount = dNeg(orig.posted_amount_delta, MONEY_SCALE);
       const lineRes = await client.query(
@@ -282,12 +285,12 @@ export class OldGoldPurchaseService {
            r.net_weight, r.pure_weight, r.amount, dNeg(r.gross_weight, GOLD_SCALE)],
         );
       }
-      await this.posting.applyPartyDelta(client, user.companyId, orig.party_id, '0', dAmount, { entityTable: 'old_gold_purchase_documents', entityId: returnId, documentNo: numbers.companyDocNo, docDate: dto.docDate });
+      await this.posting.applyPartyDelta(client, user.companyId, orig.party_id, '0', dAmount, { entityTable: 'old_gold_purchase_documents', entityId: returnId, documentNo: numbers.companyDocNo, docDate: dto.docDate, branchId: orig.branch_id, counterSessionId: orig.counter_session_id ?? null, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user), originalCounter: true, preferEmployeeCounter: false });
       await this.posting.applyStockDelta(client, user.companyId, orig.branch_id, scrapId,
-        String(-lineRes.rows.length), dNeg(gross, GOLD_SCALE));
+        String(-lineRes.rows.length), dNeg(gross, GOLD_SCALE), { counterSessionId: orig.counter_session_id ?? null, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user), originalCounter: true, preferEmployeeCounter: false });
       if (dto.counterSessionId) {
         await this.posting.applyCounterMovement(client, {
-          companyId: user.companyId, sessionId: dto.counterSessionId, entityTable: 'old_gold_purchase_documents',
+          companyId: user.companyId, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user), sessionId: dto.counterSessionId, entityTable: 'old_gold_purchase_documents',
           entityId: returnId, documentNo: numbers.companyDocNo, dGold: '0', dAmount: orig.paid_amount,
         });
       }
@@ -363,7 +366,7 @@ export class OldGoldPurchaseService {
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await this.loadDraft(client, user.companyId, id);
       await this.assertBranchOwned(client, user.companyId, doc.branch_id);
-      await this.assertCounterSessionOwned(client, user.companyId, dto.counterSessionId);
+      await this.assertCounterSessionOwned(client, user, dto.counterSessionId);
       // Edit: omitted/blank keeps the stored rate; a provided rate
       // differing from the branch's current rate is an override.
       if (dto.goldRate !== undefined && dto.goldRate !== null && String(dto.goldRate).trim() !== '') {

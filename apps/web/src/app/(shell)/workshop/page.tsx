@@ -22,6 +22,7 @@ import { SearchSelect } from '@/components/search-select';
 import { numericFieldErrors } from '@/lib/numeric';
 import { VaultWheel, WaitState } from '@/components/vault-wheel';
 import { usePartyBalance } from '@/components/use-party-balance';
+import { PartyBalancePanel } from '@/components/party-balance-panel';
 
 // Jewellery Workshop (spec section 7) — job cards (WJ) and returns (WR).
 // A job card issues gold/products to a karigar — an employee, or an outside
@@ -880,10 +881,7 @@ export default function WorkshopPage() {
             </div>
           </div>
 
-          <div className="gv-gc-balcompact" aria-live="polite">
-            <div><strong>Balance</strong><span style={{ color: balanceColor(balanceView.curGold) }}>{fmtGold(balanceView.curGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(balanceView.curAmount) }}>{fmtRs(balanceView.curAmount)} PKR</span></div>
-            <div><strong>Expected</strong><span style={{ color: balanceColor(balanceView.updGold) }}>{fmtGold(balanceView.updGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(balanceView.updAmount) }}>{fmtRs(balanceView.updAmount)} PKR</span></div>
-          </div>
+          <PartyBalancePanel balance={partyBalance} curGold={balanceView.curGold} curAmount={balanceView.curAmount} updGold={balanceView.updGold} updAmount={balanceView.updAmount} showOverall={false} />
 
           <h4 style={{ marginBottom: '0.5rem' }}>Issued lines</h4>
           <div style={{ overflowX: 'auto' }}>

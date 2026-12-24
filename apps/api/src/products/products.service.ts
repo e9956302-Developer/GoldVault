@@ -5,6 +5,7 @@ import { AuthedUser } from '../auth/auth.types';
 import { canUsePicker, hasRight, isManagementOnlyAccount, requireRight } from '../auth/rights';
 import { vAmount, vFactor, vImpurityFactor, vText, vWholeFactor } from '../common/validate';
 import { allocateProductSku } from './product-sku';
+import { branchScopeForList } from '../auth/branch-resolution';
 import { assertReferencesLive, ref } from '../posting/deleted-reference.guard';
 import {
   STANDARD_CATEGORY_CODES, categoryFamilyLetters, isReplaceableStandardCode,
@@ -31,6 +32,11 @@ export const STANDARD_CATEGORIES = STANDARD_CATEGORY_CODES.map((c) => c.name);
  * mul_factor drive the Gold Cast Jewellery net-weight formula, per_gram_lab
  * is the per-gram labour (spec decision 7: labour is per gram everywhere).
  * Stock is never edited here — it moves only through documents.
+ * Counter-wise inventory (24 Dec 2026, migration 0079): the
+ * product master is shared by every counter; qty/weight live per
+ * counter (counter_stock) with branch_stock as the branch total.
+ * List/summary/inventory return the counter + branch breakdown
+ * alongside the company total (stock_qty/stock_weight).
  *
  * Categories are a managed master (product_categories, migration 0023).
  * products.category_id is the link; products.category (text) is kept in sync
@@ -78,7 +84,19 @@ export class ProductsService {
                 p.share_within, p.share_cross,
                 p.deleted_at, p.delete_reason,
                 c.name AS category_name,
-                COALESCE(SUM(s.qty), 0) AS stock_qty, COALESCE(SUM(s.weight), 0) AS stock_weight
+                COALESCE(SUM(s.qty), 0) AS stock_qty, COALESCE(SUM(s.weight), 0) AS stock_weight,
+                (SELECT COALESCE(jsonb_agg(x ORDER BY x.branch_name), '[]'::jsonb) FROM (
+                   SELECT bs.branch_id, b.name AS branch_name, bs.qty, bs.weight
+                     FROM branch_stock bs
+                     JOIN branches b ON b.id = bs.branch_id AND b.company_id = bs.company_id
+                    WHERE bs.company_id = p.company_id AND bs.product_id = p.id) x) AS branch_breakdown,
+                (SELECT COALESCE(jsonb_agg(x ORDER BY x.branch_name, x.counter_name NULLS LAST), '[]'::jsonb) FROM (
+                   SELECT cs.branch_id, b.name AS branch_name, cs.counter_id,
+                          c2.name AS counter_name, cs.qty, cs.weight
+                     FROM counter_stock cs
+                     JOIN branches b ON b.id = cs.branch_id AND b.company_id = cs.company_id
+                     LEFT JOIN cash_counters c2 ON c2.id = cs.counter_id AND c2.company_id = cs.company_id
+                    WHERE cs.company_id = p.company_id AND cs.product_id = p.id) x) AS counter_breakdown
            FROM products p
            LEFT JOIN product_categories c ON c.id = p.category_id AND c.company_id = p.company_id
            LEFT JOIN branches hb ON hb.id = p.home_branch_id AND hb.company_id = p.company_id
@@ -117,10 +135,90 @@ export class ProductsService {
                    JOIN products p ON p.id = s.product_id AND p.company_id = s.company_id AND p.deleted_at IS NULL
                   WHERE s.company_id = $1) AS stock_weight,
                 (SELECT COUNT(*)::int FROM stock_items
-                  WHERE company_id = $1 AND deleted_at IS NULL AND status = 'in_stock') AS tagged_in_stock`,
+                  WHERE company_id = $1 AND deleted_at IS NULL AND status = 'in_stock') AS tagged_in_stock,
+                (SELECT COALESCE(jsonb_agg(x ORDER BY x.branch_name), '[]'::jsonb) FROM (
+                   SELECT bs.branch_id, b.name AS branch_name,
+                          COALESCE(SUM(bs.qty),0) AS qty, COALESCE(SUM(bs.weight),0) AS weight
+                     FROM branch_stock bs
+                     JOIN branches b ON b.id = bs.branch_id AND b.company_id = bs.company_id
+                     JOIN products p ON p.id = bs.product_id AND p.company_id = bs.company_id AND p.deleted_at IS NULL
+                    WHERE bs.company_id = $1
+                    GROUP BY bs.branch_id, b.name) x) AS branch_breakdown,
+                (SELECT COALESCE(jsonb_agg(x ORDER BY x.branch_name, x.counter_name NULLS LAST), '[]'::jsonb) FROM (
+                   SELECT cs.branch_id, b.name AS branch_name, cs.counter_id,
+                          c.name AS counter_name,
+                          COALESCE(SUM(cs.qty),0) AS qty, COALESCE(SUM(cs.weight),0) AS weight
+                     FROM counter_stock cs
+                     JOIN branches b ON b.id = cs.branch_id AND b.company_id = cs.company_id
+                     LEFT JOIN cash_counters c ON c.id = cs.counter_id AND c.company_id = cs.company_id
+                     JOIN products p ON p.id = cs.product_id AND p.company_id = cs.company_id AND p.deleted_at IS NULL
+                    WHERE cs.company_id = $1
+                    GROUP BY cs.branch_id, b.name, cs.counter_id, c.name) x) AS counter_breakdown`,
         [user.companyId],
       );
       return res.rows[0];
+    });
+  }
+
+  /**
+   * Counter-wise inventory (migration 0079): one row per
+   * product x branch x counter (counter_id NULL = unassigned
+   * bucket), with branch totals and the company total — branch
+   * total = sum of its counters, company = sum of branches.
+   * Branch staff are scoped to their single branch.
+   */
+  async inventory(
+    user: AuthedUser,
+    filter: { branchId?: string; counterId?: string; productId?: string } = {},
+  ) {
+    if (!user.isPlatform && !isManagementOnlyAccount(user)
+      && !hasRight(user, 'products.view') && !hasRight(user, 'stock_items.view')) {
+      throw new ForbiddenException('Missing right: products.view');
+    }
+    const branchId = branchScopeForList(user, filter.branchId);
+    return this.db.withTenant(user.companyId, async (client) => {
+      const params = [user.companyId, branchId, filter.counterId || null, filter.productId || null];
+      const rows = await client.query(
+        `SELECT cs.product_id, p.name AS product_name, p.sku AS product_sku,
+                cs.branch_id, b.name AS branch_name,
+                cs.counter_id, c.name AS counter_name, cs.qty, cs.weight
+           FROM counter_stock cs
+           JOIN products p ON p.id = cs.product_id AND p.company_id = cs.company_id AND p.deleted_at IS NULL
+           JOIN branches b ON b.id = cs.branch_id AND b.company_id = cs.company_id
+           LEFT JOIN cash_counters c ON c.id = cs.counter_id AND c.company_id = cs.company_id
+          WHERE cs.company_id = $1
+            AND ($2::uuid IS NULL OR cs.branch_id = $2)
+            AND ($3::uuid IS NULL OR cs.counter_id = $3)
+            AND ($4::uuid IS NULL OR cs.product_id = $4)
+          ORDER BY p.name, b.name, c.name NULLS LAST`,
+        params,
+      );
+      const branchTotals = await client.query(
+        `SELECT bs.branch_id, b.name AS branch_name, bs.product_id,
+                p.name AS product_name, bs.qty, bs.weight
+           FROM branch_stock bs
+           JOIN products p ON p.id = bs.product_id AND p.company_id = bs.company_id AND p.deleted_at IS NULL
+           JOIN branches b ON b.id = bs.branch_id AND b.company_id = bs.company_id
+          WHERE bs.company_id = $1
+            AND ($2::uuid IS NULL OR bs.branch_id = $2)
+            AND ($4::uuid IS NULL OR bs.product_id = $4)
+          ORDER BY p.name, b.name`,
+        params,
+      );
+      const company = await client.query(
+        `SELECT COALESCE(SUM(bs.qty),0) AS qty, COALESCE(SUM(bs.weight),0) AS weight
+           FROM branch_stock bs
+           JOIN products p ON p.id = bs.product_id AND p.company_id = bs.company_id AND p.deleted_at IS NULL
+          WHERE bs.company_id = $1
+            AND ($2::uuid IS NULL OR bs.branch_id = $2)
+            AND ($4::uuid IS NULL OR bs.product_id = $4)`,
+        params,
+      );
+      return {
+        rows: rows.rows,
+        branchTotals: branchTotals.rows,
+        companyTotal: company.rows[0],
+      };
     });
   }
 

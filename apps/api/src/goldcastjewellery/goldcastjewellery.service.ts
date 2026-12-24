@@ -11,6 +11,7 @@ import { AuthedUser } from '../auth/auth.types';
 import { resolveAccountBranch } from '../auth/branch-resolution';
 import { requireRight } from '../auth/rights';
 import { assertCounterSessionLive, assertReferencesLive, lineReferences, ref, refs } from '../posting/deleted-reference.guard';
+import { assertOwnCounterSession, mayUseAnyCounter } from '../counters/counter-binding';
 import { PreservedLineFactors, resolveProductFactors } from '../common/product-factors';
 
 /**
@@ -83,6 +84,7 @@ export class GoldCastJewelleryService {
     await this.assertBranchOwned(client, user.companyId, branchId);
     await this.assertPartyOwned(client, user.companyId, partyId);
     await this.assertCounterSessionOwned(client, user.companyId, counterSessionId);
+    await assertOwnCounterSession(client, user, counterSessionId);
   }
 
   /** REQ-125 header range validation (create path): date sane, header gold
@@ -197,9 +199,9 @@ export class GoldCastJewelleryService {
         companyId: user.companyId, branchId: doc.branch_id, branchCode: branch.rows[0].code,
         docType: 'GCJ', year: new Date(doc.doc_date).getFullYear(),
       });
-      await this.posting.applyPartyDelta(client, user.companyId, doc.party_id, deltas.dGold, deltas.dAmount, { entityTable: 'gold_cast_jewellery_documents', entityId: id, documentNo: numbers.companyDocNo, docDate: doc.doc_date });
+      await this.posting.applyPartyDelta(client, user.companyId, doc.party_id, deltas.dGold, deltas.dAmount, { entityTable: 'gold_cast_jewellery_documents', entityId: id, documentNo: numbers.companyDocNo, docDate: doc.doc_date, branchId: doc.branch_id, counterSessionId: doc.counter_session_id ?? null, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user) });
       for (const s of deltas.stock) {
-        await this.posting.applyStockDelta(client, user.companyId, doc.branch_id, s.productId, s.dQty, s.dWeight);
+        await this.posting.applyStockDelta(client, user.companyId, doc.branch_id, s.productId, s.dQty, s.dWeight, { counterSessionId: doc.counter_session_id ?? null, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user) });
         await client.query(
           `UPDATE gold_cast_jewellery_lines SET posted_stock_qty_delta = $1, posted_stock_weight_delta = $2
             WHERE document_id = $3 AND product_id = $4
@@ -209,7 +211,7 @@ export class GoldCastJewelleryService {
       }
       if (doc.counter_session_id) {
         await this.posting.applyCounterMovement(client, {
-          companyId: user.companyId, sessionId: doc.counter_session_id, entityTable: 'gold_cast_jewellery_documents',
+          companyId: user.companyId, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user), sessionId: doc.counter_session_id, entityTable: 'gold_cast_jewellery_documents',
           entityId: id, documentNo: numbers.companyDocNo,
           dGold: doc.receive_gold, dAmount: dAdd(doc.receive_labour, doc.receive_amount, MONEY_SCALE),
         });
@@ -283,12 +285,12 @@ export class GoldCastJewelleryService {
             l.net_weight, l.labour_per_gram, l.labour_total, l.description, qtyBack, weightBack,
           ],
         );
-        await this.posting.applyStockDelta(client, user.companyId, orig.branch_id, l.product_id, qtyBack, weightBack);
+        await this.posting.applyStockDelta(client, user.companyId, orig.branch_id, l.product_id, qtyBack, weightBack, { counterSessionId: orig.counter_session_id ?? null, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user), originalCounter: true, preferEmployeeCounter: false });
       }
-      await this.posting.applyPartyDelta(client, user.companyId, orig.party_id, dGold, dAmount, { entityTable: 'gold_cast_jewellery_documents', entityId: returnId, documentNo: numbers.companyDocNo, docDate: dto.docDate });
+      await this.posting.applyPartyDelta(client, user.companyId, orig.party_id, dGold, dAmount, { entityTable: 'gold_cast_jewellery_documents', entityId: returnId, documentNo: numbers.companyDocNo, docDate: dto.docDate, branchId: orig.branch_id, counterSessionId: orig.counter_session_id ?? null, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user), originalCounter: true, preferEmployeeCounter: false });
       if (dto.counterSessionId) {
         await this.posting.applyCounterMovement(client, {
-          companyId: user.companyId, sessionId: dto.counterSessionId, entityTable: 'gold_cast_jewellery_documents',
+          companyId: user.companyId, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user), sessionId: dto.counterSessionId, entityTable: 'gold_cast_jewellery_documents',
           entityId: returnId, documentNo: numbers.companyDocNo,
           dGold: dNeg(orig.receive_gold, GOLD_SCALE),
           dAmount: dNeg(dAdd(orig.receive_labour, orig.receive_amount, MONEY_SCALE), MONEY_SCALE),

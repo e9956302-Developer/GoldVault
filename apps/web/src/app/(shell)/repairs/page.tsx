@@ -21,6 +21,7 @@ import { SearchSelect } from '@/components/search-select';
 import { numericFieldErrors } from '@/lib/numeric';
 import { VaultWheel, WaitState } from '@/components/vault-wheel';
 import { usePartyBalance } from '@/components/use-party-balance';
+import { PartyBalancePanel } from '@/components/party-balance-panel';
 
 // Repair Jobs (spec section 9.7) + Return (section 5A) — RP / RPR.
 // A customer's own item taken in for repair. There is NO draft state: the
@@ -198,7 +199,7 @@ export default function RepairsPage() {
   // Balance there; at delivery the unpaid part of the final charges posts
   // to the customer's amount balance, so Expected adds that part.
   const intakeBalance = usePartyBalance(fPartyId);
-  const deliverBalance = usePartyBalance(deliverFor?.party_id ?? '');
+  const deliverBalance = usePartyBalance(deliverFor?.party_id ?? '', dSessionId);
 
   const fail = useCallback((msg: string) => { setNotice(''); setError(msg); }, []);
   const notify = useCallback((msg: string) => { setError(''); setNotice(msg); }, []);
@@ -239,8 +240,10 @@ export default function RepairsPage() {
     try { setParties(await api<PartyOpt[]>('/parties?picker=1&limit=200')); } catch { /* keep stale picker */ }
   }, [loadJobs, loadDeleted, showDeleted]);
 
+  // Session picker (Lane D): a plain employee sees only their
+  // assigned counter's session (i_may_open); a Manager sees all.
   const openSessionsFor = useCallback((branchId: string) =>
-    counters.filter((c) => c.branch_id === branchId && c.open_session_id), [counters]);
+    counters.filter((c) => c.branch_id === branchId && c.open_session_id && c.i_may_open), [counters]);
 
   const jobText = useCallback((j: RepairRow) => [
     j.company_doc_no ?? '', j.branch_serial_no ?? '', fmtDate(j.doc_date), j.customer_name,
@@ -519,10 +522,7 @@ export default function RepairsPage() {
       <div style={{ display: tab === 'create' ? undefined : 'none' }}>
         <form noValidate onSubmit={doIntake} onKeyDown={formEnterChain} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
           {(() => { const curGold = intakeBalance ? Number(intakeBalance.gold_balance) : 0; const curAmount = intakeBalance ? Number(intakeBalance.amount_balance) : 0; return (
-            <div className="gv-gc-balcompact" aria-live="polite">
-              <div><strong>Balance</strong><span style={{ color: balanceColor(curGold) }}>{fmtGold(curGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(curAmount) }}>{fmtRs(curAmount)} PKR</span></div>
-              <div><strong>Expected</strong><span style={{ color: balanceColor(curGold) }}>{fmtGold(curGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(curAmount) }}>{fmtRs(curAmount)} PKR</span></div>
-            </div>
+            <PartyBalancePanel balance={intakeBalance} curGold={curGold} curAmount={curAmount} updGold={curGold} updAmount={curAmount} />
           ); })()}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field">
@@ -806,10 +806,7 @@ export default function RepairsPage() {
             <strong style={{ color: 'var(--gv-ink)' }}>{fmtGold(deliverFor.gross_weight_intake)} g</strong> · Estimated charges: Rs {fmtRs(deliverFor.estimated_charges)}.
           </p>
           {(() => { const curGold = deliverBalance ? Number(deliverBalance.gold_balance) : 0; const curAmount = deliverBalance ? Number(deliverBalance.amount_balance) : 0; const updAmount = curAmount + Math.max(0, (parseNum(dFinalCharges) ?? 0) - (parseNum(dPaidAmount) ?? 0)); return (
-            <div className="gv-gc-balcompact" aria-live="polite" style={{ marginTop: '0.5rem' }}>
-              <div><strong>Balance</strong><span style={{ color: balanceColor(curGold) }}>{fmtGold(curGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(curAmount) }}>{fmtRs(curAmount)} PKR</span></div>
-              <div><strong>Expected</strong><span style={{ color: balanceColor(curGold) }}>{fmtGold(curGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(updAmount) }}>{fmtRs(updAmount)} PKR</span></div>
-            </div>
+            <PartyBalancePanel balance={deliverBalance} curGold={curGold} curAmount={curAmount} updGold={curGold} updAmount={updAmount} style={{ marginTop: '0.5rem' }} />
           ); })()}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem', marginTop: '0.5rem' }}>
             <div className="gv-field">

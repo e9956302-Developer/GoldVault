@@ -10,6 +10,7 @@ import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
 import { resolveAccountBranch } from '../auth/branch-resolution';
 import { assertCounterSessionLive, assertReferencesLive, lineReferences, ref, refs } from '../posting/deleted-reference.guard';
+import { assertOwnCounterSession, mayUseAnyCounter } from '../counters/counter-binding';
 import { vNonNeg } from '../common/validate';
 import { NotificationsService, NotificationRow } from '../notifications/notifications.service';
 
@@ -57,6 +58,7 @@ export class PayrollService {
   private async assertCounterSession(client: any, user: AuthedUser, sessionId?: string | null) {
     if (!sessionId) return;
     await assertCounterSessionLive(client, user.companyId, sessionId);
+    await assertOwnCounterSession(client, user, sessionId);
     const res = await client.query(
       'SELECT id FROM counter_sessions WHERE id = $1 AND company_id = $2',
       [sessionId, user.companyId]);
@@ -231,7 +233,7 @@ export class PayrollService {
         docType: 'PAY', year: new Date(doc.month).getFullYear(),
       });
       await this.posting.applyCounterMovement(client, {
-        companyId: user.companyId, sessionId: dto.counterSessionId, entityTable: 'payroll_documents',
+        companyId: user.companyId, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user), sessionId: dto.counterSessionId, entityTable: 'payroll_documents',
         entityId: id, documentNo: numbers.companyDocNo, dGold: '0', dAmount: dNeg(doc.total_net, MONEY_SCALE),
       });
       await client.query(
@@ -290,7 +292,7 @@ export class PayrollService {
         throw new BadRequestException('The counter session used for this payroll is closed — correct it with a reversal entry instead');
       }
       await this.posting.applyCounterMovement(client, {
-        companyId: user.companyId, sessionId: doc.counter_session_id, entityTable: 'payroll_documents',
+        companyId: user.companyId, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user), sessionId: doc.counter_session_id, entityTable: 'payroll_documents',
         entityId: id, documentNo: doc.company_doc_no, dGold: '0', dAmount: doc.total_net,
       });
       await client.query(

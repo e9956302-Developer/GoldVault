@@ -335,7 +335,7 @@ describe('wrong-branch refused matrix (branch staff, own branch accepted)', () =
     expect(db.calls[0].params.slice(0, 2)).toEqual(['co-1', 'br-main']);
     db.calls.length = 0;
     await svc.sessions(manager);
-    expect(db.calls[0].params).toEqual(['co-1', 'br-main']);
+    expect(db.calls[0].params).toEqual(['co-1', 'br-main', 'emp-mgr', true]); // + own-counter flags (0077)
     await expect(svc.create(manager, { branchId: 'br-second', name: 'Counter 2' }))
       .rejects.toThrow(WRONG_BRANCH_MESSAGE);
     await expect(svc.open(manager, 'ctr-second', { openingGold: '0', openingCash: '0' }))

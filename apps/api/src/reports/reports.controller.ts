@@ -8,12 +8,16 @@ export class ReportsController {
   constructor(private readonly svc: ReportsService) {}
 
   @Get('party-balances')
-  partyBalances(@CurrentUser() user: AuthedUser, @Query('role') role?: string) { return this.svc.partyBalances(user, role); }
+  partyBalances(@CurrentUser() user: AuthedUser, @Query('role') role?: string,
+                @Query('counterId') counterId?: string) { return this.svc.partyBalances(user, role, counterId); }
+  @Get('counters')
+  counters(@CurrentUser() user: AuthedUser, @Query('branchId') branchId?: string) { return this.svc.counters(user, branchId); }
   @Get('party-ledger/:partyId')
   partyLedger(@CurrentUser() user: AuthedUser, @Param('partyId') partyId: string,
               @Query('from') from: string, @Query('to') to: string) { return this.svc.partyLedger(user, partyId, from, to); }
   @Get('stock')
-  stock(@CurrentUser() user: AuthedUser, @Query('branchId') branchId: string) { return this.svc.stock(user, branchId); }
+  stock(@CurrentUser() user: AuthedUser, @Query('branchId') branchId: string,
+        @Query('counterId') counterId?: string) { return this.svc.stock(user, branchId, counterId); }
   @Get('cash-in-hand')
   cashInHand(@CurrentUser() user: AuthedUser, @Query('branchId') branchId: string) { return this.svc.cashInHand(user, branchId); }
   @Get('daily')

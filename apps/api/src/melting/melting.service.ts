@@ -10,6 +10,7 @@ import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
 import { branchScopeForList, resolveAccountBranch } from '../auth/branch-resolution';
 import { assertCounterSessionLive, assertReferencesLive, lineReferences, ref, refs } from '../posting/deleted-reference.guard';
+import { mayUseAnyCounter } from '../counters/counter-binding';
 import { vDec, vDocDate, vNonNeg, vPositive, vPurity96 } from '../common/validate';
 
 /**
@@ -162,10 +163,10 @@ export class MeltingService {
       });
       for (const l of lines.rows) {
         await this.posting.applyStockDelta(client, user.companyId, doc.branch_id, l.product_id,
-          dNeg(l.qty, 2), dNeg(l.gross_weight, GOLD_SCALE));
+          dNeg(l.qty, 2), dNeg(l.gross_weight, GOLD_SCALE), { employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user) });
       }
       // The refiner carries the material as a party gold balance (spec 9.6).
-      await this.posting.applyPartyDelta(client, user.companyId, doc.party_id, doc.total_issued_pure, '0', { entityTable: 'melting_documents', entityId: id, documentNo: numbers.companyDocNo, docDate: doc.doc_date });
+      await this.posting.applyPartyDelta(client, user.companyId, doc.party_id, doc.total_issued_pure, '0', { entityTable: 'melting_documents', entityId: id, documentNo: numbers.companyDocNo, docDate: doc.doc_date, branchId: doc.branch_id, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user) });
       await client.query(
         "UPDATE melting_documents SET status = 'open', company_doc_no = $1, branch_serial_no = $2, posted_gold_delta = $3 WHERE id = $4 AND company_id = $5",
         [numbers.companyDocNo, numbers.branchSerialNo, doc.total_issued_pure, id, user.companyId]);
@@ -215,10 +216,10 @@ export class MeltingService {
       );
       // Pure gold enters branch stock; the refiner's balance falls by what
       // came back plus charges taken in gold; cash charges are owed to him.
-      await this.posting.applyStockDelta(client, user.companyId, doc.branch_id, productId, '0', dto.pureWeight);
+      await this.posting.applyStockDelta(client, user.companyId, doc.branch_id, productId, '0', dto.pureWeight, { employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user) });
       const dGold = dNeg((Number(dto.pureWeight) + Number(dto.chargesGold ?? '0')).toFixed(4), 4);
       await this.posting.applyPartyDelta(client, user.companyId, doc.party_id, dGold,
-        dNeg(dto.chargesCash ?? '0', MONEY_SCALE), { entityTable: 'melting_receipts', entityId: rec.rows[0].id, documentNo: numbers.companyDocNo, docDate: dto.receiptDate });
+        dNeg(dto.chargesCash ?? '0', MONEY_SCALE), { entityTable: 'melting_receipts', entityId: rec.rows[0].id, documentNo: numbers.companyDocNo, docDate: dto.receiptDate, branchId: doc.branch_id, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user) });
       await client.query("UPDATE melting_documents SET status = 'partially_received' WHERE id = $1 AND company_id = $2", [jobId, user.companyId]);
       const totals = await this.receiptTotals(client, user, jobId);
       const loss = jobLoss(doc.total_issued_pure, totals.returned_pure, totals.charges_gold);
@@ -246,7 +247,7 @@ export class MeltingService {
           throw new BadRequestException('Closing with a loss needs a decision: waive, leave_owed or charge_cash');
         }
         if (decision === 'waive') {
-          await this.posting.applyPartyDelta(client, user.companyId, doc.party_id, dNeg(loss, GOLD_SCALE), '0', { entityTable: 'melting_documents', entityId: id, documentNo: doc.company_doc_no, docDate: new Date().toISOString().slice(0, 10) });
+          await this.posting.applyPartyDelta(client, user.companyId, doc.party_id, dNeg(loss, GOLD_SCALE), '0', { entityTable: 'melting_documents', entityId: id, documentNo: doc.company_doc_no, docDate: new Date().toISOString().slice(0, 10), branchId: doc.branch_id, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user) });
         } else if (decision === 'charge_cash') {
           // REQ-125: the rate prices the loss, so it must be > 0. A
           // provided rate is checked here; an omitted/blank one defaults
@@ -257,7 +258,7 @@ export class MeltingService {
           }
           rateRes = await resolveBranchGoldRate(client, { companyId: user.companyId, branchId: doc.branch_id, provided: dto.goldRate, requiredPositive: true });
           const amount = (Number(loss) * Number(rateRes.rate)).toFixed(2);
-          await this.posting.applyPartyDelta(client, user.companyId, doc.party_id, dNeg(loss, GOLD_SCALE), amount, { entityTable: 'melting_documents', entityId: id, documentNo: doc.company_doc_no, docDate: new Date().toISOString().slice(0, 10) });
+          await this.posting.applyPartyDelta(client, user.companyId, doc.party_id, dNeg(loss, GOLD_SCALE), amount, { entityTable: 'melting_documents', entityId: id, documentNo: doc.company_doc_no, docDate: new Date().toISOString().slice(0, 10), branchId: doc.branch_id, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user) });
         }
         // leave_owed: the balance keeps carrying the loss as gold owed.
       }
@@ -314,9 +315,9 @@ export class MeltingService {
         await client.query(
           'INSERT INTO melting_issue_lines (document_id, product_id, qty, gross_weight, purity, pure_weight) VALUES ($1,$2,$3,$4,$5,$6)',
           [returnId, l.product_id, l.qty, l.gross_weight, l.purity, l.pure_weight]);
-        await this.posting.applyStockDelta(client, user.companyId, orig.branch_id, l.product_id, l.qty, l.gross_weight);
+        await this.posting.applyStockDelta(client, user.companyId, orig.branch_id, l.product_id, l.qty, l.gross_weight, { employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user), originalCounter: true, preferEmployeeCounter: false });
       }
-      await this.posting.applyPartyDelta(client, user.companyId, orig.party_id, dNeg(orig.posted_gold_delta, GOLD_SCALE), '0', { entityTable: 'melting_documents', entityId: returnId, documentNo: numbers.companyDocNo, docDate: dto.docDate });
+      await this.posting.applyPartyDelta(client, user.companyId, orig.party_id, dNeg(orig.posted_gold_delta, GOLD_SCALE), '0', { entityTable: 'melting_documents', entityId: returnId, documentNo: numbers.companyDocNo, docDate: dto.docDate, branchId: orig.branch_id, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user), originalCounter: true, preferEmployeeCounter: false });
       await client.query("UPDATE melting_documents SET status = 'closed', close_decision = 'returned' WHERE id = $1 AND company_id = $2", [originalId, user.companyId]);
       await this.audit.log(client, {
         ...this.ctx(user), branchId: orig.branch_id, entityId: returnId, action: 'return',

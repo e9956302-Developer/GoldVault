@@ -82,7 +82,8 @@ describe('Company Admin = management only (owner 14/15 Dec 2026)', () => {
   it('route gate: Owner refused operations, allowed management/reports/views', () => {
     for (const [m, path] of [
       ['GET', '/api/gold-cast'], ['POST', '/api/gold-cast'], ['GET', '/api/sales'],
-      ['GET', '/api/counters/sessions'], ['POST', '/api/openings/balance'],
+      ['GET', '/api/counters/sessions'], ['GET', '/api/counters'], ['POST', '/api/counters/ctr-1/open'],
+      ['POST', '/api/openings/balance'],
       ['GET', '/api/payroll'], ['POST', '/api/hr/attendance'], ['GET', '/api/hr/advances'],
       ['POST', '/api/crm/send'], ['GET', '/api/sharing/library'],
       ['GET', '/api/print/voucher/gold_cast/abc'], ['POST', '/api/parties'],
@@ -101,6 +102,9 @@ describe('Company Admin = management only (owner 14/15 Dec 2026)', () => {
       ['GET', '/api/gold-rates/current'], ['POST', '/api/gold-rates'],
       ['POST', '/api/hr/employees/abc/salary'], ['GET', '/api/print/templates'],
       ['GET', '/api/crm/owner-summary'], ['GET', '/api/notifications'], ['GET', '/api/modules'],
+      // Staff counter assignment is staff management (Lane D).
+      ['GET', '/api/counters/assignments'], ['GET', '/api/counters/assignment-options'],
+      ['POST', '/api/counters/ctr-1/assign'],
     ] as const) {
       expect(() => assertPanelAccess(owner, m, path)).not.toThrow();
     }

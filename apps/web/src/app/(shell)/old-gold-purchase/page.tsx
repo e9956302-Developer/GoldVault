@@ -23,6 +23,7 @@ import { NoBranchGuidance, useAssignedBranch, NO_BRANCH_MESSAGE } from '@/compon
 import { validBranchGoldRate } from '@/lib/branch-gold-rate';
 import { numericFieldErrors } from '@/lib/numeric';
 import { usePartyBalance } from '@/components/use-party-balance';
+import { PartyBalancePanel } from '@/components/party-balance-panel';
 import { VaultWheel, WaitState } from '@/components/vault-wheel';
 
 // Old Gold Purchase (spec section 9.1) + Return (section 5A) — OP / OPR.
@@ -329,10 +330,12 @@ export default function OldGoldPurchasePage() {
   const shownDocs = showDeleted ? deletedDocs : docs;
   const docsPager = useRecordPager(shownDocs ?? []);
   const selectedParty = fPartyId ? partyById.get(fPartyId) : undefined;
-  const partyBalance = usePartyBalance(fPartyId);
+  const partyBalance = usePartyBalance(fPartyId, fSessionId);
 
+  // Session picker (Lane D): a plain employee sees only their
+  // assigned counter's session (i_may_open); a Manager sees all.
   const openSessionsFor = useCallback((branchId: string) =>
-    counters.filter((c) => c.branch_id === branchId && c.open_session_id), [counters]);
+    counters.filter((c) => c.branch_id === branchId && c.open_session_id && c.i_may_open), [counters]);
   const effectiveBranchId = editingId ? (editBranchId || branchId) : branchId;
   const effectiveSessions = effectiveBranchId ? openSessionsFor(effectiveBranchId) : [];
 
@@ -1060,10 +1063,7 @@ export default function OldGoldPurchasePage() {
           <div className="gv-gc-right">
             <div className="gv-gc-settle" style={{ padding: '0.75rem 1rem', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(9rem, 100%), 1fr))', gap: '0 0.75rem' }}>
               {(() => { const bv = balanceView ?? { curGold: 0, curAmount: 0, updGold: 0, updAmount: 0 }; return (
-                <div className="gv-gc-balcompact" aria-live="polite">
-                  <div><strong>Balance</strong><span style={{ color: balanceColor(bv.curGold) }}>{fmtGold(bv.curGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(bv.curAmount) }}>{fmtRs(bv.curAmount)} PKR</span></div>
-                  <div><strong>Expected</strong><span style={{ color: balanceColor(bv.updGold) }}>{fmtGold(bv.updGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(bv.updAmount) }}>{fmtRs(bv.updAmount)} PKR</span></div>
-                </div>
+                <PartyBalancePanel balance={partyBalance} curGold={bv.curGold} curAmount={bv.curAmount} updGold={bv.updGold} updAmount={bv.updAmount} />
               ); })()}
               <div className="gv-field" style={{ marginBottom: '0.5rem' }}>
                 <label>Payable (Rs)</label>

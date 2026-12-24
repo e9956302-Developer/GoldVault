@@ -6,6 +6,7 @@ import { AuthedUser } from '../auth/auth.types';
 
 class CreateTagDto {
   @IsString() branchId: string;
+  @IsOptional() @IsString() counterId?: string;
   @IsString() productId: string;
   @IsOptional() @IsString() tagNo?: string;
   @IsNumberString() grossWeight: string;
@@ -16,6 +17,8 @@ class CreateTagDto {
 }
 class UpdateTagDto {
   @IsOptional() @IsString() branchId?: string;
+  // Same counter only — a counter move is an approved stock transfer.
+  @IsOptional() @IsString() counterId?: string;
   @IsOptional() @IsString() productId?: string;
   @IsOptional() @IsString() tagNo?: string;
   @IsOptional() @IsNumberString() grossWeight?: string;

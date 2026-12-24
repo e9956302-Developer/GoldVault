@@ -11,6 +11,7 @@ import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
 import { resolveAccountBranch } from '../auth/branch-resolution';
 import { assertReferencesLive, lineReferences, ref, refs } from '../posting/deleted-reference.guard';
+import { mayUseAnyCounter } from '../counters/counter-binding';
 
 /**
  * Gold Conversion (CV) + Stock Conversion (SC), spec section 5, with their
@@ -122,7 +123,7 @@ export class ConversionsService {
         companyId: user.companyId, branchId: doc.branch_id, branchCode,
         docType: 'CV', year: new Date(doc.doc_date).getFullYear(),
       });
-      await this.posting.applyPartyDelta(client, user.companyId, doc.party_id, deltas.dGold, deltas.dAmount, { entityTable: 'conversion_documents', entityId: id, documentNo: numbers.companyDocNo, docDate: doc.doc_date });
+      await this.posting.applyPartyDelta(client, user.companyId, doc.party_id, deltas.dGold, deltas.dAmount, { entityTable: 'conversion_documents', entityId: id, documentNo: numbers.companyDocNo, docDate: doc.doc_date, branchId: doc.branch_id, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user) });
       await client.query(
         `UPDATE conversion_documents SET status = 'posted', company_doc_no = $1, branch_serial_no = $2,
                 old_gold_balance = $3, old_amount_balance = $4, new_gold_balance = $5, new_amount_balance = $6,
@@ -170,7 +171,7 @@ export class ConversionsService {
          numbers.companyDocNo, numbers.branchSerialNo, user.employeeId],
       );
       const returnId: string = ret.rows[0].id;
-      await this.posting.applyPartyDelta(client, user.companyId, orig.party_id, dGold, dAmount, { entityTable: 'conversion_documents', entityId: returnId, documentNo: numbers.companyDocNo, docDate: dto.docDate });
+      await this.posting.applyPartyDelta(client, user.companyId, orig.party_id, dGold, dAmount, { entityTable: 'conversion_documents', entityId: returnId, documentNo: numbers.companyDocNo, docDate: dto.docDate, branchId: orig.branch_id, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user), originalCounter: true, preferEmployeeCounter: false });
       await this.audit.log(client, {
         companyId: user.companyId, employeeId: user.employeeId, sessionId: user.sessionId, deviceId: user.deviceId,
         entityTable: 'conversion_documents', branchId: orig.branch_id, entityId: returnId, action: 'return',
@@ -285,7 +286,7 @@ export class ConversionsService {
         docType: 'SC', year: new Date(doc.doc_date).getFullYear(),
       });
       for (const m of movements) {
-        await this.posting.applyStockDelta(client, user.companyId, doc.branch_id, m.productId, m.dQty, m.dWeight);
+        await this.posting.applyStockDelta(client, user.companyId, doc.branch_id, m.productId, m.dQty, m.dWeight, { employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user) });
       }
       await client.query(
         `UPDATE stock_conversion_documents SET status = 'posted', company_doc_no = $1, branch_serial_no = $2 WHERE id = $3 AND company_id = $4`,
@@ -339,7 +340,7 @@ export class ConversionsService {
       }
       for (const m of movements) {
         await this.posting.applyStockDelta(client, user.companyId, orig.branch_id, m.productId,
-          dNeg(m.dQty, GOLD_SCALE), dNeg(m.dWeight, GOLD_SCALE));
+          dNeg(m.dQty, GOLD_SCALE), dNeg(m.dWeight, GOLD_SCALE), { employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user), originalCounter: true, preferEmployeeCounter: false });
       }
       await this.audit.log(client, {
         companyId: user.companyId, employeeId: user.employeeId, sessionId: user.sessionId, deviceId: user.deviceId,

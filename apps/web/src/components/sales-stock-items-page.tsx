@@ -23,6 +23,7 @@ import { NumericInput } from '@/components/numeric-input';
 import { SearchSelect } from '@/components/search-select';
 import { numericFieldErrors } from '@/lib/numeric';
 import { usePartyBalance } from '@/components/use-party-balance';
+import { PartyBalancePanel } from '@/components/party-balance-panel';
 import { VaultWheel, WaitState } from '@/components/vault-wheel';
 
 // Sales (spec section 9.2) + Return (section 5A) — SL / SLR, over
@@ -55,6 +56,8 @@ interface CounterRow { id: string; branch_id: string; name: string; open_session
 interface StockItem {
   id: string;
   branch_id: string;
+  counter_id?: string | null;
+  counter_name?: string | null;
   product_id: string;
   product_name: string;
   tag_no: string;
@@ -237,6 +240,7 @@ export default function SalesStockItemsPage({ mode }: { mode: 'sales' | 'stock-i
   const [itemDeletingId, setItemDeletingId] = useState<string | null>(null);
   const [itemDeleteReason, setItemDeleteReason] = useState('');
   const [itemStatusFilter, setItemStatusFilter] = useState('');
+  const [itemCounterFilter, setItemCounterFilter] = useState('');
   const [showDeletedItems, setShowDeletedItems] = useState(false);
   const [itemTab, setItemTab] = useState<RecordTabKey>('existing');
   // Edit reuses the create form (same fields the PATCH accepts);
@@ -413,16 +417,19 @@ export default function SalesStockItemsPage({ mode }: { mode: 'sales' | 'stock-i
 
   const partyById = useMemo(() => new Map(parties.map((p) => [p.id, p])), [parties]);
   const branchById = useMemo(() => new Map(branches.map((b) => [b.id, b])), [branches]);
-  const itemText = (i: StockItem) => [i.tag_no, i.product_name, branchById.get(i.branch_id)?.name ?? '', i.status, i.gross_weight, i.net_weight, i.purity, i.labour, i.stone_charges].join(' ');
-  const shownItems = showDeletedItems ? deletedItems : items;
+  const itemText = (i: StockItem) => [i.tag_no, i.product_name, branchById.get(i.branch_id)?.name ?? '', i.counter_name ?? '', i.status, i.gross_weight, i.net_weight, i.purity, i.labour, i.stone_charges].join(' ');
+  const shownItems = (showDeletedItems ? deletedItems : items)
+    ?.filter((i) => !itemCounterFilter || (itemCounterFilter === 'unassigned' ? !i.counter_id : i.counter_id === itemCounterFilter)) ?? null;
   const itemsPager = useRecordPager(shownItems ?? [], itemText);
   const shownDocs = showDeleted ? deletedDocs : docs;
   const docsPager = useRecordPager(shownDocs ?? []);
   const selectedParty = fPartyId ? partyById.get(fPartyId) : undefined;
-  const partyBalance = usePartyBalance(fPartyId);
+  const partyBalance = usePartyBalance(fPartyId, fSessionId);
 
+  // Session picker (Lane D): a plain employee sees only their
+  // assigned counter's session (i_may_open); a Manager sees all.
   const openSessionsFor = useCallback((branchId: string) =>
-    counters.filter((c) => c.branch_id === branchId && c.open_session_id), [counters]);
+    counters.filter((c) => c.branch_id === branchId && c.open_session_id && c.i_may_open), [counters]);
   const effectiveBranchId = editingId ? editBranchId : fBranchId;
   const effectiveSessions = openSessionsFor(effectiveBranchId);
 
@@ -1019,6 +1026,15 @@ export default function SalesStockItemsPage({ mode }: { mode: 'sales' | 'stock-i
             <option value="sold">Sold</option>
           </select>
         )}
+        {!showDeletedItems && (
+          <select value={itemCounterFilter} onChange={(e) => setItemCounterFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }} aria-label="Counter filter">
+            <option value="">All counters</option>
+            {counters.filter((c) => c.branch_id === effectiveBranchId).map((c) => (
+              <option key={c.id} value={c.id}>{c.name}</option>
+            ))}
+            <option value="unassigned">Unassigned</option>
+          </select>
+        )}
         <ShowDeletedToggle
           showDeleted={showDeletedItems}
           noun="tags"
@@ -1043,12 +1059,14 @@ export default function SalesStockItemsPage({ mode }: { mode: 'sales' | 'stock-i
               criteria={[
                 itemsPager.query.trim() && `Search: "${itemsPager.query.trim()}"`,
                 !showDeletedItems && itemStatusFilter && `Status: ${itemStatusFilter === 'sold' ? 'Sold' : 'In stock'}`,
+                !showDeletedItems && itemCounterFilter && `Counter: ${itemCounterFilter === 'unassigned' ? 'Unassigned' : counters.find((c) => c.id === itemCounterFilter)?.name ?? ''}`,
                 showDeletedItems && 'Deleted records',
               ].filter(Boolean).join(' · ') || undefined}
               columns={[
                 { header: 'Tag', value: (i) => i.tag_no, width: 18 },
                 { header: 'Product', value: (i) => i.product_name, width: 28 },
                 { header: 'Branch', value: (i) => branchById.get(i.branch_id)?.name ?? null, width: 22 },
+                { header: 'Counter', value: (i) => i.counter_name ?? 'Unassigned', width: 20 },
                 { header: 'Status', value: (i) => showDeletedItems ? 'Deleted' : i.status === 'sold' ? 'Sold' : 'In stock', width: 13 },
                 { header: 'Net (g)', value: (i) => i.net_weight, kind: 'gold', total: true, width: 15 },
                 { header: 'Labour (Rs)', value: (i) => i.labour, kind: 'money', total: true, width: 16 },
@@ -1058,7 +1076,7 @@ export default function SalesStockItemsPage({ mode }: { mode: 'sales' | 'stock-i
           <div className="gv-table-wrap">
             <table className="gv-table" style={{ width: '100%' }}>
               <thead>
-                <tr><th>Tag</th><th>Branch</th><th>Status</th><th className="gv-num">Net (g)</th><th className="gv-num">Labour (Rs)</th><th>Action</th></tr>
+                <tr><th>Tag</th><th>Branch</th><th>Counter</th><th>Status</th><th className="gv-num">Net (g)</th><th className="gv-num">Labour (Rs)</th><th>Action</th></tr>
               </thead>
               <tbody>
                 {itemsPager.pageRows.map((i) => (
@@ -1070,6 +1088,7 @@ export default function SalesStockItemsPage({ mode }: { mode: 'sales' | 'stock-i
                         <span className="gv-muted">{i.product_name}</span>
                       </td>
                       <td>{branchById.get(i.branch_id)?.name ?? '—'}</td>
+                      <td>{i.counter_name ?? 'Unassigned'}</td>
                       <td>
                         {showDeletedItems
                           ? <DeletedBadge />
@@ -1118,6 +1137,7 @@ export default function SalesStockItemsPage({ mode }: { mode: 'sales' | 'stock-i
                         <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
                           <span><span className="gv-muted">Product: </span>{detailsItem.product_name}</span>
                           <span><span className="gv-muted">Branch: </span>{branchById.get(detailsItem.branch_id)?.name ?? '—'}</span>
+                          <span><span className="gv-muted">Counter: </span>{detailsItem.counter_name ?? 'Unassigned'}</span>
                           <span><span className="gv-muted">Gross: </span>{fmtGold(detailsItem.gross_weight)} g</span>
                           <span><span className="gv-muted">Net: </span>{fmtGold(detailsItem.net_weight)} g</span>
                           <span><span className="gv-muted">Purity: </span>{fmtGold4(detailsItem.purity)} /96</span>
@@ -1213,10 +1233,7 @@ export default function SalesStockItemsPage({ mode }: { mode: 'sales' | 'stock-i
             </div>
           </div>
 
-          <div className="gv-gc-balcompact" aria-live="polite">
-            <div><strong>Balance</strong><span style={{ color: balanceColor(balanceView.curGold) }}>{fmtGold(balanceView.curGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(balanceView.curAmount) }}>{fmtRs(balanceView.curAmount)} PKR</span></div>
-            <div><strong>Expected</strong><span style={{ color: balanceColor(balanceView.updGold) }}>{fmtGold(balanceView.updGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(balanceView.updAmount) }}>{fmtRs(balanceView.updAmount)} PKR</span></div>
-          </div>
+          <PartyBalancePanel balance={partyBalance} curGold={balanceView.curGold} curAmount={balanceView.curAmount} updGold={balanceView.updGold} updAmount={balanceView.updAmount} />
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field gv-gc-paid-row">

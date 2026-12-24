@@ -9,6 +9,7 @@ import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
 import { resolveAccountBranch } from '../auth/branch-resolution';
 import { assertCounterSessionLive, assertReferencesLive, ref, refs } from '../posting/deleted-reference.guard';
+import { assertOwnCounterSession, mayUseAnyCounter } from '../counters/counter-binding';
 import { vDocDate, vNonNeg } from '../common/validate';
 import { NotificationsService, NotificationRow } from '../notifications/notifications.service';
 
@@ -65,6 +66,7 @@ export class RepairsService {
 
   private async assertCounterSessionOwned(client: any, user: AuthedUser, sessionId?: string | null) {
     await assertCounterSessionLive(client, user.companyId, sessionId);
+    await assertOwnCounterSession(client, user, sessionId);
     if (!sessionId) return;
     const res = await client.query(
       'SELECT id FROM counter_sessions WHERE id::text = $1 AND company_id = $2',
@@ -181,10 +183,10 @@ export class RepairsService {
       await assertCounterSessionLive(client, user.companyId, dto.counterSessionId);
       await this.assertCounterSessionOwned(client, user, dto.counterSessionId);
       const deltas = repairDeltas(dto.finalCharges, dto.paidAmount ?? '0', doc.gross_weight_intake, dto.deliveryWeight);
-      await this.posting.applyPartyDelta(client, user.companyId, doc.party_id, '0', deltas.dAmount, { entityTable: 'repair_documents', entityId: id, documentNo: doc.company_doc_no, docDate: doc.doc_date });
+      await this.posting.applyPartyDelta(client, user.companyId, doc.party_id, '0', deltas.dAmount, { entityTable: 'repair_documents', entityId: id, documentNo: doc.company_doc_no, docDate: doc.doc_date, branchId: doc.branch_id, counterSessionId: dto.counterSessionId ?? doc.counter_session_id ?? null, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user) });
       if (dto.counterSessionId && Number(dto.paidAmount ?? '0') !== 0) {
         await this.posting.applyCounterMovement(client, {
-          companyId: user.companyId, sessionId: dto.counterSessionId, entityTable: 'repair_documents',
+          companyId: user.companyId, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user), sessionId: dto.counterSessionId, entityTable: 'repair_documents',
           entityId: id, documentNo: doc.company_doc_no, dGold: '0', dAmount: dto.paidAmount,
         });
       }
@@ -238,10 +240,10 @@ export class RepairsService {
       );
       const returnId: string = ret.rows[0].id;
       if (wasDelivered) {
-        await this.posting.applyPartyDelta(client, user.companyId, orig.party_id, '0', dAmount, { entityTable: 'repair_documents', entityId: returnId, documentNo: numbers.companyDocNo, docDate: dto.docDate });
+        await this.posting.applyPartyDelta(client, user.companyId, orig.party_id, '0', dAmount, { entityTable: 'repair_documents', entityId: returnId, documentNo: numbers.companyDocNo, docDate: dto.docDate, branchId: orig.branch_id, counterSessionId: orig.counter_session_id ?? null, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user), originalCounter: true, preferEmployeeCounter: false });
         if (dto.counterSessionId && Number(orig.paid_amount) !== 0) {
           await this.posting.applyCounterMovement(client, {
-            companyId: user.companyId, sessionId: dto.counterSessionId, entityTable: 'repair_documents',
+            companyId: user.companyId, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user), sessionId: dto.counterSessionId, entityTable: 'repair_documents',
             entityId: returnId, documentNo: numbers.companyDocNo, dGold: '0', dAmount: dNeg(orig.paid_amount, MONEY_SCALE),
           });
         }

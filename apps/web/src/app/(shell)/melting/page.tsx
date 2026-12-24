@@ -21,6 +21,7 @@ import { SearchSelect } from '@/components/search-select';
 import { numericFieldErrors } from '@/lib/numeric';
 import { VaultWheel, WaitState } from '@/components/vault-wheel';
 import { usePartyBalance } from '@/components/use-party-balance';
+import { PartyBalancePanel } from '@/components/party-balance-panel';
 
 // Melting & Refining (spec section 9.6) + Return (section 5A) — ML / MLR.
 // The workshop pattern applied to a refiner party: issuing a job takes the
@@ -761,11 +762,8 @@ export default function MeltingPage() {
           </div>
 
           {(() => { const bv = balanceView ?? { curGold: 0, curAmount: 0, updGold: 0, updAmount: 0 }; return (
-            <div className="gv-gc-balcompact" aria-live="polite">
-              <div><strong>Balance</strong><span style={{ color: balanceColor(bv.curGold) }}>{fmtGold(bv.curGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(bv.curAmount) }}>{fmtRs(bv.curAmount)} PKR</span></div>
-              <div><strong>Expected</strong><span style={{ color: balanceColor(bv.updGold) }}>{fmtGold(bv.updGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(bv.updAmount) }}>{fmtRs(bv.updAmount)} PKR</span></div>
-            </div>
-          ); })()}
+                <PartyBalancePanel balance={partyBalance} curGold={bv.curGold} curAmount={bv.curAmount} updGold={bv.updGold} updAmount={bv.updAmount} />
+              ); })()}
 
           <h4 style={{ marginBottom: '0.5rem' }}>Material issued</h4>
           <div style={{ overflowX: 'auto' }}>

@@ -20,10 +20,21 @@ export { NO_BRANCH_MESSAGE };
 export interface Branch { id: string; name: string; code: string; is_opened: boolean }
 export interface PartyOpt { id: string; name: string; mobile: string | null }
 
+export interface CounterBalanceRow {
+  counter_id: string | null; counter_name: string | null;
+  branch_id: string | null; branch_name: string | null;
+  gold_balance: string; amount_balance: string;
+}
+export interface ReportCounter {
+  id: string; branch_id: string; name: string; branch_name: string;
+}
 export interface BalanceRow {
   id: string; name: string; mobile: string | null;
   is_customer: boolean; is_vendor: boolean; is_refiner: boolean; is_bullion_dealer: boolean;
   gold_balance: string; amount_balance: string;
+  counters?: CounterBalanceRow[];
+  counter_gold_balance?: string | null;
+  counter_amount_balance?: string | null;
 }
 export interface LedgerEntry {
   id: string; entity_table: string; entity_id: string; document_no: string | null;
@@ -37,7 +48,12 @@ export interface LedgerResult {
 }
 export interface StockResult {
   branchId: string;
-  stock: { product_id: string; product_name: string; qty: string; weight: string }[];
+  counterId?: string | null;
+  stock: {
+    product_id: string; product_name: string; qty: string; weight: string;
+    branch_qty?: string; branch_weight?: string;
+    counter_breakdown?: { counter_id: string | null; counter_name: string | null; qty: string; weight: string }[];
+  }[];
   inTransit: { product_id: string; product_name: string; qty: string; weight: string }[];
 }
 export interface CashResult {

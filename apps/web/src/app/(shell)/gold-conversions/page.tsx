@@ -20,6 +20,7 @@ import { NumericInput } from '@/components/numeric-input';
 import { SearchSelect } from '@/components/search-select';
 import { numericFieldErrors } from '@/lib/numeric';
 import { usePartyBalance } from '@/components/use-party-balance';
+import { PartyBalancePanel } from '@/components/party-balance-panel';
 import { VaultWheel, WaitState } from '@/components/vault-wheel';
 
 // Gold Conversion (CV / CVR) — spec section 5, decision 21's standalone
@@ -509,10 +510,7 @@ export default function GoldConversionsPage() {
             const updGold = curGold + (preview && selectedParty && partyBalance ? preview.dGold : 0);
             const updAmount = curAmount + (preview && selectedParty && partyBalance ? preview.dAmount : 0);
             return (
-              <div className="gv-gc-balcompact" aria-live="polite">
-                <div><strong>Balance</strong><span style={{ color: balanceColor(curGold) }}>{fmtGold(curGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(curAmount) }}>{fmtRs(curAmount)} PKR</span></div>
-                <div><strong>Expected</strong><span style={{ color: balanceColor(updGold) }}>{fmtGold(updGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(updAmount) }}>{fmtRs(updAmount)} PKR</span></div>
-              </div>
+              <PartyBalancePanel balance={partyBalance} curGold={curGold} curAmount={curAmount} updGold={updGold} updAmount={updAmount} />
             );
           })()}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>

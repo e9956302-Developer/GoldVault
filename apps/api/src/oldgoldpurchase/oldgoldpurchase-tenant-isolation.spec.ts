@@ -156,7 +156,10 @@ describe('old gold purchase tenant isolation', () => {
     expect(scrapCall.sql).toContain('company_id = $1');
     expect(scrapCall.params).toEqual(['co-1']);
     expect(posting.applyStockDelta).toHaveBeenCalledWith(
-      expect.anything(), 'co-1', 'br-1', 'scrap-1', '1', '10.000');
+      expect.anything(), 'co-1', 'br-1', 'scrap-1', '1', '10.000',
+      // Counter-wise stock (0079): purchase lands on the document
+      // session's / poster's own counter.
+      expect.objectContaining({ employeeId: 'emp-1' }));
     for (const call of db.calls.filter((c) => c.sql.startsWith('UPDATE'))) {
       expect(call.sql).toContain('company_id');
       expect(call.params).toContain('co-1');
@@ -204,6 +207,8 @@ describe('old gold purchase tenant isolation', () => {
     expect(existing.sql).toContain('company_id = $2');
     expect(existing.params).toEqual(['op-1', 'co-1']);
     expect(posting.applyStockDelta).toHaveBeenCalledWith(
-      expect.anything(), 'co-1', 'br-1', 'scrap-1', '-1', expect.anything());
+      expect.anything(), 'co-1', 'br-1', 'scrap-1', '-1', expect.anything(),
+      // Return hits the original counter (0079).
+      expect.objectContaining({ originalCounter: true, preferEmployeeCounter: false }));
   });
 });

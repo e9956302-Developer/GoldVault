@@ -5,7 +5,7 @@ import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { SummaryStrip } from '@/components/summary-strip';
 import { SearchSelect } from '@/components/search-select';
 import {
-  type StockResult, filterGrid, fmtGold, fmtQty,
+  type StockResult, type ReportCounter, filterGrid, fmtGold, fmtQty,
   useBranches,
   useReportMessages, ReportMessages, useReportGrant, ReportGate, useReportShortcuts,
 } from '../shared';
@@ -26,12 +26,26 @@ export default function StockReportPage() {
   const [stock, setStock] = useState<StockResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [branchInvalid, setBranchInvalid] = useState(false);
+  // Counter filter (Lane D): qty/weight switch to the selected
+  // counter; branch total + breakdown stay visible/exported.
+  const [counters, setCounters] = useState<ReportCounter[]>([]);
+  const [counterId, setCounterId] = useState('');
+  const [counterInvalid, setCounterInvalid] = useState(false);
+  useEffect(() => {
+    if (!granted || !branchId) return;
+    api<ReportCounter[]>(`/reports/counters?branchId=${encodeURIComponent(branchId)}`)
+      .then(setCounters).catch(() => setCounters([]));
+  }, [granted, branchId]);
+  const breakdownText = (r: StockResult['stock'][number]) => (r.counter_breakdown ?? [])
+    .filter((c) => Number(c.qty) !== 0 || Number(c.weight) !== 0)
+    .map((c) => `${c.counter_name ?? 'Unassigned'}: ${fmtQty(c.qty)} / ${fmtGold(c.weight)} g`)
+    .join(' · ');
   const autoLoaded = useRef(false);
 
-  const load = useCallback(async (id: string) => {
+  const load = useCallback(async (id: string, cId = '') => {
     if (!id) { fail(new Error(NO_BRANCH_MESSAGE)); return; }
     setBusy(true);
-    try { setStock(await api<StockResult>(`/reports/stock?branchId=${id}`)); }
+    try { setStock(await api<StockResult>(`/reports/stock?branchId=${id}${cId ? `&counterId=${encodeURIComponent(cId)}` : ''}`)); }
     catch (err: any) { fail(err); }
     finally { setBusy(false); }
   }, [fail]);
@@ -50,11 +64,12 @@ export default function StockReportPage() {
   const transitQty = transit.reduce((a, r) => a + Number(r.qty), 0);
   const transitWeight = transit.reduce((a, r) => a + Number(r.weight), 0);
 
-  const pager = useRecordPager(rows, (r) => r.product_name);
+  const pager = useRecordPager(rows, (r) => `${r.product_name} ${breakdownText(r)}`);
   const transitPager = useRecordPager(transit, (r) => r.product_name);
   const loadedBranch = branches.find((b) => b.id === stock?.branchId);
   const criteria = [
     loadedBranch ? `Branch: ${loadedBranch.code ? `${loadedBranch.code} - ${loadedBranch.name}` : loadedBranch.name}` : '',
+    stock?.counterId ? `Counter: ${counters.find((c) => c.id === stock.counterId)?.name ?? ''}` : 'All counters (branch total)',
     pager.query.trim() ? `Search: "${pager.query.trim()}"` : '',
   ].filter(Boolean).join(' \u00b7 ') || undefined;
   const transitCriteria = [
@@ -65,6 +80,7 @@ export default function StockReportPage() {
     { header: 'Product', value: (r: StockResult['stock'][number]) => r.product_name },
     { header: 'Qty', value: (r: StockResult['stock'][number]) => r.qty, kind: 'decimal' as const, total: true },
     { header: 'Weight (g)', value: (r: StockResult['stock'][number]) => r.weight, kind: 'gold' as const, total: true },
+    { header: 'Counter breakdown', value: (r: StockResult['stock'][number]) => breakdownText(r) || null, width: 44 },
   ];
 
   useReportShortcuts({ hasSearch: rows.length > 0 || transit.length > 0 });
@@ -93,13 +109,25 @@ export default function StockReportPage() {
                 emptyText="No branch found"
                 value={branchId}
                 options={branches.map((b) => ({ id: b.id, label: b.code ? `${b.code} - ${b.name}` : b.name, searchText: `${b.code ?? ''} ${b.name}` }))}
-                onChange={setBranchId}
+                onChange={(id) => { setBranchId(id); setCounterId(''); }}
                 onInvalidChange={setBranchInvalid}
               />
             </div>
           )}
+          <div className="gv-field">
+            <label>Counter</label>
+            <SearchSelect
+              ariaLabel="Counter"
+              placeholder="All counters (branch total)"
+              emptyText="No counter in this branch"
+              value={counterId}
+              options={counters.map((c) => ({ id: c.id, label: c.name, searchText: c.name }))}
+              onChange={setCounterId}
+              onInvalidChange={setCounterInvalid}
+            />
+          </div>
           <div>
-            <button type="button" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={() => { if (branchInvalid) { fail(new Error('Select a branch from the list.')); return; } void load(branchId); }}>
+            <button type="button" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={() => { if (branchInvalid) { fail(new Error('Select a branch from the list.')); return; } if (counterInvalid) { fail(new Error('Select a counter from the list.')); return; } void load(branchId, counterId); }}>
               {busy ? <><VaultWheel size="sm" /> Loading…</> : 'Show stock'}
             </button>
           </div>
@@ -121,10 +149,10 @@ export default function StockReportPage() {
             </div>
             <div className="gv-table-wrap">
               <table className="gv-table" style={{ width: '100%' }}>
-                <thead><tr><th>Product</th><th className="gv-num">Qty</th><th className="gv-num">Weight (g)</th></tr></thead>
+                <thead><tr><th>Product</th><th className="gv-num">{stock?.counterId ? 'Counter qty' : 'Qty'}</th><th className="gv-num">{stock?.counterId ? 'Counter weight (g)' : 'Weight (g)'}</th></tr></thead>
                 <tbody>
                   {pager.pageRows.map((r) => (
-                    <tr key={r.product_id}><td>{r.product_name}</td><td className="gv-num">{fmtQty(r.qty)}</td><td className="gv-num">{fmtGold(r.weight)}</td></tr>
+                    <tr key={r.product_id}><td>{r.product_name}{breakdownText(r) && <div className="gv-muted" style={{ fontSize: '0.82rem' }}>{breakdownText(r)}</div>}</td><td className="gv-num">{fmtQty(r.qty)}{stock?.counterId && r.branch_qty !== undefined ? <div className="gv-muted" style={{ fontSize: '0.82rem' }}>Branch {fmtQty(r.branch_qty)}</div> : null}</td><td className="gv-num">{fmtGold(r.weight)}{stock?.counterId && r.branch_weight !== undefined ? <div className="gv-muted" style={{ fontSize: '0.82rem' }}>Branch {fmtGold(r.branch_weight)}</div> : null}</td></tr>
                   ))}
                   <tr>
                     <td><strong>Total</strong></td>

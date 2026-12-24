@@ -40,6 +40,7 @@ interface Product {
   delete_reason?: string | null;
   stock_qty: string;
   stock_weight: string;
+  counter_breakdown?: { branch_id: string; branch_name: string; counter_id: string | null; counter_name: string | null; qty: string; weight: string }[];
 }
 interface ProductSummary { products: number; categories: number; stock_qty: string | number; stock_weight: string | number; tagged_in_stock: number }
 interface Category { id: string; name: string; code?: string | null; product_count: number; delete_reason?: string | null }
@@ -47,6 +48,11 @@ const categoryLabel = (c: { code?: string | null; name: string }) => (c.code ? `
 
 const EMPTY = { name: '', sku: '', waste: '', impurity: '', div_factor: '96', mul_factor: '', per_gram_lab: '', is_scrap: false, category_id: '' };
 const skuOf = (p: { sku?: string | null; sku_no?: number | string | null }) => p.sku ?? (p.sku_no != null ? String(p.sku_no) : null);
+const counterBreakdownText = (p: Product) =>
+  (p.counter_breakdown ?? [])
+    .filter((c) => Number(c.qty) !== 0 || Number(c.weight) !== 0)
+    .map((c) => `${c.counter_name ?? 'Unassigned'} (${c.branch_name}): ${Number(c.qty).toLocaleString('en-PK', { maximumFractionDigits: 3 })} qty / ${Number(c.weight).toLocaleString('en-PK', { minimumFractionDigits: 3, maximumFractionDigits: 3 })} g`)
+    .join(' · ');
 const NUMS = ['waste', 'impurity', 'div_factor', 'mul_factor', 'per_gram_lab'] as const;
 
 // Products — the product master and the calculation factors the
@@ -114,7 +120,7 @@ export default function ProductsPage() {
   const pager = useRecordPager(rows ?? [], (p) => [
     p.name, skuOf(p) ?? '', p.category_name ?? '', categories.find((c) => c.id === p.category_id)?.code ?? '',
     p.waste ?? '', p.impurity ?? '', p.per_gram_lab ?? '',
-    p.stock_qty, p.stock_weight, p.is_scrap ? 'scrap' : '',
+    p.stock_qty, p.stock_weight, p.is_scrap ? 'scrap' : '', counterBreakdownText(p),
   ].join(' '));
 
   async function restore(id: string) {
@@ -409,6 +415,7 @@ export default function ProductsPage() {
             { header: 'Labour /g (Rs)', value: (p) => (p.per_gram_lab == null ? null : Number(p.per_gram_lab)), kind: 'money' },
             { header: 'Stock qty', value: (p) => Number(p.stock_qty), kind: 'decimal', total: true },
             { header: 'Stock weight (g)', value: (p) => Number(p.stock_weight), kind: 'gold', total: true },
+            { header: 'Counter breakdown', value: (p) => counterBreakdownText(p) || null, width: 44 },
           ]}
         />
         </div>
@@ -430,6 +437,11 @@ export default function ProductsPage() {
                 <td className="gv-num">
                   {num(p.stock_qty, 3)}
                   <div className="gv-muted" style={{ fontSize: '0.82rem' }}>{num(p.stock_weight, 3)} g</div>
+                  {(p.counter_breakdown ?? []).filter((c) => Number(c.qty) !== 0 || Number(c.weight) !== 0).map((c, i) => (
+                    <div key={i} className="gv-muted" style={{ fontSize: '0.82rem', whiteSpace: 'normal' }}>
+                      {c.counter_name ?? 'Unassigned'}: {num(c.qty, 3)} / {num(c.weight, 3)} g
+                    </div>
+                  ))}
                 </td>
                 <td style={{ whiteSpace: 'nowrap' }}>
                   {deletingId === p.id ? (
@@ -480,6 +492,9 @@ export default function ProductsPage() {
             <span><span className="gv-muted">Multiplication factor: </span>{num(detailsProd.mul_factor)}</span>
             <span><span className="gv-muted">Labour /g: </span>{num(detailsProd.per_gram_lab)}</span>
             <span><span className="gv-muted">Stock: </span>{num(detailsProd.stock_qty, 3)} qty / {num(detailsProd.stock_weight, 3)} g</span>
+            {counterBreakdownText(detailsProd) && (
+              <span><span className="gv-muted">By counter: </span>{counterBreakdownText(detailsProd)}</span>
+            )}
             {showDeleted && detailsProd.delete_reason && <span><span className="gv-muted">Delete reason: </span>{detailsProd.delete_reason}</span>}
           </div>
         </DetailsDialog>

@@ -49,6 +49,18 @@ export class CountersController {
   sessions(@CurrentUser() user: AuthedUser) {
     return this.counters.sessions(user);
   }
+  @Get('my')
+  my(@CurrentUser() user: AuthedUser) {
+    return this.counters.myCounter(user);
+  }
+  @Get('assignments')
+  assignments(@CurrentUser() user: AuthedUser) {
+    return this.counters.assignments(user);
+  }
+  @Get('assignment-options')
+  assignmentOptions(@CurrentUser() user: AuthedUser) {
+    return this.counters.assignmentOptions(user);
+  }
   @Post()
   create(@CurrentUser() user: AuthedUser, @Body() dto: CreateCounterDto) {
     return this.counters.create(user, dto);

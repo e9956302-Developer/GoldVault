@@ -10,6 +10,7 @@ import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
 import { resolveAccountBranch } from '../auth/branch-resolution';
 import { assertCounterSessionLive, assertReferencesLive, ref, refs } from '../posting/deleted-reference.guard';
+import { assertOwnCounterSession, mayUseAnyCounter } from '../counters/counter-binding';
 
 /**
  * Expenses + Gold Expense (spec section 5). Expenses are shop costs: they
@@ -55,9 +56,11 @@ export class ExpensesService {
       'SELECT id FROM expense_types WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [expenseTypeId, companyId]);
     if (!res.rows[0]) throw new BadRequestException('Expense type not found');
   }
-  private async assertCounterSessionOwned(client: any, companyId: string, sessionId?: string | null, branchId?: string) {
+  private async assertCounterSessionOwned(client: any, user: AuthedUser, sessionId?: string | null, branchId?: string) {
     if (!sessionId) return;
+    const companyId = user.companyId;
     await assertCounterSessionLive(client, companyId, sessionId);
+    await assertOwnCounterSession(client, user, sessionId);
     const res = await client.query(
       'SELECT id FROM counter_sessions WHERE id = $1 AND company_id = $2 AND ($3::uuid IS NULL OR branch_id = $3)',
       [sessionId, companyId, branchId ?? null]);
@@ -179,7 +182,7 @@ export class ExpensesService {
     return this.db.withTenant(user.companyId, async (client) => {
       await this.assertBranchOwned(client, user.companyId, dto.branchId);
       await this.assertExpenseTypeOwned(client, user.companyId, dto.expenseTypeId);
-      await this.assertCounterSessionOwned(client, user.companyId, dto.counterSessionId, dto.branchId);
+      await this.assertCounterSessionOwned(client, user, dto.counterSessionId, dto.branchId);
       let res: any;
       // Gold expense: omitted/blank rate defaults to the branch's latest
       // gold rate; a differing entered rate is an audited override.
@@ -229,7 +232,7 @@ export class ExpensesService {
       });
       if (doc.counter_session_id) {
         await this.posting.applyCounterMovement(client, {
-          companyId: user.companyId, sessionId: doc.counter_session_id, entityTable: table, entityId: id,
+          companyId: user.companyId, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user), sessionId: doc.counter_session_id, entityTable: table, entityId: id,
           documentNo: numbers.companyDocNo,
           dGold: dNeg(doc.gold_weight, GOLD_SCALE),
           dAmount: table === 'expense_documents' ? dNeg(doc.amount, MONEY_SCALE) : '0',
@@ -259,7 +262,7 @@ export class ExpensesService {
       if (existing.rows[0]) throw new BadRequestException('This document has already been returned');
       await assertReferencesLive(client, user.companyId, [ref('branch', orig.branch_id), ref('expenseType', orig.expense_type_id)]);
       await assertCounterSessionLive(client, user.companyId, dto.counterSessionId);
-      await this.assertCounterSessionOwned(client, user.companyId, dto.counterSessionId, orig.branch_id);
+      await this.assertCounterSessionOwned(client, user, dto.counterSessionId, orig.branch_id);
       const branchCode = await this.assertBranchOwned(client, user.companyId, orig.branch_id);
       const numbers = await this.numbering.allocate(client, {
         companyId: user.companyId, branchId: orig.branch_id, branchCode,
@@ -288,7 +291,7 @@ export class ExpensesService {
       const returnId: string = ret.rows[0].id;
       if (dto.counterSessionId) {
         await this.posting.applyCounterMovement(client, {
-          companyId: user.companyId, sessionId: dto.counterSessionId, entityTable: table, entityId: returnId,
+          companyId: user.companyId, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user), sessionId: dto.counterSessionId, entityTable: table, entityId: returnId,
           documentNo: numbers.companyDocNo,
           dGold: orig.gold_weight,
           dAmount: table === 'expense_documents' ? orig.amount : '0',
@@ -335,7 +338,7 @@ export class ExpensesService {
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await this.loadDraftDoc(client, user.companyId, table, returnPrefix, id);
       await this.assertExpenseTypeOwned(client, user.companyId, dto.expenseTypeId);
-      await this.assertCounterSessionOwned(client, user.companyId, dto.counterSessionId, doc.branch_id);
+      await this.assertCounterSessionOwned(client, user, dto.counterSessionId, doc.branch_id);
       // Gold expense edit: omitted/blank keeps the stored rate; a
       // provided rate differing from the branch rate is an override.
       const rate = table === 'gold_expense_documents'

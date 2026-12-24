@@ -11,6 +11,7 @@ import { AuthedUser } from '../auth/auth.types';
 import { resolveAccountBranch } from '../auth/branch-resolution';
 import { requireRight } from '../auth/rights';
 import { assertCounterSessionLive, assertReferencesLive, lineReferences, ref, refs } from '../posting/deleted-reference.guard';
+import { assertOwnCounterSession, mayUseAnyCounter } from '../counters/counter-binding';
 
 /**
  * Gold Cast (spec section 4) + Gold Cast Return (section 5A).
@@ -99,6 +100,7 @@ export class GoldCastService {
       await this.assertOwned(client, user.companyId, 'branches', branchId, 'Branch');
       await this.assertOwned(client, user.companyId, 'parties', dto.partyId, 'Party');
       if (dto.counterSessionId) await this.assertOwned(client, user.companyId, 'counter_sessions', dto.counterSessionId, 'Counter session');
+      await assertOwnCounterSession(client, user, dto.counterSessionId);
       const doc = await client.query(
         `INSERT INTO gold_cast_documents (company_id, branch_id, party_id, doc_date, gold_rate, receive_gold, receive_amount, converted_gold,
                                           counter_session_id, narration, created_by)
@@ -177,15 +179,16 @@ export class GoldCastService {
         ...refs('product', lines.map((l) => l.productId)),
       ]);
       await assertCounterSessionLive(client, user.companyId, doc.counter_session_id);
+      await assertOwnCounterSession(client, user, doc.counter_session_id);
       const deltas = goldCastDeltas(lines, { receiveGold: doc.receive_gold });
       const branch = await client.query('SELECT code FROM branches WHERE id = $1 AND company_id = $2', [doc.branch_id, user.companyId]);
       const numbers = await this.numbering.allocate(client, {
         companyId: user.companyId, branchId: doc.branch_id, branchCode: branch.rows[0].code,
         docType: 'GC', year: new Date(doc.doc_date).getFullYear(),
       });
-      await this.posting.applyPartyDelta(client, user.companyId, doc.party_id, deltas.dGold, deltas.dAmount, { entityTable: 'gold_cast_documents', entityId: id, documentNo: numbers.companyDocNo, docDate: doc.doc_date });
+      await this.posting.applyPartyDelta(client, user.companyId, doc.party_id, deltas.dGold, deltas.dAmount, { entityTable: 'gold_cast_documents', entityId: id, documentNo: numbers.companyDocNo, docDate: doc.doc_date, branchId: doc.branch_id, counterSessionId: doc.counter_session_id ?? null, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user) });
       for (const s of deltas.stock) {
-        await this.posting.applyStockDelta(client, user.companyId, doc.branch_id, s.productId, s.dQty, s.dWeight);
+        await this.posting.applyStockDelta(client, user.companyId, doc.branch_id, s.productId, s.dQty, s.dWeight, { counterSessionId: doc.counter_session_id ?? null, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user) });
         await client.query(
           `UPDATE gold_cast_lines SET posted_stock_delta = $1 WHERE document_id = $2 AND product_id = $3
             AND EXISTS (SELECT 1 FROM gold_cast_documents d WHERE d.id = gold_cast_lines.document_id AND d.company_id = $4)`,
@@ -197,7 +200,7 @@ export class GoldCastService {
         // converted portion is paper conversion, not gold in the drawer)
         // plus the full cash amount.
         await this.posting.applyCounterMovement(client, {
-          companyId: user.companyId, sessionId: doc.counter_session_id, entityTable: 'gold_cast_documents',
+          companyId: user.companyId, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user), sessionId: doc.counter_session_id, entityTable: 'gold_cast_documents',
           entityId: id, documentNo: numbers.companyDocNo,
           dGold: dSub(doc.receive_gold, doc.converted_gold ?? '0', GOLD_SCALE), dAmount: doc.receive_amount,
         });
@@ -237,6 +240,7 @@ export class GoldCastService {
         ...(await lineReferences(client, 'gold_cast_lines', originalId)),
       ]);
       await assertCounterSessionLive(client, user.companyId, dto.counterSessionId);
+      await assertOwnCounterSession(client, user, dto.counterSessionId);
       if (dto.counterSessionId) await this.assertOwned(client, user.companyId, 'counter_sessions', dto.counterSessionId, 'Counter session');
       const branch = await client.query('SELECT code FROM branches WHERE id = $1 AND company_id = $2', [orig.branch_id, user.companyId]);
       const numbers = await this.numbering.allocate(client, {
@@ -272,9 +276,9 @@ export class GoldCastService {
             l.impurity_weight, l.net_weight, stockBack,
           ],
         );
-        await this.posting.applyStockDelta(client, user.companyId, orig.branch_id, l.product_id, '0', stockBack);
+        await this.posting.applyStockDelta(client, user.companyId, orig.branch_id, l.product_id, '0', stockBack, { counterSessionId: orig.counter_session_id ?? null, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user), originalCounter: true, preferEmployeeCounter: false });
       }
-      await this.posting.applyPartyDelta(client, user.companyId, orig.party_id, dGold, dAmount, { entityTable: 'gold_cast_documents', entityId: returnId, documentNo: numbers.companyDocNo, docDate: dto.docDate });
+      await this.posting.applyPartyDelta(client, user.companyId, orig.party_id, dGold, dAmount, { entityTable: 'gold_cast_documents', entityId: returnId, documentNo: numbers.companyDocNo, docDate: dto.docDate, branchId: orig.branch_id, counterSessionId: orig.counter_session_id ?? null, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user), originalCounter: true, preferEmployeeCounter: false });
       if (dto.counterSessionId) {
         // Exact inverse of the original's counter movement. For documents
         // posted before the labour removal, the original cash leg included
@@ -288,7 +292,7 @@ export class GoldCastService {
         );
         const archivedLabour = arch.rows[0]?.receive_labour ?? '0';
         await this.posting.applyCounterMovement(client, {
-          companyId: user.companyId, sessionId: dto.counterSessionId, entityTable: 'gold_cast_documents',
+          companyId: user.companyId, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user), sessionId: dto.counterSessionId, entityTable: 'gold_cast_documents',
           entityId: returnId, documentNo: numbers.companyDocNo,
           dGold: dNeg(dSub(orig.receive_gold, orig.converted_gold ?? '0', GOLD_SCALE), GOLD_SCALE),
           dAmount: dNeg(dAdd(orig.receive_amount, archivedLabour, MONEY_SCALE), MONEY_SCALE),
@@ -377,6 +381,7 @@ export class GoldCastService {
       const convertedGold = this.resolveConvertedGold({ ...dto, goldRate: rate.rate });
       await this.assertOwned(client, user.companyId, 'parties', dto.partyId, 'Party');
       if (dto.counterSessionId) await this.assertOwned(client, user.companyId, 'counter_sessions', dto.counterSessionId, 'Counter session');
+      await assertOwnCounterSession(client, user, dto.counterSessionId);
       await client.query(
         `UPDATE gold_cast_documents SET party_id = $2, doc_date = $3, gold_rate = $4, receive_gold = $5, receive_amount = $6,
                 converted_gold = $7, counter_session_id = $8, narration = $9 WHERE id = $1 AND company_id = $10`,

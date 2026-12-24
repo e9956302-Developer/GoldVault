@@ -64,6 +64,14 @@ function makeWorld() {
     if (sql.includes('AS name FROM') && sql.includes('deleted_at IS NOT NULL')) return { rows: [], rowCount: 0 };
     if (sql.includes('AS ref_id FROM')) return { rows: [], rowCount: 0 };
     if (sql.startsWith('SELECT c.id FROM counter_sessions s JOIN cash_counters')) return { rows: [], rowCount: 0 };
+    // Own-counter gate (0077): session row scoped by company.
+    if (sql.startsWith('SELECT s.id, s.counter_id, s.branch_id')) {
+      const scope = companyScope(sql, params);
+      const rows = store.counter_sessions
+        .filter((r: any) => r.id === params[0] && (scope === null || r.company_id === scope))
+        .map((r: any) => ({ id: r.id, counter_id: 'ctr-a', branch_id: 'br-a', is_mine: true }));
+      return { rows, rowCount: rows.length };
+    }
     let m: RegExpMatchArray | null;
 
     if ((m = sql.match(/^SELECT id FROM (branches|parties|counter_sessions) WHERE id = \$1/))) {

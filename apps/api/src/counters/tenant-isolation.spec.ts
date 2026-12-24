@@ -58,7 +58,7 @@ describe('counters tenant isolation', () => {
     await service(db).sessions(owner);
     expect(db.calls[0].sql).toContain('WHERE s.company_id = $1');
     expect(db.calls[0].sql).toContain('c.company_id = s.company_id');
-    expect(db.calls[0].params).toEqual(['co-1', null]); // management: all branches
+    expect(db.calls[0].params).toEqual(['co-1', null, 'owner-1', true]); // management: all branches + own-counter flags (0077)
   });
 
   it('create refuses a branch from another company', async () => {

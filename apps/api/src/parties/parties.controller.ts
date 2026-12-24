@@ -9,6 +9,7 @@ class PartyOpeningDto {
   @IsOptional() @IsNumberString() gold?: string;
   @IsOptional() @IsNumberString() amount?: string;
   @IsOptional() @IsIn(['party_owes', 'we_owe']) direction?: 'party_owes' | 'we_owe';
+  @IsOptional() @IsUUID() counterId?: string;
 }
 
 class PartyDto {
@@ -39,7 +40,11 @@ export class PartiesController {
     return this.parties.list(user, search, Math.min(Number(limit) || 50, 10000), Number(offset) || 0, deleted === '1', picker === '1');
   }
   @Get(':id/balance')
-  balance(@CurrentUser() user: AuthedUser, @Param('id') id: string) { return this.parties.balancePreview(user, id); }
+  balance(@CurrentUser() user: AuthedUser, @Param('id') id: string,
+          @Query('counterId') counterId?: string, @Query('counterSessionId') counterSessionId?: string,
+          @Query('branchId') branchId?: string) {
+    return this.parties.balancePreview(user, id, { counterId, counterSessionId, branchId });
+  }
   @Get('summary')
   summary(@CurrentUser() user: AuthedUser) {
     return this.parties.summary(user);

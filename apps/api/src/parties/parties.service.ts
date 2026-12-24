@@ -5,6 +5,7 @@ import { AuthedUser } from '../auth/auth.types';
 import { canUsePicker, hasRight, isManagementOnlyAccount, requireRight } from '../auth/rights';
 import { vCnic, vDec, vMobile, vText } from '../common/validate';
 import { OpeningsService } from '../openings/openings.service';
+import { assertOwnCounter, assertOwnCounterSession, assignedCounter } from '../counters/counter-binding';
 import {
   PARTY_FLAGS, PartyFlag, cleanTypeIds, partyTypeNames,
   syncPartyTypesFromFlags, syncPartyTypesFromIds,
@@ -85,8 +86,25 @@ export class PartiesService {
     });
   }
 
-  /** Single selected party balance preview for transaction pages. */
-  async balancePreview(user: AuthedUser, id: string) {
+  /**
+   * Single selected party balance preview for transaction pages.
+   * Counter-wise contract (24 Dec 2026): the party master is shared,
+   * the balance is per counter. `gold_balance`/`amount_balance` stay
+   * the OVERALL balance (existing pages); `counter_gold_balance` /
+   * `counter_amount_balance` are the settlement/expected basis for
+   * the selected counter, `branch_*` the branch overall (sum of its
+   * counters), and `counters[]` the full per-counter breakdown
+   * (counter_id null = unassigned bucket). Counter selection:
+   * ?counterSessionId= or ?counterId= (own-counter gated: a plain
+   * employee may preview only their assigned counter, a Manager any
+   * counter in the branch); with neither, the employee's assigned
+   * counter is used, else counter_* are null (Manager with no
+   * counter selected yet — the form passes its session).
+   */
+  async balancePreview(
+    user: AuthedUser, id: string,
+    opts: { counterId?: string; counterSessionId?: string; branchId?: string } = {},
+  ) {
     if (!canUsePicker(user, 'parties.view')) throw new ForbiddenException('Missing right: parties.view');
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
@@ -94,7 +112,89 @@ export class PartiesService {
            FROM parties p LEFT JOIN party_balances b ON b.party_id=p.id AND b.company_id=p.company_id
           WHERE p.id=$1 AND p.company_id=$2 AND p.deleted_at IS NULL`, [id, user.companyId]);
       if (!res.rows[0]) throw new NotFoundException('Party not found');
-      return res.rows[0];
+      const overall = res.rows[0];
+
+      let counterId: string | null = null;
+      let counterName: string | null = null;
+      let branchId: string | null = opts.branchId ?? user.branchId ?? null;
+      let selectedIsMine = false;
+      if (opts.counterSessionId) {
+        const session = await assertOwnCounterSession(client, user, opts.counterSessionId);
+        if (!session) throw new NotFoundException('Counter session not found');
+        counterId = session.counter_id;
+        branchId = session.branch_id;
+        selectedIsMine = !!(session as any).is_mine;
+      } else if (opts.counterId) {
+        const counter = await assertOwnCounter(client, user, opts.counterId);
+        if (!counter) throw new NotFoundException('Counter not found');
+        counterId = counter.id;
+        counterName = counter.name;
+        branchId = counter.branch_id;
+        selectedIsMine = !!(counter as any).is_mine;
+      } else {
+        const mine = await assignedCounter(client, user.companyId, user.employeeId);
+        if (mine?.counter_id) {
+          counterId = mine.counter_id;
+          counterName = mine.name;
+          branchId = mine.branch_id;
+          selectedIsMine = true;
+        }
+      }
+
+      const breakdown = await client.query(
+        `SELECT pcb.counter_id, c.name AS counter_name, pcb.branch_id, br.name AS branch_name,
+                pcb.gold_balance, pcb.amount_balance,
+                (ec.employee_id IS NOT NULL) AS is_my_counter
+           FROM party_counter_balances pcb
+           LEFT JOIN cash_counters c ON c.id = pcb.counter_id AND c.company_id = pcb.company_id
+           LEFT JOIN branches br ON br.id = pcb.branch_id AND br.company_id = pcb.company_id
+           LEFT JOIN employee_counters ec ON ec.counter_id = pcb.counter_id AND ec.employee_id = $3
+          WHERE pcb.company_id = $1 AND pcb.party_id = $2
+          ORDER BY br.name NULLS LAST, c.name NULLS LAST`,
+        [user.companyId, id, user.employeeId],
+      );
+      const counters = (breakdown.rows ?? [])
+        .filter((r: any) => r && (r.counter_id !== undefined || r.gold_balance !== undefined))
+        .map((r: any) => ({
+          counter_id: r.counter_id ?? null,
+          counter_name: r.counter_name ?? null,
+          branch_id: r.branch_id ?? null,
+          branch_name: r.branch_name ?? null,
+          gold_balance: String(r.gold_balance ?? '0'),
+          amount_balance: String(r.amount_balance ?? '0'),
+          is_my_counter: !!r.is_my_counter,
+        }));
+      const mineRow = counterId ? counters.find((c: any) => c.counter_id === counterId) : undefined;
+      if (counterId && !counterName) counterName = mineRow?.counter_name ?? null;
+
+      let branchGold: string | null = null;
+      let branchAmount: string | null = null;
+      if (branchId) {
+        const agg = await client.query(
+          `SELECT COALESCE(SUM(gold_balance),0)::text AS gold, COALESCE(SUM(amount_balance),0)::text AS amount
+             FROM party_counter_balances
+            WHERE company_id = $1 AND party_id = $2 AND branch_id = $3`,
+          [user.companyId, id, branchId],
+        );
+        branchGold = agg.rows[0]?.gold ?? null;
+        branchAmount = agg.rows[0]?.amount ?? null;
+      }
+
+      return {
+        ...overall,
+        overall_gold_balance: overall.gold_balance,
+        overall_amount_balance: overall.amount_balance,
+        branch_id: branchId,
+        branch_gold_balance: branchGold,
+        branch_amount_balance: branchAmount,
+        counter_id: counterId,
+        counter_name: counterName,
+        counter_session_id: opts.counterSessionId ?? null,
+        is_my_counter: selectedIsMine,
+        counter_gold_balance: counterId ? (mineRow?.gold_balance ?? '0') : null,
+        counter_amount_balance: counterId ? (mineRow?.amount_balance ?? '0') : null,
+        counters,
+      };
     });
   }
 
@@ -142,7 +242,7 @@ export class PartiesService {
     // REQ-150: optional opening balance entered on the party form itself.
     // Magnitudes are typed positive; the direction option signs them
     // (party_owes = positive, the shop takes from him; we_owe = negative).
-    const opening = dto.opening as { gold?: string; amount?: string; direction?: string } | undefined;
+    const opening = dto.opening as { gold?: string; amount?: string; direction?: string; counterId?: string } | undefined;
     let openingGold = '0';
     let openingAmount = '0';
     if (opening && ((opening.gold ?? '').trim() !== '' || (opening.amount ?? '').trim() !== '')) {
@@ -197,6 +297,7 @@ export class PartiesService {
           partyId: id,
           gold: (Number(openingGold) * sign).toFixed(4),
           amount: (Number(openingAmount) * sign).toFixed(2),
+          counterId: opening!.counterId ?? null,
           asOfDate: new Date().toISOString().slice(0, 10),
         });
       }

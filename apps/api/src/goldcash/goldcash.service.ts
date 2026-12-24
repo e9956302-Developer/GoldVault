@@ -10,6 +10,7 @@ import { AuthedUser } from '../auth/auth.types';
 import { hasRight, requireRight } from '../auth/rights';
 import { resolveAccountBranch } from '../auth/branch-resolution';
 import { assertCounterSessionLive, assertReferencesLive, ref } from '../posting/deleted-reference.guard';
+import { assertOwnCounterSession, mayUseAnyCounter } from '../counters/counter-binding';
 
 const PREFIX = { receive: 'GR', payment: 'GP' } as const;
 const RETURN_PREFIX = { receive: 'GRR', payment: 'GPR' } as const;
@@ -91,6 +92,7 @@ export class GoldCashService {
     return this.db.withTenant(user.companyId, async (client) => {
       await assertReferencesLive(client, user.companyId, [ref('branch', dto.branchId), ref('party', dto.partyId)]);
       await assertCounterSessionLive(client, user.companyId, dto.counterSessionId);
+      await assertOwnCounterSession(client, user, dto.counterSessionId);
       await this.assertOwned(client, user.companyId, 'branches', dto.branchId, 'Branch');
       await this.assertOwned(client, user.companyId, 'parties', dto.partyId, 'Party');
       if (dto.counterSessionId) await this.assertOwned(client, user.companyId, 'counter_sessions', dto.counterSessionId, 'Counter session');
@@ -121,8 +123,14 @@ export class GoldCashService {
 
       await assertReferencesLive(client, user.companyId, [ref('branch', doc.branch_id), ref('party', doc.party_id)]);
       await assertCounterSessionLive(client, user.companyId, doc.counter_session_id);
+      await assertOwnCounterSession(client, user, doc.counter_session_id);
       const branch = await client.query('SELECT code FROM branches WHERE id = $1 AND company_id = $2', [doc.branch_id, user.companyId]);
-      const balance = await this.posting.partyBalanceForUpdate(client, user.companyId, doc.party_id);
+      // Settlement basis = the document counter's balance (overall
+      // shown separately); conversion flip reads the counter balance.
+      const balance = await this.posting.partyBalanceForUpdate(client, user.companyId, doc.party_id, {
+        branchId: doc.branch_id, counterSessionId: doc.counter_session_id ?? null,
+        employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user),
+      });
       const deltas = goldCashDeltas(doc.kind, {
         gold1: doc.gold_1, amount1: doc.amount_1, gold2: doc.gold_2, amount2: doc.amount_2,
         convType: doc.conv_type, goldConvert: doc.gold_convert, amountConvert: doc.amount_convert,
@@ -132,7 +140,7 @@ export class GoldCashService {
         companyId: user.companyId, branchId: doc.branch_id, branchCode: branch.rows[0].code,
         docType: PREFIX[doc.kind as 'receive' | 'payment'], year: new Date(doc.doc_date).getFullYear(),
       });
-      await this.posting.applyPartyDelta(client, user.companyId, doc.party_id, deltas.dGold, deltas.dAmount, { entityTable: 'gold_cash_documents', entityId: id, documentNo: numbers.companyDocNo, docDate: doc.doc_date });
+      await this.posting.applyPartyDelta(client, user.companyId, doc.party_id, deltas.dGold, deltas.dAmount, { entityTable: 'gold_cash_documents', entityId: id, documentNo: numbers.companyDocNo, docDate: doc.doc_date, branchId: doc.branch_id, counterSessionId: doc.counter_session_id ?? null, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user) });
       if (doc.counter_session_id) {
         // Counter movement = the PHYSICAL settlement (the two legs only, in
         // drawer direction). The conversion is a book reclassification of the
@@ -140,7 +148,7 @@ export class GoldCashService {
         const legGold = dAdd(doc.gold_1, doc.gold_2, GOLD_SCALE);
         const legAmount = dAdd(doc.amount_1, doc.amount_2, MONEY_SCALE);
         await this.posting.applyCounterMovement(client, {
-          companyId: user.companyId, sessionId: doc.counter_session_id, entityTable: 'gold_cash_documents',
+          companyId: user.companyId, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user), sessionId: doc.counter_session_id, entityTable: 'gold_cash_documents',
           entityId: id, documentNo: numbers.companyDocNo,
           dGold: doc.kind === 'receive' ? legGold : dNeg(legGold, GOLD_SCALE),
           dAmount: doc.kind === 'receive' ? legAmount : dNeg(legAmount, MONEY_SCALE),
@@ -178,6 +186,7 @@ export class GoldCashService {
       const dAmount = dNeg(orig.posted_amount_delta, MONEY_SCALE);
       await assertReferencesLive(client, user.companyId, [ref('branch', orig.branch_id), ref('party', orig.party_id)]);
       await assertCounterSessionLive(client, user.companyId, dto.counterSessionId);
+      await assertOwnCounterSession(client, user, dto.counterSessionId);
       if (dto.counterSessionId) await this.assertOwned(client, user.companyId, 'counter_sessions', dto.counterSessionId, 'Counter session');
       const branch = await client.query('SELECT code FROM branches WHERE id = $1 AND company_id = $2', [orig.branch_id, user.companyId]);
       const numbers = await this.numbering.allocate(client, {
@@ -197,13 +206,13 @@ export class GoldCashService {
           dGold, dAmount, originalId, numbers.companyDocNo, numbers.branchSerialNo, user.employeeId,
         ],
       );
-      await this.posting.applyPartyDelta(client, user.companyId, orig.party_id, dGold, dAmount, { entityTable: 'gold_cash_documents', entityId: ret.rows[0].id, documentNo: numbers.companyDocNo, docDate: dto.docDate });
+      await this.posting.applyPartyDelta(client, user.companyId, orig.party_id, dGold, dAmount, { entityTable: 'gold_cash_documents', entityId: ret.rows[0].id, documentNo: numbers.companyDocNo, docDate: dto.docDate, branchId: orig.branch_id, counterSessionId: orig.counter_session_id ?? null, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user), originalCounter: true, preferEmployeeCounter: false });
       if (dto.counterSessionId) {
         // Physical reversal of the original settlement legs.
         const legGold = dAdd(orig.gold_1, orig.gold_2, GOLD_SCALE);
         const legAmount = dAdd(orig.amount_1, orig.amount_2, MONEY_SCALE);
         await this.posting.applyCounterMovement(client, {
-          companyId: user.companyId, sessionId: dto.counterSessionId, entityTable: 'gold_cash_documents',
+          companyId: user.companyId, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user), sessionId: dto.counterSessionId, entityTable: 'gold_cash_documents',
           entityId: ret.rows[0].id, documentNo: numbers.companyDocNo,
           dGold: orig.kind === 'receive' ? dNeg(legGold, GOLD_SCALE) : legGold,
           dAmount: orig.kind === 'receive' ? dNeg(legAmount, MONEY_SCALE) : legAmount,
@@ -279,6 +288,7 @@ export class GoldCashService {
       this.requireKind(user, doc.kind, 'edit');
       await assertReferencesLive(client, user.companyId, [ref('branch', doc.branch_id), ref('party', dto.partyId)]);
       await assertCounterSessionLive(client, user.companyId, dto.counterSessionId);
+      await assertOwnCounterSession(client, user, dto.counterSessionId);
       await this.assertOwned(client, user.companyId, 'parties', dto.partyId, 'Party');
       if (dto.counterSessionId) await this.assertOwned(client, user.companyId, 'counter_sessions', dto.counterSessionId, 'Counter session');
       await client.query(

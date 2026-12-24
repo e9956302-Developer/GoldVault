@@ -67,6 +67,34 @@ describe('reports tenant isolation — every query company-scoped', () => {
     expect(db.calls[0].params).toEqual(['foreign-party', 'co-1']);
   });
 
+  it('partyBalances counter breakdown + counter filter (Lane D)', async () => {
+    const db = fakeDb();
+    await new ReportsService(db as any).partyBalances(user, undefined, 'ctr-1');
+    expectAllScoped(db, 1);
+    expect(db.calls[0].sql).toContain('party_counter_balances');
+    expect(db.calls[0].sql).toContain('AS counters');
+    expect(db.calls[0].sql).toContain('counter_gold_balance');
+    expect(db.calls[0].params).toEqual([null, 'co-1', 'ctr-1']);
+  });
+
+  it('report counters list is company-scoped (Lane D)', async () => {
+    const db = fakeDb();
+    await new ReportsService(db as any).counters(user, 'br-1');
+    expectAllScoped(db, 1);
+    expect(db.calls[0].sql).toContain('c.company_id = $1');
+    expect(db.calls[0].params).toEqual(['co-1', 'br-1']);
+  });
+
+  it('stock counter filter keeps branch totals + breakdown (Lane D)', async () => {
+    const db = fakeDb();
+    const res = await new ReportsService(db as any).stock(user, 'br-1', 'ctr-1');
+    expectAllScoped(db, 2);
+    expect(db.calls[0].sql).toContain('counter_stock');
+    expect(db.calls[0].sql).toContain('branch_qty');
+    expect(db.calls[0].params).toEqual(['br-1', 'co-1', 'ctr-1']);
+    expect(res.counterId).toBe('ctr-1');
+  });
+
   it('stock + in-transit', async () => {
     const db = fakeDb();
     await new ReportsService(db as any).stock(user, 'br-1');

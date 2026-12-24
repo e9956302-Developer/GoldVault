@@ -21,6 +21,7 @@ import { NumericInput } from '@/components/numeric-input';
 import { SearchSelect } from '@/components/search-select';
 import { numericFieldErrors } from '@/lib/numeric';
 import { usePartyBalance } from '@/components/use-party-balance';
+import { PartyBalancePanel } from '@/components/party-balance-panel';
 import { VaultWheel, WaitState } from '@/components/vault-wheel';
 
 // Gold/Cash Receive and Gold/Cash Payment are separate pages (owner,
@@ -268,10 +269,12 @@ export function GoldCashPage({ kind }: { kind: GoldCashKind }) {
   const shownDocs = showDeleted ? deletedDocs : docs;
   const docsPager = useRecordPager(shownDocs ?? []);
   const selectedParty = fPartyId ? partyById.get(fPartyId) : undefined;
-  const partyBalance = usePartyBalance(fPartyId);
+  const partyBalance = usePartyBalance(fPartyId, fSessionId);
 
+  // Session picker (Lane D): a plain employee sees only their
+  // assigned counter's session (i_may_open); a Manager sees all.
   const openSessionsFor = useCallback((branchId: string) =>
-    counters.filter((c) => c.branch_id === branchId && c.open_session_id), [counters]);
+    counters.filter((c) => c.branch_id === branchId && c.open_session_id && c.i_may_open), [counters]);
 
   // For edit, the branch comes from the document being edited; keep it in state:
   const [editBranchId, setEditBranchId] = useState('');
@@ -587,7 +590,10 @@ export function GoldCashPage({ kind }: { kind: GoldCashKind }) {
       {/* ---------- create / edit panel ---------- */}
         <form noValidate ref={formRef} onSubmit={saveDraft} className="gv-card" style={{ padding: '1.25rem', marginBottom: '1.25rem' }}>
           <h3 className="gv-visually-hidden">{editingId ? `Edit draft — ${KIND_LABEL[fKind]}` : `New Gold/Cash ${kindName}`}</h3>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
+          {/* Owner (24 Dec 2026): Balance/Expected is its own div on the
+              right, adjacent to the Party/Date header fields. */}
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0 1rem', alignItems: 'flex-start', marginBottom: '0.65rem' }}>
+          <div style={{ flex: '2 1 32rem', minWidth: 0, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(16rem, 100%), 1fr))', gap: '0 1rem' }}>
             <div className="gv-field">
               <label>Party</label>
               <div ref={(el) => { partyRef.current = el?.querySelector('input') ?? null; }} onKeyDown={enterTo(dateRef)}>
@@ -632,9 +638,7 @@ export function GoldCashPage({ kind }: { kind: GoldCashKind }) {
             </div>
           </div>
 
-          <div className="gv-gc-balcompact" aria-live="polite">
-            <div><strong>Balance</strong><span style={{ color: balanceColor(balanceView.curGold) }}>{fmtGold(balanceView.curGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(balanceView.curAmount) }}>{fmtRs(balanceView.curAmount)} PKR</span></div>
-            <div><strong>Expected</strong><span style={{ color: balanceColor(balanceView.updGold) }}>{fmtGold(balanceView.updGold)} g</span><span aria-hidden="true">|</span><span style={{ color: balanceColor(balanceView.updAmount) }}>{fmtRs(balanceView.updAmount)} PKR</span></div>
+          <PartyBalancePanel balance={partyBalance} curGold={balanceView.curGold} curAmount={balanceView.curAmount} updGold={balanceView.updGold} updAmount={balanceView.updAmount} className="gv-goldcash-balance-side" style={{ flex: '1 1 19rem', maxWidth: '25rem', minWidth: 0, marginBottom: 0, alignSelf: 'flex-start' }} />
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(19rem, 100%), 1fr))', gap: '0 1rem' }}>

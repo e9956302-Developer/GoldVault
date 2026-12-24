@@ -223,8 +223,10 @@ export default function HrPage() {
   const activeStaff = useMemo(() => staff.filter((s) => s.is_active), [staff]);
   const staffById = useMemo(() => new Map(staff.map((s) => [s.id, s])), [staff]);
   const branchName = useCallback((id: string) => branches.find((b) => b.id === id)?.name ?? '—', [branches]);
+  // Session picker (Lane D): a plain employee sees only their
+  // assigned counter's session (i_may_open); a Manager sees all.
   const openSessionsFor = useCallback((branchId: string) =>
-    counters.filter((c) => c.branch_id === branchId && c.open_session_id), [counters]);
+    counters.filter((c) => c.branch_id === branchId && c.open_session_id && c.i_may_open), [counters]);
   const staffForBranch = useCallback((branchId: string) => {
     const scoped = activeStaff.filter((s) => s.home_branch_id === branchId || (s.branches ?? []).some((b) => b.id === branchId));
     return scoped.length > 0 ? scoped : activeStaff;

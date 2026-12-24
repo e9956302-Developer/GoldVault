@@ -424,6 +424,15 @@ export function assertPanelAccess(user: AuthedUser, method: string, rawPath: str
     if (owner) refuseOperation();
     return;
   }
+  // Staff counter assignment (Lane D, 24 Dec 2026) is staff
+  // management from the Staff form: Company Admin may read
+  // assignments/options and assign an employee's one counter.
+  // Operating a counter (open/close/verify/list sessions) stays an
+  // operation the Owner account is refused below.
+  if (owner && hasManage && (
+    (verb === 'GET' && (path === 'counters/assignments' || path === 'counters/assignment-options'))
+    || (verb === 'POST' && /^counters\/[^/]+\/assign$/.test(path))
+  )) return;
   if (OPERATION_PREFIXES.some((p) => path === p || path.startsWith(`${p}/`))) {
     if (owner) refuseOperation();
     return;

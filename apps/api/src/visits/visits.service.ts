@@ -11,6 +11,7 @@ import { VISIT_FAMILIES, isVisitFamily } from './visits';
 import { loadVisitEntries, loadVisitTotalsMap } from './visit-entries';
 import { autoCloseStaleVisits, insertVisit } from './visit-posting';
 import { assertCounterSessionLive, assertReferencesLive, ref } from '../posting/deleted-reference.guard';
+import { assertOwnCounter, assertOwnCounterSession } from '../counters/counter-binding';
 
 /**
  * Customer Visits (owner, 16 Dec 2026 — plan
@@ -213,6 +214,8 @@ export class VisitsService {
         ref('party', dto.partyId), ref('branch', branchId), ref('counter', dto.counterId),
       ]);
       await assertCounterSessionLive(client, user.companyId, dto.counterSessionId);
+      await assertOwnCounterSession(client, user, dto.counterSessionId);
+      await assertOwnCounter(client, user, dto.counterId);
       await autoCloseStaleVisits(client, user.companyId, dto.partyId, branchId);
       let counterId = dto.counterId ?? null;
       if (dto.counterSessionId) {

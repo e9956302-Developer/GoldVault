@@ -10,6 +10,7 @@ import { AuthedUser } from '../auth/auth.types';
 import { requireRight } from '../auth/rights';
 import { branchScopeForList, resolveAccountBranch } from '../auth/branch-resolution';
 import { assertCounterSessionLive, assertReferencesLive, lineReferences, ref, refs } from '../posting/deleted-reference.guard';
+import { mayUseAnyCounter } from '../counters/counter-binding';
 import { vDocDate, vNonNeg, vPositive, vPurity96 } from '../common/validate';
 import { NotificationsService, NotificationRow } from '../notifications/notifications.service';
 
@@ -150,7 +151,7 @@ export class WorkshopService {
       } else {
         // Outside worker (party): the cash charge posts to his party balance,
         // settled through a payment voucher (spec 7.4).
-        await this.posting.applyPartyDelta(client, user.companyId, job.karigar_party_id, '0', cashAmount, { entityTable: 'workshop_returns', entityId: returnId ?? job.id, documentNo: job.company_doc_no, docDate: new Date().toISOString().slice(0, 10) });
+        await this.posting.applyPartyDelta(client, user.companyId, job.karigar_party_id, '0', cashAmount, { entityTable: 'workshop_returns', entityId: returnId ?? job.id, documentNo: job.company_doc_no, docDate: new Date().toISOString().slice(0, 10), branchId: job.branch_id, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user) });
       }
     }
   }
@@ -278,7 +279,7 @@ export class WorkshopService {
       for (const l of lines.rows) {
         if (l.source === 'stock') {
           await this.posting.applyStockDelta(client, user.companyId, doc.branch_id, l.product_id,
-            dNeg(l.qty, 2), dNeg(l.weight, GOLD_SCALE));
+            dNeg(l.qty, 2), dNeg(l.weight, GOLD_SCALE), { employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user) });
         }
       }
       await this.posting.applyKarigarDelta(client, {
@@ -376,7 +377,7 @@ export class WorkshopService {
         await client.query(
           'INSERT INTO workshop_return_lines (return_id, product_id, kind, qty, weight) VALUES ($1,$2,$3,$4,$5)',
           [returnId, l.productId, l.kind ?? 'finished', l.qty ?? '0', l.weight]);
-        await this.posting.applyStockDelta(client, user.companyId, doc.branch_id, l.product_id, l.qty ?? '0', l.weight);
+        await this.posting.applyStockDelta(client, user.companyId, doc.branch_id, l.product_id, l.qty ?? '0', l.weight, { employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user) });
       }
       if (Number(returnedTotal) !== 0) {
         await this.posting.applyKarigarDelta(client, {

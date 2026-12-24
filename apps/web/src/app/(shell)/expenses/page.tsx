@@ -262,8 +262,10 @@ export default function ExpensesPage() {
   const shownTypes = showDeletedTypes ? deletedTypes : types;
   const typesPager = useRecordPager(shownTypes);
 
+  // Session picker (Lane D): a plain employee sees only their
+  // assigned counter's session (i_may_open); a Manager sees all.
   const openSessionsFor = useCallback((branchId: string) =>
-    counters.filter((c) => c.branch_id === branchId && c.open_session_id), [counters]);
+    counters.filter((c) => c.branch_id === branchId && c.open_session_id && c.i_may_open), [counters]);
 
   const sessionLabel = useCallback((sessionId: string | null): string => {
     if (!sessionId) return 'No counter movement';

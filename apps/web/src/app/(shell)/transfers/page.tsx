@@ -271,8 +271,10 @@ export default function TransfersPage() {
     try { setCounters(await api<CounterRow[]>('/counters?picker=1')); } catch { /* keep stale sessions on a refresh hiccup */ }
   }, [loadDocs, loadCt, loadDeleted, loadCtDeleted, showDeleted, ctShowDeleted]);
 
+  // Session picker (Lane D): a plain employee sees only their
+  // assigned counter's session (i_may_open); a Manager sees all.
   const openSessionsFor = useCallback((branchId: string) =>
-    counters.filter((c) => c.branch_id === branchId && c.open_session_id), [counters]);
+    counters.filter((c) => c.branch_id === branchId && c.open_session_id && c.i_may_open), [counters]);
   const ctSessions = openSessionsFor(ctBranchId);
 
   const lineTotals = useMemo(() => ({

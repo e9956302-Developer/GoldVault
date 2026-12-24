@@ -40,6 +40,7 @@ import { hasActionRight } from '@/components/permission-matrix';
 interface Branch { id: string; name: string; code: string; is_opened: boolean }
 interface PartyOpt { id: string; name: string; mobile: string | null }
 interface ProductOpt { id: string; name: string; sku: string | null }
+interface CounterOpt { id: string; branch_id: string; name: string; i_may_open?: boolean; is_my_counter?: boolean }
 
 interface DocRow {
   id: string;
@@ -57,8 +58,8 @@ interface DocRow {
   deleted_at?: string | null;
   delete_reason?: string | null;
 }
-interface BalanceLine { id?: string; party_id: string; party_name?: string; gold: string; amount: string }
-interface StockLine { id?: string; product_id: string; product_name?: string; product_sku?: string | null; qty: string; weight: string }
+interface BalanceLine { id?: string; party_id: string; party_name?: string; gold: string; amount: string; counter_id?: string | null; counter_name?: string | null }
+interface StockLine { id?: string; product_id: string; product_name?: string; product_sku?: string | null; qty: string; weight: string; counter_id?: string | null; counter_name?: string | null }
 interface BalanceDetail extends DocRow { adjustment_reason?: string | null; lines: BalanceLine[]; totals: { gold: string; amount: string } }
 interface StockDetail extends DocRow { adjustment_reason?: string | null; lines: StockLine[]; totals: { qty: string; weight: string } }
 
@@ -125,6 +126,10 @@ interface SectionShared {
    * never flash for an account that may not use them. */
   rights: string[] | null;
   revokedRights: string[];
+  /** Branch counters for the per-line counter picker (Lane D):
+   *  a plain employee picks only their assigned counter
+   *  (i_may_open), a Manager any counter in the branch. */
+  counters: CounterOpt[];
   isOwner: boolean;
   initialTab: RecordTabKey;
 }
@@ -146,6 +151,7 @@ export default function OpeningBalancesStockPage({ mode }: { mode: 'balances' | 
   const [showDeleted, setShowDeleted] = useState(false);
   const [parties, setParties] = useState<PartyOpt[]>([]);
   const [products, setProducts] = useState<ProductOpt[]>([]);
+  const [counters, setCounters] = useState<CounterOpt[]>([]);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
@@ -199,6 +205,7 @@ export default function OpeningBalancesStockPage({ mode }: { mode: 'balances' | 
     loadAll();
     (async () => {
       // Picker data for this page only: parties for OB, products for OS.
+      try { setCounters(await api<CounterOpt[]>('/counters?picker=1')); } catch { setCounters([]); }
       if (isBal) {
         try { setParties(await api<PartyOpt[]>('/parties?picker=1&limit=200')); } catch (err: any) { (/Missing right/.test(err.message ?? '') ? undefined : setError(err.message)); }
       } else {
@@ -223,7 +230,7 @@ export default function OpeningBalancesStockPage({ mode }: { mode: 'balances' | 
 
   const shared: SectionShared | null = branch ? {
     branch, branchPickerInvalid: false, busy, setBusy, notify, fail, reload,
-    rights, revokedRights, isOwner, initialTab,
+    rights, revokedRights, isOwner, initialTab, counters,
   } : null;
 
   return (
@@ -303,8 +310,17 @@ function newMathsPuzzle(): MathsPuzzle {
 
 /* --------------------------- Opening Balances ---------------------------- */
 
+/** Counter options for one opening line: counters this employee may
+ *  allocate to (own counter, or any for a Manager), plus the line's
+ *  already-saved counter so an edit never silently drops it. */
+function lineCounterOptions(counters: CounterOpt[], branchId: string, currentId: string) {
+  return counters
+    .filter((c) => c.branch_id === branchId && (c.i_may_open || c.id === currentId))
+    .map((c) => ({ id: c.id, label: c.name, searchText: c.name }));
+}
+
 interface EditBalLine {
-  key: number; partyId: string; gold: string; amount: string;
+  key: number; partyId: string; gold: string; amount: string; counterId: string;
   /** Saved-record line (Edit): delete needs the maths puzzle; a line
    *  added in this unsaved session needs a plain confirm. */
   saved?: boolean;
@@ -325,7 +341,7 @@ function BalanceSection(props: SectionShared & {
   const firstGoldRef = useRef<HTMLInputElement | null>(null);
   const firstAmountRef = useRef<HTMLInputElement | null>(null);
   const nextKey = () => ++keyRef.current;
-  const blankLine = (): EditBalLine => ({ key: nextKey(), partyId: '', gold: '', amount: '' });
+  const blankLine = (): EditBalLine => ({ key: nextKey(), partyId: '', gold: '', amount: '', counterId: '' });
 
   const [tab, setTab] = useState<RecordTabKey>(props.initialTab);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -392,7 +408,7 @@ function BalanceSection(props: SectionShared & {
       setIsAdjustment(detail.is_adjustment);
       setAdjustmentReason(detail.adjustment_reason ?? '');
       setLines(detail.lines.length > 0
-        ? detail.lines.map((l) => ({ key: nextKey(), partyId: l.party_id, gold: String(l.gold), amount: String(l.amount), saved: true }))
+        ? detail.lines.map((l) => ({ key: nextKey(), partyId: l.party_id, gold: String(l.gold), amount: String(l.amount), counterId: l.counter_id ?? '', saved: true }))
         : [blankLine()]);
       setZeroConfirmed(false);
       setView(null);
@@ -418,21 +434,21 @@ function BalanceSection(props: SectionShared & {
   }
 
   function validate(): {
-    partyId: string; gold: string; amount: string }[] | null {
-    if (props.branchPickerInvalid || pickerErrorKeys(lines.map((l) => `form:${l.key}`))) { props.fail('A search field has typed text that is not selected from the list. Select it from the list, or clear it, before saving.'); return null; }
+    partyId: string; gold: string; amount: string; counterId?: string }[] | null {
+    if (props.branchPickerInvalid || pickerErrorKeys(lines.flatMap((l) => [`form:${l.key}`, `form:counter:${l.key}`]))) { props.fail('A search field has typed text that is not selected from the list. Select it from the list, or clear it, before saving.'); return null; }
     if (!asOfDate) { props.fail('Choose the as-of date.'); return null; }
     if (asOfDate > today()) { props.fail('The as-of date cannot be in the future.'); return null; }
     if (effectiveAdjustment && adjustmentReason.trim().length < 3) {
       props.fail('An adjustment document needs a correction reason (at least 3 characters).');
       return null;
     }
-    const out: { partyId: string; gold: string; amount: string }[] = [];
+    const out: { partyId: string; gold: string; amount: string; counterId?: string }[] = [];
     for (const l of parsed) {
       const touched = l.partyId || l.gold.trim() !== '' || l.amount.trim() !== '';
       if (!touched) continue;
       if (!l.partyId) { props.fail('Every line needs a party — choose one, or clear the line.'); return null; }
       if (Number.isNaN(l.goldN) || Number.isNaN(l.amountN)) { props.fail(`The line for ${partyName(l.partyId)} has a value that is not a number.`); return null; }
-      out.push({ partyId: l.partyId, gold: String(l.goldN ?? 0), amount: String(l.amountN ?? 0) });
+      out.push({ partyId: l.partyId, gold: String(l.goldN ?? 0), amount: String(l.amountN ?? 0), counterId: l.counterId || undefined });
     }
     if (out.length === 0) { props.fail('Add at least one complete line before saving the draft.'); return null; }
     if (zeroLines.length > 0 && !zeroConfirmed) {
@@ -744,9 +760,10 @@ function BalanceSection(props: SectionShared & {
                 <div className="gv-table-wrap">
                 <table className="gv-table">
                   <thead>
-                    <tr><th>Party</th><th className="gv-num">Gold (g)</th><th className="gv-num">Amount (Rs)</th><th></th></tr>
+                    <tr><th>Party</th><th>Counter</th><th className="gv-num">Gold (g)</th><th className="gv-num">Amount (Rs)</th><th></th></tr>
                     <tr className="gv-gc-cart-totals">
                       <th aria-label={`${complete.length} line(s)`}>{complete.length} line{complete.length === 1 ? '' : 's'}</th>
+                      <th></th>
                       <th className="gv-num" aria-label={`Total Gold ${fmtGold(totals.gold)} g`}>{fmtGold(totals.gold)} g</th>
                       <th className="gv-num" aria-label={`Total Amount ${fmtRs(totals.amount)} PKR`}>{fmtRs(totals.amount)} PKR</th>
                       <th></th>
@@ -773,6 +790,19 @@ function BalanceSection(props: SectionShared & {
                             </div>
                             {isDup && <div className="gv-error" style={{ margin: '0.25rem 0 0' }}>Same party twice — the lines will be added together.</div>}
                             {isZero && <div className="gv-error" style={{ margin: '0.25rem 0 0' }}>Both values are zero — delete this line or confirm it below.</div>}
+                          </td>
+                          <td style={{ minWidth: '11rem' }}>
+                            <div className="gv-field" style={{ marginBottom: 0 }}>
+                              <SearchSelect
+                                ariaLabel="Counter"
+                                placeholder="Branch default"
+                                emptyText="No counter in this branch"
+                                value={l.counterId}
+                                options={lineCounterOptions(props.counters, branch.id, l.counterId)}
+                                onChange={(id) => setLines((ls) => ls.map((x) => x.key === l.key ? { ...x, counterId: id } : x))}
+                                onInvalidChange={markPickerInvalid(`form:counter:${l.key}`)}
+                              />
+                            </div>
                           </td>
                           <td><NumericInput kind="signedGold" label="Opening gold (g)" aria-label="Opening gold (g)" ref={i === 0 ? firstGoldRef : undefined} value={l.gold} onChange={(e) => setLines((ls) => ls.map((x) => x.key === l.key ? { ...x, gold: e.target.value } : x))} style={{ ...cellInputStyle, textAlign: 'right' }} placeholder="0.000" /></td>
                           <td><NumericInput kind="signedAmount" label="Opening amount (Rs)" aria-label="Opening amount (Rs)" ref={i === 0 ? firstAmountRef : undefined} value={l.amount} onChange={(e) => setLines((ls) => ls.map((x) => x.key === l.key ? { ...x, amount: e.target.value } : x))} style={{ ...cellInputStyle, textAlign: 'right' }} placeholder="0" /></td>
@@ -947,14 +977,14 @@ function BalanceSection(props: SectionShared & {
                   </div>
                   <div className="gv-table-wrap">
                   <table className="gv-table">
-                    <thead><tr><th>Party</th><th className="gv-num">Gold (g)</th><th className="gv-num">Amount (Rs)</th></tr></thead>
+                    <thead><tr><th>Party</th><th>Counter</th><th className="gv-num">Gold (g)</th><th className="gv-num">Amount (Rs)</th></tr></thead>
                     <tbody>
                       {view.lines.map((l) => (
-                        <tr key={l.id ?? l.party_id}><td>{l.party_name ?? partyName(l.party_id)}</td><td className="gv-num">{fmtGold(l.gold)}</td><td className="gv-num">{fmtRs(l.amount)}</td></tr>
+                        <tr key={l.id ?? l.party_id}><td>{l.party_name ?? partyName(l.party_id)}</td><td>{l.counter_name ?? 'Branch default'}</td><td className="gv-num">{fmtGold(l.gold)}</td><td className="gv-num">{fmtRs(l.amount)}</td></tr>
                       ))}
-                      {view.lines.length === 0 && <tr><td colSpan={3} className="gv-muted">No lines.</td></tr>}
+                      {view.lines.length === 0 && <tr><td colSpan={4} className="gv-muted">No lines.</td></tr>}
                     </tbody>
-                    <tfoot><tr><td><strong>Totals</strong></td><td className="gv-num"><strong>{fmtGold(view.totals.gold)}</strong></td><td className="gv-num"><strong>{fmtRs(view.totals.amount)}</strong></td></tr></tfoot>
+                    <tfoot><tr><td colSpan={2}><strong>Totals</strong></td><td className="gv-num"><strong>{fmtGold(view.totals.gold)}</strong></td><td className="gv-num"><strong>{fmtRs(view.totals.amount)}</strong></td></tr></tfoot>
                   </table>
                   </div>
                 </>
@@ -1003,7 +1033,7 @@ function BalanceSection(props: SectionShared & {
 /* ---------------------------- Opening Stock ------------------------------ */
 
 interface EditStockLine {
-  key: number; productId: string; qty: string; weight: string;
+  key: number; productId: string; qty: string; weight: string; counterId: string;
   /** Saved-record line (Edit): delete needs the maths puzzle; a line
    *  added in this unsaved session needs a plain confirm. */
   saved?: boolean;
@@ -1022,7 +1052,7 @@ function StockSection(props: SectionShared & {
   const dateRef = useRef<HTMLInputElement | null>(null);
   const firstProductRef = useRef<HTMLInputElement | null>(null);
   const nextKey = () => ++keyRef.current;
-  const blankLine = (): EditStockLine => ({ key: nextKey(), productId: '', qty: '', weight: '' });
+  const blankLine = (): EditStockLine => ({ key: nextKey(), productId: '', qty: '', weight: '', counterId: '' });
 
   const [tab, setTab] = useState<RecordTabKey>(props.initialTab);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -1089,7 +1119,7 @@ function StockSection(props: SectionShared & {
       setIsAdjustment(detail.is_adjustment);
       setAdjustmentReason(detail.adjustment_reason ?? '');
       setLines(detail.lines.length > 0
-        ? detail.lines.map((l) => ({ key: nextKey(), productId: l.product_id, qty: String(l.qty), weight: String(l.weight), saved: true }))
+        ? detail.lines.map((l) => ({ key: nextKey(), productId: l.product_id, qty: String(l.qty), weight: String(l.weight), counterId: l.counter_id ?? '', saved: true }))
         : [blankLine()]);
       setZeroConfirmed(false);
       setView(null);
@@ -1115,15 +1145,15 @@ function StockSection(props: SectionShared & {
   }
 
   function validate(): {
-    productId: string; qty: string; weight: string }[] | null {
-    if (props.branchPickerInvalid || pickerErrorKeys(lines.map((l) => `form:${l.key}`))) { props.fail('A search field has typed text that is not selected from the list. Select it from the list, or clear it, before saving.'); return null; }
+    productId: string; qty: string; weight: string; counterId?: string }[] | null {
+    if (props.branchPickerInvalid || pickerErrorKeys(lines.flatMap((l) => [`form:${l.key}`, `form:counter:${l.key}`]))) { props.fail('A search field has typed text that is not selected from the list. Select it from the list, or clear it, before saving.'); return null; }
     if (!asOfDate) { props.fail('Choose the as-of date.'); return null; }
     if (asOfDate > today()) { props.fail('The as-of date cannot be in the future.'); return null; }
     if (effectiveAdjustment && adjustmentReason.trim().length < 3) {
       props.fail('An adjustment document needs a correction reason (at least 3 characters).');
       return null;
     }
-    const out: { productId: string; qty: string; weight: string }[] = [];
+    const out: { productId: string; qty: string; weight: string; counterId?: string }[] = [];
     for (const l of parsed) {
       const touched = l.productId || l.qty.trim() !== '' || l.weight.trim() !== '';
       if (!touched) continue;
@@ -1132,7 +1162,7 @@ function StockSection(props: SectionShared & {
       if ((l.qtyN ?? 0) < 0) { props.fail(`The line for ${productName(l.productId)} has a negative quantity.`); return null; }
       if (l.qtyN !== null && !Number.isInteger(l.qtyN)) { props.fail(`The line for ${productName(l.productId)}: the quantity must be a whole number.`); return null; }
       if ((l.weightN ?? 0) < 0) { props.fail(`The line for ${productName(l.productId)} has a negative weight.`); return null; }
-      out.push({ productId: l.productId, qty: String(l.qtyN ?? 0), weight: String(l.weightN ?? 0) });
+      out.push({ productId: l.productId, qty: String(l.qtyN ?? 0), weight: String(l.weightN ?? 0), counterId: l.counterId || undefined });
     }
     if (out.length === 0) { props.fail('Add at least one complete line before saving the draft.'); return null; }
     if (zeroLines.length > 0 && !zeroConfirmed) {
@@ -1442,9 +1472,10 @@ function StockSection(props: SectionShared & {
                 <div className="gv-table-wrap">
                 <table className="gv-table">
                   <thead>
-                    <tr><th>Product</th><th className="gv-num">Qty</th><th className="gv-num">Weight (g)</th><th></th></tr>
+                    <tr><th>Product</th><th>Counter</th><th className="gv-num">Qty</th><th className="gv-num">Weight (g)</th><th></th></tr>
                     <tr className="gv-gc-cart-totals">
                       <th aria-label={`${complete.length} line(s)`}>{complete.length} line{complete.length === 1 ? '' : 's'}</th>
+                      <th></th>
                       <th className="gv-num" aria-label={`Total Qty ${fmtQty(totals.qty)}`}>{fmtQty(totals.qty)}</th>
                       <th className="gv-num" aria-label={`Total Weight ${fmtGold(totals.weight)} g`}>{fmtGold(totals.weight)} g</th>
                       <th></th>
@@ -1471,6 +1502,19 @@ function StockSection(props: SectionShared & {
                             </div>
                             {isDup && <div className="gv-error" style={{ margin: '0.25rem 0 0' }}>Same product twice — the lines will be added together.</div>}
                             {isZero && <div className="gv-error" style={{ margin: '0.25rem 0 0' }}>Both values are zero — delete this line or confirm it below.</div>}
+                          </td>
+                          <td style={{ minWidth: '11rem' }}>
+                            <div className="gv-field" style={{ marginBottom: 0 }}>
+                              <SearchSelect
+                                ariaLabel="Counter"
+                                placeholder="Branch default"
+                                emptyText="No counter in this branch"
+                                value={l.counterId}
+                                options={lineCounterOptions(props.counters, branch.id, l.counterId)}
+                                onChange={(id) => setLines((ls) => ls.map((x) => x.key === l.key ? { ...x, counterId: id } : x))}
+                                onInvalidChange={markPickerInvalid(`form:counter:${l.key}`)}
+                              />
+                            </div>
                           </td>
                           <td><NumericInput kind="qty" label="Quantity" value={l.qty} onChange={(e) => setLines((ls) => ls.map((x) => x.key === l.key ? { ...x, qty: e.target.value } : x))} style={{ ...cellInputStyle, textAlign: 'right' }} placeholder="0.000" /></td>
                           <td><NumericInput kind="weight" label="Weight (g)" value={l.weight} onChange={(e) => setLines((ls) => ls.map((x) => x.key === l.key ? { ...x, weight: e.target.value } : x))} style={{ ...cellInputStyle, textAlign: 'right' }} placeholder="0.000" /></td>
@@ -1645,14 +1689,14 @@ function StockSection(props: SectionShared & {
                   </div>
                   <div className="gv-table-wrap">
                   <table className="gv-table">
-                    <thead><tr><th>Party</th><th className="gv-num">Qty</th><th className="gv-num">Weight (g)</th></tr></thead>
+                    <thead><tr><th>Product</th><th>Counter</th><th className="gv-num">Qty</th><th className="gv-num">Weight (g)</th></tr></thead>
                     <tbody>
                       {view.lines.map((l) => (
-                        <tr key={l.id ?? l.product_id}><td>{l.product_name ?? productName(l.product_id)}{l.product_sku ? <span className="gv-muted"> — {l.product_sku}</span> : ''}</td><td className="gv-num">{fmtQty(l.qty)}</td><td className="gv-num">{fmtGold(l.weight)}</td></tr>
+                        <tr key={l.id ?? l.product_id}><td>{l.product_name ?? productName(l.product_id)}{l.product_sku ? <span className="gv-muted"> — {l.product_sku}</span> : ''}</td><td>{l.counter_name ?? 'Branch default'}</td><td className="gv-num">{fmtQty(l.qty)}</td><td className="gv-num">{fmtGold(l.weight)}</td></tr>
                       ))}
-                      {view.lines.length === 0 && <tr><td colSpan={3} className="gv-muted">No lines.</td></tr>}
+                      {view.lines.length === 0 && <tr><td colSpan={4} className="gv-muted">No lines.</td></tr>}
                     </tbody>
-                    <tfoot><tr><td><strong>Totals</strong></td><td className="gv-num"><strong>{fmtQty(view.totals.qty)}</strong></td><td className="gv-num"><strong>{fmtGold(view.totals.weight)}</strong></td></tr></tfoot>
+                    <tfoot><tr><td colSpan={2}><strong>Totals</strong></td><td className="gv-num"><strong>{fmtQty(view.totals.qty)}</strong></td><td className="gv-num"><strong>{fmtGold(view.totals.weight)}</strong></td></tr></tfoot>
                   </table>
                   </div>
                 </>

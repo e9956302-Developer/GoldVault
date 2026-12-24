@@ -9,11 +9,13 @@ class BalanceLineDto {
   @IsString() partyId: string;
   @IsNumberString() gold: string;
   @IsNumberString() amount: string;
+  @IsOptional() @IsString() counterId?: string;
 }
 class StockLineDto {
   @IsString() productId: string;
   @IsNumberString() qty: string;
   @IsNumberString() weight: string;
+  @IsOptional() @IsString() counterId?: string;
 }
 class CreateBalanceDocDto {
   @IsString() branchId: string;

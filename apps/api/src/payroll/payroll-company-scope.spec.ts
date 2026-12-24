@@ -116,6 +116,6 @@ describe('payroll tenant isolation', () => {
       .rejects.toThrow('Counter session not found');
     const session = db.calls.find((c) => c.sql.includes('counter_sessions'))!;
     expect(session.sql).toContain('company_id = $2');
-    expect(session.params).toEqual(['foreign-cs', 'co-1']);
+    expect(session.params).toEqual(['foreign-cs', 'co-1', 'emp-1']); // + employee for own-counter gate (0077)
   });
 });

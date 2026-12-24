@@ -36,6 +36,11 @@ interface Role { id: string; name: string; rights?: string[] }
 type ModuleRow = MatrixModule;
 interface Branch { id: string; name: string; code: string }
 interface Override { right_key: string; effect: string }
+interface CounterOption { id: string; branch_id: string; name: string; open_session_id: string | null; opened_at: string | null }
+interface CounterAssignment {
+  employee_id: string; employee_name: string; counter_id: string;
+  counter_name: string; branch_id: string; has_open_session?: boolean; open_session_id?: string | null;
+}
 interface StaffPermissions {
   employee?: { id: string; full_name: string };
   roles?: { id: string; name: string }[];
@@ -85,6 +90,16 @@ export default function CompanyStaffPage() {
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [createHomeBranchInvalid, setCreateHomeBranchInvalid] = useState(false);
+  // Single counter assignment (Lane D): branch counters + current
+  // assignments from /counters/assignment-options (Company Admin
+  // staff-management read). One counter per employee; changing it
+  // is a reassignment the API refuses while a session is open.
+  const [counterOptions, setCounterOptions] = useState<CounterOption[]>([]);
+  const [counterAssignments, setCounterAssignments] = useState<CounterAssignment[]>([]);
+  const [createCounterId, setCreateCounterId] = useState('');
+  const [editCounterId, setEditCounterId] = useState('');
+  const [createCounterInvalid, setCreateCounterInvalid] = useState(false);
+  const [editCounterInvalid, setEditCounterInvalid] = useState(false);
   const [editHomeBranchInvalid, setEditHomeBranchInvalid] = useState(false);
   const createNameRef = useRef<HTMLInputElement | null>(null);
   const editNameRef = useRef<HTMLInputElement | null>(null);
@@ -98,6 +113,11 @@ export default function CompanyStaffPage() {
         api<ModuleRow[]>('/modules').catch(() => [] as ModuleRow[]),
       ]);
       setRows(staff); setRoles(r); setBranches(b);
+      try {
+        const opts = await api<{ counters: CounterOption[]; assignments: CounterAssignment[] }>('/counters/assignment-options');
+        setCounterOptions(opts.counters ?? []);
+        setCounterAssignments(opts.assignments ?? []);
+      } catch { setCounterOptions([]); setCounterAssignments([]); }
       setModules(m);
       // Drop stale branch selections that are not in this company's
       // branch list (e.g. picked before the list was company-scoped).
@@ -120,9 +140,25 @@ export default function CompanyStaffPage() {
   const isOwnerRoleSelected = (roleIds: string[]) =>
     roles.some((r) => r.name === 'Owner' && roleIds.includes(r.id));
 
+  const assignmentOf = (employeeId: string) => counterAssignments.find((a) => a.employee_id === employeeId) ?? null;
+  const countersForBranch = (branchId: string | null | undefined) =>
+    branchId ? counterOptions.filter((c) => c.branch_id === branchId) : [];
+  // Reassignment warning (mistake-preventing only): shown when the
+  // picked counter differs from the current one and a session is
+  // open on the current counter — the API refuses until it closes.
+  const reassignmentWarning = (employeeId: string | null, pickedCounterId: string): string => {
+    if (!employeeId || !pickedCounterId) return '';
+    const current = assignmentOf(employeeId);
+    if (!current || current.counter_id === pickedCounterId) return '';
+    const picked = counterOptions.find((c) => c.id === pickedCounterId);
+    return current.has_open_session
+      ? `${current.counter_name} has an open session — close it before reassigning to ${picked?.name ?? 'another counter'}.`
+      : `Reassigns from ${current.counter_name} to ${picked?.name ?? 'another counter'} — effective from the next session.`;
+  };
+
   const pager = useRecordPager(rows ?? [], (s) => [
     s.full_name, s.login_email ?? '', s.roles.map((r) => r.name).join(' '),
-    s.branches.map((b) => b.name).join(' '), singleBranchName(s),
+    s.branches.map((b) => b.name).join(' '), singleBranchName(s), assignmentOf(s.id)?.counter_name ?? '',
     showDeleted ? 'Deleted' : s.is_active ? 'Active staff-active' : 'Inactive staff-inactive',
     s.totp_enrolled ? 'totp-enrolled' : 'totp-not-enrolled', s.delete_reason ?? '',
   ].join(' '));
@@ -133,12 +169,13 @@ export default function CompanyStaffPage() {
     e.preventDefault();
     { const errs = contactFieldErrors(); if (errs.length) { setError(errs.join(' ')); return; } }
     if (createHomeBranchInvalid) { setError('Select a branch from the list.'); return; }
+    if (createCounterInvalid) { setError('Select a counter from the list.'); return; }
     if (!form.homeBranchId && !isOwnerRoleSelected(createRoles)) { setError('Branch is required — each employee belongs to a single branch.'); return; }
     if (!form.name.trim()) { setError('Full name is required.'); return; }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.loginEmail.trim())) { setError('Login email must be a valid email address.'); return; }
     setBusy(true); setError(''); setNotice('');
     try {
-      await api('/company/staff', {
+      const created = await api<{ id?: string }>('/company/staff', {
         method: 'POST',
         body: JSON.stringify({
           name: form.name, loginEmail: form.loginEmail, password: form.password,
@@ -151,9 +188,27 @@ export default function CompanyStaffPage() {
           homeBranchId: form.homeBranchId || undefined,
         }),
       });
+      let assigned = false;
+      if (createCounterId && created?.id) {
+        try {
+          await api(`/counters/${createCounterId}/assign`, {
+            method: 'POST', body: JSON.stringify({ employeeId: created.id }),
+          });
+          assigned = true;
+        } catch (err: any) {
+          // Account exists; only the counter assignment failed —
+          // say so plainly instead of implying nothing was created.
+          setError(`Staff account created, but the counter was not assigned: ${err.message ?? err} Assign it from Edit.`);
+        }
+      }
       setForm({ name: '', loginEmail: '', password: '', homeBranchId: '' });
       setCreateRoles([]);
-      setNotice('Staff account created.');
+      setCreateCounterId('');
+      if (!createCounterId || assigned) {
+        setNotice(assigned
+          ? `Staff account created — assigned to ${counterOptions.find((c) => c.id === createCounterId)?.name ?? 'counter'}.`
+          : 'Staff account created.');
+      }
       load(showDeleted);
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
@@ -175,6 +230,7 @@ export default function CompanyStaffPage() {
   async function startEdit(s: Staff) {
     setDetailsId(null);
     setEditing({ ...s, home_branch_id: singleBranchId(s) });
+    setEditCounterId(assignmentOf(s.id)?.counter_id ?? '');
     setEditRoles(s.roles.map((r) => r.id));
     setError(''); setNotice('');
     setTab('create');
@@ -187,6 +243,7 @@ export default function CompanyStaffPage() {
     e.preventDefault();
     if (!editing) return;
     if (editHomeBranchInvalid) { setError('Select a branch from the list.'); return; }
+    if (editCounterInvalid) { setError('Select a counter from the list.'); return; }
     if (!editing.home_branch_id && !isOwnerRoleSelected(editRoles)) { setError('Branch is required — each employee belongs to a single branch.'); return; }
     if (!editing.full_name.trim()) { setError('Full name is required.'); return; }
     setBusy(true); setError(''); setNotice('');
@@ -204,7 +261,15 @@ export default function CompanyStaffPage() {
           primaryBranchId: editing.home_branch_id ?? undefined,
         }),
       });
-      setNotice('Staff account updated.');
+      const currentAssignment = assignmentOf(editing.id);
+      if (editCounterId && editCounterId !== currentAssignment?.counter_id) {
+        await api(`/counters/${editCounterId}/assign`, {
+          method: 'POST', body: JSON.stringify({ employeeId: editing.id }),
+        });
+      }
+      setNotice(editCounterId && editCounterId !== currentAssignment?.counter_id
+        ? `Staff account updated — assigned to ${counterOptions.find((c) => c.id === editCounterId)?.name ?? 'counter'}.`
+        : 'Staff account updated.');
       setEditing(null);
       setTab('existing');
       load(showDeleted);
@@ -408,9 +473,24 @@ export default function CompanyStaffPage() {
                   emptyText="No branch found"
                   value={editing.home_branch_id ?? ''}
                   options={branches.map((b) => ({ id: b.id, label: `${b.code} - ${b.name}`, searchText: `${b.code} ${b.name}` }))}
-                  onChange={(id) => setEditing({ ...editing, home_branch_id: id || null })}
+                  onChange={(id) => { setEditing({ ...editing, home_branch_id: id || null }); if (!countersForBranch(id).some((c) => c.id === editCounterId)) setEditCounterId(''); }}
                   onInvalidChange={setEditHomeBranchInvalid}
                 />
+              </div>
+              <div className="gv-field">
+                <label>Counter</label>
+                <SearchSelect
+                  ariaLabel="Counter"
+                  placeholder={editing.home_branch_id ? 'Select counter…' : 'Select branch first'}
+                  emptyText="No counter in this branch"
+                  value={editCounterId}
+                  options={countersForBranch(editing.home_branch_id).map((c) => ({ id: c.id, label: c.name, searchText: c.name }))}
+                  onChange={(id) => setEditCounterId(id)}
+                  onInvalidChange={setEditCounterInvalid}
+                />
+                {reassignmentWarning(editing.id, editCounterId) && (
+                  <span className="gv-error" style={{ fontSize: '0.9rem' }}>{reassignmentWarning(editing.id, editCounterId)}</span>
+                )}
               </div>
             </div>
             <label style={{ display: 'flex', gap: '0.4rem', alignItems: 'center', cursor: 'pointer', marginBottom: '0.75rem' }}>
@@ -484,8 +564,20 @@ export default function CompanyStaffPage() {
                   emptyText="No branch found"
                   value={form.homeBranchId}
                   options={branches.map((b) => ({ id: b.id, label: `${b.code} - ${b.name}`, searchText: `${b.code} ${b.name}` }))}
-                  onChange={(id) => setForm((f) => ({ ...f, homeBranchId: id }))}
+                  onChange={(id) => { setForm((f) => ({ ...f, homeBranchId: id })); if (!countersForBranch(id).some((c) => c.id === createCounterId)) setCreateCounterId(''); }}
                   onInvalidChange={setCreateHomeBranchInvalid}
+                />
+              </div>
+              <div className="gv-field">
+                <label>Counter</label>
+                <SearchSelect
+                  ariaLabel="Counter"
+                  placeholder={form.homeBranchId ? 'Select counter…' : 'Select branch first'}
+                  emptyText="No counter in this branch"
+                  value={createCounterId}
+                  options={countersForBranch(form.homeBranchId).map((c) => ({ id: c.id, label: c.name, searchText: c.name }))}
+                  onChange={(id) => setCreateCounterId(id)}
+                  onInvalidChange={setCreateCounterInvalid}
                 />
               </div>
             </div>
@@ -548,6 +640,7 @@ export default function CompanyStaffPage() {
               { header: 'Employee', value: (s) => `${s.full_name}${s.login_email ? ` (${s.login_email})` : ''}`, width: 36 },
               { header: 'Status', value: (s) => (showDeleted ? 'Deleted' : s.is_active ? 'Active' : 'Inactive'), width: 12 },
               { header: 'Branch', value: (s) => singleBranchName(s), width: 22 },
+              { header: 'Counter', value: (s) => assignmentOf(s.id)?.counter_name ?? null, width: 20 },
               { header: 'Role', value: (s) => s.roles.map((r) => r.name).join(', ') || null, width: 26 },
               { header: 'Authenticator', value: (s) => (s.totp_enrolled ? 'Enrolled' : 'Not enrolled'), width: 16 },
             ]}
@@ -555,7 +648,7 @@ export default function CompanyStaffPage() {
         </div>
         <div className="gv-table-wrap">
         <table className="gv-table" style={{ width: '100%' }}>
-          <thead><tr><th>Employee</th><th>Status</th><th>Branch</th><th>Role</th><th>Authenticator</th><th>Action</th></tr></thead>
+          <thead><tr><th>Employee</th><th>Status</th><th>Branch</th><th>Counter</th><th>Role</th><th>Authenticator</th><th>Action</th></tr></thead>
           <tbody>
             {pager.pageRows.map((s) => (
               <Fragment key={s.id}>
@@ -575,6 +668,7 @@ export default function CompanyStaffPage() {
                   )}
                 </td>
                 <td>{singleBranchName(s)}</td>
+                <td>{assignmentOf(s.id)?.counter_name ?? '—'}{assignmentOf(s.id)?.has_open_session ? <div className="gv-muted" style={{ fontSize: '0.82rem' }}>Session open</div> : null}</td>
                 <td>{s.roles.map((r) => r.name).join(', ') || '—'}</td>
                 <td style={{ whiteSpace: 'nowrap' }}>
                   {s.totp_enrolled ? <ToneBadge tone="ok">Enrolled</ToneBadge> : <ToneBadge tone="muted">Not enrolled</ToneBadge>}
@@ -624,6 +718,7 @@ export default function CompanyStaffPage() {
                   <span><span className="gv-muted">Login email: </span>{detailsStaff.login_email ?? '—'}</span>
                   <span><span className="gv-muted">Status: </span>{showDeleted ? 'Deleted' : detailsStaff.is_active ? 'Active' : 'Inactive'}</span>
                   <span><span className="gv-muted">Branch: </span>{singleBranchName(detailsStaff)}</span>
+                  <span><span className="gv-muted">Counter: </span>{assignmentOf(detailsStaff.id)?.counter_name ?? 'Not assigned'}{assignmentOf(detailsStaff.id)?.has_open_session ? ' (session open)' : ''}</span>
                   <span><span className="gv-muted">Roles: </span>{detailsStaff.roles.map((r) => r.name).join(', ') || '—'}</span>
                   <span><span className="gv-muted">Authenticator: </span>{detailsStaff.totp_enrolled ? 'Enrolled' : 'Not enrolled'}</span>
                   <span><span className="gv-muted">Last sign-in: </span>{detailsStaff.last_login_at ? new Date(detailsStaff.last_login_at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : 'Never'}</span>

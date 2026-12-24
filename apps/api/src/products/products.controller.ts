@@ -49,6 +49,17 @@ export class ProductsController {
   summary(@CurrentUser() user: AuthedUser) {
     return this.products.summary(user);
   }
+  // Counter-wise inventory: product x branch x counter rows with
+  // branch totals + company total (migration 0079).
+  @Get('inventory')
+  inventory(
+    @CurrentUser() user: AuthedUser,
+    @Query('branchId') branchId?: string,
+    @Query('counterId') counterId?: string,
+    @Query('productId') productId?: string,
+  ) {
+    return this.products.inventory(user, { branchId, counterId, productId });
+  }
   @Post()
   create(@CurrentUser() user: AuthedUser, @Body() dto: ProductDto) {
     return this.products.create(user, dto as any);

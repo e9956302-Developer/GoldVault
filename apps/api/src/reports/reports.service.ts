@@ -15,18 +15,55 @@ import { AuthedUser } from '../auth/auth.types';
 export class ReportsService {
   constructor(private readonly db: DbService) {}
 
-  /** Party Balance Report — current gold + cash balances, filterable by role. */
-  async partyBalances(user: AuthedUser, role?: string) {
+  /** Party Balance Report — current gold + cash balances, filterable
+   *  by role. Counter-wise (Lane D, 24 Dec 2026): every row carries
+   *  its per-counter breakdown (`counters[]`, counter_id NULL =
+   *  unassigned bucket; overall = sum of counters) and, when
+   *  ?counterId= names a counter, `counter_gold_balance` /
+   *  `counter_amount_balance` for that counter (0 when the party has
+   *  no balance there) so the report can filter/show one counter
+   *  without losing the overall figures. */
+  async partyBalances(user: AuthedUser, role?: string, counterId?: string) {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT p.id, p.name, p.mobile, p.is_customer, p.is_vendor, p.is_refiner, p.is_bullion_dealer,
-                COALESCE(b.gold_balance, 0) AS gold_balance, COALESCE(b.amount_balance, 0) AS amount_balance
+                COALESCE(b.gold_balance, 0) AS gold_balance, COALESCE(b.amount_balance, 0) AS amount_balance,
+                (SELECT COALESCE(jsonb_agg(x ORDER BY x.branch_name NULLS LAST, x.counter_name NULLS LAST), '[]'::jsonb) FROM (
+                   SELECT pcb.counter_id, c.name AS counter_name, pcb.branch_id, br.name AS branch_name,
+                          pcb.gold_balance, pcb.amount_balance
+                     FROM party_counter_balances pcb
+                     LEFT JOIN cash_counters c ON c.id = pcb.counter_id AND c.company_id = pcb.company_id
+                     LEFT JOIN branches br ON br.id = pcb.branch_id AND br.company_id = pcb.company_id
+                    WHERE pcb.company_id = $2 AND pcb.party_id = p.id) x) AS counters,
+                CASE WHEN $3::uuid IS NULL THEN NULL ELSE COALESCE((
+                   SELECT pcb.gold_balance FROM party_counter_balances pcb
+                    WHERE pcb.company_id = $2 AND pcb.party_id = p.id AND pcb.counter_id = $3), 0) END AS counter_gold_balance,
+                CASE WHEN $3::uuid IS NULL THEN NULL ELSE COALESCE((
+                   SELECT pcb.amount_balance FROM party_counter_balances pcb
+                    WHERE pcb.company_id = $2 AND pcb.party_id = p.id AND pcb.counter_id = $3), 0) END AS counter_amount_balance
            FROM parties p LEFT JOIN party_balances b ON b.party_id = p.id AND b.company_id = $2
           WHERE p.company_id = $2 AND p.deleted_at IS NULL
             AND ($1::text IS NULL
                  OR ($1 = 'customer' AND p.is_customer) OR ($1 = 'vendor' AND p.is_vendor)
                  OR ($1 = 'refiner' AND p.is_refiner) OR ($1 = 'bullion_dealer' AND p.is_bullion_dealer))
-          ORDER BY p.name`, [role ?? null, user.companyId]);
+          ORDER BY p.name`, [role ?? null, user.companyId, counterId || null]);
+      return res.rows;
+    });
+  }
+
+  /** Counters a report may filter by (Lane D): live counters of the
+   *  company, optionally one branch. Reports stand with the Owner
+   *  (view/export), who cannot use the counters picker, so the
+   *  filter list lives on the reports surface — read-only names. */
+  async counters(user: AuthedUser, branchId?: string) {
+    return this.db.withTenant(user.companyId, async (client) => {
+      const res = await client.query(
+        `SELECT c.id, c.branch_id, c.name, br.name AS branch_name
+           FROM cash_counters c
+           JOIN branches br ON br.id = c.branch_id AND br.company_id = c.company_id
+          WHERE c.company_id = $1 AND c.deleted_at IS NULL
+            AND ($2::uuid IS NULL OR c.branch_id = $2)
+          ORDER BY br.name, c.name`, [user.companyId, branchId || null]);
       return res.rows;
     });
   }
@@ -77,20 +114,39 @@ export class ReportsService {
     });
   }
 
-  /** Product Balance / Stock Report per branch, with in-transit shown apart. */
-  async stock(user: AuthedUser, branchId: string) {
+  /** Product Balance / Stock Report per branch, with in-transit shown apart.
+   *  Counter-wise inventory (migration 0079): each product row also
+   *  carries its counter breakdown for the branch (counter_id NULL
+   *  = unassigned bucket); the row qty/weight is the branch total
+   *  = sum of the counters. */
+  async stock(user: AuthedUser, branchId: string, counterId?: string) {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
-        `SELECT s.product_id, p.name AS product_name, s.qty, s.weight
+        `SELECT s.product_id, p.name AS product_name,
+                CASE WHEN $3::uuid IS NULL THEN s.qty ELSE COALESCE((
+                   SELECT cs.qty FROM counter_stock cs
+                    WHERE cs.company_id = s.company_id AND cs.branch_id = s.branch_id
+                      AND cs.product_id = s.product_id AND cs.counter_id = $3), 0) END AS qty,
+                CASE WHEN $3::uuid IS NULL THEN s.weight ELSE COALESCE((
+                   SELECT cs.weight FROM counter_stock cs
+                    WHERE cs.company_id = s.company_id AND cs.branch_id = s.branch_id
+                      AND cs.product_id = s.product_id AND cs.counter_id = $3), 0) END AS weight,
+                s.qty AS branch_qty, s.weight AS branch_weight,
+                (SELECT COALESCE(jsonb_agg(x ORDER BY x.counter_name NULLS LAST), '[]'::jsonb) FROM (
+                   SELECT cs.counter_id, c.name AS counter_name, cs.qty, cs.weight
+                     FROM counter_stock cs
+                     LEFT JOIN cash_counters c ON c.id = cs.counter_id AND c.company_id = cs.company_id
+                    WHERE cs.company_id = s.company_id AND cs.branch_id = s.branch_id
+                      AND cs.product_id = s.product_id) x) AS counter_breakdown
            FROM branch_stock s JOIN products p ON p.id = s.product_id AND p.company_id = $2
-          WHERE s.branch_id = $1 AND s.company_id = $2 ORDER BY p.name`, [branchId, user.companyId]);
+          WHERE s.branch_id = $1 AND s.company_id = $2 ORDER BY p.name`, [branchId, user.companyId, counterId || null]);
       const inTransit = await client.query(
         `SELECT l.product_id, p.name AS product_name, SUM(l.qty) AS qty, SUM(l.weight) AS weight
            FROM transfer_documents d JOIN transfer_lines l ON l.document_id = d.id
            JOIN products p ON p.id = l.product_id AND p.company_id = $1
           WHERE d.company_id = $1 AND d.status = 'in_transit' AND d.deleted_at IS NULL
           GROUP BY l.product_id, p.name ORDER BY p.name`, [user.companyId]);
-      return { branchId, stock: res.rows, inTransit: inTransit.rows };
+      return { branchId, counterId: counterId || null, stock: res.rows, inTransit: inTransit.rows };
     });
   }
 

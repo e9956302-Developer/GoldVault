@@ -10,6 +10,7 @@ import { AuthedUser } from '../auth/auth.types';
 import { hasRight, requireRight } from '../auth/rights';
 import { branchScopeForList, resolveAccountBranch } from '../auth/branch-resolution';
 import { assertCounterSessionLive, assertReferencesLive, lineReferences, ref, refs } from '../posting/deleted-reference.guard';
+import { assertOwnCounterSession, mayUseAnyCounter } from '../counters/counter-binding';
 import { vDocDate, vNonNeg, vPositive, vPurity96 } from '../common/validate';
 
 /**
@@ -22,6 +23,13 @@ import { vDocDate, vNonNeg, vPositive, vPurity96 } from '../common/validate';
  * brings it into branch stock (qty 1 at its gross weight); selling
  * marks the tag sold — a tag can never sell twice — and any
  * shortfall becomes a receivable on the customer's balance.
+ * Counter-wise inventory (24 Dec 2026, migration 0079): a tag
+ * belongs to one counter (dto.counterId, else the creator's
+ * assigned counter, else the branch default). A sale deducts the
+ * tag's counter only — a session on another counter is refused,
+ * transfer the tag first (approved counter stock transfer) — and
+ * the sale Return restores the same counter. Editing a tag never
+ * moves it between counters.
  */
 @Injectable()
 export class ReadyMadeSalesService {
@@ -63,9 +71,11 @@ export class ReadyMadeSalesService {
       'SELECT id FROM parties WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [partyId, companyId]);
     if (!res.rows[0]) throw new BadRequestException('Customer not found');
   }
-  private async assertCounterSessionOwned(client: any, companyId: string, sessionId?: string | null, branchId?: string) {
+  private async assertCounterSessionOwned(client: any, user: AuthedUser, sessionId?: string | null, branchId?: string) {
     if (!sessionId) return;
+    const companyId = user.companyId;
     await assertCounterSessionLive(client, companyId, sessionId);
+    await assertOwnCounterSession(client, user, sessionId);
     const res = await client.query(
       'SELECT id FROM counter_sessions WHERE id = $1 AND company_id = $2 AND ($3::uuid IS NULL OR branch_id = $3)',
       [sessionId, companyId, branchId ?? null]);
@@ -99,17 +109,24 @@ export class ReadyMadeSalesService {
         });
         tagNo = numbers.companyDocNo;
       }
+      // Stock first: posting resolves/gates the counter (named
+      // counter must be this branch's and, for a plain employee,
+      // their own; unnamed = assigned counter, else branch
+      // default) and the tag is stored on that same counter.
+      const where = await this.posting.applyStockDelta(
+        client, user.companyId, dto.branchId, dto.productId, '1', grossWeight,
+        { counterId: dto.counterId ?? null, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user) },
+      );
       const res = await client.query(
-        `INSERT INTO stock_items (company_id, branch_id, product_id, tag_no, gross_weight, net_weight, purity,
+        `INSERT INTO stock_items (company_id, branch_id, counter_id, product_id, tag_no, gross_weight, net_weight, purity,
                                   labour, stone_charges, created_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
-        [user.companyId, dto.branchId, dto.productId, tagNo, grossWeight, netWeight, purity,
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
+        [user.companyId, dto.branchId, where?.counterId ?? dto.counterId ?? null, dto.productId, tagNo, grossWeight, netWeight, purity,
          labour, stoneCharges, user.employeeId],
       );
       const id: string = res.rows[0].id;
-      await this.posting.applyStockDelta(client, user.companyId, dto.branchId, dto.productId, '1', grossWeight);
       await this.audit.log(client, { ...this.ctx(user, 'stock_items'), branchId: dto.branchId, entityId: id, action: 'create', newValue: `tag ${tagNo}` });
-      return { id, tagNo, status: 'in_stock' };
+      return { id, tagNo, status: 'in_stock', counterId: where?.counterId ?? dto.counterId ?? null };
     });
   }
 
@@ -127,13 +144,15 @@ export class ReadyMadeSalesService {
     }
     const branchId = branchScopeForList(user, requestedBranchId);
     const columns = picker
-      ? `i.id, i.branch_id, i.product_id, i.tag_no, i.gross_weight, i.net_weight,
+      ? `i.id, i.branch_id, i.counter_id, c.name AS counter_name, i.product_id, i.tag_no, i.gross_weight, i.net_weight,
          i.purity, i.labour, i.stone_charges, i.status, p.name AS product_name`
-      : 'i.*, p.name AS product_name';
+      : 'i.*, p.name AS product_name, c.name AS counter_name, b.name AS branch_name';
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT ${columns} FROM stock_items i
            JOIN products p ON p.id = i.product_id AND p.company_id = i.company_id
+           LEFT JOIN cash_counters c ON c.id = i.counter_id AND c.company_id = i.company_id
+           LEFT JOIN branches b ON b.id = i.branch_id AND b.company_id = i.company_id
           WHERE i.company_id = $4
             AND ($3::boolean AND i.deleted_at IS NOT NULL OR NOT $3::boolean AND i.deleted_at IS NULL)
             AND ($1::uuid IS NULL OR i.branch_id = $1)
@@ -149,8 +168,11 @@ export class ReadyMadeSalesService {
     requireRight(user, 'stock_items.view');
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
-        `SELECT i.*, p.name AS product_name FROM stock_items i
+        `SELECT i.*, p.name AS product_name, c.name AS counter_name, b.name AS branch_name
+           FROM stock_items i
            JOIN products p ON p.id = i.product_id AND p.company_id = i.company_id
+           LEFT JOIN cash_counters c ON c.id = i.counter_id AND c.company_id = i.company_id
+           LEFT JOIN branches b ON b.id = i.branch_id AND b.company_id = i.company_id
           WHERE i.id = $1 AND i.company_id = $2 AND i.deleted_at IS NULL`, [id, user.companyId]);
       if (!res.rows[0]) throw new NotFoundException('Stock item not found');
       return res.rows[0];
@@ -181,19 +203,39 @@ export class ReadyMadeSalesService {
       const stoneCharges = vNonNeg(dto.stoneCharges ?? item.stone_charges, 'Stone charges');
       await this.assertBranchOwned(client, user.companyId, branchId);
       await this.assertProductOwned(client, user.companyId, productId);
+      // A tag moves counter only through an approved counter stock
+      // transfer — an edit naming another counter in the same
+      // branch is refused, never a silent move.
+      if (branchId === item.branch_id && dto.counterId !== undefined
+        && (dto.counterId ?? null) !== (item.counter_id ?? null)) {
+        throw new BadRequestException(
+          'A stock item moves to another counter only through an approved counter stock transfer');
+      }
       const stockMoved = branchId !== item.branch_id || productId !== item.product_id
         || String(grossWeight) !== String(item.gross_weight);
+      let counterId: string | null = item.counter_id ?? null;
       if (stockMoved) {
-        await this.posting.applyStockDelta(client, user.companyId, item.branch_id, item.product_id, '-1', dNeg(item.gross_weight, 3));
+        // Out of the tag's own counter (a plain employee editing
+        // another counter's tag is refused by the posting gate).
+        await this.posting.applyStockDelta(
+          client, user.companyId, item.branch_id, item.product_id, '-1', dNeg(item.gross_weight, 3),
+          { counterId: item.counter_id ?? null, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user) },
+        );
+        // Back in on the same counter; a branch change re-allocates
+        // to the named/assigned/default counter of the new branch.
+        const where = await this.posting.applyStockDelta(
+          client, user.companyId, branchId, productId, '1', grossWeight,
+          branchId === item.branch_id
+            ? { counterId: item.counter_id ?? null, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user) }
+            : { counterId: dto.counterId ?? null, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user) },
+        );
+        counterId = where?.counterId ?? counterId;
       }
       await client.query(
-        `UPDATE stock_items SET branch_id = $2, product_id = $3, tag_no = $4, gross_weight = $5,
-                net_weight = $6, purity = $7, labour = $8, stone_charges = $9
-          WHERE id = $1 AND company_id = $10`,
-        [id, branchId, productId, tagNo, grossWeight, netWeight, purity, labour, stoneCharges, user.companyId]);
-      if (stockMoved) {
-        await this.posting.applyStockDelta(client, user.companyId, branchId, productId, '1', grossWeight);
-      }
+        `UPDATE stock_items SET branch_id = $2, counter_id = $3, product_id = $4, tag_no = $5, gross_weight = $6,
+                net_weight = $7, purity = $8, labour = $9, stone_charges = $10
+          WHERE id = $1 AND company_id = $11`,
+        [id, branchId, counterId, productId, tagNo, grossWeight, netWeight, purity, labour, stoneCharges, user.companyId]);
       await this.audit.log(client, { ...this.ctx(user, 'stock_items'), branchId, entityId: id, action: 'update', newValue: `tag ${tagNo}` });
       return { id, tagNo, status: item.status };
     });
@@ -212,7 +254,10 @@ export class ReadyMadeSalesService {
       if (!item) throw new NotFoundException('Stock item not found');
       if (item.status !== 'in_stock') throw new BadRequestException('Only an in-stock item can be deleted — a sold item is corrected by returning its sale');
       await client.query('UPDATE stock_items SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1 AND company_id = $4', [id, user.employeeId, reason, user.companyId]);
-      await this.posting.applyStockDelta(client, user.companyId, item.branch_id, item.product_id, '-1', dNeg(item.gross_weight, 3));
+      await this.posting.applyStockDelta(
+        client, user.companyId, item.branch_id, item.product_id, '-1', dNeg(item.gross_weight, 3),
+        { counterId: item.counter_id ?? null, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user) },
+      );
       await this.audit.log(client, { ...this.ctx(user, 'stock_items'), branchId: item.branch_id, entityId: id, action: 'delete', newValue: reason });
       return { id, deleted: true };
     });
@@ -230,7 +275,10 @@ export class ReadyMadeSalesService {
       if (item.status === 'sold') throw new BadRequestException('A sold item cannot be restored — its stock was settled by the sale');
       await assertReferencesLive(client, user.companyId, [ref('branch', item.branch_id), ref('product', item.product_id)]);
       await client.query('UPDATE stock_items SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND company_id = $2', [id, user.companyId]);
-      await this.posting.applyStockDelta(client, user.companyId, item.branch_id, item.product_id, '1', item.gross_weight);
+      await this.posting.applyStockDelta(
+        client, user.companyId, item.branch_id, item.product_id, '1', item.gross_weight,
+        { counterId: item.counter_id ?? null, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user) },
+      );
       await this.audit.log(client, { ...this.ctx(user, 'stock_items'), branchId: item.branch_id, entityId: id, action: 'restore', newValue: `tag ${item.tag_no}` });
       return { id, restored: true };
     });
@@ -245,13 +293,15 @@ export class ReadyMadeSalesService {
       requireRight(user, 'stock_items.view'); // throws the named missing right
     }
     const columns = full
-      ? 'i.*, p.name AS product_name'
-      : `i.id, i.branch_id, i.product_id, i.tag_no, i.gross_weight, i.net_weight,
+      ? 'i.*, p.name AS product_name, c.name AS counter_name, b.name AS branch_name'
+      : `i.id, i.branch_id, i.counter_id, c.name AS counter_name, i.product_id, i.tag_no, i.gross_weight, i.net_weight,
          i.purity, i.labour, i.stone_charges, i.status, p.name AS product_name`;
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
         `SELECT ${columns} FROM stock_items i
            JOIN products p ON p.id = i.product_id AND p.company_id = i.company_id
+           LEFT JOIN cash_counters c ON c.id = i.counter_id AND c.company_id = i.company_id
+           LEFT JOIN branches b ON b.id = i.branch_id AND b.company_id = i.company_id
           WHERE i.tag_no = $1 AND i.company_id = $2 AND i.deleted_at IS NULL`, [tagNo, user.companyId]);
       if (!res.rows[0]) throw new NotFoundException('Tag not found');
       return res.rows[0];
@@ -261,14 +311,27 @@ export class ReadyMadeSalesService {
   // ---------------- Sales ----------------
   /** Create-time line computation, shared by create and draft edit (DC.2):
    *  each line is priced off its tagged stock item by the sale formula. */
-  private async computeLines(client: any, companyId: string, branchId: string, rawLines: any[], goldRate: string): Promise<SaleLineComputed[]> {
+  private async computeLines(client: any, companyId: string, branchId: string, rawLines: any[], goldRate: string, counterSessionId?: string | null): Promise<SaleLineComputed[]> {
     if (!rawLines || rawLines.length === 0) throw new BadRequestException('A sale needs at least one tag');
     await assertReferencesLive(client, companyId, refs('tag', rawLines.map((l: any) => l.stockItemId)));
+    // Counter-wise stock: a sale on one counter cannot sell another
+    // counter's tag — transfer it first (approved stock transfer).
+    let sessionCounterId: string | null = null;
+    if (counterSessionId) {
+      const ses = await client.query(
+        'SELECT counter_id FROM counter_sessions WHERE id = $1 AND company_id = $2',
+        [counterSessionId, companyId]);
+      sessionCounterId = ses.rows[0]?.counter_id ?? null;
+    }
     const computed: SaleLineComputed[] = [];
     for (const line of rawLines) {
       const item = await client.query('SELECT * FROM stock_items WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [line.stockItemId, companyId]);
       if (!item.rows[0]) throw new BadRequestException(`Tag not found: ${line.stockItemId}`);
       if (item.rows[0].branch_id !== branchId) throw new BadRequestException(`Tag ${item.rows[0].tag_no} belongs to another branch`);
+      if (sessionCounterId && item.rows[0].counter_id && item.rows[0].counter_id !== sessionCounterId) {
+        throw new BadRequestException(
+          `Tag ${item.rows[0].tag_no} belongs to another counter — transfer it to this counter first (approved counter stock transfer)`);
+      }
       // REQ-125: line discount >= 0 and never more than the line's gold
       // value + labour + stones (checked on the priced line).
       const discount = vNonNeg(line.discount, 'Discount');
@@ -316,10 +379,10 @@ export class ReadyMadeSalesService {
     return this.db.withTenant(user.companyId, async (client) => {
       await this.assertBranchOwned(client, user.companyId, dto.branchId);
       await this.assertPartyOwned(client, user.companyId, dto.partyId);
-      await this.assertCounterSessionOwned(client, user.companyId, dto.counterSessionId, dto.branchId);
+      await this.assertCounterSessionOwned(client, user, dto.counterSessionId, dto.branchId);
       const rate = await resolveBranchGoldRate(client, { companyId: user.companyId, branchId: dto.branchId, provided: dto.goldRate, requiredPositive: true });
       const goldRate = rate.rate;
-      const computed = await this.computeLines(client, user.companyId, dto.branchId, dto.lines, goldRate);
+      const computed = await this.computeLines(client, user.companyId, dto.branchId, dto.lines, goldRate, dto.counterSessionId);
       const totals = saleTotals(computed, receivedAmount);
       const doc = await client.query(
         `INSERT INTO sales_documents (company_id, branch_id, party_id, customer_name, doc_date, gold_rate, total_amount,
@@ -382,20 +445,43 @@ export class ReadyMadeSalesService {
         companyId: user.companyId, branchId: doc.branch_id, branchCode,
         docType: 'SL', year: new Date(doc.doc_date).getFullYear(),
       });
+      let sessionCounterId: string | null = null;
+      if (doc.counter_session_id) {
+        const ses = await client.query(
+          'SELECT counter_id FROM counter_sessions WHERE id = $1 AND company_id = $2',
+          [doc.counter_session_id, user.companyId]);
+        sessionCounterId = ses.rows[0]?.counter_id ?? null;
+      }
       for (const l of lineRes.rows) {
         const item = await client.query('SELECT * FROM stock_items WHERE id = $1 AND company_id = $2 FOR UPDATE', [l.stock_item_id, user.companyId]);
         if (!item.rows[0] || item.rows[0].status !== 'in_stock') {
           throw new BadRequestException(`Tag ${l.tag_no} is no longer in stock`);
         }
-        await client.query("UPDATE stock_items SET status = 'sold' WHERE id = $1 AND company_id = $2", [l.stock_item_id, user.companyId]);
-        await this.posting.applyStockDelta(client, user.companyId, doc.branch_id, item.rows[0].product_id, '-1', dNeg(item.rows[0].gross_weight, 3));
+        if (sessionCounterId && item.rows[0].counter_id && item.rows[0].counter_id !== sessionCounterId) {
+          throw new BadRequestException(
+            `Tag ${l.tag_no} belongs to another counter — transfer it to this counter first (approved counter stock transfer)`);
+        }
+        // Deduct the tag's own counter only. With a session, the
+        // tag must belong to that session's counter; without one a
+        // plain employee is gated to their assigned counter by the
+        // posting service. An unassigned tag is pinned to the
+        // resolved counter so its Return restores the same bucket.
+        const where = await this.posting.applyStockDelta(
+          client, user.companyId, doc.branch_id, item.rows[0].product_id, '-1', dNeg(item.rows[0].gross_weight, 3),
+          item.rows[0].counter_id
+            ? { counterId: item.rows[0].counter_id, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user) }
+            : { counterSessionId: doc.counter_session_id ?? null, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user) },
+        );
+        await client.query(
+          "UPDATE stock_items SET status = 'sold', counter_id = COALESCE(counter_id, $3) WHERE id = $1 AND company_id = $2",
+          [l.stock_item_id, user.companyId, where?.counterId ?? null]);
       }
       if (doc.party_id) {
-        await this.posting.applyPartyDelta(client, user.companyId, doc.party_id, '0', dAmount, { entityTable: 'sales_documents', entityId: id, documentNo: numbers.companyDocNo, docDate: doc.doc_date });
+        await this.posting.applyPartyDelta(client, user.companyId, doc.party_id, '0', dAmount, { entityTable: 'sales_documents', entityId: id, documentNo: numbers.companyDocNo, docDate: doc.doc_date, branchId: doc.branch_id, counterSessionId: doc.counter_session_id ?? null, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user) });
       }
       if (doc.counter_session_id) {
         await this.posting.applyCounterMovement(client, {
-          companyId: user.companyId, sessionId: doc.counter_session_id, entityTable: 'sales_documents',
+          companyId: user.companyId, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user), sessionId: doc.counter_session_id, entityTable: 'sales_documents',
           entityId: id, documentNo: numbers.companyDocNo, dGold: '0', dAmount: doc.received_amount,
         });
       }
@@ -429,7 +515,7 @@ export class ReadyMadeSalesService {
         ...(await lineReferences(client, 'sales_lines', originalId, 'tag', 'stock_item_id')),
       ]);
       await assertCounterSessionLive(client, user.companyId, dto.counterSessionId);
-      await this.assertCounterSessionOwned(client, user.companyId, dto.counterSessionId, orig.branch_id);
+      await this.assertCounterSessionOwned(client, user, dto.counterSessionId, orig.branch_id);
       const branchCode = await this.assertBranchOwned(client, user.companyId, orig.branch_id);
       const numbers = await this.numbering.allocate(client, {
         companyId: user.companyId, branchId: orig.branch_id, branchCode,
@@ -457,15 +543,22 @@ export class ReadyMadeSalesService {
         );
         // The item returns to stock under its SAME tag (spec 9.2).
         const item = await client.query('SELECT * FROM stock_items WHERE id = $1 AND company_id = $2 FOR UPDATE', [l.stock_item_id, user.companyId]);
-        await client.query("UPDATE stock_items SET status = 'in_stock' WHERE id = $1 AND company_id = $2", [l.stock_item_id, user.companyId]);
-        await this.posting.applyStockDelta(client, user.companyId, orig.branch_id, item.rows[0].product_id, '1', item.rows[0].gross_weight);
+        // Back to the ORIGINAL counter (the tag's counter), whoever
+        // processes the return and whatever session settles it.
+        const where = await this.posting.applyStockDelta(
+          client, user.companyId, orig.branch_id, item.rows[0].product_id, '1', item.rows[0].gross_weight,
+          { counterId: item.rows[0].counter_id ?? null, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user), originalCounter: true, preferEmployeeCounter: false },
+        );
+        await client.query(
+          "UPDATE stock_items SET status = 'in_stock', counter_id = COALESCE(counter_id, $3) WHERE id = $1 AND company_id = $2",
+          [l.stock_item_id, user.companyId, where?.counterId ?? null]);
       }
       if (orig.party_id) {
-        await this.posting.applyPartyDelta(client, user.companyId, orig.party_id, '0', dAmount, { entityTable: 'sales_documents', entityId: returnId, documentNo: numbers.companyDocNo, docDate: dto.docDate });
+        await this.posting.applyPartyDelta(client, user.companyId, orig.party_id, '0', dAmount, { entityTable: 'sales_documents', entityId: returnId, documentNo: numbers.companyDocNo, docDate: dto.docDate, branchId: orig.branch_id, counterSessionId: orig.counter_session_id ?? null, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user), originalCounter: true, preferEmployeeCounter: false });
       }
       if (dto.counterSessionId) {
         await this.posting.applyCounterMovement(client, {
-          companyId: user.companyId, sessionId: dto.counterSessionId, entityTable: 'sales_documents',
+          companyId: user.companyId, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user), sessionId: dto.counterSessionId, entityTable: 'sales_documents',
           entityId: returnId, documentNo: numbers.companyDocNo, dGold: '0', dAmount: dNeg(orig.received_amount, MONEY_SCALE),
         });
       }
@@ -538,7 +631,7 @@ export class ReadyMadeSalesService {
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await this.loadDraft(client, user.companyId, id);
       await this.assertPartyOwned(client, user.companyId, dto.partyId);
-      await this.assertCounterSessionOwned(client, user.companyId, dto.counterSessionId, doc.branch_id);
+      await this.assertCounterSessionOwned(client, user, dto.counterSessionId, doc.branch_id);
       // Edit: omitted/blank keeps the stored rate; a provided rate
       // differing from the branch's current rate is an override.
       if (dto.goldRate !== undefined && dto.goldRate !== null && String(dto.goldRate).trim() !== '') {
@@ -546,7 +639,7 @@ export class ReadyMadeSalesService {
       }
       const rateRes = await resolveBranchGoldRate(client, { companyId: user.companyId, branchId: doc.branch_id, provided: dto.goldRate, fallback: doc.gold_rate, requiredPositive: true });
       const rate = rateRes.rate;
-      const computed = await this.computeLines(client, user.companyId, doc.branch_id, dto.lines, rate);
+      const computed = await this.computeLines(client, user.companyId, doc.branch_id, dto.lines, rate, dto.counterSessionId);
       const totals = saleTotals(computed, receivedAmount);
       await client.query(
         `UPDATE sales_documents

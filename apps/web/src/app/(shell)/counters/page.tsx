@@ -15,9 +15,11 @@ import {
   ToneBadge, useEscapeClose,
 } from '@/components/record-actions';
 import { NumericInput } from '@/components/numeric-input';
+import { SearchSelect } from '@/components/search-select';
 import { numericFieldErrors } from '@/lib/numeric';
 import { VaultWheel } from '@/components/vault-wheel';
 import { NO_BRANCH_MESSAGE, preferredBranchId, type MeBranchInfo } from '@/lib/assigned-branch';
+import { CounterStockTransfers } from '@/components/counter-stock-transfers';
 
 interface Counter {
   id: string;
@@ -34,6 +36,26 @@ interface Counter {
   delete_reason?: string | null;
 }
 interface Profile { branches: { id: string; name: string; code: string }[] }
+interface MyCounter { counterId: string | null; counterName: string | null; branchId: string | null; mayUseAnyCounter: boolean }
+interface PartyOpt { id: string; name: string; mobile?: string | null }
+// Party balance transfer between counters (owner plan, 24 Dec 2026):
+// gold/amount signed (+ due, - advance); pending stays on the sending
+// counter until the receiving counter approves here.
+interface BalanceTransfer {
+  id: string; company_doc_no: string | null; branch_serial_no: string | null;
+  party_name: string; branch_id: string; branch_name: string;
+  from_counter_id: string; from_counter_name: string;
+  to_counter_id: string; to_counter_name: string;
+  gold: string; amount: string;
+  status: 'pending' | 'approved' | 'rejected' | 'cancelled';
+  note: string | null;
+  requested_by_name: string | null; requested_at: string;
+  approved_by_name: string | null; approved_at: string | null;
+  rejected_by_name: string | null; rejected_at: string | null; reject_reason: string | null;
+  cancelled_by_name: string | null; cancelled_at: string | null; cancel_reason: string | null;
+  delete_reason?: string | null;
+  can_approve: boolean; can_reject: boolean; can_cancel: boolean; can_delete: boolean;
+}
 interface Session {
   id: string;
   counter_id: string;
@@ -102,6 +124,25 @@ export default function CountersPage() {
   useEscapeClose(panelId !== null, () => setPanelId(null));
   const [busy, setBusy] = useState(false);
   const nameRef = useRef<HTMLInputElement | null>(null);
+  // Party balance transfers (Lane B): request form + pending approval
+  // + history, all on this Counters page.
+  const [transfers, setTransfers] = useState<BalanceTransfer[] | null>(null);
+  const [showDeletedTransfers, setShowDeletedTransfers] = useState(false);
+  const [myCounter, setMyCounter] = useState<MyCounter | null>(null);
+  const [partyOpts, setPartyOpts] = useState<PartyOpt[]>([]);
+  const [tForm, setTForm] = useState({ partyId: '', fromCounterId: '', toCounterId: '', gold: '', amount: '', note: '' });
+  const [senderBal, setSenderBal] = useState<{ gold: string; amount: string; counters: { counter_id: string | null; gold_balance: string; amount_balance: string }[] } | null>(null);
+  const [tPanel, setTPanel] = useState<{ id: string; mode: 'reject' | 'cancel' | 'delete' } | null>(null);
+  const [tReason, setTReason] = useState('');
+  const [tDetailsId, setTDetailsId] = useState<string | null>(null);
+  const [tRestoring, setTRestoring] = useState<BalanceTransfer | null>(null);
+  const tFormRef = useRef<HTMLFormElement | null>(null);
+
+  const loadTransfers = useCallback(async (del = false) => {
+    try {
+      setTransfers(await api<BalanceTransfer[]>(`/party-balance-transfers${del ? '?deleted=1' : ''}`));
+    } catch { setTransfers((cur) => cur ?? []); }
+  }, []);
 
   const load = useCallback(async (del = false) => {
     try {
@@ -116,11 +157,21 @@ export default function CountersPage() {
       setDeletedCount(deleted.length);
       setSessions(sessionRows);
       setBranches(profile.branches);
+      const [mine, parties] = await Promise.all([
+        api<MyCounter>('/counters/my').catch(() => null),
+        api<PartyOpt[]>('/parties?picker=1&limit=200').catch(() => [] as PartyOpt[]),
+      ]);
+      setMyCounter(mine);
+      setPartyOpts(parties);
+      if (mine?.counterId) {
+        setTForm((f) => (f.fromCounterId ? f : { ...f, fromCounterId: mine.counterId! }));
+      }
+      void loadTransfers(showDeletedTransfers);
       // Single-branch employee: a new counter belongs to the fixed branch.
       const me = await api<MeBranchInfo>('/auth/me').catch(() => null);
       setNewBranch((b) => b || preferredBranchId(me, profile.branches));
     } catch (err: any) { setError(err.message); }
-  }, []);
+  }, [loadTransfers, showDeletedTransfers]);
 
   useEffect(() => { load(showDeleted); }, [load, showDeleted]);
   // Arriving to open a counter: pop the open-session panel for the
@@ -235,6 +286,118 @@ export default function CountersPage() {
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
+  // Sender counter balance for the transfer form (sign + magnitude
+  // validation and the confirm figures). Refetched when the party /
+  // sending counter changes and after every transfer action.
+  const [tRefresh, setTRefresh] = useState(0);
+  useEffect(() => {
+    if (!tForm.partyId || !tForm.fromCounterId) { setSenderBal(null); return; }
+    let live = true;
+    api<any>(`/parties/${tForm.partyId}/balance?counterId=${tForm.fromCounterId}`)
+      .then((b) => {
+        if (!live) return;
+        setSenderBal({
+          gold: String(b.counter_gold_balance ?? '0'),
+          amount: String(b.counter_amount_balance ?? '0'),
+          counters: b.counters ?? [],
+        });
+      })
+      .catch(() => { if (live) setSenderBal(null); });
+    return () => { live = false; };
+  }, [tForm.partyId, tForm.fromCounterId, tRefresh]);
+
+  const fmtGoldSigned = (v: string | number) => {
+    const n = Number(v);
+    return n === 0 ? '0.000 g' : `${Math.abs(n).toFixed(3)} g ${n > 0 ? 'due' : 'advance'}`;
+  };
+  const fmtAmountSigned = (v: string | number) => {
+    const n = Number(v);
+    return n === 0 ? 'Rs 0' : `Rs ${Math.abs(n).toLocaleString('en-PK')} ${n > 0 ? 'due' : 'advance'}`;
+  };
+  const counterNameOf = (id: string) => (liveCounters ?? []).find((c) => c.id === id)?.name ?? '';
+  const partyNameOf = (id: string) => partyOpts.find((x) => x.id === id)?.name ?? '';
+
+  async function doCreateTransfer(signedGold: string, signedAmount: string) {
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const created = await api<BalanceTransfer>('/party-balance-transfers', {
+        method: 'POST',
+        body: JSON.stringify({
+          partyId: tForm.partyId, fromCounterId: tForm.fromCounterId,
+          toCounterId: tForm.toCounterId, gold: signedGold, amount: signedAmount,
+          note: tForm.note.trim() || undefined,
+        }),
+      });
+      setNotice(`Transfer request ${created.company_doc_no ?? ''} sent — ${created.party_name}: ${fmtGoldSigned(created.gold)} / ${fmtAmountSigned(created.amount)} from ${created.from_counter_name} to ${created.to_counter_name}. Pending ${created.to_counter_name} approval; balance stays at ${created.from_counter_name} until approved.`);
+      setTForm((f) => ({ ...f, partyId: '', gold: '', amount: '', note: '' }));
+      setSenderBal(null);
+      await loadTransfers(showDeletedTransfers);
+      setTRefresh((n) => n + 1);
+      setTimeout(() => tFormRef.current?.querySelector<HTMLInputElement>('input')?.focus(), 80);
+    } catch (err: any) { setError(err.message); } finally { setBusy(false); }
+  }
+
+  function submitTransfer() {
+    const numErrs = numericFieldErrors(); if (numErrs.length) { setError(numErrs.join(' ')); return; }
+    if (!tForm.partyId) { setError('Select the party.'); return; }
+    if (!tForm.fromCounterId) { setError('Select the sending counter.'); return; }
+    if (!tForm.toCounterId) { setError('Select the receiving counter.'); return; }
+    if (tForm.fromCounterId === tForm.toCounterId) { setError('Sending and receiving counters must differ.'); return; }
+    const goldMag = tForm.gold.trim() === '' ? 0 : Number(tForm.gold);
+    const amountMag = tForm.amount.trim() === '' ? 0 : Number(tForm.amount);
+    if (Number.isNaN(goldMag) || Number.isNaN(amountMag) || goldMag < 0 || amountMag < 0) {
+      setError('Enter the gold / amount to transfer as a positive value.'); return;
+    }
+    if (goldMag === 0 && amountMag === 0) { setError('Enter a gold or amount to transfer.'); return; }
+    if (!senderBal) { setError('Party balance at the sending counter is still loading — try again.'); return; }
+    const balGold = Number(senderBal.gold);
+    const balAmount = Number(senderBal.amount);
+    if (goldMag > 0 && (balGold === 0 || goldMag > Math.abs(balGold))) {
+      setError(`Party gold ${balGold < 0 ? 'advance' : 'due'} at ${counterNameOf(tForm.fromCounterId)} is ${fmtGoldSigned(balGold)} — transfer cannot exceed it.`); return;
+    }
+    if (amountMag > 0 && (balAmount === 0 || amountMag > Math.abs(balAmount))) {
+      setError(`Party amount ${balAmount < 0 ? 'advance' : 'due'} at ${counterNameOf(tForm.fromCounterId)} is ${fmtAmountSigned(balAmount)} — transfer cannot exceed it.`); return;
+    }
+    // Magnitude in the form, signed balance terms on the wire: the
+    // sign follows the sender balance (due stays due, advance stays
+    // advance) — the server re-validates sign-aware.
+    const signedGold = goldMag === 0 ? '0' : String(balGold < 0 ? -goldMag : goldMag);
+    const signedAmount = amountMag === 0 ? '0' : String(balAmount < 0 ? -amountMag : amountMag);
+    const recvRow = senderBal.counters.find((c) => c.counter_id === tForm.toCounterId);
+    const recvGoldAfter = Number(recvRow?.gold_balance ?? 0) + Number(signedGold);
+    const recvAmountAfter = Number(recvRow?.amount_balance ?? 0) + Number(signedAmount);
+    setPendingConfirm({
+      title: 'Send this balance transfer request?',
+      impact: `${partyNameOf(tForm.partyId)} — ${fmtGoldSigned(signedGold)} / ${fmtAmountSigned(signedAmount)} from ${counterNameOf(tForm.fromCounterId)} to ${counterNameOf(tForm.toCounterId)}. Nothing moves yet: the balance stays at ${counterNameOf(tForm.fromCounterId)} until ${counterNameOf(tForm.toCounterId)} approves. On approval ${counterNameOf(tForm.fromCounterId)} becomes ${fmtGoldSigned(balGold - Number(signedGold))} / ${fmtAmountSigned(balAmount - Number(signedAmount))} and ${counterNameOf(tForm.toCounterId)} becomes ${fmtGoldSigned(recvGoldAfter)} / ${fmtAmountSigned(recvAmountAfter)}.${tForm.note.trim() ? ` Note: ${tForm.note.trim()}` : ''}`,
+      confirmLabel: 'Send request', busyLabel: 'Sending…',
+      run: () => void doCreateTransfer(signedGold, signedAmount),
+    });
+  }
+
+  async function transferAction(t: BalanceTransfer, action: 'approve' | 'reject' | 'cancel' | 'delete' | 'restore', reason?: string) {
+    setBusy(true); setError(''); setNotice('');
+    try {
+      const path = action === 'delete' ? `/party-balance-transfers/${t.id}` : `/party-balance-transfers/${t.id}/${action}`;
+      const res = await api<any>(path, {
+        method: action === 'delete' ? 'DELETE' : 'POST',
+        body: JSON.stringify(reason !== undefined ? { reason } : {}),
+      });
+      const doc = t.company_doc_no ?? '';
+      setNotice(
+        action === 'approve'
+          ? `Transfer ${doc} approved — ${t.party_name}: ${fmtGoldSigned(t.gold)} / ${fmtAmountSigned(t.amount)} moved from ${t.from_counter_name} to ${t.to_counter_name}.`
+          : action === 'reject' ? `Transfer ${doc} rejected — balance stays at ${t.from_counter_name}.`
+          : action === 'cancel' ? `Transfer ${doc} cancelled — balance stays at ${t.from_counter_name}.`
+          : action === 'delete' ? `Transfer ${doc} deleted.`
+          : `Transfer ${doc} restored.`,
+      );
+      void res;
+      setTPanel(null); setTReason(''); setTDetailsId(null); setTRestoring(null);
+      await loadTransfers(showDeletedTransfers);
+      setTRefresh((n) => n + 1);
+    } catch (err: any) { setError(err.message); } finally { setBusy(false); }
+  }
+
   // REQ-139 shortcuts: this page has no search box, so F8 focuses the
   // Add-counter form's name field (its first working field). F2 saves ONLY
   // that create form — the per-counter open/close-session and verify
@@ -275,6 +438,19 @@ export default function CountersPage() {
     s.counter_name, branchName(s.branch_id), s.opened_by_name ?? '', s.closed_by_name ?? '',
     s.verified_by_name ?? '', s.state,
   ].join(' '));
+  const pager3 = useRecordPager(transfers ?? [], (t) => [
+    t.company_doc_no ?? '', t.branch_serial_no ?? '', t.party_name,
+    t.from_counter_name, t.to_counter_name, t.status,
+    t.requested_by_name ?? '', t.approved_by_name ?? '', t.rejected_by_name ?? '',
+  ].join(' '));
+  const pendingTransfers = (transfers ?? []).filter((t) => t.status === 'pending');
+  const transferStatusBadge = (t: BalanceTransfer) => {
+    if (showDeletedTransfers) return <DeletedBadge />;
+    if (t.status === 'pending') return <ToneBadge tone="muted">Pending approval</ToneBadge>;
+    if (t.status === 'approved') return <ToneBadge tone="ok">Approved</ToneBadge>;
+    if (t.status === 'rejected') return <ToneBadge tone="danger">Rejected</ToneBadge>;
+    return <ToneBadge tone="muted">Cancelled</ToneBadge>;
+  };
   const stateBadge = (s: Session) => {
     if (s.state === 'open') return <ToneBadge tone="ok">Open</ToneBadge>;
     if (s.state === 'pending_verification') return <ToneBadge tone="muted">Pending verification</ToneBadge>;
@@ -596,6 +772,215 @@ export default function CountersPage() {
         </>
       )}
 
+      <h2 style={{ margin: '1.5rem 0 0.75rem' }}>Party balance transfers</h2>
+      <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
+        <form
+          ref={tFormRef} noValidate data-enter-chain
+          onSubmit={(e) => { e.preventDefault(); submitTransfer(); }}
+          onKeyDown={(e) => {
+            if (e.key === 'F2') { e.preventDefault(); submitTransfer(); }
+            else if (e.key === 'Escape') {
+              e.preventDefault();
+              setTForm((f) => ({ ...f, partyId: '', gold: '', amount: '', note: '' }));
+              setSenderBal(null);
+              tFormRef.current?.querySelector<HTMLInputElement>('input')?.focus();
+            } else formEnterChain(e);
+          }}
+          style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'end' }}
+        >
+          <div className="gv-field" style={{ marginBottom: 0, flex: '1 1 14rem', minWidth: 0 }}>
+            <label>Party</label>
+            <SearchSelect
+              value={tForm.partyId}
+              options={partyOpts.map((x) => ({ id: x.id, label: x.name, searchText: x.mobile ?? '' }))}
+              onChange={(id) => setTForm((f) => ({ ...f, partyId: id }))}
+              placeholder="Search party"
+              ariaLabel="Party"
+            />
+          </div>
+          <div className="gv-field" style={{ marginBottom: 0, flex: '1 1 11rem', minWidth: 0 }}>
+            <label>From counter</label>
+            <SearchSelect
+              value={tForm.fromCounterId}
+              options={(liveCounters ?? []).map((c) => ({ id: c.id, label: c.name }))}
+              onChange={(id) => setTForm((f) => ({ ...f, fromCounterId: id, toCounterId: f.toCounterId === id ? '' : f.toCounterId }))}
+              placeholder="Sending counter"
+              ariaLabel="From counter"
+              disabled={!!myCounter?.counterId && !myCounter.mayUseAnyCounter}
+              allowClear={false}
+            />
+          </div>
+          <div className="gv-field" style={{ marginBottom: 0, flex: '1 1 11rem', minWidth: 0 }}>
+            <label>To counter</label>
+            <SearchSelect
+              value={tForm.toCounterId}
+              options={(liveCounters ?? [])
+                .filter((c) => c.id !== tForm.fromCounterId)
+                .filter((c) => {
+                  const from = (liveCounters ?? []).find((x) => x.id === tForm.fromCounterId);
+                  return !from || c.branch_id === from.branch_id;
+                })
+                .map((c) => ({ id: c.id, label: c.name }))}
+              onChange={(id) => setTForm((f) => ({ ...f, toCounterId: id }))}
+              placeholder="Receiving counter"
+              ariaLabel="To counter"
+            />
+          </div>
+          <div className="gv-field" style={{ marginBottom: 0, flex: '0 1 9rem', minWidth: 0 }}>
+            <label>Gold (g)</label>
+            <NumericInput kind="gold" label="Gold to transfer in grams" aria-label="Gold to transfer in grams" placeholder="0.000" value={tForm.gold} onChange={(e) => setTForm((f) => ({ ...f, gold: e.target.value }))} style={{ width: '100%' }} />
+          </div>
+          <div className="gv-field" style={{ marginBottom: 0, flex: '0 1 10rem', minWidth: 0 }}>
+            <label>Amount (Rs)</label>
+            <NumericInput kind="amount" label="Amount to transfer in rupees" aria-label="Amount to transfer in rupees" placeholder="0" value={tForm.amount} onChange={(e) => setTForm((f) => ({ ...f, amount: e.target.value }))} style={{ width: '100%' }} />
+          </div>
+          <div className="gv-field" style={{ marginBottom: 0, flex: '1 1 12rem', minWidth: 0 }}>
+            <label>Note</label>
+            <input value={tForm.note} onChange={(e) => setTForm((f) => ({ ...f, note: e.target.value }))} placeholder="Note (optional)" style={{ width: '100%' }} />
+          </div>
+          <button className="gv-btn" type="submit" data-gv-no-save-confirm="" disabled={busy} style={{ width: 'auto' }}>
+            {busy ? <><VaultWheel size="sm" /> Working…</> : 'Send transfer request'}
+          </button>
+        </form>
+        {tForm.partyId && tForm.fromCounterId && (
+          <p style={{ margin: '0.75rem 0 0' }}>
+            <span className="gv-muted">Balance at {counterNameOf(tForm.fromCounterId)}: </span>
+            {senderBal
+              ? <strong>{fmtGoldSigned(senderBal.gold)} / {fmtAmountSigned(senderBal.amount)}</strong>
+              : <VaultWheel size="sm" />}
+          </p>
+        )}
+      </div>
+
+      <h3 style={{ margin: '0 0 0.75rem' }}>Pending approvals{transfers ? ` (${pendingTransfers.length})` : ''}</h3>
+      {!transfers && <ListLoading />}
+      {transfers && pendingTransfers.length === 0 && <ListEmpty>No pending balance transfers.</ListEmpty>}
+      {transfers && pendingTransfers.length > 0 && (
+        <div className="gv-table-wrap" style={{ marginBottom: '1.25rem' }}>
+          <table className="gv-table" style={{ width: '100%' }}>
+            <thead><tr><th>Document</th><th>Party</th><th>From → To</th><th className="gv-num">Gold</th><th className="gv-num">Amount</th><th>Requested</th><th>Action</th></tr></thead>
+            <tbody>
+              {pendingTransfers.map((t) => (
+                <tr key={t.id}>
+                  <td style={{ whiteSpace: 'nowrap' }}><strong>{t.company_doc_no ?? '—'}</strong><div className="gv-muted" style={{ fontSize: '0.82rem' }}>{t.branch_serial_no ?? ''}</div></td>
+                  <td>{t.party_name}</td>
+                  <td style={{ whiteSpace: 'nowrap' }}>{t.from_counter_name} → {t.to_counter_name}</td>
+                  <td className="gv-num" style={{ whiteSpace: 'nowrap' }}>{fmtGoldSigned(t.gold)}</td>
+                  <td className="gv-num" style={{ whiteSpace: 'nowrap' }}>{fmtAmountSigned(t.amount)}</td>
+                  <td style={{ whiteSpace: 'nowrap' }}>{new Date(t.requested_at).toLocaleString()}{t.requested_by_name && <div className="gv-muted" style={{ fontSize: '0.82rem' }}>{t.requested_by_name}</div>}</td>
+                  <td style={{ whiteSpace: 'nowrap' }}>
+                    <ActionButton action="details" onClick={() => setTDetailsId(t.id)}>Details</ActionButton>
+                    {t.can_approve && (
+                      <ActionButton action="approve" disabled={busy} onClick={() => setPendingConfirm({
+                        title: 'Approve this balance transfer?',
+                        impact: `${t.company_doc_no ?? ''} — ${t.party_name}: ${fmtGoldSigned(t.gold)} / ${fmtAmountSigned(t.amount)} moves from ${t.from_counter_name} to ${t.to_counter_name} now. Overall party balance does not change.`,
+                        confirmLabel: 'Approve', busyLabel: 'Approving…',
+                        run: () => void transferAction(t, 'approve'),
+                      })}>Approve</ActionButton>
+                    )}
+                    {t.can_reject && (
+                      <ActionButton action="reject" disabled={busy} onClick={() => { setTPanel({ id: t.id, mode: 'reject' }); setTReason(''); }}>Reject</ActionButton>
+                    )}
+                    {t.can_cancel && (
+                      <ActionButton action="cancel" disabled={busy} onClick={() => { setTPanel({ id: t.id, mode: 'cancel' }); setTReason(''); }}>Cancel</ActionButton>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.75rem', flexWrap: 'wrap' }}>
+        <h3 style={{ margin: '0 0 0.75rem' }}>Transfer history{transfers ? ` (${transfers.length})` : ''}</h3>
+        <span style={{ flex: 1 }} />
+        <ShowDeletedToggle
+          showDeleted={showDeletedTransfers}
+          noun="transfers"
+          onToggle={() => {
+            const next = !showDeletedTransfers;
+            setShowDeletedTransfers(next);
+            setTDetailsId(null);
+            void loadTransfers(next);
+          }}
+        />
+      </div>
+      {transfers && transfers.length === 0 && <ListEmpty>{showDeletedTransfers ? 'No deleted transfers.' : 'No balance transfers yet.'}</ListEmpty>}
+      {transfers && transfers.length > 0 && (
+        <>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
+            <div style={{ flex: '1 1 20rem', minWidth: 0 }}>
+              <RecordPagerBar pager={pager3} noun="transfers" />
+            </div>
+            <ListExportButtons
+              title={showDeletedTransfers ? 'Deleted party balance transfers' : 'Party balance transfer history'}
+              pageKey="counters"
+              rows={pager3.filteredRows}
+              criteria={[pager3.query.trim() ? `Search: "${pager3.query.trim()}"` : '', showDeletedTransfers ? 'Deleted records' : ''].filter(Boolean).join(' · ') || undefined}
+              columns={[
+                { header: 'Document No', value: (t) => t.company_doc_no, width: 20 },
+                { header: 'Branch Serial', value: (t) => t.branch_serial_no, width: 24 },
+                { header: 'Party', value: (t) => t.party_name, width: 24 },
+                { header: 'Branch', value: (t) => t.branch_name, width: 20 },
+                { header: 'From counter', value: (t) => t.from_counter_name, width: 20 },
+                { header: 'To counter', value: (t) => t.to_counter_name, width: 20 },
+                { header: 'Gold (g, +due/-advance)', value: (t) => Number(t.gold), kind: 'gold' },
+                { header: 'Amount (Rs, +due/-advance)', value: (t) => Number(t.amount), kind: 'money' },
+                { header: 'Status', value: (t) => t.status, width: 14 },
+                { header: 'Requested by', value: (t) => t.requested_by_name, width: 20 },
+                { header: 'Requested at', value: (t) => t.requested_at, kind: 'date' },
+                { header: 'Approved by', value: (t) => t.approved_by_name, width: 20 },
+                { header: 'Approved at', value: (t) => t.approved_at, kind: 'date' },
+                { header: 'Rejected by', value: (t) => t.rejected_by_name, width: 20 },
+                { header: 'Rejected at', value: (t) => t.rejected_at, kind: 'date' },
+                { header: 'Reject reason', value: (t) => t.reject_reason, width: 26 },
+                { header: 'Cancelled by', value: (t) => t.cancelled_by_name, width: 20 },
+                { header: 'Cancelled at', value: (t) => t.cancelled_at, kind: 'date' },
+                { header: 'Cancel reason', value: (t) => t.cancel_reason, width: 26 },
+                { header: 'Note', value: (t) => t.note, width: 26 },
+              ]}
+            />
+          </div>
+          <div className="gv-table-wrap">
+            <table className="gv-table" style={{ width: '100%' }}>
+              <thead><tr><th>Document</th><th>Party</th><th>From → To</th><th className="gv-num">Gold</th><th className="gv-num">Amount</th><th>Status</th><th>Requested</th><th>Action</th></tr></thead>
+              <tbody>
+                {pager3.pageRows.map((t) => (
+                  <tr key={t.id}>
+                    <td style={{ whiteSpace: 'nowrap' }}><strong>{t.company_doc_no ?? '—'}</strong><div className="gv-muted" style={{ fontSize: '0.82rem' }}>{t.branch_serial_no ?? ''}</div></td>
+                    <td>{t.party_name}</td>
+                    <td style={{ whiteSpace: 'nowrap' }}>{t.from_counter_name} → {t.to_counter_name}</td>
+                    <td className="gv-num" style={{ whiteSpace: 'nowrap' }}>{fmtGoldSigned(t.gold)}</td>
+                    <td className="gv-num" style={{ whiteSpace: 'nowrap' }}>{fmtAmountSigned(t.amount)}</td>
+                    <td style={{ whiteSpace: 'nowrap' }}>{transferStatusBadge(t)}</td>
+                    <td style={{ whiteSpace: 'nowrap' }}>{new Date(t.requested_at).toLocaleString()}{t.requested_by_name && <div className="gv-muted" style={{ fontSize: '0.82rem' }}>{t.requested_by_name}</div>}</td>
+                    <td style={{ whiteSpace: 'nowrap' }}>
+                      <ActionButton action="details" onClick={() => setTDetailsId(t.id)}>Details</ActionButton>
+                      {!showDeletedTransfers && t.can_cancel && (
+                        <ActionButton action="cancel" disabled={busy} onClick={() => { setTPanel({ id: t.id, mode: 'cancel' }); setTReason(''); }}>Cancel</ActionButton>
+                      )}
+                      {!showDeletedTransfers && t.can_delete && (
+                        <ActionButton action="delete" disabled={busy} onClick={() => { setTPanel({ id: t.id, mode: 'delete' }); setTReason(''); }}>Delete</ActionButton>
+                      )}
+                      {showDeletedTransfers && (
+                        <ActionButton action="restore" disabled={busy} onClick={() => setTRestoring(t)}>Restore</ActionButton>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+
+      <CounterStockTransfers
+        counters={liveCounters ?? []}
+        myCounterId={myCounter?.counterId ?? null}
+        mayUseAnyCounter={!!myCounter?.mayUseAnyCounter}
+      />
+
       <h2 style={{ margin: '1.5rem 0 0.75rem' }}>Sessions</h2>
       {(!error || sessions) && <SummaryStrip items={sessionSummary} loading={!sessions} />}
       {!sessions && <ListLoading />}
@@ -746,6 +1131,93 @@ export default function CountersPage() {
         </DetailsDialog>
       )}
 
+      {(() => {
+        const t = tDetailsId ? (transfers ?? []).find((x) => x.id === tDetailsId) ?? null : null;
+        if (!t) return null;
+        return (
+          <DetailsDialog
+            title={`${t.company_doc_no ?? 'Balance transfer'} — ${t.party_name}`}
+            badge={transferStatusBadge(t)}
+            onClose={() => setTDetailsId(null)}
+            actions={(
+              <>
+                {!showDeletedTransfers && t.can_approve && (
+                  <ActionButton action="approve" disabled={busy} onClick={() => setPendingConfirm({
+                    title: 'Approve this balance transfer?',
+                    impact: `${t.company_doc_no ?? ''} — ${t.party_name}: ${fmtGoldSigned(t.gold)} / ${fmtAmountSigned(t.amount)} moves from ${t.from_counter_name} to ${t.to_counter_name} now. Overall party balance does not change.`,
+                    confirmLabel: 'Approve', busyLabel: 'Approving…',
+                    run: () => void transferAction(t, 'approve'),
+                  })}>Approve</ActionButton>
+                )}
+                {!showDeletedTransfers && t.can_reject && (
+                  <ActionButton action="reject" disabled={busy} onClick={() => { setTPanel({ id: t.id, mode: 'reject' }); setTReason(''); }}>Reject</ActionButton>
+                )}
+                {!showDeletedTransfers && t.can_cancel && (
+                  <ActionButton action="cancel" disabled={busy} onClick={() => { setTPanel({ id: t.id, mode: 'cancel' }); setTReason(''); }}>Cancel</ActionButton>
+                )}
+                {!showDeletedTransfers && t.can_delete && (
+                  <ActionButton action="delete" disabled={busy} onClick={() => { setTPanel({ id: t.id, mode: 'delete' }); setTReason(''); }}>Delete</ActionButton>
+                )}
+                {showDeletedTransfers && (
+                  <ActionButton action="restore" disabled={busy} onClick={() => setTRestoring(t)}>Restore</ActionButton>
+                )}
+              </>
+            )}
+          >
+            <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+              <span><span className="gv-muted">Document: </span>{t.company_doc_no ?? '—'} / {t.branch_serial_no ?? '—'}</span>
+              <span><span className="gv-muted">Party: </span>{t.party_name}</span>
+              <span><span className="gv-muted">Branch: </span>{t.branch_name}</span>
+              <span><span className="gv-muted">From: </span>{t.from_counter_name}</span>
+              <span><span className="gv-muted">To: </span>{t.to_counter_name}</span>
+              <span><span className="gv-muted">Gold: </span>{fmtGoldSigned(t.gold)}</span>
+              <span><span className="gv-muted">Amount: </span>{fmtAmountSigned(t.amount)}</span>
+              <span><span className="gv-muted">Requested: </span>{new Date(t.requested_at).toLocaleString()}{t.requested_by_name ? ` by ${t.requested_by_name}` : ''}</span>
+              {t.approved_at && <span><span className="gv-muted">Approved: </span>{new Date(t.approved_at).toLocaleString()}{t.approved_by_name ? ` by ${t.approved_by_name}` : ''}</span>}
+              {t.rejected_at && <span><span className="gv-muted">Rejected: </span>{new Date(t.rejected_at).toLocaleString()}{t.rejected_by_name ? ` by ${t.rejected_by_name}` : ''}{t.reject_reason ? ` — ${t.reject_reason}` : ''}</span>}
+              {t.cancelled_at && <span><span className="gv-muted">Cancelled: </span>{new Date(t.cancelled_at).toLocaleString()}{t.cancelled_by_name ? ` by ${t.cancelled_by_name}` : ''}{t.cancel_reason ? ` — ${t.cancel_reason}` : ''}</span>}
+              {t.note && <span><span className="gv-muted">Note: </span>{t.note}</span>}
+              {showDeletedTransfers && t.delete_reason && <span><span className="gv-muted">Delete reason: </span>{t.delete_reason}</span>}
+            </div>
+          </DetailsDialog>
+        );
+      })()}
+      {tPanel && (() => {
+        const t = (transfers ?? []).find((x) => x.id === tPanel.id) ?? null;
+        if (!t) return null;
+        const mode = tPanel.mode;
+        return (
+          <InlineDeleteConfirm
+            title={mode === 'reject' ? 'Reject this balance transfer?' : mode === 'cancel' ? 'Cancel this balance transfer?' : 'Delete this balance transfer?'}
+            impact={`${t.company_doc_no ?? ''} — ${t.party_name}: ${fmtGoldSigned(t.gold)} / ${fmtAmountSigned(t.amount)} from ${t.from_counter_name} to ${t.to_counter_name}. The balance stays at ${t.from_counter_name}.`}
+            reason={tReason}
+            onReasonChange={setTReason}
+            onConfirm={() => {
+              if (mode !== 'cancel' && tReason.trim().length < 3) {
+                setError(`A ${mode} reason of at least 3 characters is required.`); return;
+              }
+              void transferAction(t, mode, tReason.trim() || undefined);
+            }}
+            onCancel={() => { setTPanel(null); setTReason(''); }}
+            busy={busy}
+            confirmLabel={mode === 'reject' ? 'Reject transfer' : mode === 'cancel' ? 'Cancel transfer' : 'Delete transfer'}
+            busyLabel="Working…"
+            reasonLabel={`Reason for ${mode === 'reject' ? 'rejecting' : mode === 'cancel' ? 'cancelling' : 'deleting'} ${t.company_doc_no ?? 'transfer'}`}
+            reasonPlaceholder={mode === 'cancel' ? 'Reason (optional)' : 'Reason (required)'}
+          />
+        );
+      })()}
+      {tRestoring && (
+        <ConfirmAction
+          title="Restore this balance transfer?"
+          impact={`${tRestoring.company_doc_no ?? ''} — ${tRestoring.party_name}: ${fmtGoldSigned(tRestoring.gold)} / ${fmtAmountSigned(tRestoring.amount)} from ${tRestoring.from_counter_name} to ${tRestoring.to_counter_name} returns to the transfer history as ${tRestoring.status}.`}
+          confirmLabel="Restore"
+          busyLabel="Restoring…"
+          busy={busy}
+          onConfirm={() => void transferAction(tRestoring, 'restore')}
+          onCancel={() => setTRestoring(null)}
+        />
+      )}
       {restoring && (
         <ConfirmAction
           title="Restore this counter?"
