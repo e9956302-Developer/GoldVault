@@ -22,6 +22,7 @@ import { numericFieldErrors } from '@/lib/numeric';
 import { usePartyBalance } from '@/components/use-party-balance';
 import { PartyBalancePanel } from '@/components/party-balance-panel';
 import { VaultWheel, WaitState } from '@/components/vault-wheel';
+import { partyOption } from '@/lib/party-option';
 
 // Gold Conversion (CV / CVR) — spec section 5, decision 21's standalone
 // utility. A conversion reclassifies a party's OWN balances at a rate: gold
@@ -37,7 +38,7 @@ import { VaultWheel, WaitState } from '@/components/vault-wheel';
 // original's recorded deltas exactly.
 
 interface Branch { id: string; name: string; code: string; is_opened: boolean }
-interface PartyOpt { id: string; name: string; mobile: string | null }
+interface PartyOpt { id: string; party_code?: string | null; name: string; mobile: string | null }
 
 interface DocRow {
   id: string;
@@ -522,7 +523,7 @@ export default function GoldConversionsPage() {
                   placeholder="Select party…"
                   emptyText="No party found"
                   value={fPartyId}
-                  options={parties.map((p) => ({ id: p.id, label: p.mobile ? `${p.name} - ${p.mobile}` : p.name, searchText: `${p.name} ${p.mobile ?? ''}` }))}
+                  options={parties.map(partyOption)}
                   onChange={(id) => setFPartyId(id)}
                   onInvalidChange={markPickerInvalid('form:party')}
                 />

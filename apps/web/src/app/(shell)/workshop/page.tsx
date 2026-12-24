@@ -23,6 +23,7 @@ import { numericFieldErrors } from '@/lib/numeric';
 import { VaultWheel, WaitState } from '@/components/vault-wheel';
 import { usePartyBalance } from '@/components/use-party-balance';
 import { PartyBalancePanel } from '@/components/party-balance-panel';
+import { partyOption } from '@/lib/party-option';
 
 // Jewellery Workshop (spec section 7) — job cards (WJ) and returns (WR).
 // A job card issues gold/products to a karigar — an employee, or an outside
@@ -39,7 +40,7 @@ import { PartyBalancePanel } from '@/components/party-balance-panel';
 // expected/excess figures the server recorded on each settlement instead.
 
 interface Branch { id: string; name: string; code: string; is_opened: boolean }
-interface PartyOpt { id: string; name: string; mobile: string | null }
+interface PartyOpt { id: string; party_code?: string | null; name: string; mobile: string | null }
 interface ProductOpt { id: string; name: string; sku: string | null }
 interface StaffOpt { id: string; full_name: string; is_active: boolean }
 
@@ -852,7 +853,7 @@ export default function WorkshopPage() {
                   placeholder="Select party…"
                   emptyText="No party found"
                   value={fKarigarId}
-                  options={parties.map((p) => ({ id: p.id, label: p.mobile ? `${p.name} - ${p.mobile}` : p.name, searchText: `${p.name} ${p.mobile ?? ''}` }))}
+                  options={parties.map(partyOption)}
                   onChange={(id) => setFKarigarId(id)}
                   onInvalidChange={markPickerInvalid('form:karigar')}
                 />

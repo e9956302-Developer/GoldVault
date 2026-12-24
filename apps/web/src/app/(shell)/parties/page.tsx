@@ -18,6 +18,7 @@ import { VaultWheel } from '@/components/vault-wheel';
 
 interface Party {
   id: string;
+  party_code?: string | null;
   name: string;
   mobile: string | null;
   cnic: string | null;
@@ -169,7 +170,7 @@ export default function PartiesPage() {
   useEffect(() => { load(showDeleted); }, [load, showDeleted]);
 
   const pager = useRecordPager(rows ?? [], (p) => [
-    p.name, p.mobile ?? '', p.cnic ?? '', p.address ?? '',
+    p.party_code ?? '', (p.party_code ?? '').replace(/^P-0*/i, ''), p.name, p.mobile ?? '', p.cnic ?? '', p.address ?? '',
     ...(p.type_names ?? []),
     p.is_customer ? 'Customer' : '', p.is_vendor ? 'Vendor' : '',
     p.is_refiner ? 'Refiner' : '', p.is_bullion_dealer ? 'Bullion dealer' : '',
@@ -370,10 +371,14 @@ export default function PartiesPage() {
   // component, so a party owing gold but owed cash counts in both.
   const summaryRows = showDeleted ? liveRows : rows;
   const bal = (v: string) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
+  // Filtered totals (owner, 24 Dec 2026): with a search entered the
+  // Receivable/Payable figures sum only the matching parties; with
+  // no search the server whole-set summary stands (beyond list cap).
+  const searching = pager.query.trim() !== '';
   const sumPos = (pick: (p: Party) => string) =>
-    (summaryRows ?? []).reduce((s, p) => s + Math.max(0, bal(pick(p))), 0);
+    pager.filteredRows.reduce((s, p) => s + Math.max(0, bal(pick(p))), 0);
   const sumNegAbs = (pick: (p: Party) => string) =>
-    (summaryRows ?? []).reduce((s, p) => s + Math.abs(Math.min(0, bal(pick(p)))), 0);
+    pager.filteredRows.reduce((s, p) => s + Math.abs(Math.min(0, bal(pick(p)))), 0);
   const goldRs = (gold: number, amount: number) =>
     `${gold.toFixed(3)} g · Rs ${amount.toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`;
   // Role cards filter through the universal search, whose text
@@ -404,12 +409,12 @@ export default function PartiesPage() {
     },
     {
       label: 'Receivable',
-      value: partySummary ? goldRs(bal(String(partySummary.receivable_gold)), bal(String(partySummary.receivable_amount))) : goldRs(sumPos((p) => p.gold_balance), sumPos((p) => p.amount_balance)),
+      value: partySummary && !searching ? goldRs(bal(String(partySummary.receivable_gold)), bal(String(partySummary.receivable_amount))) : goldRs(sumPos((p) => p.gold_balance), sumPos((p) => p.amount_balance)),
       tone: 'receive',
     },
     {
       label: 'Payable',
-      value: partySummary ? goldRs(bal(String(partySummary.payable_gold)), bal(String(partySummary.payable_amount))) : goldRs(sumNegAbs((p) => p.gold_balance), sumNegAbs((p) => p.amount_balance)),
+      value: partySummary && !searching ? goldRs(bal(String(partySummary.payable_gold)), bal(String(partySummary.payable_amount))) : goldRs(sumNegAbs((p) => p.gold_balance), sumNegAbs((p) => p.amount_balance)),
       tone: 'pay',
     },
     ...(showDeleted && rows && rows.length > 0
@@ -508,6 +513,7 @@ export default function PartiesPage() {
           rows={pager.filteredRows}
           criteria={[pager.query.trim() ? `Search: "${pager.query.trim()}"` : '', showDeleted ? 'Deleted records' : ''].filter(Boolean).join(' · ') || undefined}
           columns={[
+            { header: 'Party ID', value: (p) => p.party_code, width: 12 },
             { header: 'Party', value: (p) => p.name, width: 28 },
             { header: 'Mobile', value: (p) => p.mobile, width: 18 },
             { header: 'CNIC', value: (p) => p.cnic, width: 20 },
@@ -519,11 +525,12 @@ export default function PartiesPage() {
         </div>
         <div className="gv-table-wrap gv-actions-single-row">
         <table className="gv-table" style={{ width: '100%' }}>
-          <thead><tr><th>Party</th><th>Type</th><th className="gv-num">Gold balance (g)</th><th className="gv-num">Amount balance (Rs)</th><th>Action</th></tr></thead>
+          <thead><tr><th>Party ID</th><th>Party</th><th>Type</th><th className="gv-num">Gold balance (g)</th><th className="gv-num">Amount balance (Rs)</th><th>Action</th></tr></thead>
           <tbody>
             {pager.pageRows.map((p) => (
               <Fragment key={p.id}>
               <tr>
+                <td>{p.party_code ?? '—'}</td>
                 <td>
                   <strong>{p.name}</strong>
                   <div className="gv-muted">{[p.mobile, p.cnic].filter(Boolean).join(' · ') || '—'}</div>
@@ -577,6 +584,7 @@ export default function PartiesPage() {
           actions={partyActions(detailsParty)}
         >
           <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap' }}>
+            <span><span className="gv-muted">Party ID: </span>{detailsParty.party_code ?? '—'}</span>
             <span><span className="gv-muted">Party: </span>{detailsParty.name}</span>
             <span><span className="gv-muted">Mobile: </span>{detailsParty.mobile ?? '—'}</span>
             <span><span className="gv-muted">CNIC: </span>{detailsParty.cnic ?? '—'}</span>

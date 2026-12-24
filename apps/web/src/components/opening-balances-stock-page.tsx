@@ -18,6 +18,7 @@ import { numericFieldErrors } from '@/lib/numeric';
 import { VaultWheel, WaitState } from '@/components/vault-wheel';
 import { NO_BRANCH_MESSAGE, preferredBranchId, type MeBranchInfo } from '@/lib/assigned-branch';
 import { hasActionRight } from '@/components/permission-matrix';
+import { partyOption } from '@/lib/party-option';
 
 // Opening Balances (OB) / Opening Stock (OS) (spec 9.11, Gate 0) —
 // separate pages (owner, 17 Dec 2026): /opening-balances renders only
@@ -38,7 +39,7 @@ import { hasActionRight } from '@/components/permission-matrix';
 // create/edit/delete/restore/post control for an Owner account.
 
 interface Branch { id: string; name: string; code: string; is_opened: boolean }
-interface PartyOpt { id: string; name: string; mobile: string | null }
+interface PartyOpt { id: string; party_code?: string | null; name: string; mobile: string | null }
 interface ProductOpt { id: string; name: string; sku: string | null }
 interface CounterOpt { id: string; branch_id: string; name: string; i_may_open?: boolean; is_my_counter?: boolean }
 
@@ -783,7 +784,7 @@ function BalanceSection(props: SectionShared & {
                                 placeholder="Select party…"
                                 emptyText="No party found"
                                 value={l.partyId}
-                                options={props.parties.map((pt) => ({ id: pt.id, label: pt.mobile ? `${pt.name} - ${pt.mobile}` : pt.name, searchText: `${pt.name} ${pt.mobile ?? ''}` }))}
+                                options={props.parties.map(partyOption)}
                                 onChange={(id) => setLines((ls) => ls.map((x) => x.key === l.key ? { ...x, partyId: id } : x))}
                                 onInvalidChange={markPickerInvalid(`form:${l.key}`)}
                               />

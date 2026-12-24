@@ -1,4 +1,5 @@
 'use client';
+import { partyOption } from '@/lib/party-option';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
@@ -49,22 +50,23 @@ export default function PartyLedgerPage() {
   }, [granted, fail, load]);
 
   const entries = ledger?.entries ?? [];
-  const debit = entries.reduce(
+  const pager = useRecordPager(entries, (e) => [
+    e.document_no ?? '', e.visit_no ?? '', e.entity_table, fmtDate(e.doc_date), e.d_gold, e.d_amount,
+  ].join(' '));
+  // Filtered totals (owner, 24 Dec 2026): debit/credit sum only the
+  // entries matching the search; opening/closing stay the ledger's.
+  const debit = pager.filteredRows.reduce(
     (a, e) => ({ gold: a.gold + Math.max(0, Number(e.d_gold)), cash: a.cash + Math.max(0, Number(e.d_amount)) }),
     { gold: 0, cash: 0 },
   );
-  const credit = entries.reduce(
+  const credit = pager.filteredRows.reduce(
     (a, e) => ({ gold: a.gold + Math.min(0, Number(e.d_gold)), cash: a.cash + Math.min(0, Number(e.d_amount)) }),
     { gold: 0, cash: 0 },
   );
 
-  const pager = useRecordPager(entries, (e) => [
-    e.document_no ?? '', e.visit_no ?? '', e.entity_table, fmtDate(e.doc_date), e.d_gold, e.d_amount,
-  ].join(' '));
-
   const criteria = [
     isManagement === false && fixedBranchId ? `Branch: ${branches.find((b) => b.id === fixedBranchId)?.name ?? ''}` : 'All branches',
-    ledger ? `Party: ${ledger.party.name}` : '',
+    ledger ? `Party: ${ledger.party.party_code ? `${ledger.party.party_code} - ` : ''}${ledger.party.name}` : '',
     ledger ? `From: ${fmtDate(ledger.from)}` : '',
     ledger ? `To: ${fmtDate(ledger.to)}` : '',
     pager.query.trim() ? `Search: "${pager.query.trim()}"` : '',
@@ -80,7 +82,7 @@ export default function PartyLedgerPage() {
         items={[
           { label: 'Opening balance', value: ledger ? fmtPair(Number(ledger.opening.gold), Number(ledger.opening.amount)) : '—' },
           { label: 'Closing balance', value: ledger ? fmtPair(Number(ledger.closing.gold), Number(ledger.closing.amount)) : '—', tone: 'ledger' },
-          { label: 'Entries in period', value: ledger ? entries.length : '—' },
+          { label: 'Entries in period', value: ledger ? pager.filteredRows.length : '—' },
           { label: 'Total debit', value: ledger ? fmtPair(debit.gold, debit.cash) : '—', tone: 'receive' },
           { label: 'Total credit', value: ledger ? fmtPair(Math.abs(credit.gold), Math.abs(credit.cash)) : '—', tone: 'pay' },
         ]}
@@ -94,7 +96,7 @@ export default function PartyLedgerPage() {
               placeholder="Choose a party…"
               emptyText="No party found"
               value={partyId}
-              options={parties.map((p) => ({ id: p.id, label: p.mobile ? `${p.name} - ${p.mobile}` : p.name, searchText: `${p.name} ${p.mobile ?? ''}` }))}
+              options={parties.map(partyOption)}
               onChange={setPartyId}
               onInvalidChange={setPartyInvalid}
             />

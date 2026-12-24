@@ -25,6 +25,7 @@ import { numericFieldErrors } from '@/lib/numeric';
 import { usePartyBalance } from '@/components/use-party-balance';
 import { PartyBalancePanel } from '@/components/party-balance-panel';
 import { VaultWheel, WaitState } from '@/components/vault-wheel';
+import { partyOption } from '@/lib/party-option';
 
 // Sales (spec section 9.2) + Return (section 5A) — SL / SLR, over
 // TAGGED stock items — and Stock Items (Tags) tagging. Separate pages
@@ -49,7 +50,7 @@ import { VaultWheel, WaitState } from '@/components/vault-wheel';
 // in full. Posted documents are never edited; correction is the Return.
 
 interface Branch { id: string; name: string; code: string; is_opened: boolean }
-interface PartyOpt { id: string; name: string; mobile: string | null }
+interface PartyOpt { id: string; party_code?: string | null; name: string; mobile: string | null }
 interface ProductOpt { id: string; name: string; sku: string | null }
 interface CounterRow { id: string; branch_id: string; name: string; open_session_id: string | null; opened_at: string | null; i_may_open?: boolean }
 
@@ -1191,7 +1192,7 @@ export default function SalesStockItemsPage({ mode }: { mode: 'sales' | 'stock-i
                       placeholder="Select party…"
                       emptyText="No party found"
                       value={fPartyId}
-                      options={parties.map((p) => ({ id: p.id, label: p.mobile ? `${p.name} - ${p.mobile}` : p.name, searchText: `${p.name} ${p.mobile ?? ''}` }))}
+                      options={parties.map(partyOption)}
                       onChange={(id) => setFPartyId(id)}
                       onInvalidChange={markPickerInvalid('form:party')}
                     />

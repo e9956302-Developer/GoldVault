@@ -42,11 +42,14 @@ export default function CashInHandPage() {
   }, [granted, branchId, load]);
 
   const counters = cash?.counters ?? [];
-  const largest = counters.reduce<CashResult['counters'][number] | null>(
+  const pager = useRecordPager(counters, (c) => c.counter_name);
+  // Filtered totals (owner, 24 Dec 2026): searching counters narrows
+  // the strip and footer totals to the matching counters only.
+  const filteredCash = pager.filteredRows.reduce((a, c) => a + Number(c.expected_cash), 0);
+  const filteredGold = pager.filteredRows.reduce((a, c) => a + Number(c.expected_gold), 0);
+  const largest = pager.filteredRows.reduce<CashResult['counters'][number] | null>(
     (best, c) => (!best || Number(c.expected_cash) > Number(best.expected_cash) ? c : best), null,
   );
-
-  const pager = useRecordPager(counters, (c) => c.counter_name);
   const loadedBranch = branches.find((b) => b.id === cash?.branchId);
   const criteria = [
     loadedBranch ? `Branch: ${loadedBranch.code ? `${loadedBranch.code} - ${loadedBranch.name}` : loadedBranch.name}` : '',
@@ -62,9 +65,9 @@ export default function CashInHandPage() {
       <SummaryStrip
         loading={cash === null}
         items={[
-          { label: 'Total cash (all counters)', value: cash ? `Rs ${fmtRs(cash.totals.expectedCash)}` : '—' },
-          { label: 'Total gold', value: cash ? `${fmtGold(cash.totals.expectedGold)} g` : '—' },
-          { label: 'Counters open', value: counters.length },
+          { label: 'Total cash (all counters)', value: cash ? `Rs ${fmtRs(filteredCash)}` : '—' },
+          { label: 'Total gold', value: cash ? `${fmtGold(filteredGold)} g` : '—' },
+          { label: 'Counters open', value: pager.filteredRows.length },
           {
             label: largest ? `Largest counter — ${largest.counter_name}` : 'Largest counter balance',
             value: largest ? `Rs ${fmtRs(largest.expected_cash)}` : '—',
@@ -135,8 +138,8 @@ export default function CashInHandPage() {
                   ))}
                   <tr>
                     <td colSpan={6}><strong>Branch total expected</strong></td>
-                    <td className="gv-num"><strong>{fmtGold(cash?.totals.expectedGold)}</strong></td>
-                    <td className="gv-num"><strong>{fmtRs(cash?.totals.expectedCash)}</strong></td>
+                    <td className="gv-num"><strong>{fmtGold(filteredGold)}</strong></td>
+                    <td className="gv-num"><strong>{fmtRs(filteredCash)}</strong></td>
                   </tr>
                 </tbody>
               </table>

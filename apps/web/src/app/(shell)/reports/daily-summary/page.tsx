@@ -44,13 +44,14 @@ export default function DailySummaryPage() {
   }, [granted, branchId, load]);
 
   const families = daily?.families ?? [];
-  const documents = families.reduce((a, f) => a + Number(f.n), 0);
-  const goldIn = families.reduce((a, f) => a + Math.max(0, Number(f.gold_delta ?? 0)), 0);
-  const goldOut = families.reduce((a, f) => a + Math.min(0, Number(f.gold_delta ?? 0)), 0);
-  const cashIn = families.reduce((a, f) => a + Math.max(0, Number(f.amount_delta ?? 0)), 0);
-  const cashOut = families.reduce((a, f) => a + Math.min(0, Number(f.amount_delta ?? 0)), 0);
-
   const pager = useRecordPager(families, (f) => f.family);
+  // Filtered totals (owner, 24 Dec 2026): strip sums only families
+  // matching the search.
+  const documents = pager.filteredRows.reduce((a, f) => a + Number(f.n), 0);
+  const goldIn = pager.filteredRows.reduce((a, f) => a + Math.max(0, Number(f.gold_delta ?? 0)), 0);
+  const goldOut = pager.filteredRows.reduce((a, f) => a + Math.min(0, Number(f.gold_delta ?? 0)), 0);
+  const cashIn = pager.filteredRows.reduce((a, f) => a + Math.max(0, Number(f.amount_delta ?? 0)), 0);
+  const cashOut = pager.filteredRows.reduce((a, f) => a + Math.min(0, Number(f.amount_delta ?? 0)), 0);
   const loadedBranch = branches.find((b) => b.id === daily?.branchId);
   const criteria = [
     loadedBranch ? `Branch: ${loadedBranch.code ? `${loadedBranch.code} - ${loadedBranch.name}` : loadedBranch.name}` : '',

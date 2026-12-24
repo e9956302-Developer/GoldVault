@@ -1,4 +1,5 @@
 'use client';
+import { partyOption } from '@/lib/party-option';
 
 // Customer Visits (owner, 16 Dec 2026 — plan
 // goldvault-customer-visit-session-plan.md): separate documents,
@@ -27,7 +28,7 @@ import {
 } from '@/components/visit-bar';
 import { VaultWheel } from '@/components/vault-wheel';
 
-interface PartyOpt { id: string; name: string; mobile: string | null }
+interface PartyOpt { id: string; party_code?: string | null; name: string; mobile: string | null }
 interface BranchOpt { id: string; name: string; code?: string | null }
 interface Summary {
   visits_today: number; open: number; closed: number; parties_today: number;
@@ -329,7 +330,7 @@ export default function VisitsPage() {
                     placeholder="Select party…"
                     emptyText="No party found"
                     value={fPartyId}
-                    options={parties.map((p) => ({ id: p.id, label: p.mobile ? `${p.name} - ${p.mobile}` : p.name, searchText: `${p.name} ${p.mobile ?? ''}` }))}
+                    options={parties.map(partyOption)}
                     onChange={(id) => setFPartyId(id)}
                     onInvalidChange={markPickerInvalid('form:party')}
                   />
@@ -390,7 +391,7 @@ export default function VisitsPage() {
                     placeholder="All parties"
                     emptyText="No party found"
                     value={fPartyFilter}
-                    options={parties.map((p) => ({ id: p.id, label: p.mobile ? `${p.name} - ${p.mobile}` : p.name, searchText: `${p.name} ${p.mobile ?? ''}` }))}
+                    options={parties.map(partyOption)}
                     onChange={(id) => setFPartyFilter(id)}
                     onInvalidChange={markPickerInvalid('filter:party')}
                   />

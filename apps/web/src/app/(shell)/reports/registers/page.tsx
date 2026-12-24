@@ -15,9 +15,9 @@ import { VaultWheel } from '@/components/vault-wheel';
 import { NO_BRANCH_MESSAGE } from '../shared';
 
 // Registers report page (split from /reports, 15 Dec 2026). Same six
-// registers, same endpoints and filters. Summary totals are summed
-// over the loaded rows (transfers/melting/repairs load the latest
-// 200, as before — totals cover those loaded rows).
+// registers, same endpoints and filters. Summary totals sum the
+// search-filtered loaded rows (transfers/melting/repairs load the
+// latest 200, as before — totals cover those loaded rows).
 
 type RegisterKey = 'old-gold' | 'sales' | 'transfers' | 'melting' | 'repairs' | 'expenses';
 const REGISTERS: { value: RegisterKey; label: string }[] = [
@@ -81,17 +81,28 @@ export default function RegistersPage() {
     : rows;
   const loaded = register === 'expenses' ? expenses !== null : rows !== null;
 
+  const pager = useRecordPager(rows ?? []);
+  const repairPager = useRecordPager(repairRows ?? [], (r: any) => [
+    docNo(r), r.customer_name ?? '', r.item_description ?? '', statusLabel(r.status), fmtDate(r.doc_date),
+  ].join(' '));
+  const expSummaryPager = useRecordPager(expenses?.summary ?? [], (s) => s.expense_type_name ?? '');
+  const expDetailPager = useRecordPager(expenses?.detail ?? [], (r: any) => [
+    docNo(r), r.expense_type_name ?? '', r.description ?? '', fmtDate(r.doc_date),
+  ].join(' '));
+
+  // Filtered totals (owner, 24 Dec 2026): summary sums only records
+  // matching the active register's search (and status, for repairs).
   const summaryItems: SummaryItem[] = (() => {
     if (register === 'expenses') {
-      const detail = expenses?.detail ?? [];
+      const detail = expDetailPager.filteredRows;
       return [
         { label: 'Entries in period', value: detail.length },
         { label: 'Total amount', value: `Rs ${fmtRs(sum(detail, 'amount'))}` },
         { label: 'Total gold', value: `${fmtGold(sum(detail, 'gold_weight'))} g` },
-        { label: 'Expense types', value: expenses?.summary.length ?? 0 },
+        { label: 'Expense types', value: expSummaryPager.filteredRows.length },
       ];
     }
-    const r = (register === 'repairs' ? repairRows : rows) ?? [];
+    const r = register === 'repairs' ? repairPager.filteredRows : pager.filteredRows;
     const entries: SummaryItem = { label: 'Entries in period', value: r.length };
     if (register === 'old-gold') return [
       entries,
@@ -126,15 +137,6 @@ export default function RegistersPage() {
       { label: 'Paid', value: `Rs ${fmtRs(sum(r, 'paid_amount'))}`, tone: 'receive' },
     ];
   })();
-
-  const pager = useRecordPager(rows ?? []);
-  const repairPager = useRecordPager(repairRows ?? [], (r: any) => [
-    docNo(r), r.customer_name ?? '', r.item_description ?? '', statusLabel(r.status), fmtDate(r.doc_date),
-  ].join(' '));
-  const expSummaryPager = useRecordPager(expenses?.summary ?? [], (s) => s.expense_type_name ?? '');
-  const expDetailPager = useRecordPager(expenses?.detail ?? [], (r: any) => [
-    docNo(r), r.expense_type_name ?? '', r.description ?? '', fmtDate(r.doc_date),
-  ].join(' '));
 
   const hasSearch =
     (register !== 'expenses' && register !== 'repairs' && (rows?.length ?? 0) > 0) ||

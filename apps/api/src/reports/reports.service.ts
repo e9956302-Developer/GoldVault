@@ -26,7 +26,7 @@ export class ReportsService {
   async partyBalances(user: AuthedUser, role?: string, counterId?: string) {
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
-        `SELECT p.id, p.name, p.mobile, p.is_customer, p.is_vendor, p.is_refiner, p.is_bullion_dealer,
+        `SELECT p.id, p.party_code, p.name, p.mobile, p.is_customer, p.is_vendor, p.is_refiner, p.is_bullion_dealer,
                 COALESCE(b.gold_balance, 0) AS gold_balance, COALESCE(b.amount_balance, 0) AS amount_balance,
                 (SELECT COALESCE(jsonb_agg(x ORDER BY x.branch_name NULLS LAST, x.counter_name NULLS LAST), '[]'::jsonb) FROM (
                    SELECT pcb.counter_id, c.name AS counter_name, pcb.branch_id, br.name AS branch_name,
@@ -73,7 +73,7 @@ export class ReportsService {
   async partyLedger(user: AuthedUser, partyId: string, from: string, to: string) {
     return this.db.withTenant(user.companyId, async (client) => {
       const party = await client.query(
-        'SELECT id, name FROM parties WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL',
+        'SELECT id, party_code, name FROM parties WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL',
         [partyId, user.companyId]);
       if (!party.rows[0]) throw new NotFoundException('Party not found');
       const balance = await client.query(

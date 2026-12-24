@@ -53,6 +53,7 @@ function fakeDb(docs: Record<string, any> = {}, scrap: { id: string; company_id:
       return { rows: rows.map((p) => ({ id: p.id })) };
     }
     if (sql.includes('FROM companies WHERE id')) return { rows: [{ cnic_threshold: '100000' }] };
+    if (sql.includes('INSERT INTO doc_counters')) return { rows: [{ last_no: 1 }] };
     if (sql.includes('INSERT INTO parties')) return { rows: [{ id: 'party-new' }] };
     if (sql.includes('INSERT INTO old_gold_purchase_documents')) return { rows: [{ id: 'op-new' }] };
     if (sql.includes('original_document_id = $1')) return { rows: [] };

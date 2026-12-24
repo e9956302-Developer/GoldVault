@@ -6,6 +6,7 @@ import { canUsePicker, hasRight, isManagementOnlyAccount, requireRight } from '.
 import { vCnic, vDec, vMobile, vText } from '../common/validate';
 import { OpeningsService, negateOpeningFigure } from '../openings/openings.service';
 import { assertOwnCounter, assertOwnCounterSession, assignedCounter } from '../counters/counter-binding';
+import { allocatePartyCode } from './party-code';
 import {
   PARTY_FLAGS, PartyFlag, cleanTypeIds, partyTypeNames,
   syncPartyTypesFromFlags, syncPartyTypesFromIds,
@@ -55,11 +56,11 @@ export class PartiesService {
       if (!canUsePicker(user, 'parties.view')) throw new ForbiddenException('Missing right: parties.view');
       return this.db.withTenant(user.companyId, async (client) => {
         const res = await client.query(
-          `SELECT p.id, p.name, p.mobile, p.is_customer, p.is_vendor, p.is_refiner, p.is_bullion_dealer,
+          `SELECT p.id, p.party_code, p.name, p.mobile, p.is_customer, p.is_vendor, p.is_refiner, p.is_bullion_dealer,
                   ${TYPE_IDS_SQL}, ${TYPE_NAMES_SQL}
              FROM parties p
             WHERE p.company_id = $4 AND p.deleted_at IS NULL
-              AND ($1 = '' OR p.name ILIKE '%' || $1 || '%' OR p.mobile ILIKE '%' || $1 || '%')
+              AND ($1 = '' OR p.name ILIKE '%' || $1 || '%' OR p.mobile ILIKE '%' || $1 || '%' OR p.party_code ILIKE '%' || $1 || '%' OR ($1 ~ '^[0-9]+$' AND p.party_code_no = $1::bigint))
             ORDER BY p.name LIMIT $2 OFFSET $3`,
           [search, limit, offset, user.companyId]);
         return res.rows;
@@ -68,7 +69,7 @@ export class PartiesService {
     if (!user.isPlatform && !isManagementOnlyAccount(user) && !hasRight(user, 'parties.view')) throw new ForbiddenException('Missing right: parties.view');
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
-        `SELECT p.id, p.name, p.mobile, p.cnic, p.address,
+        `SELECT p.id, p.party_code, p.name, p.mobile, p.cnic, p.address,
                 p.is_customer, p.is_vendor, p.is_refiner, p.is_bullion_dealer,
                 ${TYPE_IDS_SQL}, ${TYPE_NAMES_SQL},
                 p.deleted_at, p.delete_reason,
@@ -77,7 +78,7 @@ export class PartiesService {
            LEFT JOIN party_balances b ON b.party_id = p.id AND b.company_id = p.company_id
           WHERE p.company_id = $5
             AND (CASE WHEN $4 THEN p.deleted_at IS NOT NULL ELSE p.deleted_at IS NULL END)
-            AND ($1 = '' OR p.name ILIKE '%' || $1 || '%' OR p.mobile ILIKE '%' || $1 || '%')
+            AND ($1 = '' OR p.name ILIKE '%' || $1 || '%' OR p.mobile ILIKE '%' || $1 || '%' OR p.party_code ILIKE '%' || $1 || '%' OR ($1 ~ '^[0-9]+$' AND p.party_code_no = $1::bigint))
           ORDER BY p.name
           LIMIT $2 OFFSET $3`,
         [search, limit, offset, deleted, user.companyId],
@@ -108,7 +109,7 @@ export class PartiesService {
     if (!canUsePicker(user, 'parties.view')) throw new ForbiddenException('Missing right: parties.view');
     return this.db.withTenant(user.companyId, async (client) => {
       const res = await client.query(
-        `SELECT p.id, p.name, COALESCE(b.gold_balance,0) AS gold_balance, COALESCE(b.amount_balance,0) AS amount_balance
+        `SELECT p.id, p.party_code, p.name, COALESCE(b.gold_balance,0) AS gold_balance, COALESCE(b.amount_balance,0) AS amount_balance
            FROM parties p LEFT JOIN party_balances b ON b.party_id=p.id AND b.company_id=p.company_id
           WHERE p.id=$1 AND p.company_id=$2 AND p.deleted_at IS NULL`, [id, user.companyId]);
       if (!res.rows[0]) throw new NotFoundException('Party not found');
@@ -263,11 +264,12 @@ export class PartiesService {
         );
         if (!branch.rows[0]) throw new NotFoundException('Branch not found');
       }
+      const { partyCodeNo, partyCode } = await allocatePartyCode(client, user.companyId);
       const res = await client.query(
-        `INSERT INTO parties (company_id, name, mobile, cnic, address, is_customer, is_vendor, is_refiner, is_bullion_dealer)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+        `INSERT INTO parties (company_id, party_code_no, party_code, name, mobile, cnic, address, is_customer, is_vendor, is_refiner, is_bullion_dealer)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
         [
-          user.companyId, dto.name, dto.mobile ?? null, dto.cnic ?? null, dto.address ?? null,
+          user.companyId, partyCodeNo, partyCode, dto.name, dto.mobile ?? null, dto.cnic ?? null, dto.address ?? null,
           !!dto.is_customer, !!dto.is_vendor, !!dto.is_refiner, !!dto.is_bullion_dealer,
         ],
       );
@@ -286,7 +288,7 @@ export class PartiesService {
           is_refiner: !!dto.is_refiner, is_bullion_dealer: !!dto.is_bullion_dealer,
         });
       }
-      await this.audit.log(client, { ...this.ctx(user), entityId: id, action: 'create', newValue: dto.name });
+      await this.audit.log(client, { ...this.ctx(user), entityId: id, action: 'create', newValue: `${partyCode} - ${dto.name}` });
       let openingDoc: { companyDocNo: string; branchSerialNo: string } | null = null;
       if (hasOpening) {
         openingDoc = await this.openings.recordPartyOpening(client, user, {
@@ -298,7 +300,7 @@ export class PartiesService {
           asOfDate: new Date().toISOString().slice(0, 10),
         });
       }
-      return { id, openingDoc };
+      return { id, party_code: partyCode, openingDoc };
     });
   }
 

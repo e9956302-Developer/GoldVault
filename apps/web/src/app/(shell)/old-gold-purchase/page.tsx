@@ -25,6 +25,7 @@ import { numericFieldErrors } from '@/lib/numeric';
 import { usePartyBalance } from '@/components/use-party-balance';
 import { PartyBalancePanel } from '@/components/party-balance-panel';
 import { VaultWheel, WaitState } from '@/components/vault-wheel';
+import { partyOption } from '@/lib/party-option';
 
 // Old Gold Purchase (spec section 9.1) + Return (section 5A) — OP / OPR.
 // Compact fast-entry design (REQ-137): two tabs (Create New / Existing,
@@ -46,7 +47,7 @@ import { VaultWheel, WaitState } from '@/components/vault-wheel';
 // delta = Paid - Total payable; the seller's gold balance never moves).
 // Posted documents are never edited; correction is the paired Return (OPR).
 
-interface PartyOpt { id: string; name: string; mobile: string | null }
+interface PartyOpt { id: string; party_code?: string | null; name: string; mobile: string | null }
 interface CounterRow { id: string; branch_id: string; name: string; open_session_id: string | null; opened_at: string | null; i_may_open?: boolean }
 
 interface DocRow {
@@ -877,7 +878,7 @@ export default function OldGoldPurchasePage() {
                           placeholder="Select party…"
                           emptyText="No party found"
                           value={fPartyId}
-                          options={parties.map((p) => ({ id: p.id, label: p.mobile ? `${p.name} - ${p.mobile}` : p.name, searchText: `${p.name} ${p.mobile ?? ''}` }))}
+                          options={parties.map(partyOption)}
                           onChange={(id) => setFPartyId(id)}
                           onInvalidChange={markPickerInvalid('form:seller')}
                         />

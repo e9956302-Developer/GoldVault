@@ -23,6 +23,7 @@ import { numericFieldErrors } from '@/lib/numeric';
 import { usePartyBalance } from '@/components/use-party-balance';
 import { PartyBalancePanel } from '@/components/party-balance-panel';
 import { VaultWheel, WaitState } from '@/components/vault-wheel';
+import { partyOption } from '@/lib/party-option';
 
 // Gold/Cash Receive and Gold/Cash Payment are separate pages (owner,
 // 16 Dec 2026) sharing this direction-fixed component: the page fixes
@@ -39,7 +40,7 @@ import { VaultWheel, WaitState } from '@/components/vault-wheel';
 // labelled a preview — the server's posted deltas are what count.
 
 interface Branch { id: string; name: string; code: string; is_opened: boolean }
-interface PartyOpt { id: string; name: string; mobile: string | null }
+interface PartyOpt { id: string; party_code?: string | null; name: string; mobile: string | null }
 interface CounterRow { id: string; branch_id: string; name: string; open_session_id: string | null; opened_at: string | null; i_may_open?: boolean }
 
 interface DocRow {
@@ -602,7 +603,7 @@ export function GoldCashPage({ kind }: { kind: GoldCashKind }) {
                   placeholder="Select party…"
                   emptyText="No party found"
                   value={fPartyId}
-                  options={parties.map((p) => ({ id: p.id, label: p.mobile ? `${p.name} - ${p.mobile}` : p.name, searchText: `${p.name} ${p.mobile ?? ''}` }))}
+                  options={parties.map(partyOption)}
                   onChange={(id) => setFPartyId(id)}
                   onInvalidChange={markPickerInvalid('form:party')}
                 />

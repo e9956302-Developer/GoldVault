@@ -1,4 +1,5 @@
 'use client';
+import { partyOption } from '@/lib/party-option';
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -37,7 +38,7 @@ interface Counter {
 }
 interface Profile { branches: { id: string; name: string; code: string }[] }
 interface MyCounter { counterId: string | null; counterName: string | null; branchId: string | null; mayUseAnyCounter: boolean }
-interface PartyOpt { id: string; name: string; mobile?: string | null }
+interface PartyOpt { id: string; party_code?: string | null; name: string; mobile?: string | null }
 // Party balance transfer between counters (owner plan, 24 Dec 2026):
 // gold/amount signed (+ due, - advance); pending stays on the sending
 // counter until the receiving counter approves here.
@@ -792,7 +793,7 @@ export default function CountersPage() {
             <label>Party</label>
             <SearchSelect
               value={tForm.partyId}
-              options={partyOpts.map((x) => ({ id: x.id, label: x.name, searchText: x.mobile ?? '' }))}
+              options={partyOpts.map(partyOption)}
               onChange={(id) => setTForm((f) => ({ ...f, partyId: id }))}
               placeholder="Search party"
               ariaLabel="Party"

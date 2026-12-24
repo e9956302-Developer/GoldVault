@@ -59,13 +59,14 @@ export default function StockReportPage() {
 
   const rows = stock?.stock ?? [];
   const transit = stock?.inTransit ?? [];
-  const weight = rows.reduce((a, r) => a + Number(r.weight), 0);
-  const qty = rows.reduce((a, r) => a + Number(r.qty), 0);
-  const transitQty = transit.reduce((a, r) => a + Number(r.qty), 0);
-  const transitWeight = transit.reduce((a, r) => a + Number(r.weight), 0);
-
   const pager = useRecordPager(rows, (r) => `${r.product_name} ${breakdownText(r)}`);
   const transitPager = useRecordPager(transit, (r) => r.product_name);
+  // Filtered totals (owner, 24 Dec 2026): strip sums only the rows
+  // matching each list's search.
+  const weight = pager.filteredRows.reduce((a, r) => a + Number(r.weight), 0);
+  const qty = pager.filteredRows.reduce((a, r) => a + Number(r.qty), 0);
+  const transitQty = transitPager.filteredRows.reduce((a, r) => a + Number(r.qty), 0);
+  const transitWeight = transitPager.filteredRows.reduce((a, r) => a + Number(r.weight), 0);
   const loadedBranch = branches.find((b) => b.id === stock?.branchId);
   const criteria = [
     loadedBranch ? `Branch: ${loadedBranch.code ? `${loadedBranch.code} - ${loadedBranch.name}` : loadedBranch.name}` : '',
@@ -95,7 +96,7 @@ export default function StockReportPage() {
           { label: 'Gold weight in stock', value: `${fmtGold(weight)} g` },
           { label: 'Qty in stock', value: fmtQty(qty) },
           { label: 'In transit', value: `${fmtQty(transitQty)} · ${fmtGold(transitWeight)} g`, tone: 'dispatch' },
-          { label: 'Products with stock', value: rows.filter((r) => Number(r.qty) !== 0 || Number(r.weight) !== 0).length },
+          { label: 'Products with stock', value: pager.filteredRows.filter((r) => Number(r.qty) !== 0 || Number(r.weight) !== 0).length },
         ]}
       />
       <div className="gv-card" style={{ padding: '0.75rem 1rem' }}>

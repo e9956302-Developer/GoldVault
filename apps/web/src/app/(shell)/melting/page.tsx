@@ -22,6 +22,7 @@ import { numericFieldErrors } from '@/lib/numeric';
 import { VaultWheel, WaitState } from '@/components/vault-wheel';
 import { usePartyBalance } from '@/components/use-party-balance';
 import { PartyBalancePanel } from '@/components/party-balance-panel';
+import { partyOption } from '@/lib/party-option';
 
 // Melting & Refining (spec section 9.6) + Return (section 5A) — ML / MLR.
 // The workshop pattern applied to a refiner party: issuing a job takes the
@@ -37,7 +38,7 @@ import { PartyBalancePanel } from '@/components/party-balance-panel';
 //   Pure = Round(Gross * Purity / 96, 4)   (half-even, server decides).
 
 interface Branch { id: string; name: string; code: string; is_opened: boolean }
-interface PartyOpt { id: string; name: string; mobile: string | null }
+interface PartyOpt { id: string; party_code?: string | null; name: string; mobile: string | null }
 interface ProductOpt { id: string; name: string; sku: string | null }
 
 interface JobRow {
@@ -723,7 +724,7 @@ export default function MeltingPage() {
                   placeholder="Select refiner…"
                   emptyText="No refiner found"
                   value={fPartyId}
-                  options={parties.map((p) => ({ id: p.id, label: p.mobile ? `${p.name} - ${p.mobile}` : p.name, searchText: `${p.name} ${p.mobile ?? ''}` }))}
+                  options={parties.map(partyOption)}
                   onChange={(id) => setFPartyId(id)}
                   onInvalidChange={markPickerInvalid('form:refiner')}
                 />

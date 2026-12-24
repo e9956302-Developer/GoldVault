@@ -59,37 +59,42 @@ export default function PartyBalancesPage() {
   useEffect(() => { if (granted) load(''); }, [granted, load]);
 
   const rows = balances ?? [];
-  const receivable = rows.reduce(
-    (a, r) => ({ gold: a.gold + Math.max(0, goldOf(r)), cash: a.cash + Math.max(0, amountOf(r)) }),
-    { gold: 0, cash: 0 },
-  );
-  const payable = rows.reduce(
-    (a, r) => ({ gold: a.gold + Math.min(0, goldOf(r)), cash: a.cash + Math.min(0, amountOf(r)) }),
-    { gold: 0, cash: 0 },
-  );
-  const withBalance = rows.filter((r) => goldOf(r) !== 0 || amountOf(r) !== 0);
-  const largestReceivable = rows.reduce<BalanceRow | null>(
-    (best, r) => (amountOf(r) > 0 && (!best || amountOf(r) > amountOf(best)) ? r : best), null,
-  );
-  const largestPayable = rows.reduce<BalanceRow | null>(
-    (best, r) => (amountOf(r) < 0 && (!best || amountOf(r) < amountOf(best)) ? r : best), null,
-  );
-
+  // Filtered totals (owner, 24 Dec 2026): searching narrows every
+  // total below to the matching parties only — the strip sums the
+  // search-filtered set, the table footer the role+search set.
+  const partyText = (r: BalanceRow) => [
+    r.party_code ?? '', (r.party_code ?? '').replace(/^P-0*/i, ''), r.name, r.mobile ?? '',
+    [r.is_customer && 'Customer', r.is_vendor && 'Vendor', r.is_refiner && 'Refiner', r.is_bullion_dealer && 'Bullion dealer'].filter(Boolean).join(' '),
+    goldOf(r), amountOf(r), breakdownText(r),
+  ].join(' ');
   const shown = filter === 'receivable'
     ? rows.filter((r) => goldOf(r) > 0 || amountOf(r) > 0)
     : filter === 'payable'
       ? rows.filter((r) => goldOf(r) < 0 || amountOf(r) < 0)
       : rows;
-  const totals = shown.reduce(
+  const pager = useRecordPager(shown, partyText);
+  const searched = pager.query.trim()
+    ? rows.filter((r) => partyText(r).toLowerCase().includes(pager.query.trim().toLowerCase()))
+    : rows;
+  const receivable = searched.reduce(
+    (a, r) => ({ gold: a.gold + Math.max(0, goldOf(r)), cash: a.cash + Math.max(0, amountOf(r)) }),
+    { gold: 0, cash: 0 },
+  );
+  const payable = searched.reduce(
+    (a, r) => ({ gold: a.gold + Math.min(0, goldOf(r)), cash: a.cash + Math.min(0, amountOf(r)) }),
+    { gold: 0, cash: 0 },
+  );
+  const withBalance = searched.filter((r) => goldOf(r) !== 0 || amountOf(r) !== 0);
+  const largestReceivable = searched.reduce<BalanceRow | null>(
+    (best, r) => (amountOf(r) > 0 && (!best || amountOf(r) > amountOf(best)) ? r : best), null,
+  );
+  const largestPayable = searched.reduce<BalanceRow | null>(
+    (best, r) => (amountOf(r) < 0 && (!best || amountOf(r) < amountOf(best)) ? r : best), null,
+  );
+  const totals = pager.filteredRows.reduce(
     (acc, r) => ({ gold: acc.gold + goldOf(r), amount: acc.amount + amountOf(r) }),
     { gold: 0, amount: 0 },
   );
-
-  const pager = useRecordPager(shown, (r) => [
-    r.name, r.mobile ?? '',
-    [r.is_customer && 'Customer', r.is_vendor && 'Vendor', r.is_refiner && 'Refiner', r.is_bullion_dealer && 'Bullion dealer'].filter(Boolean).join(' '),
-    goldOf(r), amountOf(r), breakdownText(r),
-  ].join(' '));
 
   const criteria = [
     isManagement === false && fixedBranchId ? `Branch: ${branches.find((b) => b.id === fixedBranchId)?.name ?? ''}` : 'All branches',
@@ -174,6 +179,7 @@ export default function PartyBalancesPage() {
                 rows={pager.filteredRows}
                 criteria={criteria}
                 columns={[
+                  { header: 'Party ID', value: (r) => r.party_code },
                   { header: 'Party', value: (r) => r.name },
                   { header: 'Roles', value: (r) => [r.is_customer && 'Customer', r.is_vendor && 'Vendor', r.is_refiner && 'Refiner', r.is_bullion_dealer && 'Bullion dealer'].filter(Boolean).join(', ') || null },
                   { header: 'Mobile', value: (r) => r.mobile },
@@ -189,10 +195,11 @@ export default function PartyBalancesPage() {
             </div>
             <div className="gv-table-wrap">
               <table className="gv-table" style={{ width: '100%' }}>
-                <thead><tr><th>Party</th><th>Roles</th><th>Mobile</th><th className="gv-num">{loadedCounterId ? 'Counter gold (g)' : 'Gold (g)'}</th><th className="gv-num">{loadedCounterId ? 'Counter cash (Rs)' : 'Cash (Rs)'}</th></tr></thead>
+                <thead><tr><th>Party ID</th><th>Party</th><th>Roles</th><th>Mobile</th><th className="gv-num">{loadedCounterId ? 'Counter gold (g)' : 'Gold (g)'}</th><th className="gv-num">{loadedCounterId ? 'Counter cash (Rs)' : 'Cash (Rs)'}</th></tr></thead>
                 <tbody>
                   {pager.pageRows.map((r) => (
                     <tr key={r.id}>
+                      <td>{r.party_code ?? '—'}</td>
                       <td>{r.name}{breakdownText(r) && <div className="gv-muted" style={{ fontSize: '0.82rem' }}>{breakdownText(r)}</div>}</td>
                       <td className="gv-muted">
                         {[r.is_customer && 'Customer', r.is_vendor && 'Vendor', r.is_refiner && 'Refiner', r.is_bullion_dealer && 'Bullion dealer'].filter(Boolean).join(', ') || '—'}
@@ -203,7 +210,7 @@ export default function PartyBalancesPage() {
                     </tr>
                   ))}
                   <tr>
-                    <td colSpan={3}><strong>Total ({shown.length} parties)</strong></td>
+                    <td colSpan={4}><strong>Total ({pager.filteredRows.length} parties)</strong></td>
                     <td className="gv-num"><strong>{fmtGold(totals.gold)}</strong></td>
                     <td className="gv-num"><strong>{fmtRs(totals.amount)}</strong></td>
                   </tr>

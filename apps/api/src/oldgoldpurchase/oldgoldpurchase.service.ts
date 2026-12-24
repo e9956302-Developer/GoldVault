@@ -12,6 +12,7 @@ import { requireRight } from '../auth/rights';
 import { assertCounterSessionLive, assertReferencesLive, lineReferences, ref, refs } from '../posting/deleted-reference.guard';
 import { assertOwnCounterSession, mayUseAnyCounter } from '../counters/counter-binding';
 import { vCnic, vDec, vDocDate, vPhone, vNonNeg, vPct, vPositive, vPurity96 } from '../common/validate';
+import { allocatePartyCode } from '../parties/party-code';
 
 /**
  * Old Gold Purchase (spec section 9.1) + Return (section 5A). Buying old gold
@@ -114,10 +115,11 @@ export class OldGoldPurchaseService {
       if (Number(total) >= Number(threshold) && !dto.walkIn.cnic) {
         throw new BadRequestException(`CNIC is mandatory for purchases of ${threshold} or more`);
       }
+      const { partyCodeNo, partyCode } = await allocatePartyCode(client, user.companyId);
       const party = await client.query(
-        `INSERT INTO parties (company_id, name, mobile, cnic, is_customer, is_vendor)
-         VALUES ($1,$2,$3,$4,true,true) RETURNING id`,
-        [user.companyId, dto.walkIn.name, dto.walkIn.phone ?? null, dto.walkIn.cnic ?? null],
+        `INSERT INTO parties (company_id, party_code_no, party_code, name, mobile, cnic, is_customer, is_vendor)
+         VALUES ($1,$2,$3,$4,$5,$6,true,true) RETURNING id`,
+        [user.companyId, partyCodeNo, partyCode, dto.walkIn.name, dto.walkIn.phone ?? null, dto.walkIn.cnic ?? null],
       );
       partyId = party.rows[0].id;
       sellerName = dto.walkIn.name;

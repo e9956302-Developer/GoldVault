@@ -18,7 +18,7 @@ export { NO_BRANCH_MESSAGE };
 // the shop (receivable).
 
 export interface Branch { id: string; name: string; code: string; is_opened: boolean }
-export interface PartyOpt { id: string; name: string; mobile: string | null }
+export interface PartyOpt { id: string; party_code?: string | null; name: string; mobile: string | null }
 
 export interface CounterBalanceRow {
   counter_id: string | null; counter_name: string | null;
@@ -29,7 +29,7 @@ export interface ReportCounter {
   id: string; branch_id: string; name: string; branch_name: string;
 }
 export interface BalanceRow {
-  id: string; name: string; mobile: string | null;
+  id: string; party_code?: string | null; name: string; mobile: string | null;
   is_customer: boolean; is_vendor: boolean; is_refiner: boolean; is_bullion_dealer: boolean;
   gold_balance: string; amount_balance: string;
   counters?: CounterBalanceRow[];
@@ -42,7 +42,7 @@ export interface LedgerEntry {
   visit_id?: string | null; visit_no?: string | null;
 }
 export interface LedgerResult {
-  party: { id: string; name: string }; from: string; to: string;
+  party: { id: string; party_code?: string | null; name: string }; from: string; to: string;
   opening: { gold: string; amount: string }; closing: { gold: string; amount: string };
   entries: LedgerEntry[];
 }

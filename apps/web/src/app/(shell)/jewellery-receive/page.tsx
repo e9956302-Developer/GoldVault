@@ -24,6 +24,7 @@ import { numericFieldErrors } from '@/lib/numeric';
 import { usePartyBalance } from '@/components/use-party-balance';
 import { PartyBalancePanel } from '@/components/party-balance-panel';
 import { VaultWheel, WaitState } from '@/components/vault-wheel';
+import { partyOption } from '@/lib/party-option';
 
 // Jewellery Receive (spec section 4) + Jewellery Receive Return (section 5A,
 // decision 11) — JR / JRR. Finished jewellery comes back from the karigar /
@@ -60,7 +61,7 @@ import { VaultWheel, WaitState } from '@/components/vault-wheel';
 // The per-line figures below are previews mirroring the server formula —
 // the server computes the posted figures.
 
-interface PartyOpt { id: string; name: string; mobile: string | null }
+interface PartyOpt { id: string; party_code?: string | null; name: string; mobile: string | null }
 interface ProductOpt {
   id: string; name: string; sku: string | null;
   mul_factor: string | null; div_factor: string | null;
@@ -959,7 +960,7 @@ export default function JewelleryReceivePage() {
                     placeholder="Select party…"
                     emptyText="No party found"
                     value={fPartyId}
-                    options={parties.map((p) => ({ id: p.id, label: p.mobile ? `${p.name} - ${p.mobile}` : p.name, searchText: `${p.name} ${p.mobile ?? ''}` }))}
+                    options={parties.map(partyOption)}
                     onChange={(id) => setFPartyId(id)}
                     onInvalidChange={markPickerInvalid('form:party')}
                   />

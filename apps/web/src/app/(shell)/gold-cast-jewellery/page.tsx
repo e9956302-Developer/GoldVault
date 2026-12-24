@@ -24,6 +24,7 @@ import { numericFieldErrors } from '@/lib/numeric';
 import { usePartyBalance } from '@/components/use-party-balance';
 import { PartyBalancePanel } from '@/components/party-balance-panel';
 import { VaultWheel, WaitState } from '@/components/vault-wheel';
+import { partyOption } from '@/lib/party-option';
 
 // Wholesale (spec section 4) + Return (section 5A) — GCJ / GCJR.
 // Compact fast-entry rebuild (four-pages batch, 4 Dec 2026): two tabs
@@ -48,7 +49,7 @@ import { VaultWheel, WaitState } from '@/components/vault-wheel';
 // documents still display in the Existing tab's document view.
 // Posted documents are never edited; correction is the paired Return (GCJR).
 
-interface PartyOpt { id: string; name: string; mobile: string | null }
+interface PartyOpt { id: string; party_code?: string | null; name: string; mobile: string | null }
 interface ProductOpt {
   id: string; name: string; sku: string | null;
   mul_factor: string | null; div_factor: string | null; per_gram_lab: string | null;
@@ -901,7 +902,7 @@ export default function GoldCastJewelleryPage() {
                     placeholder="Select party…"
                     emptyText="No party found"
                     value={fPartyId}
-                    options={parties.map((p) => ({ id: p.id, label: p.mobile ? `${p.name} - ${p.mobile}` : p.name, searchText: `${p.name} ${p.mobile ?? ''}` }))}
+                    options={parties.map(partyOption)}
                     onChange={(id) => setFPartyId(id)}
                     onInvalidChange={markPickerInvalid('form:party')}
                   />

@@ -19,7 +19,7 @@ function fakeDb(handler: (sql: string, params: any[]) => any[] = () => []) {
   const run = async (sql: string, params: any[] = []) => {
     const flat = sql.replace(/\s+/g, ' ');
     calls.push({ sql: flat, params });
-    const rows = handler(flat, params);
+    const rows = flat.includes('INSERT INTO doc_counters') ? [{ last_no: 1 }] : handler(flat, params);
     return { rows, rowCount: rows.length };
   };
   return {

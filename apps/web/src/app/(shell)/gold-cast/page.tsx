@@ -24,6 +24,7 @@ import { rateFieldValue } from '@/lib/branch-gold-rate';
 import { usePartyBalance } from '@/components/use-party-balance';
 import { PartyBalancePanel } from '@/components/party-balance-panel';
 import { VaultWheel, WaitState } from '@/components/vault-wheel';
+import { partyOption } from '@/lib/party-option';
 
 // Gold Cast (spec section 4) + Gold Cast Return (section 5A) — GC / GCR.
 // Fast data-entry rebuild (REQ-135, owner decision 26, 4 Dec 2026): two tabs
@@ -42,7 +43,7 @@ import { VaultWheel, WaitState } from '@/components/vault-wheel';
 // correction is the paired Return (GCR), which inverts the stored deltas.
 
 interface Branch { id: string; name: string; code: string; is_opened: boolean }
-interface PartyOpt { id: string; name: string; mobile: string | null }
+interface PartyOpt { id: string; party_code?: string | null; name: string; mobile: string | null }
 interface ProductOpt {
   id: string; name: string; sku: string | null;
   waste: string | null; impurity: string | null; per_gram_lab: string | null;
@@ -905,7 +906,7 @@ export default function GoldCastPage() {
                     placeholder="Select party…"
                     emptyText="No party found"
                     value={fPartyId}
-                    options={parties.map((p) => ({ id: p.id, label: p.mobile ? `${p.name} - ${p.mobile}` : p.name, searchText: `${p.name} ${p.mobile ?? ''}` }))}
+                    options={parties.map(partyOption)}
                     onChange={(id) => setFPartyId(id)}
                     onInvalidChange={markPickerInvalid('form:party')}
                   />
