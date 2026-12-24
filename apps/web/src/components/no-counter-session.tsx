@@ -48,12 +48,8 @@ export function openCounterLinkVisible(
   if (!countersRight) return false;
   const assignedClosed = counters.some((c) =>
     !c.open_session_id && c.i_may_open && (!branchId || c.branch_id === branchId));
-  if (assignedClosed) return true;
-  const canManage = rights.includes('counters.manage') && !revoked.includes('counters.manage');
-  if (!canManage) return false;
-  const branchMismatch = !!branchId && counters.length > 0
-    && !counters.some((c) => c.branch_id === branchId);
-  return !branchMismatch;
+  // Counter creation is SaaS Admin only (24 Dec 2026): no create-and-open.
+  return assignedClosed;
 }
 
 /**
@@ -133,27 +129,10 @@ function OpenCounterPopup({ counters, branchId, onClose, onOpened }: {
       setError('Select the counter to open.');
       return;
     }
-    if (closed.length === 0 && !newName.trim()) {
-      setError('Enter the counter name.');
-      return;
-    }
+    if (closed.length === 0) { setError('No counter is available to open. Counters are created by SaaS Admin.'); return; }
     setBusy(true);
     try {
-      let id = counterId;
-      if (closed.length === 0) {
-        // No counter in this branch yet — create it here, then open it.
-        let targetBranchId = branchId ?? counters[0]?.branch_id ?? null;
-        if (!targetBranchId) {
-          const me = await api<{ branchId?: string | null }>('/auth/me');
-          targetBranchId = me.branchId ?? null;
-        }
-        if (!targetBranchId) throw new Error('No branch is assigned to your account.');
-        const created = await api<{ id: string }>('/counters', {
-          method: 'POST',
-          body: JSON.stringify({ branchId: targetBranchId, name: newName.trim() }),
-        });
-        id = created.id;
-      }
+      const id = counterId;
       const opened = await api<{ sessionId: string }>(`/counters/${id}/open`, {
         method: 'POST',
         body: JSON.stringify({
@@ -190,16 +169,7 @@ function OpenCounterPopup({ counters, branchId, onClose, onOpened }: {
             <LockedInput value={closed[0].name ?? 'Counter'} aria-label="Counter" />
           </div>
         ) : (
-          <div className="gv-field">
-            <label>Counter name</label>
-            <input
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              placeholder="e.g. Counter 1"
-              aria-label="Counter name"
-              maxLength={80}
-            />
-          </div>
+          <p>No counter is available to open. Counters are created by SaaS Admin.</p>
         )}
         <div className="gv-field">
           <label>Opening gold (g)</label>

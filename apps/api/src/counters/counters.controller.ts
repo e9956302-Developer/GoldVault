@@ -5,6 +5,7 @@ import { CurrentUser } from '../auth/decorators';
 import { AuthedUser } from '../auth/auth.types';
 
 class CreateCounterDto {
+  @IsString() companyId: string;
   @IsString() branchId: string;
   @IsString() @MinLength(1) name: string;
 }
@@ -92,5 +93,30 @@ export class CountersController {
   @Post('sessions/:sessionId/reject-verification')
   rejectVerification(@CurrentUser() user: AuthedUser, @Param('sessionId') sessionId: string, @Body() dto: RejectVerificationDto) {
     return this.counters.rejectVerification(user, sessionId, dto.reason);
+  }
+}
+
+@Controller('admin/counters')
+export class AdminCountersController {
+  constructor(private readonly counters: CountersService) {}
+  @Get()
+  list(@CurrentUser() user: AuthedUser, @Query('deleted') deleted?: string) {
+    return this.counters.adminList(user, deleted === '1' || deleted === 'true');
+  }
+  @Post()
+  create(@CurrentUser() user: AuthedUser, @Body() dto: CreateCounterDto) {
+    return this.counters.create(user, dto);
+  }
+  @Patch(':id')
+  rename(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: RenameDto) {
+    return this.counters.rename(user, id, dto.name);
+  }
+  @Delete(':id')
+  softDelete(@CurrentUser() user: AuthedUser, @Param('id') id: string, @Body() dto: DeleteDto) {
+    return this.counters.softDelete(user, id, dto.reason);
+  }
+  @Post(':id/restore')
+  restore(@CurrentUser() user: AuthedUser, @Param('id') id: string) {
+    return this.counters.restore(user, id);
   }
 }

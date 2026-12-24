@@ -322,7 +322,7 @@ describe('wrong-branch refused matrix (branch staff, own branch accepted)', () =
     await expect(svc.branch(owner, 'br-second')).resolves.toMatchObject({ branchId: 'br-second' });
   });
 
-  it('counters: list/picker/sessions scoped, create + open own-branch only', async () => {
+  it('counters: list/picker/sessions scoped, create SaaS-only + open own-branch only', async () => {
     const db = fakeDb();
     const svc = new CountersService(
       db as any, audit() as any,
@@ -336,8 +336,8 @@ describe('wrong-branch refused matrix (branch staff, own branch accepted)', () =
     db.calls.length = 0;
     await svc.sessions(manager);
     expect(db.calls[0].params).toEqual(['co-1', 'br-main', 'emp-mgr', true]); // + own-counter flags (0077)
-    await expect(svc.create(manager, { branchId: 'br-second', name: 'Counter 2' }))
-      .rejects.toThrow(WRONG_BRANCH_MESSAGE);
+    await expect(svc.create(manager, { companyId: 'co-1', branchId: 'br-second', name: 'Counter 2' }))
+      .rejects.toThrow(/SaaS Admin only/);
     await expect(svc.open(manager, 'ctr-second', { openingGold: '0', openingCash: '0' }))
       .rejects.toThrow(WRONG_BRANCH_MESSAGE);
     // Owner portal has no Counters at all (owner, 16 Dec 2026).

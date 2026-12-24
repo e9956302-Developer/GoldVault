@@ -75,8 +75,10 @@ export function RecordTabs({
   existingLabel,
   active,
   onChange,
+  hideCreate = false,
 }: {
   createLabel: string;
+  hideCreate?: boolean;
   existingLabel: string;
   active: RecordTabKey;
   onChange: (tab: RecordTabKey) => void;
@@ -134,12 +136,12 @@ export function RecordTabs({
   function onKeyDown(event: React.KeyboardEvent) {
     if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
     event.preventDefault();
-    activate(active === 'create' ? 'existing' : 'create');
+    if (!hideCreate) activate(active === 'create' ? 'existing' : 'create');
   }
 
   return (
     <div ref={rootRef} className="gv-record-tabs" role="tablist" data-gv-record-tabs data-gv-active-tab={active} onKeyDown={onKeyDown}>
-      <button
+      {!hideCreate && (<button
         ref={createRef}
         type="button"
         role="tab"
@@ -150,7 +152,7 @@ export function RecordTabs({
         onClick={() => activate('create')}
       >
         {createLabel}
-      </button>
+      </button>)}
       <button
         ref={existingRef}
         type="button"

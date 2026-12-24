@@ -1,7 +1,7 @@
 import { Global, Module } from '@nestjs/common';
 import { NumberingService } from './numbering/numbering.service';
 import { CountersService } from './counters/counters.service';
-import { CountersController } from './counters/counters.controller';
+import { AdminCountersController, CountersController } from './counters/counters.controller';
 import { PartiesService } from './parties/parties.service';
 import { PartiesController } from './parties/parties.controller';
 import { PartyTypesService } from './parties/party-types.service';
@@ -13,7 +13,7 @@ import { ProductsController, ProductCategoriesController } from './products/prod
 
 @Global()
 @Module({
-  controllers: [CountersController, PartiesController, PartyTypesController, OpeningsController, ProductsController, ProductCategoriesController],
+  controllers: [CountersController, AdminCountersController, PartiesController, PartyTypesController, OpeningsController, ProductsController, ProductCategoriesController],
   providers: [NumberingService, CountersService, PartiesService, PartyTypesService, OpeningsService, ProductsService],
   exports: [NumberingService],
 })

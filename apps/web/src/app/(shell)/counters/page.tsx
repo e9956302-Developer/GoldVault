@@ -187,27 +187,9 @@ export default function CountersPage() {
     if (mine.length === 1) setPanelId(mine[0].id);
     else if (mine.length === 0 && !returnTabSet.current) {
       returnTabSet.current = true;
-      setTab('create');
-      setTimeout(() => focusField(nameRef), 80);
+      setError('No counter is available to open. Counters are created by SaaS Admin.');
     }
   }, [returnTo, liveCounters, panelId]);
-
-  async function create(e: React.FormEvent) {
-    e.preventDefault();
-    { const numErrs = numericFieldErrors(); if (numErrs.length) { setError(numErrs.join(' ')); return; } }
-    e.preventDefault();
-    if (!newBranch) { setError(NO_BRANCH_MESSAGE); return; }
-    if (newName.trim() === '') { setError('Enter the counter name.'); return; }
-    setBusy(true); setError(''); setNotice('');
-    try {
-      await api('/counters', { method: 'POST', body: JSON.stringify({ branchId: newBranch, name: newName }) });
-      setNewName(''); setNotice('Counter created.');
-      // Arriving from a transaction to open a counter: show the new
-      // counter's open-session panel next (returnTo effect above).
-      if (returnTo) setTab('existing');
-      load(showDeleted);
-    } catch (err: any) { setError(err.message); } finally { setBusy(false); }
-  }
 
   async function open(c: Counter) {
     { const numErrs = numericFieldErrors(); if (numErrs.length) { setError(numErrs.join(' ')); return; } }
@@ -241,24 +223,6 @@ export default function CountersPage() {
         body: JSON.stringify({ countedGold: f.gold || '0', countedCash: f.cash || '0', differenceNote: f.note || undefined }),
       });
       setNotice(`Session closed for ${c.name}.`); setPanelId(null); setDetailsId(null); load(showDeleted);
-    } catch (err: any) { setError(err.message); } finally { setBusy(false); }
-  }
-
-  async function rename(c: Counter) {
-    if (renameText.trim() === '') { setError('Enter the counter name.'); return; }
-    setBusy(true); setError(''); setNotice('');
-    try {
-      await api(`/counters/${c.id}`, { method: 'PATCH', body: JSON.stringify({ name: renameText }) });
-      setRenamingId(null); setDetailsId(null); setNotice('Counter renamed.'); load(showDeleted);
-    } catch (err: any) { setError(err.message); } finally { setBusy(false); }
-  }
-
-  async function doDelete(c: Counter) {
-    if (delReason.trim().length < 3) { setError('A delete reason of at least 3 characters is required.'); return; }
-    setBusy(true); setError(''); setNotice('');
-    try {
-      await api(`/counters/${c.id}`, { method: 'DELETE', body: JSON.stringify({ reason: delReason.trim() }) });
-      setDeletingId(null); setDelReason(''); setDetailsId(null); setNotice('Counter deleted.'); load(showDeleted);
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
 
@@ -408,9 +372,9 @@ export default function CountersPage() {
   // while the Create tab shows the form, and Esc only while the Existing
   // tab shows the rename / delete prompts.
   usePageShortcuts({
-    onSave: tab === 'create' && !renamingId && !deletingId ? () => { void create({ preventDefault: () => {} } as React.FormEvent); } : undefined,
+    onSave: undefined,
     saveEnabled: !busy,
-    onF8: tab === 'create' ? () => focusField(nameRef) : undefined,
+    onF8: undefined,
     onEsc: tab === 'create'
       ? () => { setNewName(''); focusField(nameRef); }
       : renamingId
@@ -427,7 +391,7 @@ export default function CountersPage() {
   // field, matching this page's F8 on the Create tab.
   useExistingShortcuts({
     active: tab === 'existing' && !panelId && !renamingId && !deletingId && !detailsId && !restoring && !pendingConfirm,
-    onNew: () => { setTab('create'); setTimeout(() => focusField(nameRef), 80); },
+    onNew: () => {},
   });
 
   const branchName = (id: string) => branches.find((b) => b.id === id)?.name ?? '';
@@ -519,15 +483,6 @@ export default function CountersPage() {
     },
   ];
 
-  async function restore(id: string) {
-    setBusy(true); setError(''); setNotice('');
-    try {
-      await api(`/counters/${id}/restore`, { method: 'POST', body: '{}' });
-      setDetailsId(null);
-      setNotice('Counter restored.');
-      load(showDeleted);
-    } catch (err: any) { setError(err.message); } finally { setBusy(false); }
-  }
 
   // Each record's action set (Details excluded), rendered identically
   // in the table row and in the Details pop-up footer. Rename and the
@@ -538,10 +493,6 @@ export default function CountersPage() {
       <>
         {!showDeleted && (
           <>
-            <ActionButton action="rename" pageKey="counters" onClick={() => { setDetailsId(null); setRenamingId(c.id); setRenameText(c.name); }}>
-              
-              Rename
-            </ActionButton>
             {!c.open_session_id && c.i_may_open && (
               <ActionButton action="openSession" onClick={() => { setDetailsId(null); setPanelId(c.id); }}>
                 
@@ -554,19 +505,7 @@ export default function CountersPage() {
                 Close session
               </ActionButton>
             )}
-            {!c.open_session_id && (
-              <ActionButton action="delete" pageKey="counters" onClick={() => { setDeletingId(c.id); setDelReason(''); }}>
-                
-                Delete
-              </ActionButton>
-            )}
           </>
-        )}
-        {showDeleted && (
-          <ActionButton action="restore" pageKey="counters" disabled={busy} onClick={() => setRestoring(c)}>
-            
-            Restore
-          </ActionButton>
         )}
       </>
     );
@@ -596,23 +535,12 @@ export default function CountersPage() {
       {notice && <p data-gv-success style={{ color: 'var(--gv-accent)' }}>{notice}</p>}
 
       <RecordTabs
-        createLabel="Create New Counter"
+        createLabel="Create New Counter" hideCreate
         existingLabel={`Existing Counters${rows ? ` (${rows.length})` : ''}`}
         active={tab}
-        onChange={setTab}
+        onChange={(t)=>{ if(t==='existing') setTab(t); }}
       />
 
-      {tab === 'create' && (
-      <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
-        <form noValidate onSubmit={create} onKeyDown={formEnterChain} data-enter-chain style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'end' }}>
-          <div className="gv-field" style={{ marginBottom: 0 }}>
-            <label>Counter name</label>
-            <input ref={nameRef} required value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="e.g. Counter 1" />
-          </div>
-          <button className="gv-btn" type="submit" disabled={busy} style={{ width: 'auto' }}>Add counter</button>
-        </form>
-      </div>
-      )}
 
       {tab === 'existing' && (
       <>
@@ -661,9 +589,7 @@ export default function CountersPage() {
               <Fragment key={c.id}>
               <tr>
                 <td>
-                  {renamingId === c.id
-                    ? <input autoFocus aria-label={`New name for ${c.name}`} value={renameText} onChange={(e) => setRenameText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.closest('tr')?.querySelector<HTMLButtonElement>('button[data-action="confirm"]:not([disabled])')?.focus(); } }} style={{ padding: '0.4rem', border: '1px solid var(--gv-line)', borderRadius: 'var(--gv-radius)' }} />
-                    : <strong>{c.name}</strong>}
+                  <strong>{c.name}</strong>
                   <div className="gv-muted">{branchName(c.branch_id)}</div>
                 </td>
                 <td style={{ whiteSpace: 'nowrap' }}>
@@ -679,31 +605,7 @@ export default function CountersPage() {
                 <td className="gv-num">{c.gold_in_hand !== null && c.gold_in_hand !== undefined ? Number(c.gold_in_hand).toFixed(3) : '—'}</td>
                 <td className="gv-num">{c.cash_in_hand !== null && c.cash_in_hand !== undefined ? Number(c.cash_in_hand).toLocaleString('en-PK', { minimumFractionDigits: 0, maximumFractionDigits: 0 }) : '—'}</td>
                 <td style={{ whiteSpace: 'nowrap' }}>
-                  {deletingId === c.id ? (
-                    <InlineDeleteConfirm
-                      impact={`Deleting ${c.name} removes it from the counter list. Session history stays on record and the counter returns if restored.`}
-                      reason={delReason}
-                      onReasonChange={setDelReason}
-                      onConfirm={() => void doDelete(c)}
-                      onCancel={() => { setDeletingId(null); setDelReason(''); }}
-                      busy={busy}
-                      reasonLabel={`Reason for deleting ${c.name}`}
-                    />
-                  ) : renamingId === c.id ? (
-                    <ActionStack>
-                      <ActionButton action="confirm" disabled={busy} onClick={() => {
-                          if (renameText.trim() === '') { setError('Enter the counter name.'); return; }
-                          setPendingConfirm({ title: 'Save counter name?', impact: `${c.name} (${branchName(c.branch_id)}) becomes “${renameText.trim()}”.`, confirmLabel: 'Save name', busyLabel: 'Saving…', run: () => void rename(c) });
-                        }}>
-                        
-                        {busy ? <><VaultWheel size="sm" /> Saving…</> : 'Save name'}
-                      </ActionButton>
-                      <ActionButton action="cancel" onClick={() => setRenamingId(null)}>
-                        
-                        Cancel
-                      </ActionButton>
-                    </ActionStack>
-                  ) : panelId === c.id && !c.open_session_id ? (
+                  {panelId === c.id && !c.open_session_id ? (
                     <div data-enter-chain onKeyDown={formEnterChain} style={{ minWidth: 'min(14rem, 70vw)', whiteSpace: 'normal' }}>
                       <NumericInput kind="gold" label="Opening gold in grams" autoFocus aria-label="Opening gold in grams" placeholder="Opening gold (g)" value={of.gold} onChange={(e) => setOpenForm((s) => ({ ...s, [c.id]: { ...of, gold: e.target.value } }))} style={{ ...panelInput, marginBottom: '0.45rem' }} />
                       <NumericInput kind="amount" label="Opening cash in rupees" aria-label="Opening cash in rupees" placeholder="Opening cash (Rs)" value={of.cash} onChange={(e) => setOpenForm((s) => ({ ...s, [c.id]: { ...of, cash: e.target.value } }))} style={{ ...panelInput, marginBottom: '0.45rem' }} />
@@ -1217,17 +1119,6 @@ export default function CountersPage() {
           busy={busy}
           onConfirm={() => void transferAction(tRestoring, 'restore')}
           onCancel={() => setTRestoring(null)}
-        />
-      )}
-      {restoring && (
-        <ConfirmAction
-          title="Restore this counter?"
-          impact={`${restoring.name} (${branchName(restoring.branch_id)}) returns to the counter list. Session history stays on record.`}
-          confirmLabel="Restore"
-          busyLabel="Restoring…"
-          busy={busy}
-          onConfirm={() => { const id = restoring.id; setRestoring(null); void restore(id); }}
-          onCancel={() => setRestoring(null)}
         />
       )}
       {pendingConfirm && (

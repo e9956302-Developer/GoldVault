@@ -47,6 +47,14 @@ export class CountersService {
    *  the Open Counter link from the very Manager who runs the branch.
    *  A '*' employee account likewise; Company Admin (Owner) accounts
    *  never operate. Revokes win via hasRight. */
+  /** Counter creation/deletion (owner, 24 Dec 2026): SaaS Admin only.
+   *  Company Owner/Manager/employee may view, assign, open/close/
+   *  verify sessions and approve transfers, but may not create,
+   *  rename, delete or restore a counter. */
+  private requirePlatform(user: AuthedUser) {
+    if (!user.isPlatform) throw new ForbiddenException('Counters are created and deleted by SaaS Admin only');
+  }
+
   private mayOpenAnyCounter(user: AuthedUser): boolean {
     // One definition (counter-binding.ts): Manager (counters.manage)
     // or '*' employee, never the management-only Owner account.
@@ -100,22 +108,43 @@ export class CountersService {
     });
   }
 
+  /** SaaS Admin counter list across companies (owner, 24 Dec 2026). */
+  async adminList(user: AuthedUser, deleted = false) {
+    this.requirePlatform(user);
+    return this.db.platformQuery(
+      `SELECT c.id, c.company_id, co.name AS company_name, c.branch_id,
+              b.name AS branch_name, b.code AS branch_code, c.name,
+              c.deleted_at, c.delete_reason, c.created_at,
+              os.id AS open_session_id,
+              (SELECT COUNT(*)::int FROM employee_counters ec WHERE ec.counter_id = c.id) AS assigned_employees
+         FROM cash_counters c
+         JOIN companies co ON co.id = c.company_id
+         JOIN branches b ON b.id = c.branch_id AND b.company_id = c.company_id
+         LEFT JOIN counter_sessions os ON os.counter_id = c.id AND os.company_id = c.company_id AND os.closed_at IS NULL
+        WHERE (CASE WHEN $1 THEN c.deleted_at IS NOT NULL ELSE c.deleted_at IS NULL END)
+          AND co.is_platform = false
+        ORDER BY co.name, b.name, c.name`, [deleted]);
+  }
+
   async restore(user: AuthedUser, counterId: string) {
-    requireRight(user, 'counters.manage');
-    return this.db.withTenant(user.companyId, async (client) => {
+    this.requirePlatform(user);
+    const found = await this.db.platformQuery(
+      'SELECT company_id FROM cash_counters WHERE id = $1 AND deleted_at IS NOT NULL', [counterId]);
+    if (!found[0]) throw new NotFoundException('Deleted counter not found');
+    const companyId = found[0].company_id as string;
+    return this.db.withTenant(companyId, async (client) => {
       const existing = await client.query(
         'SELECT branch_id FROM cash_counters WHERE id = $1 AND company_id = $2 AND deleted_at IS NOT NULL',
-        [counterId, user.companyId],
+        [counterId, companyId],
       );
       if (!existing.rows[0]) throw new NotFoundException('Deleted counter not found');
-      this.assertCounterBranch(user, existing.rows[0].branch_id);
       const res = await client.query(
         'UPDATE cash_counters SET deleted_at = NULL, deleted_by = NULL, delete_reason = NULL WHERE id = $1 AND company_id = $2 AND deleted_at IS NOT NULL RETURNING id, branch_id',
-        [counterId, user.companyId],
+        [counterId, companyId],
       );
       if (!res.rows[0]) throw new NotFoundException('Deleted counter not found');
       await this.audit.log(client, {
-        companyId: user.companyId, branchId: res.rows[0].branch_id, employeeId: user.employeeId, sessionId: user.sessionId,
+        companyId, branchId: res.rows[0].branch_id, employeeId: user.employeeId, sessionId: user.sessionId,
         deviceId: user.deviceId, entityTable: 'cash_counters', entityId: counterId, action: 'restore',
       });
       return { ok: true };
@@ -153,17 +182,15 @@ export class CountersService {
     });
   }
 
-  async create(user: AuthedUser, dto: { branchId: string; name: string }) {
-    requireRight(user, 'counters.manage');
+  async create(user: AuthedUser, dto: { companyId: string; branchId: string; name: string }) {
+    this.requirePlatform(user);
     vText(dto.name, 'Counter name', { required: true, max: 80 });
-    // Branch staff create counters only in their single branch (the
-    // plan cap below then keys to that branch's package).
-    dto.branchId = resolveAccountBranch(user, dto.branchId);
-    return this.db.withTenant(user.companyId, async (client) => {
-      await assertReferencesLive(client, user.companyId, [ref('branch', dto.branchId)]);
+    if (!dto.companyId) throw new BadRequestException('Select the company');
+    return this.db.withTenant(dto.companyId, async (client) => {
+      await assertReferencesLive(client, dto.companyId, [ref('branch', dto.branchId)]);
       const branch = await client.query(
         'SELECT id FROM branches WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL',
-        [dto.branchId, user.companyId],
+        [dto.branchId, dto.companyId],
       );
       if (!branch.rows[0]) throw new NotFoundException('Branch not found');
       // Plan cap (REQ-147; per-branch Batch 1): counters per branch from
@@ -174,12 +201,12 @@ export class CountersService {
       // working — only creating new ones blocks.
       let sub = await client.query(
         'SELECT snapshot FROM branch_subscriptions WHERE branch_id = $1 AND company_id = $2 AND deleted_at IS NULL',
-        [dto.branchId, user.companyId],
+        [dto.branchId, dto.companyId],
       );
       if (!sub.rows[0]) {
         sub = await client.query(
           'SELECT snapshot FROM company_subscriptions WHERE company_id = $1 ORDER BY created_at DESC LIMIT 1',
-          [user.companyId],
+          [dto.companyId],
         );
       }
       const snap = (sub.rows[0]?.snapshot ?? {}) as Record<string, any>;
@@ -188,7 +215,7 @@ export class CountersService {
       if (limit !== null && Number.isFinite(limit)) {
         const count = await client.query(
           'SELECT COUNT(*)::int AS n FROM cash_counters WHERE branch_id = $1 AND company_id = $2 AND deleted_at IS NULL',
-          [dto.branchId, user.companyId],
+          [dto.branchId, dto.companyId],
         );
         if (count.rows[0].n >= limit) {
           throw new BadRequestException(`Your package allows up to ${limit} cash counters per branch`);
@@ -196,10 +223,10 @@ export class CountersService {
       }
       const res = await client.query(
         'INSERT INTO cash_counters (company_id, branch_id, name) VALUES ($1,$2,$3) RETURNING id',
-        [user.companyId, dto.branchId, dto.name],
+        [dto.companyId, dto.branchId, dto.name],
       );
       await this.audit.log(client, {
-        companyId: user.companyId, branchId: dto.branchId, employeeId: user.employeeId, sessionId: user.sessionId,
+        companyId: dto.companyId, branchId: dto.branchId, employeeId: user.employeeId, sessionId: user.sessionId,
         deviceId: user.deviceId, entityTable: 'cash_counters', entityId: res.rows[0].id, action: 'create', newValue: dto.name,
       });
       return { id: res.rows[0].id };
@@ -376,16 +403,19 @@ export class CountersService {
   }
 
   async rename(user: AuthedUser, counterId: string, name: string) {
-    requireRight(user, 'counters.manage');
+    this.requirePlatform(user);
     vText(name, 'Counter name', { required: true, max: 80 });
-    return this.db.withTenant(user.companyId, async (client) => {
-      const before = await client.query('SELECT * FROM cash_counters WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [counterId, user.companyId]);
+    const found = await this.db.platformQuery(
+      'SELECT company_id FROM cash_counters WHERE id = $1 AND deleted_at IS NULL', [counterId]);
+    if (!found[0]) throw new NotFoundException('Counter not found');
+    const companyId = found[0].company_id as string;
+    return this.db.withTenant(companyId, async (client) => {
+      const before = await client.query('SELECT * FROM cash_counters WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL', [counterId, companyId]);
       if (!before.rows[0]) throw new NotFoundException('Counter not found');
-      this.assertCounterBranch(user, before.rows[0].branch_id);
-      await client.query('UPDATE cash_counters SET name = $2 WHERE id = $1 AND company_id = $3', [counterId, name.trim(), user.companyId]);
-      const after = await client.query('SELECT * FROM cash_counters WHERE id = $1 AND company_id = $2', [counterId, user.companyId]);
+      await client.query('UPDATE cash_counters SET name = $2 WHERE id = $1 AND company_id = $3', [counterId, name.trim(), companyId]);
+      const after = await client.query('SELECT * FROM cash_counters WHERE id = $1 AND company_id = $2', [counterId, companyId]);
       await this.audit.logDiff(client, {
-        companyId: user.companyId, branchId: before.rows[0].branch_id, employeeId: user.employeeId,
+        companyId, branchId: before.rows[0].branch_id, employeeId: user.employeeId,
         sessionId: user.sessionId, deviceId: user.deviceId, entityTable: 'cash_counters', entityId: counterId,
       }, before.rows[0], after.rows[0], ['name']);
       return { ok: true };
@@ -393,15 +423,18 @@ export class CountersService {
   }
 
   async softDelete(user: AuthedUser, counterId: string, reason: string) {
-    requireRight(user, 'counters.manage');
-    return this.db.withTenant(user.companyId, async (client) => {
+    this.requirePlatform(user);
+    const found = await this.db.platformQuery(
+      'SELECT company_id FROM cash_counters WHERE id = $1 AND deleted_at IS NULL', [counterId]);
+    if (!found[0]) throw new NotFoundException('Counter not found');
+    const companyId = found[0].company_id as string;
+    return this.db.withTenant(companyId, async (client) => {
       const existing = await client.query(
         'SELECT branch_id FROM cash_counters WHERE id = $1 AND company_id = $2 AND deleted_at IS NULL',
-        [counterId, user.companyId],
+        [counterId, companyId],
       );
       if (!existing.rows[0]) throw new NotFoundException('Counter not found');
-      this.assertCounterBranch(user, existing.rows[0].branch_id);
-      const open = await client.query('SELECT id FROM counter_sessions WHERE counter_id = $1 AND company_id = $2 AND closed_at IS NULL', [counterId, user.companyId]);
+      const open = await client.query('SELECT id FROM counter_sessions WHERE counter_id = $1 AND company_id = $2 AND closed_at IS NULL', [counterId, companyId]);
       if (open.rows[0]) throw new ConflictException('This counter has an open session — close the session before deleting the counter.');
       // Counter-bound employees + counter-wise party balances live on
       // this counter: reassign the employees and transfer the party
@@ -413,7 +446,7 @@ export class CountersService {
                 (SELECT COUNT(*)::int FROM party_counter_balances
                   WHERE counter_id = $1 AND company_id = $2
                     AND (gold_balance <> 0 OR amount_balance <> 0)) AS party_balances`,
-        [counterId, user.companyId],
+        [counterId, companyId],
       );
       if (bound.rows[0]?.employees > 0) {
         throw new ConflictException(
@@ -425,11 +458,11 @@ export class CountersService {
       }
       const res = await client.query(
         'UPDATE cash_counters SET deleted_at = now(), deleted_by = $2, delete_reason = $3 WHERE id = $1 AND company_id = $4 AND deleted_at IS NULL RETURNING id, branch_id',
-        [counterId, user.employeeId, reason, user.companyId],
+        [counterId, user.employeeId, reason, companyId],
       );
       if (!res.rows[0]) throw new NotFoundException('Counter not found');
       await this.audit.log(client, {
-        companyId: user.companyId, branchId: res.rows[0].branch_id, employeeId: user.employeeId, sessionId: user.sessionId,
+        companyId: companyId, branchId: res.rows[0].branch_id, employeeId: user.employeeId, sessionId: user.sessionId,
         deviceId: user.deviceId, entityTable: 'cash_counters', entityId: counterId, action: 'delete', reason,
       });
       return { ok: true };

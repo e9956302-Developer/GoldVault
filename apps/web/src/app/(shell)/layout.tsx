@@ -199,6 +199,11 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [railTip, setRailTip] = useState<{ label: string; top: number } | null>(null);
   const [reminderDue, setReminderDue] = useState(0);
+  // Server-saved Light/Dark applies once per shell mount only
+  // (owner, 22 Dec 2026: toggle stuck) — re-applying it on every
+  // navigation flips the mode back whenever the per-account save
+  // has not landed yet, so the switch looks dead.
+  const serverModeAppliedRef = useRef(false);
   const menuBtnRef = useRef<HTMLButtonElement>(null);
   const drawerCloseRef = useRef<HTMLButtonElement>(null);
   const navScrollRef = useRef<HTMLDivElement>(null);
@@ -289,7 +294,10 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
           return;
         }
         setMe(meRes);
-        if (meRes.uiMode === 'dark' || meRes.uiMode === 'light') applyGvMode(meRes.uiMode);
+        if (!serverModeAppliedRef.current && (meRes.uiMode === 'dark' || meRes.uiMode === 'light')) {
+          serverModeAppliedRef.current = true;
+          applyGvMode(meRes.uiMode);
+        }
         const prof = await api<Profile>('/company/profile');
         setProfile(prof);
         applyGvTheme(prof.company?.theme_key);
@@ -479,6 +487,7 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
             ['/admin', 'Dashboard'],
             ['/admin/companies', 'Companies'],
             ['/admin/branches', 'Branches'],
+            ['/admin/counters', 'Counters'],
             ['/admin/owner-accounts', 'Owner Accounts'],
             ['/admin/plans', 'Plans'],
             ['/admin/trial-requests', 'Trial Requests'],

@@ -30,6 +30,7 @@ function fakeDb(handler: (sql: string, params: any[]) => any[] = () => []) {
   return {
     calls,
     withTenant: jest.fn(async (_companyId: string, fn: any) => fn({ query: run })),
+    platformQuery: jest.fn(async (sql: string, params: any[] = []) => (await run(sql, params)).rows),
   };
 }
 
@@ -63,7 +64,7 @@ describe('counters tenant isolation', () => {
 
   it('create refuses a branch from another company', async () => {
     const db = fakeDb(); // branch lookup finds nothing in co-1
-    await expect(service(db).create(owner, { branchId: 'foreign-branch', name: 'Counter 1' }))
+    await expect(service(db).create({ ...owner, isPlatform: true, roles: ['SaaS Admin'] }, { companyId: 'co-1', branchId: 'foreign-branch', name: 'Counter 1' }))
       .rejects.toThrow('Branch not found');
     expect(db.calls[0].sql).toContain('FROM branches WHERE id = $1 AND company_id = $2');
     expect(db.calls[0].params).toEqual(['foreign-branch', 'co-1']);
@@ -91,12 +92,13 @@ describe('counters tenant isolation', () => {
   it('by-id counter mutations are company-gated (foreign counter = not found)', async () => {
     const db = fakeDb();
     const svc = service(db);
-    await expect(svc.rename(owner, 'foreign-counter', 'New')).rejects.toThrow('Counter not found');
-    await expect(svc.softDelete(owner, 'foreign-counter', 'reason')).rejects.toThrow('Counter not found');
-    await expect(svc.restore(owner, 'foreign-counter')).rejects.toThrow('Deleted counter not found');
+    const admin = { ...owner, isPlatform: true, roles: ['SaaS Admin'] };
+    await expect(svc.rename(admin, 'foreign-counter', 'New')).rejects.toThrow('Counter not found');
+    await expect(svc.softDelete(admin, 'foreign-counter', 'reason')).rejects.toThrow('Counter not found');
+    await expect(svc.restore(admin, 'foreign-counter')).rejects.toThrow('Deleted counter not found');
     for (const call of db.calls) {
-      expect(call.sql).toContain('company_id =');
-      expect(call.params).toContain('co-1');
+      expect(call.sql).toContain('company_id');
+      if (call.sql.includes('company_id = $')) expect(call.params).toContain('co-1');
     }
   });
 
