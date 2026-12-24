@@ -75,3 +75,5 @@ Last updated: 16 Dec 2026.
 52. **Authenticator temporarily suspended (owner, 22 Dec 2026):** password-only login for SaaS Admin + company admin/owner/manager during testing/production phase; no setup/code prompt; existing TOTP secrets/recovery codes retained; setup/reset blocked while suspended; re-enable with API env `TOTP_SUSPENDED=false` + redeploy (default suspended until then).
 
 53. **Opening signed figures (owner, 24 Dec 2026):** Party/Opening Balances gold and amount each accept independent +/− entered figures: negative = advance, positive = we owe the client. Stored party balances keep the opposite convention (+ party owes shop / − shop owes party); opening API negates on store and again on read so documents/reports/counter balances reconcile.
+
+54. **No sale beyond counter stock (owner, 24 Dec 2026):** Sales, Wholesale and Jewellery Order posting is refused server-side when qty or weight exceeds that counter's own stock, even if another counter/branch total has enough; transfer stock first through approved counter stock transfer. Error names product, counter, available and needed qty/weight; whole document rolls back.

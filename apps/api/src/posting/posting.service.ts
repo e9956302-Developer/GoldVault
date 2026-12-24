@@ -1,4 +1,4 @@
-import { ForbiddenException, Injectable } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable } from '@nestjs/common';
 import { PoolClient } from 'pg';
 import { ensureVisitForPosting } from '../visits/visit-posting';
 import { assertReferencesLive, ref } from './deleted-reference.guard';
@@ -41,6 +41,10 @@ export interface CounterPostingContext {
   mayUseAnyCounter?: boolean;
   originalCounter?: boolean;
   preferEmployeeCounter?: boolean;
+  /** Sale posting: refuse a stock-out larger than this counter's
+   *  own qty/weight, even when another counter/branch total has
+   *  enough (owner, 24 Dec 2026). */
+  requireCounterStock?: boolean;
 }
 
 export interface PartyPostingRef extends CounterPostingContext {
@@ -363,6 +367,45 @@ export class PostingService {
     // Resolve (and own-counter-gate) the counter bucket first, so a
     // refused posting moves neither total.
     const where = await this.resolveCounter(client, companyId, { ...ctx, branchId });
+    if (ctx?.requireCounterStock && (Number(dQty) < 0 || Number(dWeight) < 0)) {
+      // Lock this counter/product bucket inside the document
+      // transaction: repeated lines and concurrent sales aggregate
+      // against the same locked row, and a refusal rolls the whole
+      // document back (no number/balance/stock consumed).
+      await client.query(
+        `INSERT INTO counter_stock (company_id, branch_id, counter_id, product_id, qty, weight)
+         VALUES ($1,$2,$3,$4,0,0)
+         ON CONFLICT (company_id, branch_id,
+                      COALESCE(counter_id, '00000000-0000-0000-0000-000000000000'::uuid),
+                      product_id) DO NOTHING`,
+        [companyId, branchId, where.counterId, productId],
+      );
+      const stock = await client.query(
+        `SELECT cs.qty::text AS qty, cs.weight::text AS weight,
+                p.name AS product_name, c.name AS counter_name
+           FROM counter_stock cs
+           JOIN products p ON p.id = cs.product_id AND p.company_id = cs.company_id
+           LEFT JOIN cash_counters c ON c.id = cs.counter_id AND c.company_id = cs.company_id
+          WHERE cs.company_id = $1 AND cs.branch_id = $2
+            AND cs.counter_id IS NOT DISTINCT FROM $3::uuid
+            AND cs.product_id = $4
+          FOR UPDATE OF cs`,
+        [companyId, branchId, where.counterId, productId],
+      );
+      const availableQty = Number(stock.rows[0]?.qty ?? 0);
+      const availableWeight = Number(stock.rows[0]?.weight ?? 0);
+      const needQty = Math.max(0, -Number(dQty));
+      const needWeight = Math.max(0, -Number(dWeight));
+      if (needQty > availableQty || needWeight > availableWeight) {
+        const product = stock.rows[0]?.product_name ?? 'Product';
+        const counter = stock.rows[0]?.counter_name ?? 'this counter';
+        throw new BadRequestException(
+          `Cannot sell ${product} from ${counter}: counter stock is ${availableQty} pc / ${availableWeight} g, ` +
+          `sale needs ${needQty} pc / ${needWeight} g. Stock on another counter cannot be sold here — ` +
+          'transfer it to this counter first (approved counter stock transfer).',
+        );
+      }
+    }
     const upsert = await client.query(
       `INSERT INTO branch_stock (branch_id, product_id, company_id, qty, weight) VALUES ($1,$2,$3,$4,$5)
        ON CONFLICT (company_id, branch_id, product_id) DO UPDATE SET qty = branch_stock.qty + EXCLUDED.qty,

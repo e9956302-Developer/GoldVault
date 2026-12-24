@@ -69,9 +69,13 @@ function fakeClient() {
     if (/FROM cash_counters WHERE company_id = \$1 AND branch_id = \$2/.test(s)) {
       return { rows: [{ id: A }], rowCount: 1 }; // branch default = first live counter
     }
+    if (/FROM counter_stock cs JOIN products/.test(s)) {
+      const b = bal(counters, key(params[2], params[3]));
+      return { rows: [{ qty: String(b.qty), weight: String(b.weight), product_name: 'Ring', counter_name: counterRows[params[2]]?.name ?? null }], rowCount: 1 };
+    }
     if (/INSERT INTO counter_stock/.test(s)) {
       const b = bal(counters, key(params[2], params[3]));
-      b.qty += Number(params[4]); b.weight += Number(params[5]);
+      if (!/DO NOTHING/.test(s)) { b.qty += Number(params[4]); b.weight += Number(params[5]); }
       return { rows: [], rowCount: 1 };
     }
     if (/INSERT INTO branch_stock/.test(s)) {
@@ -120,6 +124,30 @@ describe('counter-wise product inventory (0079)', () => {
     // Branch total = sum of counters, always.
     expect(c.sumCounterQty()).toBe(c.branchQty());
     expect(c.sumCounterWeight()).toBe(c.branchWeight());
+  });
+
+  it('sale cannot exceed own counter stock even when another counter has enough', async () => {
+    const c = fakeClient();
+    await svc.applyStockDelta(c as any, CO, BR, PRODUCT, '5', '50', { counterId: A, preferEmployeeCounter: false });
+    await svc.applyStockDelta(c as any, CO, BR, PRODUCT, '1', '10', { counterId: B, preferEmployeeCounter: false });
+    // B has 1 pc / 10 g; selling 2 pc / 20 g at B is refused
+    // although A (and the branch total) could cover it.
+    await expect(svc.applyStockDelta(c as any, CO, BR, PRODUCT, '-2', '-20',
+      { counterSessionId: 'ses-b', employeeId: 'emp-b', requireCounterStock: true }))
+      .rejects.toThrow(/Cannot sell Ring from Counter B: counter stock is 1 pc \/ 10 g, sale needs 2 pc \/ 20 g/);
+    expect(c.counterQty(A)).toBe(5);
+    expect(c.counterQty(B)).toBe(1);
+    expect(c.branchQty()).toBe(6);
+    // Weight alone also blocks: qty enough, weight not.
+    await expect(svc.applyStockDelta(c as any, CO, BR, PRODUCT, '-1', '-11',
+      { counterSessionId: 'ses-b', employeeId: 'emp-b', requireCounterStock: true }))
+      .rejects.toThrow(/counter stock is 1 pc \/ 10 g, sale needs 1 pc \/ 11 g/);
+    // Exactly the counter stock sells fine, leaving B at zero.
+    await svc.applyStockDelta(c as any, CO, BR, PRODUCT, '-1', '-10',
+      { counterSessionId: 'ses-b', employeeId: 'emp-b', requireCounterStock: true });
+    expect(c.counterQty(B)).toBe(0);
+    expect(c.counterWeight(B)).toBe(0);
+    expect(c.branchQty()).toBe(5);
   });
 
   it('purchase at own counter and return to the ORIGINAL counter', async () => {

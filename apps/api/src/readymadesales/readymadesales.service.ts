@@ -469,8 +469,8 @@ export class ReadyMadeSalesService {
         const where = await this.posting.applyStockDelta(
           client, user.companyId, doc.branch_id, item.rows[0].product_id, '-1', dNeg(item.rows[0].gross_weight, 3),
           item.rows[0].counter_id
-            ? { counterId: item.rows[0].counter_id, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user) }
-            : { counterSessionId: doc.counter_session_id ?? null, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user) },
+            ? { counterId: item.rows[0].counter_id, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user), requireCounterStock: true }
+            : { counterSessionId: doc.counter_session_id ?? null, employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user), requireCounterStock: true },
         );
         await client.query(
           "UPDATE stock_items SET status = 'sold', counter_id = COALESCE(counter_id, $3) WHERE id = $1 AND company_id = $2",
