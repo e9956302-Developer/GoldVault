@@ -120,8 +120,8 @@ const BANDS: { name: string; pageKeys: string[] }[] = [
   { name: 'Parties & Stock', pageKeys: ['stock_conversion', 'inter_branch_transfer', 'products.categories', 'products.products', 'ready_made_sales.stock_items', 'party_accounts', 'party_accounts.types'] },
   { name: 'People', pageKeys: ['hr_payroll.salary_setup', 'hr_payroll.attendance', 'hr_payroll.advances', 'hr_payroll.bonuses', 'hr_payroll.payroll'] },
   { name: 'Reports & Printing', pageKeys: ['reports.party_balances', 'reports.party_ledger', 'reports.stock_report', 'reports.cash_in_hand', 'reports.daily_summary', 'reports.registers', 'reports.print_voucher', 'reports.print_templates'] },
-  { name: 'CRM Reminders', pageKeys: ['crm_reminders.message_templates', 'crm_reminders.balance_followups', 'crm_reminders.occasions', 'crm_reminders.ready_for_collection', 'crm_reminders.owner_summary'] },
-  { name: 'Business', pageKeys: ['expenses', 'photos_attachments', 'sharing', 'crm_reminders.message_log'] },
+  { name: 'CRM Reminders', pageKeys: ['crm_reminders.message_templates', 'crm_reminders.balance_followups', 'crm_reminders.occasions', 'crm_reminders.ready_for_collection', 'crm_reminders.owner_summary', 'crm_reminders.message_log'] },
+  { name: 'Business', pageKeys: ['expenses', 'photos_attachments', 'sharing'] },
   { name: 'Company & Masters', pageKeys: ['counters', 'opening_balances', 'opening_stock', 'company_admin', 'audit', 'gold_rate'] },
 ];
 
@@ -419,8 +419,25 @@ export function PermissionMatrix(props: Props) {
       ? props.rights.filter((x) => !keys.includes(x))
       : [...props.rights, ...keys.filter((k) => !props.rights.includes(k))]);
   };
-  const bandCount = (bandPages: MatrixPage[]) => {
-    const keys = bandKeys(bandPages);
+  // Section counts partition the distinct grid keys: a key shared by
+  // pages in two sections is counted in the FIRST section only, so
+  // the section numerators always sum to the header "Permissions
+  // allowed" and the denominators to its total (Waqar header 283 vs
+  // sections 287, 24 Dec 2026 — Message Log sat in Business while its
+  // crm.* keys counted again under CRM Reminders; it now sits with
+  // its module). Counts use the full bands, never the search view.
+  const bandCountKeys = (() => {
+    const seen = new Set<string>();
+    const byBand = new Map<string, string[]>();
+    for (const band of bands) {
+      const keys = bandKeys(band.pages).filter((k) => !seen.has(k));
+      keys.forEach((k) => seen.add(k));
+      byBand.set(band.name, keys);
+    }
+    return byBand;
+  })();
+  const bandCount = (bandName: string) => {
+    const keys = bandCountKeys.get(bandName) ?? [];
     // Count distinct effectively-allowed grid keys in BOTH modes:
     // cells sharing one key (Dashboard Use/View, shared module
     // Use/Manage) must not push the numerator past the deduped total
@@ -539,7 +556,7 @@ export function PermissionMatrix(props: Props) {
         <div key={band.name} style={{ marginBottom: '1rem' }}>
           <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap', padding: '0.35rem 0.5rem', background: 'var(--gv-surface-muted, var(--gv-line))', borderRadius: 'var(--gv-radius)' }}>
             <strong>{band.name}</strong>
-            <span className="gv-muted">{bandCount(band.pages)}</span>
+            <span className="gv-muted">{bandCount(band.name)}</span>
             <span style={{ flex: 1 }} />
             {props.mode === 'role' && (
               <label style={{ display: 'flex', gap: '0.35rem', alignItems: 'center', cursor: 'pointer' }}>
