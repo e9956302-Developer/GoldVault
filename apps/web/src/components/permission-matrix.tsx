@@ -245,6 +245,108 @@ export interface ServerPermissionStatus {
   state: string; // role | granted | revoked (API may add more)
 }
 
+// --- Truthful counts (owner check, 24 Dec 2026) ---------------------
+// One definition everywhere a "Permissions allowed" number is shown:
+// distinct right keys the GRID can display (in-package pages plus the
+// always-grantable foundation rows), effectively allowed after
+// role/grant/revoke and the API's own implications (.manage => every
+// action, .create => add/edit/view/post/print/return, any right on a
+// page => its .view, '*' => management rights only). The API's
+// counts.allowed counts every expanded stored right instead — legacy
+// .create keys, non-grid verbs (workshop.charge_loss), rights outside
+// the package — so Details (287) disagreed with the grid (293), the
+// Manager role's 298 stored rights with its 279 grid permissions, and
+// the Owner's '*' lit no cell at all. Stored-right counts are now
+// labelled as stored; allowed counts come from here.
+export function canonicalMatrixKey(key: string): string {
+  const rules: [RegExp, string][] = [
+    [/^party_accounts\.types\./, 'parties.types.'],
+    [/^party_accounts\./, 'parties.'],
+    [/^products\.products\./, 'products.'],
+    [/^(ready_made_sales\.(counter\.|stock_items\.)?|stock_items\.)tag$/, 'stock_items.add'],
+    [/^ready_made_sales\.counter\./, 'sales.'],
+    [/^ready_made_sales\.stock_items\./, 'stock_items.'],
+    [/^ready_made_sales\./, 'sales.'],
+    [/^openings\.balance\./, 'opening_balances.'],
+    [/^openings\.stock\./, 'opening_stock.'],
+    [/^opening_balance\./, 'opening_balances.'],
+    [/^workshop\.(job_cards|karigar_balances|charges|loss_entries)\./, 'workshop.'],
+    [/^crm_reminders\.[a-z_]+\./, 'crm.'],
+    [/^photos_attachments\..*/, 'attachments.upload'],
+    [/^gold_expense\./, 'expenses.'],
+    [/^hr_payroll\.advances\..*/, 'hr_payroll.advance'],
+    [/^hr_payroll\.bonuses\..*/, 'hr_payroll.bonus'],
+    [/^hr_payroll\.attendance\..*/, 'hr_payroll.attendance'],
+    [/^hr_payroll\.payroll\.post$/, 'hr_payroll.finalise'],
+    [/^hr_payroll\.payroll\.approve$/, 'hr_payroll.override'],
+    [/^hr_payroll\.payroll\..*/, 'hr_payroll.prepare'],
+  ];
+  for (const [re, to] of rules) if (re.test(key)) return key.replace(re, to);
+  return key;
+}
+/** Legacy combined Openings expands to both pages, as the API does. */
+export function expandMatrixKeys(key: string): string[] {
+  if (key === 'openings') return ['opening_balances.view', 'opening_stock.view'];
+  const m = /^openings\.([a-z_]+)$/.exec(key);
+  if (m) return [`opening_balances.${m[1]}`, `opening_stock.${m[1]}`];
+  return [canonicalMatrixKey(key)];
+}
+/** Mirror of the API's isManagementRight: '*' grants these only. */
+export function isManagementMatrixRight(key: string): boolean {
+  if (key === 'hr_payroll.salary' || key.startsWith('hr_payroll.salary_setup')) return true;
+  return ['company_admin', 'audit', 'dashboard', 'gold_rate', 'reports'].includes(key.split('.')[0]);
+}
+export function matrixRightKeys(modules: MatrixModule[]): string[] {
+  return [...new Set(grantedPages(modules).flatMap((pg) =>
+    actionsForPage(pg.page_key).map((a) => keyOf(pg, a))))];
+}
+const CREATE_IMPLIES_ACTIONS = ['add', 'edit', 'view', 'post', 'print', 'return'];
+/** Why a grid key is allowed from a set of held rights, or null.
+ *  Mirrors hasRight: exact, same-page .manage (every action incl.
+ *  use), same-page .create, any same-page right => .view, and '*'
+ *  for management rights only. Revokes are applied by the caller. */
+export function derivedFromRight(key: string, held: Set<string>): string | null {
+  if (held.has('*') && isManagementMatrixRight(key)) return '*';
+  const dot = key.lastIndexOf('.');
+  if (dot < 0) return null;
+  const page = key.slice(0, dot); const action = key.slice(dot + 1);
+  if (action !== 'manage' && held.has(`${page}.manage`)) return `${page}.manage`;
+  if (CREATE_IMPLIES_ACTIONS.includes(action) && held.has(`${page}.create`)) return `${page}.create`;
+  if (action === 'view') {
+    for (const k of held) {
+      if (k.startsWith(`${page}.`) && !k.slice(page.length + 1).includes('.')) return k;
+    }
+  }
+  return null;
+}
+/** Distinct grid keys effectively allowed from held rights. */
+export function effectiveMatrixKeys(
+  modules: MatrixModule[], heldRights: string[], revokedRights: string[] = [],
+): Set<string> {
+  const held = new Set(heldRights.flatMap(expandMatrixKeys));
+  const revoked = new Set(revokedRights.flatMap(expandMatrixKeys));
+  return new Set(matrixRightKeys(modules).filter((k) =>
+    !revoked.has(k) && (held.has(k) || derivedFromRight(k, held) !== null)));
+}
+/** Grid count from the server's per-right status (Details/save
+ *  notice): allowed server keys that are grid keys, plus the
+ *  management grid keys '*' grants. Same number the grid shows. */
+export function serverMatrixAllowedCount(
+  modules: MatrixModule[], permissions: ServerPermissionStatus[],
+): number {
+  const grid = new Set(matrixRightKeys(modules));
+  const allowed = new Set<string>();
+  for (const p of permissions) {
+    for (const k of expandMatrixKeys(p.right_key)) {
+      if (k === '*') {
+        if (p.allowed) for (const g of grid) if (isManagementMatrixRight(g)) allowed.add(g);
+      } else if (p.allowed && grid.has(k)) allowed.add(k);
+      else if (!p.allowed) allowed.delete(k);
+    }
+  }
+  return allowed.size;
+}
+
 type Props =
   | { mode: 'role'; modules: MatrixModule[]; rights: string[]; onChange: (rights: string[]) => void }
   | {
@@ -281,7 +383,17 @@ export function PermissionMatrix(props: Props) {
     .filter((b) => b.pages.length > 0);
 
   // --- role mode helpers ---
-  const roleHas = (key: string) => props.mode === 'role' && props.rights.includes(key);
+  const roleHeld = props.mode === 'role' ? new Set(props.rights.flatMap(expandMatrixKeys)) : new Set<string>();
+  /** Checked in role mode = effectively allowed (exact, derived from
+   *  .manage/.create/.view implication, or '*' management). A cell
+   *  allowed only by derivation is shown checked but disabled — it is
+   *  unticked by removing the deriving right, never by writing a
+   *  redundant exact key the count would then double-read. */
+  const roleCell = (key: string): { checked: boolean; derivedFrom: string | null } => {
+    if (props.mode !== 'role') return { checked: false, derivedFrom: null };
+    const derived = derivedFromRight(key, roleHeld);
+    return { checked: roleHeld.has(key) || derived !== null, derivedFrom: derived };
+  };
   const roleToggle = (page: MatrixPage, action: PermissionAction) => {
     if (props.mode !== 'role') return;
     const key = keyOf(page, action);
@@ -299,9 +411,9 @@ export function PermissionMatrix(props: Props) {
   const bandKeys = (bandPages: MatrixPage[]) =>
     [...new Set(bandPages.flatMap((p) => actionsForPage(p.page_key).map((a) => keyOf(p, a))))];
   const bandAllOn = (bandPages: MatrixPage[]) =>
-    props.mode === 'role' && bandKeys(bandPages).every((k) => props.rights.includes(k));
+    props.mode === 'role' && bandKeys(bandPages).every((k) => roleCell(k).checked);
   const bandToggleAll = (bandPages: MatrixPage[]) => {
-    if (props.mode !== 'role') return;
+    if (props.mode !== 'role' || roleHeld.has('*')) return;
     const keys = bandKeys(bandPages);
     props.onChange(bandAllOn(bandPages)
       ? props.rights.filter((x) => !keys.includes(x))
@@ -309,68 +421,77 @@ export function PermissionMatrix(props: Props) {
   };
   const bandCount = (bandPages: MatrixPage[]) => {
     const keys = bandKeys(bandPages);
-    // Count distinct right keys in BOTH modes: cells sharing one key
-    // (Dashboard Use/View, shared module Use/Manage) must not push the
-    // numerator past the deduped total ("25 of 24" class, 16 Dec 2026).
+    // Count distinct effectively-allowed grid keys in BOTH modes:
+    // cells sharing one key (Dashboard Use/View, shared module
+    // Use/Manage) must not push the numerator past the deduped total
+    // ("25 of 24" class, 16 Dec 2026), and derived/'*' cells count
+    // exactly as they display (24 Dec 2026).
     const on = props.mode === 'role'
-      ? keys.filter((k) => props.rights.includes(k)).length
-      : keys.filter((k) => bandPages.some((pg) =>
-          actionsForPage(pg.page_key).some((a) => keyOf(pg, a) === k && effective(k, pg, a).allowed))).length;
+      ? keys.filter((k) => roleCell(k).checked).length
+      : keys.filter((k) => effective(k).allowed).length;
     return `${on}/${keys.length}`;
   };
 
   // --- individual mode helpers ---
   const overrideOf = (key: string) =>
-    props.mode === 'individual' ? props.overrides.find((o) => o.right_key === key)?.effect : undefined;
+    props.mode === 'individual'
+      ? props.overrides.find((o) => expandMatrixKeys(o.right_key).includes(key))?.effect
+      : undefined;
   const isChanged = (key: string) => {
     if (props.mode !== 'individual' || !props.baselineOverrides) return false;
-    return overrideOf(key) !== props.baselineOverrides.find((o) => o.right_key === key)?.effect;
+    return overrideOf(key) !== props.baselineOverrides
+      .find((o) => expandMatrixKeys(o.right_key).includes(key))?.effect;
   };
-  // Legacy coarse rights expand into action columns exactly as the API
-  // enforces them: .create => add/edit/view/post/print/return,
-  // .manage => every action, any held page right => view.
-  const CREATE_IMPLIES = ['add', 'edit', 'view', 'post', 'print', 'return'];
-  const effective = (key: string, page?: MatrixPage, action?: PermissionAction): { allowed: boolean; source: string } => {
-    if (props.mode !== 'individual') return { allowed: roleHas(key), source: '' };
+  const overridesUnchanged = props.mode === 'individual' && !!props.baselineOverrides
+    && JSON.stringify(props.overrides.map((o) => `${canonicalMatrixKey(o.right_key)}:${o.effect}`).sort())
+      === JSON.stringify(props.baselineOverrides.map((o) => `${canonicalMatrixKey(o.right_key)}:${o.effect}`).sort());
+  // Held rights by canonical key -> source label, for derivation when
+  // the server status is stale (roles ticked differently, overrides
+  // edited): role rights + individual grants, revokes removed.
+  const heldSources = new Map<string, string>();
+  if (props.mode === 'individual') {
+    for (const [k, holders] of props.roleRights) {
+      for (const ck of expandMatrixKeys(k)) heldSources.set(ck, `Role: ${holders.join(', ')}`);
+    }
+    for (const o of props.overrides) {
+      for (const ck of expandMatrixKeys(o.right_key)) {
+        if (o.effect === 'grant') heldSources.set(ck, 'Granted individually');
+        else heldSources.delete(ck);
+      }
+    }
+  }
+  const effective = (key: string): { allowed: boolean; source: string } => {
+    if (props.mode !== 'individual') return { allowed: roleCell(key).checked, source: '' };
     const ov = overrideOf(key);
     if (ov === 'revoke') return { allowed: false, source: 'Revoked individually' };
     if (ov === 'grant') return { allowed: true, source: 'Granted individually' };
-    const holders = props.roleRights.get(key) ?? [];
-    if (holders.length) return { allowed: true, source: `Role: ${holders.join(', ')}` };
-    const server = props.serverPermissions ?? [];
-    const exact = server.find((x) => x.right_key === key);
-    if (exact) return { allowed: exact.allowed, source: exact.source };
-    if (page && action) {
-      // Sales / Stock Items (Tags) expand only from their own canonical
-      // prefix — a legacy ready_made_sales.* right must not light up
-      // both rows (separate grants, 17 Dec 2026).
-      const prefixes = page.page_key === 'ready_made_sales.counter' || page.page_key === 'ready_made_sales.stock_items'
-        ? [PAGE_RIGHT_PREFIX[page.page_key]]
-        : [...new Set([PAGE_RIGHT_PREFIX[page.page_key] ?? page.page_key, page.page_key, MODULE_RIGHT_PREFIX[page.module_key] ?? page.module_key, page.module_key])];
-      for (const prefix of prefixes) {
-        const manage = server.find((x) => x.right_key === `${prefix}.manage` && x.allowed)
-          ?? (props.roleRights.has(`${prefix}.manage`) ? { source: `Role: ${(props.roleRights.get(`${prefix}.manage`) ?? []).join(', ')}` } : undefined);
-        if (manage && action !== 'use') return { allowed: true, source: manage.source };
-        if (CREATE_IMPLIES.includes(action)) {
-          const create = server.find((x) => x.right_key === `${prefix}.create` && x.allowed)
-            ?? (props.roleRights.has(`${prefix}.create`) ? { source: `Role: ${(props.roleRights.get(`${prefix}.create`) ?? []).join(', ')}` } : undefined);
-          if (create) return { allowed: true, source: create.source };
-        }
-        if (action === 'view' && (server.some((x) => x.allowed && x.right_key.startsWith(`${prefix}.`))
-          || [...props.roleRights.keys()].some((k) => k.startsWith(`${prefix}.`)))) {
-          const src = server.find((x) => x.allowed && x.right_key.startsWith(`${prefix}.`))?.source;
-          return { allowed: true, source: src ?? 'Role' };
-        }
-      }
+    // Server truth, exact key only, while nothing has been edited:
+    // deriving beyond it invented view rights across module prefixes
+    // the API never grants (grid 293 vs server 287, 24 Dec 2026).
+    // '*' expands to management grid keys, as hasRight enforces.
+    if (props.serverPermissions && overridesUnchanged) {
+      const exact = props.serverPermissions.find((x) => expandMatrixKeys(x.right_key).includes(key));
+      if (exact) return { allowed: exact.allowed, source: exact.source };
+      const star = props.serverPermissions.find((x) => x.right_key === '*' && x.allowed);
+      if (star && isManagementMatrixRight(key)) return { allowed: true, source: 'All rights (*) — management' };
+      return { allowed: false, source: 'Not allowed' };
     }
+    const exactSource = heldSources.get(key);
+    if (exactSource) return { allowed: true, source: exactSource };
+    const derived = derivedFromRight(key, new Set(heldSources.keys()));
+    if (derived === '*') return { allowed: true, source: 'All rights (*) — management' };
+    if (derived) return { allowed: true, source: heldSources.get(derived) ?? 'Role' };
     return { allowed: false, source: 'Not allowed' };
   };
   const cycle = (page: MatrixPage, action: PermissionAction) => {
     if (props.mode !== 'individual') return;
     const key = keyOf(page, action);
     const cur = overrideOf(key);
-    const nextState = cur === undefined ? 'grant' : cur === 'grant' ? 'revoke' : undefined;
-    const rest = props.overrides.filter((o) => o.right_key !== key);
+    // First click flips the effective state: an allowed cell (role,
+    // derived or '*') is revoked, a denied cell is granted; clicking
+    // an override removes it, back to the role/'*' result.
+    const nextState = cur !== undefined ? undefined : effective(key).allowed ? 'revoke' : 'grant';
+    const rest = props.overrides.filter((o) => !expandMatrixKeys(o.right_key).includes(key));
     props.onChange(nextState ? [...rest, { right_key: key, effect: nextState }] : rest);
   };
 
@@ -393,17 +514,16 @@ export function PermissionMatrix(props: Props) {
       </div>
       {props.mode === 'individual' && (() => {
         const allKeys = [...new Set(pages.flatMap((pg) => actionsForPage(pg.page_key).map((a) => keyOf(pg, a))))];
-        const allowedCount = allKeys.filter((k) => pages.some((pg) =>
-          actionsForPage(pg.page_key).some((a) => keyOf(pg, a) === k && effective(k, pg, a).allowed))).length;
-        const pagesWithAccess = pages.filter((pg) => actionsForPage(pg.page_key).some((a) => effective(keyOf(pg, a), pg, a).allowed)).length;
+        const allowedCount = allKeys.filter((k) => effective(k).allowed).length;
+        const pagesWithAccess = pages.filter((pg) => actionsForPage(pg.page_key).some((a) => effective(keyOf(pg, a)).allowed)).length;
         return (
           <>
             <SummaryStrip items={[
               { label: 'Employee', value: props.employeeName ?? '—' },
               { label: 'Roles', value: (props.roleNames ?? []).join(', ') || 'None' },
               { label: 'Permissions allowed', value: allowedCount, tone: 'activate' },
-              { label: 'Granted individually', value: props.overrides.filter((o) => o.effect === 'grant').length, tone: 'permissions' },
-              { label: 'Revoked individually', value: props.overrides.filter((o) => o.effect === 'revoke').length, tone: 'delete' },
+              { label: 'Granted individually', value: new Set(props.overrides.filter((o) => o.effect === 'grant').flatMap((o) => expandMatrixKeys(o.right_key))).size, tone: 'permissions' },
+              { label: 'Revoked individually', value: new Set(props.overrides.filter((o) => o.effect === 'revoke').flatMap((o) => expandMatrixKeys(o.right_key))).size, tone: 'delete' },
               { label: 'Pages with access', value: pagesWithAccess },
             ]} />
             <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', margin: '0.5rem 0' }} role="group" aria-label="Permission status filter">
@@ -423,7 +543,7 @@ export function PermissionMatrix(props: Props) {
             <span style={{ flex: 1 }} />
             {props.mode === 'role' && (
               <label style={{ display: 'flex', gap: '0.35rem', alignItems: 'center', cursor: 'pointer' }}>
-                <input type="checkbox" checked={bandAllOn(band.pages)} onChange={() => bandToggleAll(band.pages)} /> Include all
+                <input type="checkbox" checked={bandAllOn(band.pages)} disabled={roleHeld.has('*')} onChange={() => bandToggleAll(band.pages)} /> Include all
               </label>
             )}
           </div>
@@ -440,7 +560,7 @@ export function PermissionMatrix(props: Props) {
               if (props.mode !== 'individual' || statusFilter === 'all') return true;
               return actionsForPage(page.page_key).some((a) => {
                 const k = keyOf(page, a);
-                if (statusFilter === 'allowed') return effective(k, page, a).allowed;
+                if (statusFilter === 'allowed') return effective(k).allowed;
                 if (statusFilter === 'revoked') return overrideOf(k) === 'revoke';
                 return isChanged(k);
               });
@@ -452,19 +572,27 @@ export function PermissionMatrix(props: Props) {
                       if (!applicable) return <td key={action} style={{ textAlign: 'center' }}><span className="gv-muted">—</span></td>;
                       const key = keyOf(page, action);
                       if (props.mode === 'role') {
+                        const cell = roleCell(key);
+                        const derivedOnly = cell.checked && cell.derivedFrom !== null;
                         return (
                           <td key={action} style={{ textAlign: 'center' }}>
                             <input
                               type="checkbox"
-                              aria-label={`${page.display_name} ${ACTION_LABEL[action]}`}
-                              checked={roleHas(key)}
+                              aria-label={`${page.display_name} ${ACTION_LABEL[action]}${derivedOnly ? ` (allowed by ${cell.derivedFrom === '*' ? 'all rights (*) — management' : cell.derivedFrom})` : ''}`}
+                              title={derivedOnly
+                                ? cell.derivedFrom === '*'
+                                  ? 'Allowed by * (all rights) — management only'
+                                  : `Allowed by ${cell.derivedFrom}`
+                                : undefined}
+                              checked={cell.checked}
+                              disabled={derivedOnly || roleHeld.has('*')}
                               onChange={() => roleToggle(page, action)}
                             />
                           </td>
                         );
                       }
                       const ov = overrideOf(key);
-                      const eff = effective(key, page, action);
+                      const eff = effective(key);
                       const changed = isChanged(key);
                       const stateLabel = ov === 'grant' ? 'Granted' : ov === 'revoke' ? 'Revoked' : 'From role';
                       const statusText = ov === 'revoke' ? '✕ Revoked' : eff.allowed ? '✓ Allowed' : '— Not allowed';

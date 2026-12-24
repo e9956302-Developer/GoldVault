@@ -5,7 +5,7 @@ import { api } from '@/lib/api';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { SummaryStrip } from '@/components/summary-strip';
-import { PermissionMatrix, type MatrixModule } from '@/components/permission-matrix';
+import { PermissionMatrix, effectiveMatrixKeys, type MatrixModule } from '@/components/permission-matrix';
 import { grantedModuleTotal, modulesCoveredCount } from '@/lib/permission-counts';
 import {
   ActionButton, ActionStack, ConfirmAction, DeletedBadge, DetailsDialog,
@@ -149,6 +149,15 @@ export default function CompanyRolesPage() {
   // "parties" module). All-access reads equal numbers.
   const modulesCovered = (r: Role) => modulesCoveredCount(r.rights, modules);
   const moduleTotal = grantedModuleTotal(modules);
+  // Grid permissions allowed (same definition as the matrix bands)
+  // vs stored rights on the role — legacy/non-grid keys make the
+  // stored count larger (Manager 298 stored, fewer on the grid), so
+  // the two numbers are labelled separately, never conflated.
+  const gridAllowed = (r: Role) => effectiveMatrixKeys(modules, r.rights).size;
+  const rightsLabel = (r: Role) => r.rights.includes('*')
+    ? `All rights (*) — ${gridAllowed(r)} management permissions`
+    : r.rights.length === 0 ? 'No rights'
+    : `${gridAllowed(r)} permissions allowed · ${r.rights.length} stored right${r.rights.length === 1 ? '' : 's'}`;
   const groupedRights = (r: Role): [string, string[]][] => {
     const byModule = new Map<string, string[]>();
     for (const key of r.rights) {
@@ -219,7 +228,9 @@ export default function CompanyRolesPage() {
         <div className="gv-card" style={{ padding: '1rem', marginBottom: '1.25rem' }}>
           <h3 style={{ marginTop: 0 }}>Permissions — {rightsRole.name}</h3>
           {rights.includes('*') && (
-            <p>This role holds <strong>* (all rights)</strong>.{rightsRole.name !== 'Owner' ? ' Only the Owner role may hold it — saving will be refused by the server unless it is removed.' : ''}</p>
+            <p>This role holds <strong>* (all rights — management only)</strong>. Management permissions show ticked below; operation permissions do not.{rightsRole.name !== 'Owner' ? ' Only the Owner role may hold it — saving will be refused by the server unless it is removed.' : ''}
+              {' '}<button type="button" className="gv-btn-secondary" style={{ width: 'auto' }} onClick={() => setRights(rights.filter((x) => x !== '*'))}>Remove *</button>
+            </p>
           )}
           <PermissionMatrix mode="role" modules={modules} rights={rights} onChange={setRights} />
           {otherRights.length > 0 && (
@@ -268,7 +279,7 @@ export default function CompanyRolesPage() {
               items={[
                 { label: 'Total roles', value: roles?.length ?? 0, onClick: () => { setShowDeleted(false); pager.setQuery(''); }, active: !showDeleted && pager.query === '' },
                 { label: 'Holders', value: (roles ?? []).reduce((n, r) => n + r.employee_count, 0), tone: 'details' },
-                { label: 'Rights assigned', value: (roles ?? []).reduce((n, r) => n + r.rights.length, 0), tone: 'permissions' },
+                { label: 'Stored rights assigned', value: (roles ?? []).reduce((n, r) => n + r.rights.length, 0), tone: 'permissions' },
                 { label: 'No rights', value: (roles ?? []).filter((r) => r.rights.length === 0).length, tone: 'dismiss', onClick: () => { setShowDeleted(false); pager.setQuery('no-rights'); }, active: !showDeleted && pager.query === 'no-rights' },
                 ...(showDeleted && (deletedRoles?.length ?? 0) > 0
                   ? [{ label: 'Deleted', value: deletedRoles!.length, tone: 'delete' as const, onClick: () => pager.setQuery(''), active: pager.query === '' }]
@@ -289,7 +300,7 @@ export default function CompanyRolesPage() {
                 rows={pager.filteredRows}
                 criteria={exportCriteria}
                 columns={[
-                  { header: 'Role', value: (r) => `${r.name} \u2014 ${r.rights.includes('*') ? 'All rights (*)' : r.rights.length === 0 ? 'No rights' : `${r.rights.length} right${r.rights.length === 1 ? '' : 's'}`}`, width: 32 },
+                  { header: 'Role', value: (r) => `${r.name} \u2014 ${rightsLabel(r)}`, width: 32 },
                   { header: 'Holders', value: (r) => r.employee_count, kind: 'count', total: true, width: 12 },
                   { header: 'Modules', value: (r) => (r.rights.includes('*') ? 'All' : `${modulesCovered(r)} of ${moduleTotal}`), width: 14 },
                 ]}
@@ -306,7 +317,7 @@ export default function CompanyRolesPage() {
                       {renamingId === r.id
                         ? <input autoFocus aria-label={`New name for ${r.name}`} value={renameText} onChange={(e) => setRenameText(e.target.value)} style={inputStyle} />
                         : <strong>{r.name}</strong>}
-                      <div className="gv-muted">{r.rights.includes('*') ? 'All rights (*)' : r.rights.length === 0 ? 'No rights' : `${r.rights.length} right${r.rights.length === 1 ? '' : 's'}`}</div>
+                      <div className="gv-muted">{rightsLabel(r)}</div>
                     </td>
                     <td className="gv-num">{r.employee_count}</td>
                     <td>{r.rights.includes('*') ? 'All' : `${modulesCovered(r)} of ${moduleTotal}`}</td>
@@ -362,14 +373,14 @@ export default function CompanyRolesPage() {
           title={detailsRole.name}
           badge={showDeleted
             ? <DeletedBadge />
-            : <ToneBadge tone="muted">{detailsRole.rights.includes('*') ? 'All rights (*)' : detailsRole.rights.length === 0 ? 'No rights' : `${detailsRole.rights.length} right${detailsRole.rights.length === 1 ? '' : 's'}`}</ToneBadge>}
+            : <ToneBadge tone="muted">{rightsLabel(detailsRole)}</ToneBadge>}
           onClose={() => setDetailsId(null)}
           actions={roleActions(detailsRole)}
         >
                   <div style={{ display: 'flex', gap: '0.5rem 1.25rem', flexWrap: 'wrap', marginBottom: '0.5rem' }}>
                     <span><span className="gv-muted">Role: </span>{detailsRole.name}</span>
                     <span><span className="gv-muted">Holders: </span>{detailsRole.employee_count}</span>
-                    <span><span className="gv-muted">Rights: </span>{detailsRole.rights.includes('*') ? 'All rights (*)' : detailsRole.rights.length}</span>
+                    <span><span className="gv-muted">Rights: </span>{rightsLabel(detailsRole)}</span>
                     {showDeleted && detailsRole.delete_reason && <span><span className="gv-muted">Delete reason: </span>{detailsRole.delete_reason}</span>}
                   </div>
                   {detailsRole.rights.includes('*') ? (

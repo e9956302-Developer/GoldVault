@@ -8,7 +8,7 @@ import { ShortcutGuide } from '../page-shortcuts';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { RecordTabs, type RecordTabKey } from '@/components/record-tabs';
 import { SummaryStrip } from '@/components/summary-strip';
-import { PermissionMatrix, type MatrixModule, type ServerPermissionStatus } from '@/components/permission-matrix';
+import { PermissionMatrix, canonicalMatrixKey, serverMatrixAllowedCount, type MatrixModule, type ServerPermissionStatus } from '@/components/permission-matrix';
 import {
   ActionButton, ConfirmAction, ConfirmDialog, DeletedBadge, DetailsDialog,
   InlineDeleteConfirm, ListEmpty, ListLoading, ShowDeletedToggle,
@@ -219,7 +219,11 @@ export default function CompanyStaffPage() {
       const data = await loadPermissions(editing.id);
       const granted = data.counts?.granted_individually ?? (data.overrides ?? []).filter((o) => o.effect === 'grant').length;
       const revoked = data.counts?.revoked_individually ?? (data.revoked_rights ?? []).length;
-      const allowed = data.counts?.allowed ?? (data.effective_rights ?? []).length;
+      // Same grid definition as the matrix summary (24 Dec 2026):
+      // the API count includes legacy/non-grid rights and reads
+      // differently from the grid the owner is looking at.
+      const allowed = modules.length ? serverMatrixAllowedCount(modules, data.permissions ?? [])
+        : data.counts?.allowed ?? (data.effective_rights ?? []).length;
       setNotice(`Permissions saved — Allowed: ${allowed} · Granted individually: ${granted} · Revoked individually: ${revoked}.`);
     } catch (err: any) { setError(err.message); } finally { setBusy(false); }
   }
@@ -299,7 +303,15 @@ export default function CompanyStaffPage() {
   // Dashboard is a matrix page in every package (15 Dec 2026), so its
   // override never also lists under "Other individual permissions".
   const moduleKeys = new Set([...modules.filter((m) => m.granted_to_company).map((m) => m.module_key), 'dashboard']);
-  const otherOverrides = overrides.filter((o) => !moduleKeys.has(o.right_key.split('.')[0]));
+  const RIGHT_MODULE: Record<string, string> = {
+    parties: 'party_accounts', sales: 'ready_made_sales', stock_items: 'ready_made_sales',
+    crm: 'crm_reminders', attachments: 'photos_attachments',
+  };
+  const otherOverrides = overrides.filter((o) => {
+    const prefix = canonicalMatrixKey(o.right_key).split('.')[0];
+    return !moduleKeys.has(RIGHT_MODULE[prefix] ?? prefix)
+      && !['counters', 'opening_balances', 'opening_stock', 'company_admin', 'audit', 'gold_rate', 'visits'].includes(prefix);
+  });
   const permChanged = JSON.stringify([...overrides].sort((a, b) => a.right_key.localeCompare(b.right_key)))
     !== JSON.stringify([...baselineOverrides].sort((a, b) => a.right_key.localeCompare(b.right_key)));
   const guardUnsaved = (leave: () => void) => {
@@ -617,7 +629,7 @@ export default function CompanyStaffPage() {
                   <span><span className="gv-muted">Last sign-in: </span>{detailsStaff.last_login_at ? new Date(detailsStaff.last_login_at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : 'Never'}</span>
                   <span>
                     <span className="gv-muted">Permissions allowed: </span>
-                    {detailsPerm === null && !detailsPermError ? <><VaultWheel size="sm" /> Loading…</> : detailsPermError ? 'Could not load' : (detailsPerm?.counts?.allowed ?? detailsPerm?.effective_rights?.length ?? 0)}
+                    {detailsPerm === null && !detailsPermError ? <><VaultWheel size="sm" /> Loading…</> : detailsPermError ? 'Could not load' : (modules.length && detailsPerm?.permissions ? serverMatrixAllowedCount(modules, detailsPerm.permissions) : detailsPerm?.counts?.allowed ?? detailsPerm?.effective_rights?.length ?? 0)}
                   </span>
                   <span>
                     <span className="gv-muted">Granted individually: </span>
