@@ -1,7 +1,7 @@
 'use client';
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
-import { NoCounterSessionText } from '@/components/no-counter-session';
+import { CounterSessionField, NoCounterSessionText } from '@/components/no-counter-session';
 import { NO_BRANCH_MESSAGE, preferredBranchId, type MeBranchInfo } from '@/lib/assigned-branch';
 import { AttachmentsSection, uploadAttachment } from '@/components/attachments';
 import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
@@ -836,14 +836,15 @@ export default function RepairsPage() {
               <label>Counter session (for the Paid Amount)</label>
               {deliverSessions.length > 0 ? (
                 <div onKeyDown={pickerEnterNext}>
-                  <SearchSelect
+                  <CounterSessionField
+                    sessions={deliverSessions}
                     ariaLabel="Counter session"
                     placeholder="Select counter…"
                     emptyText="No counter found"
                     value={dSessionId}
-                    options={deliverSessions.map((c) => ({ id: c.open_session_id!, label: `${c.name} — open since ${c.opened_at ? fmtDate(c.opened_at) : ''}`, searchText: c.name }))}
                     onChange={(id) => setDSessionId(id)}
                     onInvalidChange={markPickerInvalid('deliver:session')}
+                    formatOpenedAt={fmtDate}
                   />
                 </div>
               ) : (
@@ -890,14 +891,15 @@ export default function RepairsPage() {
                 <label>Counter session (reverses the delivery payment)</label>
                 {returnSessions.length > 0 ? (
                 <div onKeyDown={pickerEnterNext}>
-                  <SearchSelect
+                  <CounterSessionField
+                    sessions={returnSessions}
                     ariaLabel="Counter session"
                     placeholder="Select counter…"
                     emptyText="No counter found"
                     value={returnSessionId}
-                    options={returnSessions.map((c) => ({ id: c.open_session_id!, label: `${c.name} — open since ${c.opened_at ? fmtDate(c.opened_at) : ''}`, searchText: c.name }))}
                     onChange={(id) => setReturnSessionId(id)}
                     onInvalidChange={markPickerInvalid('return:session')}
+                    formatOpenedAt={fmtDate}
                   />
                 </div>
                 ) : (

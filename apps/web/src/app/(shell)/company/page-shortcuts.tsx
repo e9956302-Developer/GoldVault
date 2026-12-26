@@ -162,6 +162,9 @@ export function useRecordPageShortcuts(opts: RecordPageShortcuts) {
 
       if (e.key === 'Escape') {
         if (dialog) return; // shared dialog shell closes it first
+        // Open navigation drawer owns Esc (shell closes it) — never
+        // swallow it for page clear (Owner Dashboard, 26 Dec 2026).
+        if (document.querySelector('.gv-sidebar.is-open')) return;
         // Header menus (profile / notifications) own Escape while
         // focus is inside them — never swallow it for page clear.
         if ((e.target as HTMLElement)?.closest?.('.gv-profile-wrap, .gv-notif-wrap')) return;

@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { LockedInput } from '@/components/locked-input';
 import { api } from '@/lib/api';
 import { useMyRevokedRights, useMyRights, useMyRoles } from './permission-matrix';
@@ -13,7 +13,166 @@ export interface CounterPickerRow {
   name?: string;
   branch_id: string;
   open_session_id: string | null;
+  opened_at?: string | null;
   i_may_open?: boolean;
+  is_my_counter?: boolean;
+}
+
+/**
+ * May this account work on ANY counter (Manager), or only its own
+ * bound counter (plain employee)? Mirrors the API's mayUseAnyCounter
+ * (counter-binding.ts): counters.manage or a '*' EMPLOYEE account,
+ * never the management-only Owner account; an individual revoke of
+ * counters.manage wins over both. Owner returns true here only so
+ * the plain-employee locking below never applies to it — Owner
+ * accounts never reach transaction forms (picker is refused).
+ * Null while rights are still loading.
+ */
+export function mayUseAnyCounterFromRights(
+  rights: string[] | null,
+  revoked: string[],
+  roles: string[] | null,
+): boolean | null {
+  if (!rights || !roles) return null;
+  if (roles.includes('Owner') && !roles.includes('SaaS Admin')) return true;
+  if (revoked.includes('counters.manage')) return false;
+  return rights.includes('*') || rights.includes('counters.manage');
+}
+
+export function useMayUseAnyCounter(): boolean | null {
+  const rights = useMyRights();
+  const revoked = useMyRevokedRights();
+  const roles = useMyRoles();
+  return mayUseAnyCounterFromRights(rights, revoked, roles);
+}
+
+/** Enter on a locked counter field: next field/button in DOM order,
+ *  never an implicit form submit. The shared Enter chains skip
+ *  read-only inputs, so the locked field carries its own step;
+ *  Ctrl+Enter stays Save (shell host). */
+function lockedCounterEnterNext(e: React.KeyboardEvent<HTMLInputElement>) {
+  if (e.key !== 'Enter' || e.ctrlKey || e.metaKey) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const fields = Array.from(
+    document.body.querySelectorAll<HTMLElement>(
+      'input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])',
+    ),
+  ).filter((el) => el.tabIndex >= 0 && el.offsetParent !== null);
+  const idx = fields.indexOf(e.currentTarget);
+  const next = fields[idx + 1];
+  if (next) { next.focus(); if (next instanceof HTMLInputElement) next.select(); }
+}
+
+export interface CounterFieldOption { id: string; label: string; searchText?: string }
+
+/**
+ * Counter field that is a selector only for a Manager
+ * (counters.manage / '*' employee). A bound plain employee sees the
+ * counter name read-only (LockedInput) — no selector at all. While
+ * rights load the read-only form shows, so a plain employee never
+ * sees a selector flash; a Manager's selector appears once rights
+ * arrive. Pass `locked` to force either form (transfer To fields
+ * stay selectors for everyone via CounterSessionField forceSelector,
+ * or locked={false} here). Invalid-typed-text state is cleared
+ * whenever the field is locked, so a stale invalid flag can never
+ * block saving.
+ */
+export function CounterPickerField({ value, options, onChange, onInvalidChange, ariaLabel, placeholder, emptyText, allowClear, locked, lockedLabel }: {
+  value: string;
+  options: CounterFieldOption[];
+  onChange: (id: string) => void;
+  onInvalidChange?: (invalid: boolean) => void;
+  ariaLabel?: string;
+  placeholder?: string;
+  emptyText?: string;
+  allowClear?: boolean;
+  locked?: boolean;
+  lockedLabel?: string;
+}) {
+  const mayAny = useMayUseAnyCounter();
+  const isLocked = locked ?? mayAny !== true;
+  useEffect(() => {
+    if (isLocked) onInvalidChange?.(false);
+  });
+  if (isLocked) {
+    return (
+      <LockedInput
+        value={lockedLabel ?? options.find((o) => o.id === value)?.label ?? ''}
+        placeholder={placeholder}
+        aria-label={ariaLabel}
+        onKeyDown={lockedCounterEnterNext}
+        style={{ width: '100%' }}
+      />
+    );
+  }
+  return (
+    <SearchSelect
+      ariaLabel={ariaLabel}
+      placeholder={placeholder}
+      emptyText={emptyText}
+      value={value}
+      options={options}
+      onChange={onChange}
+      onInvalidChange={onInvalidChange}
+      allowClear={allowClear}
+    />
+  );
+}
+
+/**
+ * Counter SESSION field for transaction forms. Manager: the usual
+ * session selector. Bound plain employee: no selector — their own
+ * open session is auto-selected (the session lists pages pass are
+ * already i_may_open-filtered, so for a plain employee they hold
+ * only their own counter's session; is_my_counter picks it out when
+ * present) and the counter name shows read-only. Auto-select also
+ * corrects a value left over from an edit load / reset, so a plain
+ * employee's document always posts to their own counter.
+ * `forceSelector` is the transfer-destination case: choosing the
+ * OTHER counter stays a selector for everyone, with no auto-select.
+ */
+export function CounterSessionField({ sessions, value, onChange, onInvalidChange, ariaLabel = 'Counter', placeholder, emptyText, forceSelector = false, formatOpenedAt }: {
+  sessions: CounterPickerRow[];
+  value: string;
+  onChange: (id: string) => void;
+  onInvalidChange?: (invalid: boolean) => void;
+  ariaLabel?: string;
+  placeholder?: string;
+  emptyText?: string;
+  forceSelector?: boolean;
+  formatOpenedAt?: (openedAt: string) => string;
+}) {
+  const mayAny = useMayUseAnyCounter();
+  const plain = mayAny === false;
+  const own = sessions.find((c) => c.is_my_counter && c.open_session_id)
+    ?? (sessions.length === 1 ? sessions[0] : undefined);
+  const ownSessionId = own?.open_session_id ?? '';
+  useEffect(() => {
+    if (plain && !forceSelector && ownSessionId && value !== ownSessionId) {
+      onChange(ownSessionId);
+    }
+  }, [plain, forceSelector, ownSessionId, value, onChange]);
+  const selected = sessions.find((c) => c.open_session_id === value);
+  return (
+    <CounterPickerField
+      value={value}
+      options={sessions
+        .filter((c) => c.open_session_id)
+        .map((c) => ({
+          id: c.open_session_id!,
+          label: `${c.name ?? 'Counter'} — open since ${c.opened_at && formatOpenedAt ? formatOpenedAt(c.opened_at) : ''}`,
+          searchText: c.name,
+        }))}
+      onChange={onChange}
+      onInvalidChange={onInvalidChange}
+      ariaLabel={ariaLabel}
+      placeholder={placeholder}
+      emptyText={emptyText}
+      locked={forceSelector ? false : undefined}
+      lockedLabel={(plain && own ? own.name : selected?.name ?? own?.name) ?? ''}
+    />
+  );
 }
 
 /**
@@ -113,11 +272,24 @@ function OpenCounterPopup({ counters, branchId, onClose, onOpened }: {
 }) {
   const closed = counters.filter((c) =>
     c.id && !c.open_session_id && c.i_may_open && (!branchId || c.branch_id === branchId));
+  const mayAny = useMayUseAnyCounter();
   const [counterId, setCounterId] = useState(closed.length === 1 ? closed[0].id! : '');
+  // Bound plain employee: their one counter is fixed read-only below
+  // (auto-selected here, even if legacy data assigned more than one).
+  // A Manager keeps the selector even with a single closed counter.
+  const plainCounterId = mayAny === false
+    ? (closed.find((c) => c.is_my_counter) ?? closed[0])?.id ?? ''
+    : '';
+  useEffect(() => {
+    if (plainCounterId && counterId !== plainCounterId) setCounterId(plainCounterId);
+  }, [plainCounterId, counterId]);
   const [counterInvalid, setCounterInvalid] = useState(false);
   const [newName, setNewName] = useState('Counter 1');
   const [openingGold, setOpeningGold] = useState('');
   const [openingCash, setOpeningCash] = useState('');
+  useEffect(() => {
+    if (mayAny !== true) setCounterInvalid(false);
+  }, [mayAny]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -150,7 +322,7 @@ function OpenCounterPopup({ counters, branchId, onClose, onOpened }: {
   return (
     <ConfirmDialog title="Open Counter" onCancel={busy ? () => {} : onClose}>
       <form onSubmit={submit} noValidate>
-        {closed.length > 1 ? (
+        {closed.length > 0 && mayAny === true ? (
           <div className="gv-field">
             <label>Counter</label>
             <SearchSelect
@@ -163,10 +335,14 @@ function OpenCounterPopup({ counters, branchId, onClose, onOpened }: {
               onInvalidChange={setCounterInvalid}
             />
           </div>
-        ) : closed.length === 1 ? (
+        ) : closed.length > 0 ? (
           <div className="gv-field">
             <label>Counter</label>
-            <LockedInput value={closed[0].name ?? 'Counter'} aria-label="Counter" />
+            <LockedInput
+              value={(closed.find((c) => c.id === counterId) ?? closed[0]).name ?? 'Counter'}
+              aria-label="Counter"
+              onKeyDown={lockedCounterEnterNext}
+            />
           </div>
         ) : (
           <p>No counter is available to open. Counters are created by SaaS Admin.</p>

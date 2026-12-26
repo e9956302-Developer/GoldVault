@@ -7,6 +7,7 @@ import { vAmount, vFactor, vImpurityFactor, vText, vWholeFactor } from '../commo
 import { allocateProductSku } from './product-sku';
 import { branchScopeForList } from '../auth/branch-resolution';
 import { assertReferencesLive, ref } from '../posting/deleted-reference.guard';
+import { resolveCounterChoice } from '../counters/counter-binding';
 import {
   STANDARD_CATEGORY_CODES, categoryFamilyLetters, isReplaceableStandardCode,
   oldSuggestedCategoryCode, suggestCategoryCode,
@@ -165,7 +166,13 @@ export class ProductsService {
    * product x branch x counter (counter_id NULL = unassigned
    * bucket), with branch totals and the company total — branch
    * total = sum of its counters, company = sum of branches.
-   * Branch staff are scoped to their single branch.
+   * Branch staff are scoped to their single branch. Counter
+   * choice (hide-counter-options plan): Manager/Owner/SaaS keep
+   * ?counterId=; a plain bound employee naming another counter
+   * is refused and naming none is forced to their assigned
+   * counter, so rows carry only their own counter's stock
+   * (branch/company totals stay labelled totals). The effective
+   * counterId is returned for the page to show, not choose.
    */
   async inventory(
     user: AuthedUser,
@@ -177,7 +184,8 @@ export class ProductsService {
     }
     const branchId = branchScopeForList(user, filter.branchId);
     return this.db.withTenant(user.companyId, async (client) => {
-      const params = [user.companyId, branchId, filter.counterId || null, filter.productId || null];
+      const choice = await resolveCounterChoice(client, user, filter.counterId);
+      const params = [user.companyId, branchId, choice.counterId, filter.productId || null];
       const rows = await client.query(
         `SELECT cs.product_id, p.name AS product_name, p.sku AS product_sku,
                 cs.branch_id, b.name AS branch_name,
@@ -215,6 +223,7 @@ export class ProductsService {
         params,
       );
       return {
+        counterId: choice.counterId,
         rows: rows.rows,
         branchTotals: branchTotals.rows,
         companyTotal: company.rows[0],

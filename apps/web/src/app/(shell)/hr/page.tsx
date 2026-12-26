@@ -2,7 +2,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LockedInput } from '@/components/locked-input';
 import { api } from '@/lib/api';
-import { NoCounterSessionText } from '@/components/no-counter-session';
+import { CounterSessionField, NoCounterSessionText } from '@/components/no-counter-session';
 import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
 import { ListExportButtons } from '@/components/list-export-buttons';
 import { formEnterChain, usePageShortcuts } from '@/components/use-page-shortcuts';
@@ -146,7 +146,6 @@ function parseOthers(raw: OtherDeduction[] | string | null | undefined): OtherDe
 // exists, otherwise Name; search matches code and name.
 const branchOption = (b: Branch) => ({ id: b.id, label: b.code ? `${b.code} - ${b.name}` : b.name, searchText: `${b.code ?? ''} ${b.name}` });
 const staffOption = (s: StaffOpt) => ({ id: s.id, label: s.employee_code ? `${s.employee_code} - ${s.full_name}` : s.full_name, searchText: `${s.employee_code ?? ''} ${s.full_name}` });
-const sessionOption = (c: CounterRow) => ({ id: c.open_session_id!, label: `${c.name} — open since ${c.opened_at ? fmtDate(c.opened_at) : ''}`, searchText: c.name });
 
 const ATT_STATUSES = [
   { value: 'present', label: 'Present' },
@@ -237,14 +236,15 @@ export default function HrPage() {
     return (
       <>
         {sessions.length > 0 ? (
-          <SearchSelect
+          <CounterSessionField
+            sessions={sessions}
             ariaLabel="Counter session"
             placeholder="No counter movement"
             emptyText="No counter session found"
             value={value}
-            options={sessions.map(sessionOption)}
             onChange={onChange}
             onInvalidChange={onInvalidChange}
+            formatOpenedAt={fmtDate}
           />
         ) : (
           <select value="" disabled style={selectStyle}><option value="">No open session</option></select>
@@ -2580,14 +2580,15 @@ export default function HrPage() {
                   <div className="gv-field">
                     <label>Pay from counter session</label>
                     {paySessions.length > 0 ? (
-                      <SearchSelect
+                      <CounterSessionField
+                        sessions={paySessions}
                         ariaLabel="Counter session"
                         placeholder="Select counter…"
                         emptyText="No counter session found"
                         value={paySessionId}
-                        options={paySessions.map(sessionOption)}
                         onChange={setPaySessionId}
                         onInvalidChange={setPaySessionInvalid}
+                        formatOpenedAt={fmtDate}
                       />
                     ) : (
                       <>

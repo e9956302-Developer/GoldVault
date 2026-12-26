@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { DbService } from '../db/db.service';
 import { AuthedUser } from '../auth/auth.types';
+import { resolveCounterChoice } from '../counters/counter-binding';
 
 /**
  * Report data definitions (spec section 10) — data and design stay separate:
@@ -22,9 +23,14 @@ export class ReportsService {
    *  ?counterId= names a counter, `counter_gold_balance` /
    *  `counter_amount_balance` for that counter (0 when the party has
    *  no balance there) so the report can filter/show one counter
-   *  without losing the overall figures. */
+   *  without losing the overall figures. Counter choice (hide-
+   *  counter-options plan): Manager/Owner/SaaS keep ?counterId=;
+   *  a plain bound employee naming another counter is refused and
+   *  naming none is forced to their assigned counter, so counter_*
+   *  always carry their own counter's figures. */
   async partyBalances(user: AuthedUser, role?: string, counterId?: string) {
     return this.db.withTenant(user.companyId, async (client) => {
+      const choice = await resolveCounterChoice(client, user, counterId);
       const res = await client.query(
         `SELECT p.id, p.party_code, p.name, p.mobile, p.is_customer, p.is_vendor, p.is_refiner, p.is_bullion_dealer,
                 COALESCE(b.gold_balance, 0) AS gold_balance, COALESCE(b.amount_balance, 0) AS amount_balance,
@@ -46,7 +52,7 @@ export class ReportsService {
             AND ($1::text IS NULL
                  OR ($1 = 'customer' AND p.is_customer) OR ($1 = 'vendor' AND p.is_vendor)
                  OR ($1 = 'refiner' AND p.is_refiner) OR ($1 = 'bullion_dealer' AND p.is_bullion_dealer))
-          ORDER BY p.name`, [role ?? null, user.companyId, counterId || null]);
+          ORDER BY p.name`, [role ?? null, user.companyId, choice.counterId]);
       return res.rows;
     });
   }
@@ -54,9 +60,12 @@ export class ReportsService {
   /** Counters a report may filter by (Lane D): live counters of the
    *  company, optionally one branch. Reports stand with the Owner
    *  (view/export), who cannot use the counters picker, so the
-   *  filter list lives on the reports surface — read-only names. */
+   *  filter list lives on the reports surface — read-only names.
+   *  A plain employee has no counter choice: the list carries only
+   *  their assigned counter (none until assigned), never options. */
   async counters(user: AuthedUser, branchId?: string) {
     return this.db.withTenant(user.companyId, async (client) => {
+      const choice = await resolveCounterChoice(client, user);
       const res = await client.query(
         `SELECT c.id, c.branch_id, c.name, br.name AS branch_name
            FROM cash_counters c
@@ -64,7 +73,7 @@ export class ReportsService {
           WHERE c.company_id = $1 AND c.deleted_at IS NULL
             AND ($2::uuid IS NULL OR c.branch_id = $2)
           ORDER BY br.name, c.name`, [user.companyId, branchId || null]);
-      return res.rows;
+      return choice.mayChoose ? res.rows : res.rows.filter((r: any) => r.id === choice.counterId);
     });
   }
 
@@ -118,9 +127,14 @@ export class ReportsService {
    *  Counter-wise inventory (migration 0079): each product row also
    *  carries its counter breakdown for the branch (counter_id NULL
    *  = unassigned bucket); the row qty/weight is the branch total
-   *  = sum of the counters. */
+   *  = sum of the counters. Counter choice as partyBalances: a
+   *  plain bound employee is refused another counter and forced
+   *  to their own counter AND its branch; Manager/Owner/SaaS keep
+   *  the named branch/counter. */
   async stock(user: AuthedUser, branchId: string, counterId?: string) {
     return this.db.withTenant(user.companyId, async (client) => {
+      const choice = await resolveCounterChoice(client, user, counterId);
+      const effectiveBranchId = choice.forcedOwn ? choice.assigned!.branch_id : branchId;
       const res = await client.query(
         `SELECT s.product_id, p.name AS product_name,
                 CASE WHEN $3::uuid IS NULL THEN s.qty ELSE COALESCE((
@@ -139,14 +153,14 @@ export class ReportsService {
                     WHERE cs.company_id = s.company_id AND cs.branch_id = s.branch_id
                       AND cs.product_id = s.product_id) x) AS counter_breakdown
            FROM branch_stock s JOIN products p ON p.id = s.product_id AND p.company_id = $2
-          WHERE s.branch_id = $1 AND s.company_id = $2 ORDER BY p.name`, [branchId, user.companyId, counterId || null]);
+          WHERE s.branch_id = $1 AND s.company_id = $2 ORDER BY p.name`, [effectiveBranchId, user.companyId, choice.counterId]);
       const inTransit = await client.query(
         `SELECT l.product_id, p.name AS product_name, SUM(l.qty) AS qty, SUM(l.weight) AS weight
            FROM transfer_documents d JOIN transfer_lines l ON l.document_id = d.id
            JOIN products p ON p.id = l.product_id AND p.company_id = $1
           WHERE d.company_id = $1 AND d.status = 'in_transit' AND d.deleted_at IS NULL
           GROUP BY l.product_id, p.name ORDER BY p.name`, [user.companyId]);
-      return { branchId, counterId: counterId || null, stock: res.rows, inTransit: inTransit.rows };
+      return { branchId: effectiveBranchId, counterId: choice.counterId, stock: res.rows, inTransit: inTransit.rows };
     });
   }
 

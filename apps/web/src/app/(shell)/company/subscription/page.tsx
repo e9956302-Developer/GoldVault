@@ -425,7 +425,7 @@ export default function CompanySubscriptionPage() {
             <span className="gv-muted">
               Default plan for new branches:{' '}
               <strong style={{ color: 'var(--gv-ink)' }}>
-                {view.defaultPlan ? `${view.defaultPlan.name} — ${fmtMoney(view.defaultPlan.price)} / ${view.defaultPlan.duration_months} month(s)` : 'None set'}
+                {view.defaultPlan ? `${view.defaultPlan.name} — ${fmtMoney(view.defaultPlan.price)}${view.defaultPlan.duration_months === 1 ? '/month' : view.defaultPlan.duration_months === 12 ? '/year' : ` / ${view.defaultPlan.duration_months} months`}` : 'None set'}
               </strong>
             </span>
           </div>
@@ -479,7 +479,7 @@ export default function CompanySubscriptionPage() {
                             <td>
                               {b.plan_name ?? <span className="gv-muted">No plan</span>}
                               {b.snapshot?.price !== undefined && b.snapshot?.price !== null && (
-                                <div className="gv-muted">{fmtMoney(b.snapshot.price)}{b.snapshot.duration_months ? ` / ${b.snapshot.duration_months} month(s)` : ''}</div>
+                                <div className="gv-muted">{fmtMoney(b.snapshot.price)}{b.snapshot.duration_months === 1 ? '/month' : b.snapshot.duration_months === 12 ? '/year' : b.snapshot.duration_months ? ` / ${b.snapshot.duration_months} months` : ''}</div>
                               )}
                             </td>
                             <td>{st ? <Badge tone={statusTone(st)}>{statusLabel(st)}</Badge> : <span className="gv-muted">—</span>}</td>

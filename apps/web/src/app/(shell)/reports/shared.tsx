@@ -143,17 +143,65 @@ export function fmtPair(gold: number, cash: number): string {
  * picker. Company Admin (Owner) keeps branch selection for reporting
  * across branches (first branch preselected, as before).
  */
+/** The employee's one assigned counter from /auth/me (API lane).
+ *  Field spellings tolerated until the payload settles, matching the
+ *  identity fields in the shell. `assignedCounter: null` means the
+ *  employee is known-unbound; the field being absent means an older
+ *  payload, where pages keep their previous selector behaviour. */
+export interface AssignedCounter { id: string; name: string; branchId: string | null }
+interface MeCounterInfo extends MeBranchInfo {
+  assignedCounter?: string | {
+    id?: string | null; counterId?: string | null; counter_id?: string | null;
+    name?: string | null; counterName?: string | null; counter_name?: string | null;
+    branchId?: string | null; branch_id?: string | null;
+    mayUseAnyCounter?: boolean;
+  } | null;
+  mayUseAnyCounter?: boolean;
+  revokedRights?: string[] | null;
+}
+
+export function assignedCounterOf(me: MeCounterInfo | null | undefined): AssignedCounter | null {
+  const c = me?.assignedCounter;
+  if (!c) return null;
+  if (typeof c === 'string') return { id: c, name: '', branchId: null };
+  const id = c.id ?? c.counterId ?? c.counter_id ?? '';
+  if (!id) return null;
+  return {
+    id,
+    name: c.name ?? c.counterName ?? c.counter_name ?? '',
+    branchId: c.branchId ?? c.branch_id ?? null,
+  };
+}
+
+/** Manager-authorised for every counter (counters.manage holder, the
+ *  API's mayUseAnyCounter verdict), or a '*' employee account. Owner /
+ *  SaaS Admin are management accounts, handled separately. */
+export function mayUseAnyCounterOf(me: MeCounterInfo | null | undefined): boolean {
+  if (!me) return false;
+  if (me.mayUseAnyCounter || (typeof me.assignedCounter === 'object' && me.assignedCounter?.mayUseAnyCounter)) return true;
+  const rights = me.rights ?? [];
+  if (rights.includes('*')) return true;
+  return rights.includes('counters.manage') && !(me.revokedRights ?? []).includes('counters.manage');
+}
+
 export function useBranches(onError: (err: any) => void) {
   const [branches, setBranches] = useState<Branch[]>([]);
   const [branchId, setBranchId] = useState('');
   const [isManagement, setIsManagement] = useState<boolean | null>(null);
   const [fixedBranchId, setFixedBranchId] = useState('');
   const [noBranch, setNoBranch] = useState(false);
+  // Counter binding (owner, 24 Dec 2026): a plain employee is bound
+  // to one counter — report counter filters hide and their own
+  // counter loads automatically. Manager/Owner keep the selector.
+  const [assignedCounter, setAssignedCounter] = useState<AssignedCounter | null>(null);
+  const [counterKnown, setCounterKnown] = useState(false);
+  const [mayUseAnyCounter, setMayUseAnyCounter] = useState(false);
+  const [meResolved, setMeResolved] = useState(false);
   useEffect(() => {
     let alive = true;
     Promise.all([
       api<{ branches: Branch[] }>('/company/profile'),
-      api<MeBranchInfo>('/auth/me').catch(() => null),
+      api<MeCounterInfo>('/auth/me').catch(() => null),
     ])
       .then(([profile, me]) => {
         if (!alive) return;
@@ -164,12 +212,45 @@ export function useBranches(onError: (err: any) => void) {
         setFixedBranchId(management ? '' : fixed);
         setNoBranch(!management && me != null && !fixed);
         if (fixed) setBranchId((v) => v || fixed);
+        setAssignedCounter(assignedCounterOf(me));
+        setCounterKnown(!!me && 'assignedCounter' in me);
+        setMayUseAnyCounter(mayUseAnyCounterOf(me));
+        setMeResolved(true);
       })
-      .catch((err) => { if (alive) onError(err); });
+      .catch((err) => { if (alive) { setMeResolved(true); onError(err); } });
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  return { branches, branchId, setBranchId, isManagement, fixedBranchId, noBranch };
+  // Plain employee whose binding is known: no counter selector.
+  // Bound -> own counter auto-loads; unbound -> "No counter assigned".
+  const plainCounter = counterKnown && isManagement === false && !mayUseAnyCounter;
+  return {
+    branches, branchId, setBranchId, isManagement, fixedBranchId, noBranch,
+    assignedCounter, counterKnown, mayUseAnyCounter, meResolved, plainCounter,
+  };
+}
+
+/** Read-only counter line shown instead of the counter selector for
+ *  a plain employee: their assigned counter's name, or the clear
+ *  unbound state. Never a picker. */
+export function OwnCounterField({ assignedCounter, counters }: {
+  assignedCounter: AssignedCounter | null;
+  counters?: ReportCounter[];
+}) {
+  const name = assignedCounter
+    ? (assignedCounter.name || counters?.find((c) => c.id === assignedCounter.id)?.name || '')
+    : '';
+  return (
+    <div className="gv-field">
+      <label>Counter</label>
+      <div
+        aria-label={assignedCounter ? `Counter: ${name}` : 'No counter assigned'}
+        style={{ ...selectStyle, display: 'flex', alignItems: 'center', minHeight: '2.6rem' }}
+      >
+        {assignedCounter ? name : 'No counter assigned'}
+      </div>
+    </div>
+  );
 }
 
 export function BranchOptions({ branches, includeAll }: { branches: Branch[]; includeAll?: boolean }) {

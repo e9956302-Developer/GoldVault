@@ -6,6 +6,7 @@ import { SummaryStrip } from '@/components/summary-strip';
 import {
   type BalanceRow, type ReportCounter, selectStyle, filterGrid, fmtGold, fmtRs, fmtPair,
   useBranches, useReportMessages, ReportMessages, useReportGrant, ReportGate, useReportShortcuts,
+  OwnCounterField,
 } from '../shared';
 import { ListExportButtons } from '@/components/list-export-buttons';
 import { SearchSelect } from '@/components/search-select';
@@ -21,7 +22,7 @@ type BalanceFilter = 'all' | 'receivable' | 'payable';
 export default function PartyBalancesPage() {
   const { ready, granted } = useReportGrant('reports.party_balances');
   const { error, notice, fail } = useReportMessages();
-  const { branches, isManagement, fixedBranchId } = useBranches(fail);
+  const { branches, isManagement, fixedBranchId, assignedCounter, plainCounter, meResolved } = useBranches(fail);
   const [role, setRole] = useState('');
   const [balances, setBalances] = useState<BalanceRow[] | null>(null);
   const [busy, setBusy] = useState(false);
@@ -29,6 +30,8 @@ export default function PartyBalancesPage() {
   const [loadedRole, setLoadedRole] = useState('');
   // Counter filter (Lane D): figures switch to the selected
   // counter's balance; overall stays in the breakdown/export.
+  // Plain employee (bound to one counter): selector hidden, own
+  // counter auto-loaded, name read-only. Manager/Owner keep it.
   const [counters, setCounters] = useState<ReportCounter[]>([]);
   const [counterId, setCounterId] = useState('');
   const [loadedCounterId, setLoadedCounterId] = useState('');
@@ -56,7 +59,15 @@ export default function PartyBalancesPage() {
     catch (err: any) { fail(err); }
     finally { setBusy(false); }
   }, [fail]);
-  useEffect(() => { if (granted) load(''); }, [granted, load]);
+  // Auto-load once the counter binding is known, so a bound plain
+  // employee lands on their own counter's figures, never overall.
+  useEffect(() => {
+    if (!granted || !meResolved) return;
+    const ownId = plainCounter && assignedCounter ? assignedCounter.id : '';
+    if (ownId) setCounterId(ownId);
+    load('', ownId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [granted, meResolved, load]);
 
   const rows = balances ?? [];
   // Filtered totals (owner, 24 Dec 2026): searching narrows every
@@ -99,7 +110,9 @@ export default function PartyBalancesPage() {
   const criteria = [
     isManagement === false && fixedBranchId ? `Branch: ${branches.find((b) => b.id === fixedBranchId)?.name ?? ''}` : 'All branches',
     loadedRole ? `Role: ${{ customer: 'Customers', vendor: 'Vendors / Suppliers', refiner: 'Refiners', bullion_dealer: 'Bullion dealers' }[loadedRole] ?? loadedRole}` : '',
-    loadedCounterId ? `Counter: ${counters.find((c) => c.id === loadedCounterId)?.name ?? ''}` : 'All counters (overall)',
+    loadedCounterId
+      ? `Counter: ${counters.find((c) => c.id === loadedCounterId)?.name || assignedCounter?.name || ''}`
+      : plainCounter ? 'No counter assigned' : 'All counters (overall)',
     filter === 'receivable' ? 'Receivable only' : filter === 'payable' ? 'Payable only' : '',
     pager.query.trim() ? `Search: "${pager.query.trim()}"` : '',
   ].filter(Boolean).join(' \u00b7 ') || undefined;
@@ -146,20 +159,24 @@ export default function PartyBalancesPage() {
               <option value="bullion_dealer">Bullion dealers</option>
             </select>
           </div>
-          <div className="gv-field">
-            <label>Counter</label>
-            <SearchSelect
-              ariaLabel="Counter"
-              placeholder="All counters (overall)"
-              emptyText="No counter found"
-              value={counterId}
-              options={counters.map((c) => ({ id: c.id, label: `${c.name} (${c.branch_name})`, searchText: `${c.name} ${c.branch_name}` }))}
-              onChange={setCounterId}
-              onInvalidChange={setCounterInvalid}
-            />
-          </div>
+          {plainCounter ? (
+            <OwnCounterField assignedCounter={assignedCounter} counters={counters} />
+          ) : (
+            <div className="gv-field">
+              <label>Counter</label>
+              <SearchSelect
+                ariaLabel="Counter"
+                placeholder="All counters (overall)"
+                emptyText="No counter found"
+                value={counterId}
+                options={counters.map((c) => ({ id: c.id, label: `${c.name} (${c.branch_name})`, searchText: `${c.name} ${c.branch_name}` }))}
+                onChange={setCounterId}
+                onInvalidChange={setCounterInvalid}
+              />
+            </div>
+          )}
           <div>
-            <button type="button" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={() => { if (counterInvalid) { fail(new Error('Select a counter from the list.')); return; } load(role, counterId); }}>
+            <button type="button" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={() => { if (!plainCounter && counterInvalid) { fail(new Error('Select a counter from the list.')); return; } load(role, plainCounter ? (assignedCounter?.id ?? '') : counterId); }}>
               {busy ? <><VaultWheel size="sm" /> Loading…</> : 'Show balances'}
             </button>
           </div>

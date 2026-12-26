@@ -9,7 +9,7 @@ import { requireRight } from '../auth/rights';
 import { branchScopeForList, resolveAccountBranch } from '../auth/branch-resolution';
 import { vDec, vDocDate, vNonNeg } from '../common/validate';
 import { assertReferencesLive, lineReferences, ref, refs } from '../posting/deleted-reference.guard';
-import { mayUseAnyCounter } from '../counters/counter-binding';
+import { assertNamedCountersAreOwn, mayUseAnyCounter } from '../counters/counter-binding';
 
 export interface BalanceLine { partyId: string; gold: string; amount: string; counterId?: string | null }
 
@@ -89,9 +89,13 @@ export class OpeningsService {
    *  counter its balance/stock belongs to; NULL allocates at
    *  posting (see postBalanceDoc/postStockDoc), preserving totals.
    *  A named counter must be a live counter of the document's
-   *  branch/company — never another branch's or company's. */
+   *  branch/company — never another branch's or company's. A plain
+   *  bound employee may name only their assigned counter (hide-
+   *  counter-options plan): another counter of the same branch is
+   *  refused on create/edit/post/party-creation alike; Manager/
+   *  Owner/SaaS keep any counter of the branch. */
   private async assertLineCounters(
-    client: PoolClient, companyId: string, branchId: string,
+    client: PoolClient, user: AuthedUser, branchId: string,
     lines: { counterId?: string | null }[],
   ) {
     const wanted = [...new Set(lines.map((l) => l.counterId).filter((x): x is string => !!x))];
@@ -99,10 +103,11 @@ export class OpeningsService {
     const res = await client.query(
       `SELECT id FROM cash_counters
         WHERE company_id = $1 AND branch_id = $2 AND deleted_at IS NULL AND id = ANY($3::uuid[])`,
-      [companyId, branchId, wanted]);
+      [user.companyId, branchId, wanted]);
     if (res.rows.length !== wanted.length) {
       throw new BadRequestException('Counter does not belong to this branch');
     }
+    await assertNamedCountersAreOwn(client, user, wanted);
   }
 
   private checkAdjustmentRules(branch: { is_opened: boolean }, isAdjustment: boolean, reason?: string) {
@@ -146,7 +151,7 @@ export class OpeningsService {
       ]);
       const branch = await this.branch(client, user.companyId, dto.branchId);
       await this.assertOwned(client, user.companyId, 'parties', dto.lines.map((l) => l.partyId), 'Party');
-      await this.assertLineCounters(client, user.companyId, dto.branchId, dto.lines);
+      await this.assertLineCounters(client, user, dto.branchId, dto.lines);
       this.checkAdjustmentRules(branch, !!dto.isAdjustment, dto.adjustmentReason);
       const doc = await client.query(
         `INSERT INTO opening_balance_documents (company_id, branch_id, as_of_date, is_adjustment, adjustment_reason, created_by)
@@ -185,7 +190,7 @@ export class OpeningsService {
            JOIN opening_balance_documents d ON d.id = l.document_id AND d.company_id = $2
           WHERE l.document_id = $1`, [id, user.companyId]);
       await this.assertOwned(client, user.companyId, 'parties', lines.rows.map((l: any) => l.party_id), 'Party', false);
-      await this.assertLineCounters(client, user.companyId, doc.branch_id,
+      await this.assertLineCounters(client, user, doc.branch_id,
         lines.rows.map((l: any) => ({ counterId: l.counter_id })));
       // Deleted-reference guard: branch + every line party, named together.
       await assertReferencesLive(client, user.companyId, [
@@ -201,9 +206,11 @@ export class OpeningsService {
           entityTable: 'opening_balance_documents', entityId: id, documentNo: numbers.companyDocNo, docDate: doc.as_of_date,
           branchId: doc.branch_id, counterId: line.counter_id ?? null,
           employeeId: user.employeeId, mayUseAnyCounter: mayUseAnyCounter(user),
-          // No counter named = branch default allocation, not the
-          // poster's own counter (Manager entering branch openings).
-          preferEmployeeCounter: false,
+          // No counter named: a plain employee's opening lands on
+          // their own counter automatically (as opening stock
+          // already did); a Manager entering branch openings
+          // allocates to the branch default counter.
+          preferEmployeeCounter: !mayUseAnyCounter(user),
         });
       }
       await client.query(
@@ -236,7 +243,7 @@ export class OpeningsService {
   ): Promise<{ companyDocNo: string; branchSerialNo: string }> {
     const branch = await this.branch(client, user.companyId, input.branchId);
     await this.assertOwned(client, user.companyId, 'parties', [input.partyId], 'Party');
-    await this.assertLineCounters(client, user.companyId, input.branchId, [{ counterId: input.counterId }]);
+    await this.assertLineCounters(client, user, input.branchId, [{ counterId: input.counterId }]);
     const isAdjustment = branch.is_opened;
     const doc = await client.query(
       `INSERT INTO opening_balance_documents (company_id, branch_id, as_of_date, is_adjustment, adjustment_reason, created_by)
@@ -285,7 +292,7 @@ export class OpeningsService {
       ]);
       const branch = await this.branch(client, user.companyId, dto.branchId);
       await this.assertOwned(client, user.companyId, 'products', dto.lines.map((l) => l.productId), 'Product');
-      await this.assertLineCounters(client, user.companyId, dto.branchId, dto.lines);
+      await this.assertLineCounters(client, user, dto.branchId, dto.lines);
       this.checkAdjustmentRules(branch, !!dto.isAdjustment, dto.adjustmentReason);
       const doc = await client.query(
         `INSERT INTO opening_stock_documents (company_id, branch_id, as_of_date, is_adjustment, adjustment_reason, created_by)
@@ -324,7 +331,7 @@ export class OpeningsService {
            JOIN opening_stock_documents d ON d.id = l.document_id AND d.company_id = $2
           WHERE l.document_id = $1`, [id, user.companyId]);
       await this.assertOwned(client, user.companyId, 'products', lines.rows.map((l: any) => l.product_id), 'Product', false);
-      await this.assertLineCounters(client, user.companyId, doc.branch_id,
+      await this.assertLineCounters(client, user, doc.branch_id,
         lines.rows.map((l: any) => ({ counterId: l.counter_id })));
       await assertReferencesLive(client, user.companyId, [
         ref('branch', doc.branch_id), ...refs('product', lines.rows.map((l: any) => l.product_id)),
@@ -487,7 +494,7 @@ export class OpeningsService {
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await this.loadDraft(client, user.companyId, 'opening_balance_documents', id);
       await this.assertOwned(client, user.companyId, 'parties', dto.lines.map((l) => l.partyId), 'Party');
-      await this.assertLineCounters(client, user.companyId, doc.branch_id, dto.lines);
+      await this.assertLineCounters(client, user, doc.branch_id, dto.lines);
       const branch = await this.branch(client, user.companyId, doc.branch_id);
       this.checkAdjustmentRules(branch, !!dto.isAdjustment, dto.adjustmentReason);
       await client.query(
@@ -518,7 +525,7 @@ export class OpeningsService {
     return this.db.withTenant(user.companyId, async (client) => {
       const doc = await this.loadDraft(client, user.companyId, 'opening_stock_documents', id);
       await this.assertOwned(client, user.companyId, 'products', dto.lines.map((l) => l.productId), 'Product');
-      await this.assertLineCounters(client, user.companyId, doc.branch_id, dto.lines);
+      await this.assertLineCounters(client, user, doc.branch_id, dto.lines);
       const branch = await this.branch(client, user.companyId, doc.branch_id);
       this.checkAdjustmentRules(branch, !!dto.isAdjustment, dto.adjustmentReason);
       await client.query(

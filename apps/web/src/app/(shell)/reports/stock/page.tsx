@@ -8,6 +8,7 @@ import {
   type StockResult, type ReportCounter, filterGrid, fmtGold, fmtQty,
   useBranches,
   useReportMessages, ReportMessages, useReportGrant, ReportGate, useReportShortcuts,
+  OwnCounterField,
 } from '../shared';
 import { ListExportButtons } from '@/components/list-export-buttons';
 import { NO_BRANCH_MESSAGE } from '../shared';
@@ -22,12 +23,14 @@ import { VaultWheel } from '@/components/vault-wheel';
 export default function StockReportPage() {
   const { ready, granted } = useReportGrant('reports.stock_report');
   const { error, notice, fail } = useReportMessages();
-  const { branches, branchId, setBranchId, isManagement, noBranch } = useBranches(fail);
+  const { branches, branchId, setBranchId, isManagement, noBranch, assignedCounter, plainCounter } = useBranches(fail);
   const [stock, setStock] = useState<StockResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [branchInvalid, setBranchInvalid] = useState(false);
   // Counter filter (Lane D): qty/weight switch to the selected
   // counter; branch total + breakdown stay visible/exported.
+  // Plain employee (bound to one counter): selector hidden, own
+  // counter auto-loaded, name read-only. Manager/Owner keep it.
   const [counters, setCounters] = useState<ReportCounter[]>([]);
   const [counterId, setCounterId] = useState('');
   const [counterInvalid, setCounterInvalid] = useState(false);
@@ -53,8 +56,16 @@ export default function StockReportPage() {
   useEffect(() => {
     if (granted && branchId && !autoLoaded.current) {
       autoLoaded.current = true;
-      void load(branchId);
+      // branchId and the counter binding resolve together in
+      // useBranches, so a bound plain employee auto-loads their
+      // own counter's stock, never the branch total first.
+      const ownId = plainCounter && assignedCounter
+        && (!assignedCounter.branchId || assignedCounter.branchId === branchId)
+        ? assignedCounter.id : '';
+      if (ownId) setCounterId(ownId);
+      void load(branchId, ownId);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [granted, branchId, load]);
 
   const rows = stock?.stock ?? [];
@@ -70,7 +81,9 @@ export default function StockReportPage() {
   const loadedBranch = branches.find((b) => b.id === stock?.branchId);
   const criteria = [
     loadedBranch ? `Branch: ${loadedBranch.code ? `${loadedBranch.code} - ${loadedBranch.name}` : loadedBranch.name}` : '',
-    stock?.counterId ? `Counter: ${counters.find((c) => c.id === stock.counterId)?.name ?? ''}` : 'All counters (branch total)',
+    stock?.counterId
+      ? `Counter: ${counters.find((c) => c.id === stock.counterId)?.name || assignedCounter?.name || ''}`
+      : plainCounter ? 'No counter assigned' : 'All counters (branch total)',
     pager.query.trim() ? `Search: "${pager.query.trim()}"` : '',
   ].filter(Boolean).join(' \u00b7 ') || undefined;
   const transitCriteria = [
@@ -115,20 +128,24 @@ export default function StockReportPage() {
               />
             </div>
           )}
-          <div className="gv-field">
-            <label>Counter</label>
-            <SearchSelect
-              ariaLabel="Counter"
-              placeholder="All counters (branch total)"
-              emptyText="No counter in this branch"
-              value={counterId}
-              options={counters.map((c) => ({ id: c.id, label: c.name, searchText: c.name }))}
-              onChange={setCounterId}
-              onInvalidChange={setCounterInvalid}
-            />
-          </div>
+          {plainCounter ? (
+            <OwnCounterField assignedCounter={assignedCounter} counters={counters} />
+          ) : (
+            <div className="gv-field">
+              <label>Counter</label>
+              <SearchSelect
+                ariaLabel="Counter"
+                placeholder="All counters (branch total)"
+                emptyText="No counter in this branch"
+                value={counterId}
+                options={counters.map((c) => ({ id: c.id, label: c.name, searchText: c.name }))}
+                onChange={setCounterId}
+                onInvalidChange={setCounterInvalid}
+              />
+            </div>
+          )}
           <div>
-            <button type="button" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={() => { if (branchInvalid) { fail(new Error('Select a branch from the list.')); return; } if (counterInvalid) { fail(new Error('Select a counter from the list.')); return; } void load(branchId, counterId); }}>
+            <button type="button" className="gv-btn" style={{ width: 'auto' }} disabled={busy} onClick={() => { if (branchInvalid) { fail(new Error('Select a branch from the list.')); return; } if (!plainCounter && counterInvalid) { fail(new Error('Select a counter from the list.')); return; } void load(branchId, plainCounter ? (assignedCounter?.id ?? '') : counterId); }}>
               {busy ? <><VaultWheel size="sm" /> Loading…</> : 'Show stock'}
             </button>
           </div>

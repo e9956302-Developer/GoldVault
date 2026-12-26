@@ -36,6 +36,9 @@ export interface ShellIdentity {
   /** Package (plan) name printed above the user name at the bottom
    *  of the side menu (owner, 17 Dec 2026). */
   packageName?: string | null;
+  /** Assigned counter read-only line ("Counter: …" / "No counter
+   *  assigned") for branch staff; null for Owner/SaaS Admin. */
+  counterLine?: string | null;
   email?: string | null;
   phone?: string | null;
   totpEnrolled?: boolean; totpSuspended?: boolean;
@@ -238,6 +241,9 @@ export function ProfileMenu({ identity, companyLine, branchLine, onIdentityChang
                   {[companyLine, branchLine].filter(Boolean).join(' — ')}
                 </span>
               )}
+              {identity.counterLine && (
+                <span className="gv-profile-head-company">{identity.counterLine}</span>
+              )}
             </span>
           </div>
           <div className="gv-profile-items">
@@ -377,6 +383,7 @@ function EditProfileDialog({ identity, companyLine, branchLine, onClose, onSaved
           <dt>Designation</dt><dd>{identity.designation}</dd>
           {companyLine && (<><dt>Company</dt><dd>{companyLine}</dd></>)}
           {branchLine && (<><dt>Branch</dt><dd>{branchLine}</dd></>)}
+          {identity.counterLine && (<><dt>Counter</dt><dd>{identity.counterLine.replace(/^Counter: /, '')}</dd></>)}
         </dl>
         {error && <p className="gv-error" role="alert">{error}</p>}
         <DialogFoot onCancel={onClose} primaryLabel="Save profile" busy={busy} busyLabel="Saving…" />

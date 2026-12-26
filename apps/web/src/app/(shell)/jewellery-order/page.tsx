@@ -1,7 +1,7 @@
 'use client';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
-import { NoCounterSessionText } from '@/components/no-counter-session';
+import { CounterSessionField, NoCounterSessionText } from '@/components/no-counter-session';
 import { adoptVisitFromQuery } from '@/components/visit-bar';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
 import { ListExportButtons } from '@/components/list-export-buttons';
@@ -1088,14 +1088,15 @@ export default function JewelleryOrderPage() {
                 <div className="gv-field" style={{ marginBottom: 0, gridColumn: '1 / -1' }}>
                   <label>Counter</label>
                   <div onKeyDown={pickerEnterNext}>
-                    <SearchSelect
+                    <CounterSessionField
+                      sessions={effectiveSessions}
                       ariaLabel="Counter"
                       placeholder="No counter movement"
                       emptyText="No counter found"
                       value={fSessionId}
-                      options={effectiveSessions.map((c) => ({ id: c.open_session_id!, label: `${c.name} — open since ${c.opened_at ? fmtDate(c.opened_at) : ''}`, searchText: c.name }))}
                       onChange={(id) => setFSessionId(id)}
                       onInvalidChange={markPickerInvalid('form:session')}
+                      formatOpenedAt={fmtDate}
                     />
                   </div>
                 </div>
@@ -1419,14 +1420,15 @@ export default function JewelleryOrderPage() {
                 <label>Counter</label>
                 {returnSessions.length > 0 ? (
                   <div onKeyDown={pickerEnterNext}>
-                    <SearchSelect
+                    <CounterSessionField
+                      sessions={returnSessions}
                       ariaLabel="Counter"
                       placeholder="No counter movement"
                       emptyText="No counter found"
                       value={returnSessionId}
-                      options={returnSessions.map((c) => ({ id: c.open_session_id!, label: `${c.name} — open since ${c.opened_at ? fmtDate(c.opened_at) : ''}`, searchText: c.name }))}
                       onChange={(id) => setReturnSessionId(id)}
                       onInvalidChange={markPickerInvalid('return:session')}
+                      formatOpenedAt={fmtDate}
                     />
                   </div>
                 ) : (

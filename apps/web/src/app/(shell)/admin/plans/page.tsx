@@ -576,7 +576,7 @@ export default function AdminPlansPage() {
             </div>
             <div className="gv-field">
               <label>Price per branch (Rs)</label>
-              <NumericInput kind="amount" label="Price per branch (Rs)" required min="0" value={form.price} onChange={(e) => set('price', e.target.value)} placeholder="e.g. 60000" />
+              <NumericInput kind="amount" label="Price per branch (Rs)" required min="0" value={form.price} onChange={(e) => set('price', e.target.value)} placeholder="e.g. 71500" />
             </div>
             <div className="gv-field">
               <label>Employee limit (blank = no limit)</label>
@@ -764,7 +764,7 @@ export default function AdminPlansPage() {
                     <tr>
                       <td>
                         <strong>{plan.name}</strong>
-                        <div className="gv-muted">{plan.duration_months} month(s) · {formatPrice(plan.price)}</div>
+                        <div className="gv-muted">{formatPrice(plan.price)}{plan.duration_months === 1 ? '/month' : plan.duration_months === 12 ? '/year' : ` / ${plan.duration_months} months`}</div>
                       </td>
                       <td style={{ whiteSpace: 'nowrap' }}>
                         {plan.deleted_at ? (

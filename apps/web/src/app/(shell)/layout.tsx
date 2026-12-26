@@ -149,6 +149,15 @@ interface Me {
   branchId?: string | null;
   branch?: { id: string; name: string; code?: string | null } | null;
   assignedBranches?: { id: string; name: string; code?: string | null; isPrimary?: boolean }[] | null;
+  // Assigned counter (counter-bound employee, owner 24 Dec 2026;
+  // API lane). Spellings tolerated until the payload settles.
+  // Absent field = older payload (no counter line); null = unbound.
+  assignedCounter?: string | {
+    id?: string | null; counterId?: string | null; counter_id?: string | null;
+    name?: string | null; counterName?: string | null; counter_name?: string | null;
+    mayUseAnyCounter?: boolean;
+  } | null;
+  mayUseAnyCounter?: boolean;
 }
 
 // Landing redirector for /home (owner, 15 Dec 2026: no Modules page):
@@ -237,7 +246,18 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
     const raf = requestAnimationFrame(() => drawerCloseRef.current?.focus());
     const timer = setTimeout(() => drawerCloseRef.current?.focus(), 60);
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { closeDrawer(true); return; }
+      if (e.key === 'Escape') {
+        // A modal pop-up above the drawer owns Esc first.
+        if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+        // Capture phase (below): page shortcut handlers also bind
+        // Esc in capture phase with stopPropagation (e.g. the Owner
+        // Dashboard clear handler), which swallowed the drawer's
+        // Esc entirely — the open drawer would not close.
+        e.preventDefault();
+        e.stopPropagation();
+        closeDrawer(true);
+        return;
+      }
       if (e.key !== 'Tab') return;
       // Drawer is modal on small screens: Tab stays inside it.
       const drawer = document.querySelector<HTMLElement>('.gv-sidebar');
@@ -250,11 +270,11 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
       else if (e.shiftKey && idx === 0) { e.preventDefault(); items[items.length - 1].focus(); }
       else if (!e.shiftKey && idx === items.length - 1) { e.preventDefault(); items[0].focus(); }
     };
-    document.addEventListener('keydown', onKey);
+    document.addEventListener('keydown', onKey, true);
     return () => {
       cancelAnimationFrame(raf);
       clearTimeout(timer);
-      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('keydown', onKey, true);
     };
   }, [drawerOpen]);
   // Keep the active link visible inside the nav list on load and after
@@ -758,7 +778,16 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
   // SaaS Admin (owner, 6 Dec 2026): the Admin menu is FLAT — every page
   // listed at all times, no hover-to-open sections. Other accounts keep
   // the collapsed hover sections.
-  const shownGroup = isAdmin ? (visibleGroups[0]?.title ?? '') : (openGroup === null ? activeGroup : openGroup);
+  // Owner on Dashboard (26 Dec 2026 defect): Dashboard is the flat,
+  // headingless group, so the resting state opened NO titled section
+  // and the sidebar showed only the Dashboard link — the navigation
+  // looked like it would not open. The Owner's first titled section
+  // is the resting open section whenever the current page sits in no
+  // titled section; clicking headings still toggles as before.
+  const restingGroup = isOwner && !activeGroup
+    ? (visibleGroups.find((g) => g.title)?.title ?? activeGroup)
+    : activeGroup;
+  const shownGroup = isAdmin ? (visibleGroups[0]?.title ?? '') : (openGroup === null ? restingGroup : openGroup);
   const pageName =
     visibleGroups.flatMap((g) => g.links).find(([href]) => href === activeHref)?.[1] ??
     navGroups.flatMap((g) => g.links).find(([href]) => href === pageHref)?.[1] ??
@@ -778,6 +807,36 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
     : isOwner
       ? (homeBranch?.name ?? '')
       : (profile.branches.find((b) => b.id === ownBranchId)?.name ?? ownBranch?.name ?? '');
+  // Assigned counter, read-only under the branch (sidebar) and in
+  // the header profile menu. Owner/SaaS Admin never operate a
+  // counter, so no line for them; a Manager-authorised account
+  // (counters.manage / mayUseAnyCounter) with no assigned counter
+  // works any counter, so no "No counter assigned" either — that
+  // clear state is for a plain unbound employee only, and only
+  // once /auth/me actually carries the field.
+  const assignedCounterName = (() => {
+    const c = me.assignedCounter;
+    if (!c || typeof c === 'string') return '';
+    return c.name ?? c.counterName ?? c.counter_name ?? '';
+  })();
+  const assignedCounterId = (() => {
+    const c = me.assignedCounter;
+    if (!c) return '';
+    if (typeof c === 'string') return c;
+    return c.id ?? c.counterId ?? c.counter_id ?? '';
+  })();
+  const mayUseAnyCounter = !!me.mayUseAnyCounter
+    || (typeof me.assignedCounter === 'object' && !!me.assignedCounter?.mayUseAnyCounter)
+    || (me.rights ?? []).includes('*')
+    || ((me.rights ?? []).includes('counters.manage')
+      && !(me.revokedRights ?? []).includes('counters.manage'));
+  const counterLine = isAdmin || isOwner || !('assignedCounter' in me)
+    ? ''
+    : assignedCounterId
+      ? `Counter: ${assignedCounterName || 'Assigned counter'}`
+      : mayUseAnyCounter
+        ? ''
+        : 'No counter assigned';
   const toggleFavourite = async (href: string, text: string) => {
     const pinned = favourites.includes(href);
     if (!pinned && favourites.length >= MAX_FAVOURITES) {
@@ -833,6 +892,7 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
     name: identityPatch.name ?? me.name ?? me.fullName ?? me.displayName ?? me.roles[0] ?? 'My Account',
     designation: identityPatch.designation ?? me.designation ?? me.roles.join(' · '),
     packageName,
+    counterLine: counterLine || null,
     email: identityPatch.email ?? me.email ?? null,
     phone: identityPatch.phone !== undefined ? identityPatch.phone : (me.phone ?? null),
     totpEnrolled: me.totpEnrolled, totpSuspended: me.totpSuspended,
@@ -844,10 +904,21 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
           ref={menuBtnRef}
           type="button"
           className="gv-menu-btn"
-          aria-label="Open navigation menu"
+          aria-label={drawerOpen ? 'Close navigation menu' : 'Open navigation menu'}
           aria-expanded={drawerOpen}
           aria-controls="gv-primary-nav"
-          onClick={() => setDrawerOpen(true)}
+          onClick={() => {
+            // True toggle. At desktop width the button is hidden and
+            // the sidebar is always present; if it is invoked there
+            // anyway (keyboard/assistive tech), opening means leaving
+            // the collapsed rail, never a dead click.
+            if (window.matchMedia('(min-width: 64.01rem)').matches) {
+              setDrawerOpen(false);
+              if (collapsed) toggleCollapsed();
+              return;
+            }
+            setDrawerOpen((value) => !value);
+          }}
         >
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
             <path d="M4 6.5h16M4 12h16M4 17.5h16" />
@@ -927,14 +998,15 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
           {companyLine && (
             <div
               className="gv-nav-company"
-              title={branchLine ? `${companyLine} — ${branchLine}` : companyLine}
-              onMouseEnter={(e) => { if (collapsed) setRailTip({ label: branchLine ? `${companyLine} — ${branchLine}` : companyLine, top: e.currentTarget.getBoundingClientRect().top + e.currentTarget.offsetHeight / 2 }); }}
+              title={[companyLine, branchLine, counterLine].filter(Boolean).join(' — ')}
+              onMouseEnter={(e) => { if (collapsed) setRailTip({ label: [companyLine, branchLine, counterLine].filter(Boolean).join(' — '), top: e.currentTarget.getBoundingClientRect().top + e.currentTarget.offsetHeight / 2 }); }}
               onMouseLeave={() => setRailTip(null)}
             >
               <CompanyLogoMark company={profile.company} companyName={profile.company?.name} />
               <span className="gv-nav-company-text">
                 <span className="gv-nav-company-name">{companyLine}</span>
                 {branchLine && <span className="gv-nav-company-branch">{branchLine}</span>}
+                {counterLine && <span className="gv-nav-company-branch">{counterLine}</span>}
               </span>
             </div>
           )}

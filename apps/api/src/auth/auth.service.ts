@@ -8,6 +8,7 @@ import { AuditService } from '../audit/audit.service';
 import { AuthedUser } from './auth.types';
 import { vPhone } from '../common/validate';
 import { totpSuspended, TOTP_SUSPENDED_MESSAGE } from './totp-suspension';
+import { mayChooseAnyCounter, mayUseAnyCounter } from '../counters/counter-binding';
 
 export interface LoginContext {
   ip: string | null;
@@ -264,13 +265,21 @@ export class AuthService {
       `SELECT e.id, e.full_name, e.login_email, e.phone, e.designation, e.ui_mode,
               (e.totp_secret IS NOT NULL) AS totp_enrolled,
               c.id AS company_id, c.name AS company_name, c.code AS company_code,
-              b.id AS branch_id, b.name AS branch_name, b.code AS branch_code
+              b.id AS branch_id, b.name AS branch_name, b.code AS branch_code,
+              ac.id AS assigned_counter_id, ac.name AS assigned_counter_name,
+              ac.branch_id AS assigned_counter_branch_id
          FROM employees e
          JOIN companies c ON c.id = e.company_id
          -- Display the guard-RESOLVED branch (assigned branch when the
          -- home branch is NULL/invalid), not only employees.branch_id.
          LEFT JOIN branches b ON b.id = COALESCE($3::uuid, e.branch_id)
           AND b.company_id = e.company_id AND b.deleted_at IS NULL
+         -- The one assigned counter (employee_counters, unique per
+         -- employee), live and same-company, for own-counter
+         -- automatic working: pages show it, never offer a choice.
+         LEFT JOIN employee_counters ec ON ec.employee_id = e.id
+         LEFT JOIN cash_counters ac ON ac.id = ec.counter_id
+          AND ac.company_id = e.company_id AND ac.deleted_at IS NULL
         WHERE e.id = $1 AND e.company_id = $2 AND e.deleted_at IS NULL`,
       [user.employeeId, user.companyId, user.branchId ?? null],
     );
@@ -298,6 +307,18 @@ export class AuthService {
       branch: r.branch_id
         ? { id: r.branch_id, name: r.branch_name, code: r.branch_code ?? null }
         : null,
+      // Own counter + choice verdicts (hide-counter-options plan):
+      // assignedCounter is the plain employee's automatic counter;
+      // mayUseAnyCounter = may operate any counter (Manager/'*'
+      // employee, never Owner); mayChooseAnyCounter also covers
+      // Owner/SaaS report + admin-assignment choice. Pages hide
+      // every counter picker when mayChooseAnyCounter is false,
+      // except transfer destination/approval.
+      assignedCounter: r.assigned_counter_id
+        ? { id: r.assigned_counter_id, name: r.assigned_counter_name, branchId: r.assigned_counter_branch_id }
+        : null,
+      mayUseAnyCounter: mayUseAnyCounter(user),
+      mayChooseAnyCounter: mayChooseAnyCounter(user),
       totpEnrolled: r.totp_enrolled === true, totpSuspended: totpSuspended(),
       uiMode: r.ui_mode === 'dark' ? 'dark' : 'light',
     };

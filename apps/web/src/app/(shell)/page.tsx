@@ -254,26 +254,30 @@ type Billing = 'monthly' | 'yearly';
 
 const TIERS = [
   {
-    name: 'Basic — Option 1', monthly: 2500, yearly: 25000, popular: false,
-    yearlyEq: 'Rs 2,083 per month, billed yearly — save Rs 5,000',
+    name: 'Basic — Option 1', monthly: 3000, yearly: 33000, popular: false,
+    yearlyEq: 'Rs 2,750/month billed yearly — 1 month free, save Rs 3,000',
+    features: ['Gold/Cash Receive & Payment', 'Gold Cast', 'Products & tagged stock', 'Party balances & reports'],
     limits: ['Staff accounts: up to 5', 'Counters per branch: 1'],
     caption: 'For bullion & casting counters — Gold Cast and Gold/Cash, without Jewellery Orders.',
   },
   {
-    name: 'Basic — Option 2', monthly: 2500, yearly: 25000, popular: false,
-    yearlyEq: 'Rs 2,083 per month, billed yearly — save Rs 5,000',
+    name: 'Basic — Option 2', monthly: 3000, yearly: 33000, popular: false,
+    yearlyEq: 'Rs 2,750/month billed yearly — 1 month free, save Rs 3,000',
+    features: ['Gold/Cash Receive & Payment', 'Wholesale & Jewellery Order', 'Products & tagged stock', 'Party balances & reports'],
     limits: ['Staff accounts: up to 5', 'Counters per branch: 1'],
     caption: 'For jewellery retail — Jewellery Orders and tagged stock, without Gold Cast.',
   },
   {
-    name: 'Medium', monthly: 4000, yearly: 40000, popular: true,
-    yearlyEq: 'Rs 3,333 per month, billed yearly — save Rs 8,000',
+    name: 'Medium', monthly: 4500, yearly: 49500, popular: true,
+    yearlyEq: 'Rs 4,125/month billed yearly — 1 month free, save Rs 4,500',
+    features: ['Everything in Basic', 'Workshop, repairs & melting', 'HR, attendance & payroll', 'Custom print templates & branding'],
     limits: ['Staff accounts: up to 20', 'Counters per branch: up to 2'],
     caption: 'For growing shops with branches and a workshop.',
   },
   {
-    name: 'Enterprise', monthly: 6000, yearly: 60000, popular: false,
-    yearlyEq: 'Rs 5,000 per month, billed yearly — save Rs 12,000',
+    name: 'Enterprise', monthly: 6500, yearly: 71500, popular: false,
+    yearlyEq: 'Rs 5,958/month billed yearly — 1 month free, save Rs 6,500',
+    features: ['Everything in Medium', 'Biometric attendance import', 'Cross-company design sharing', 'Up to 10 counters per branch'],
     limits: ['Staff accounts: unlimited', 'Counters per branch: up to 10'],
     caption: 'For multi-branch businesses that need everything.',
   },
@@ -440,9 +444,9 @@ function PlansSection() {
           <button type="button" aria-pressed={billing === 'monthly'} onClick={() => setBilling('monthly')}>
             Monthly
           </button>
-          <button type="button" aria-pressed={billing === 'yearly'} onClick={() => setBilling('yearly')} aria-label="Yearly, 2 months free">
+          <button type="button" aria-pressed={billing === 'yearly'} onClick={() => setBilling('yearly')} aria-label="Yearly, 1 month free">
             Yearly
-            <span className="gv-plans-free" aria-hidden="true">2 months free</span>
+            <span className="gv-plans-free" aria-hidden="true">1 month free</span>
           </button>
         </div>
       </div>
@@ -450,24 +454,28 @@ function PlansSection() {
       <div className="gv-plans-grid gv-plans-grid4">
         {TIERS.map((t) => (
           <div key={t.name} className={`gv-card gv-plan-card${t.popular ? ' popular' : ''}`}>
-            {t.popular && <p className="gv-plan-popular-note">Most popular</p>}
-            <h3 style={{ margin: 0, fontSize: '1rem' }}>{t.name}</h3>
+            {t.popular && <p className="gv-plan-popular-badge">Most popular</p>}
+            <h3 style={{ margin: 0, fontSize: '1.05rem' }}>{t.name}</h3>
             <div
               className="gv-plan-price"
               key={billing}
               aria-label={`${fmtRs(priceOf(t))} per ${periodWord}, per branch`}
               aria-live="off"
             >
-              {fmtRs(priceOf(t))}
+              {fmtRs(priceOf(t))}<span className="gv-plan-period">/{periodWord}</span>
             </div>
-            <p style={{ margin: '0.25rem 0 0', color: 'var(--gv-muted)' }}>per {periodWord}, per branch</p>
+            <p style={{ margin: '0.25rem 0 0', color: 'var(--gv-muted)' }}>per branch</p>
             <p style={{ margin: '0.25rem 0 0', color: 'var(--gv-muted)', fontSize: '0.95rem' }}>
-              {billing === 'monthly' ? 'billed monthly' : t.yearlyEq}
+              {billing === 'monthly' ? `${fmtRs(t.yearly)}/year — 1 month free` : t.yearlyEq}
             </p>
+            {billing === 'yearly' && <p className="gv-plan-free-badge">1 month free</p>}
             <div style={{ borderTop: '1px solid var(--gv-line)', margin: '1rem 0' }} />
             <ul style={{ margin: 0, padding: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
               {t.limits.map((line) => (
                 <li key={line}>{line}</li>
+              ))}
+              {t.features.map((line) => (
+                <li key={line} className="gv-plan-feature">{line}</li>
               ))}
             </ul>
             {t.caption && <p style={{ margin: '0.75rem 0 1rem' }}>{t.caption}</p>}
@@ -482,6 +490,8 @@ function PlansSection() {
         ))}
       </div>
 
+      <p className="gv-plans-note">Additional counters and branches can be added as per request/requirement with further payment.</p>
+
       <div className="gv-card" style={{ marginTop: '1.5rem', padding: '1rem' }}>
         <div className="gv-plans-table-wrap">
           <table className="gv-plans-table">
@@ -492,7 +502,7 @@ function PlansSection() {
                 {TIERS.map((t) => (
                   <th key={t.name} scope="col" className={`gv-cell${t.popular ? ' gv-medium-col' : ''}`}>
                     {t.name}
-                    <span className="gv-plan-col-price">{fmtRs(priceOf(t))} / {periodWord}, per branch</span>
+                    <span className="gv-plan-col-price">{fmtRs(priceOf(t))}/{periodWord}, per branch</span>
                   </th>
                 ))}
               </tr>
@@ -522,9 +532,9 @@ function PlansSection() {
         <div className="gv-plans-mobile">
           {TIERS.map((t, ti) => (
             <div key={t.name} className={`gv-card gv-plan-card${t.popular ? ' popular' : ''}`}>
-              {t.popular && <p className="gv-plan-popular-note">Most popular</p>}
+              {t.popular && <p className="gv-plan-popular-badge">Most popular</p>}
               <h3 style={{ marginTop: 0 }}>
-                {t.name} — <span style={mono}>{fmtRs(priceOf(t))} / {periodWord}, per branch</span>
+                {t.name} — <span style={mono}>{fmtRs(priceOf(t))}/{periodWord}, per branch</span>
               </h3>
               {MATRIX.map((g) => (
                 <div key={g.group}>

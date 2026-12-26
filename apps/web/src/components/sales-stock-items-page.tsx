@@ -1,7 +1,7 @@
 'use client';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
-import { NoCounterSessionText } from '@/components/no-counter-session';
+import { CounterSessionField, NoCounterSessionText } from '@/components/no-counter-session';
 import { NO_BRANCH_MESSAGE, preferredBranchId, type MeBranchInfo } from '@/lib/assigned-branch';
 import { useBranchGoldRatePrefill } from '@/lib/branch-gold-rate';
 import { adoptVisitFromQuery } from '@/components/visit-bar';
@@ -53,6 +53,37 @@ interface Branch { id: string; name: string; code: string; is_opened: boolean }
 interface PartyOpt { id: string; party_code?: string | null; name: string; mobile: string | null }
 interface ProductOpt { id: string; name: string; sku: string | null }
 interface CounterRow { id: string; branch_id: string; name: string; open_session_id: string | null; opened_at: string | null; i_may_open?: boolean }
+
+// Stock Items counter filter only (counter-bound employee, owner
+// 24 Dec 2026): the assigned counter comes from /auth/me (API
+// lane); spellings tolerated until the payload settles. Absent
+// field = older payload, filter keeps its previous behaviour;
+// null = known-unbound plain employee.
+interface MeCounterInfo extends MeBranchInfo {
+  revokedRights?: string[] | null;
+  assignedCounter?: string | {
+    id?: string | null; counterId?: string | null; counter_id?: string | null;
+    name?: string | null; counterName?: string | null; counter_name?: string | null;
+    mayUseAnyCounter?: boolean;
+  } | null;
+  mayUseAnyCounter?: boolean;
+}
+function ownCounterOf(me: MeCounterInfo | null): { id: string; name: string } | null {
+  const c = me?.assignedCounter;
+  if (!c) return null;
+  if (typeof c === 'string') return { id: c, name: '' };
+  const id = c.id ?? c.counterId ?? c.counter_id ?? '';
+  return id ? { id, name: c.name ?? c.counterName ?? c.counter_name ?? '' } : null;
+}
+/** Manager-authorised for every counter (counters.manage, the API's
+ *  mayUseAnyCounter verdict) or a '*' employee account. */
+function mayUseAnyCounterOf(me: MeCounterInfo | null): boolean {
+  if (!me) return false;
+  if (me.mayUseAnyCounter || (typeof me.assignedCounter === 'object' && me.assignedCounter?.mayUseAnyCounter)) return true;
+  const rights = me.rights ?? [];
+  if (rights.includes('*')) return true;
+  return rights.includes('counters.manage') && !(me.revokedRights ?? []).includes('counters.manage');
+}
 
 interface StockItem {
   id: string;
@@ -242,6 +273,11 @@ export default function SalesStockItemsPage({ mode }: { mode: 'sales' | 'stock-i
   const [itemDeleteReason, setItemDeleteReason] = useState('');
   const [itemStatusFilter, setItemStatusFilter] = useState('');
   const [itemCounterFilter, setItemCounterFilter] = useState('');
+  // Plain employee: counter filter hidden, own counter's items only
+  // (read-only name); unbound reads "No counter assigned".
+  // Manager/Owner keep the selector.
+  const [ownCounter, setOwnCounter] = useState<{ id: string; name: string } | null>(null);
+  const [plainCounter, setPlainCounter] = useState(false);
   const [showDeletedItems, setShowDeletedItems] = useState(false);
   const [itemTab, setItemTab] = useState<RecordTabKey>('existing');
   // Edit reuses the create form (same fields the PATCH accepts);
@@ -371,7 +407,12 @@ export default function SalesStockItemsPage({ mode }: { mode: 'sales' | 'stock-i
         if (profile.company?.sales_discount_limit_percent) setDiscountLimit(Number(profile.company.sales_discount_limit_percent) || 10);
         // Default to the resolved/primary ASSIGNED branch, not simply
         // the first company branch (Manager assigned elsewhere).
-        const me = await api<MeBranchInfo>('/auth/me').catch(() => null);
+        const me = await api<MeCounterInfo>('/auth/me').catch(() => null);
+        setOwnCounter(ownCounterOf(me));
+        setPlainCounter(!!me && 'assignedCounter' in me
+          && !(me.roles ?? []).includes('Owner')
+          && !(me.roles ?? []).includes('SaaS Admin')
+          && !mayUseAnyCounterOf(me));
         const preferred = preferredBranchId(me, profile.branches);
         if (preferred) {
           setFBranchId((cur) => cur || preferred);
@@ -384,6 +425,9 @@ export default function SalesStockItemsPage({ mode }: { mode: 'sales' | 'stock-i
       }
       if (isStock) {
         try { setProducts(await api<ProductOpt[]>('/products?picker=1&limit=200')); } catch (err: any) { (/Missing right/.test(err.message ?? '') ? undefined : fail(err.message)); }
+        // Counter filter options for Manager/Owner (plain employees
+        // see only their own counter's name, read-only).
+        try { setCounters(await api<CounterRow[]>('/counters?picker=1')); } catch (err: any) { (/Missing right/.test(err.message ?? '') ? undefined : fail(err.message)); }
       }
     })();
   }, [fail, isSales, isStock]);
@@ -419,8 +463,9 @@ export default function SalesStockItemsPage({ mode }: { mode: 'sales' | 'stock-i
   const partyById = useMemo(() => new Map(parties.map((p) => [p.id, p])), [parties]);
   const branchById = useMemo(() => new Map(branches.map((b) => [b.id, b])), [branches]);
   const itemText = (i: StockItem) => [i.tag_no, i.product_name, branchById.get(i.branch_id)?.name ?? '', i.counter_name ?? '', i.status, i.gross_weight, i.net_weight, i.purity, i.labour, i.stone_charges].join(' ');
+  const effectiveItemCounterFilter = plainCounter ? (ownCounter?.id ?? '') : itemCounterFilter;
   const shownItems = (showDeletedItems ? deletedItems : items)
-    ?.filter((i) => !itemCounterFilter || (itemCounterFilter === 'unassigned' ? !i.counter_id : i.counter_id === itemCounterFilter)) ?? null;
+    ?.filter((i) => !effectiveItemCounterFilter || (effectiveItemCounterFilter === 'unassigned' ? !i.counter_id : i.counter_id === effectiveItemCounterFilter)) ?? null;
   const itemsPager = useRecordPager(shownItems ?? [], itemText);
   const shownDocs = showDeleted ? deletedDocs : docs;
   const docsPager = useRecordPager(shownDocs ?? []);
@@ -1004,7 +1049,7 @@ export default function SalesStockItemsPage({ mode }: { mode: 'sales' | 'stock-i
 
       <div style={{ display: itemTab === 'existing' ? undefined : 'none' }}>
         {(() => {
-          const rows = items ?? [];
+          const rows = (items ?? []).filter((i) => !plainCounter || !ownCounter || i.counter_id === ownCounter.id);
           const t = new Date().toLocaleDateString('en-CA'); const m = t.slice(0, 7);
           const live = rows.filter((r) => r.status !== 'draft');
           const isToday = (r: any) => String(r.doc_date).slice(0, 10) === t;
@@ -1027,7 +1072,16 @@ export default function SalesStockItemsPage({ mode }: { mode: 'sales' | 'stock-i
             <option value="sold">Sold</option>
           </select>
         )}
-        {!showDeletedItems && (
+        {!showDeletedItems && (plainCounter ? (
+          <span
+            aria-label={ownCounter ? `Counter: ${ownCounter.name || counters.find((c) => c.id === ownCounter.id)?.name || 'Assigned counter'}` : 'No counter assigned'}
+            style={{ ...selectStyle, width: 'auto', display: 'inline-flex', alignItems: 'center' }}
+          >
+            {ownCounter
+              ? (ownCounter.name || counters.find((c) => c.id === ownCounter.id)?.name || 'Assigned counter')
+              : 'No counter assigned'}
+          </span>
+        ) : (
           <select value={itemCounterFilter} onChange={(e) => setItemCounterFilter(e.target.value)} style={{ ...selectStyle, width: 'auto' }} aria-label="Counter filter">
             <option value="">All counters</option>
             {counters.filter((c) => c.branch_id === effectiveBranchId).map((c) => (
@@ -1035,7 +1089,7 @@ export default function SalesStockItemsPage({ mode }: { mode: 'sales' | 'stock-i
             ))}
             <option value="unassigned">Unassigned</option>
           </select>
-        )}
+        ))}
         <ShowDeletedToggle
           showDeleted={showDeletedItems}
           noun="tags"
@@ -1060,7 +1114,8 @@ export default function SalesStockItemsPage({ mode }: { mode: 'sales' | 'stock-i
               criteria={[
                 itemsPager.query.trim() && `Search: "${itemsPager.query.trim()}"`,
                 !showDeletedItems && itemStatusFilter && `Status: ${itemStatusFilter === 'sold' ? 'Sold' : 'In stock'}`,
-                !showDeletedItems && itemCounterFilter && `Counter: ${itemCounterFilter === 'unassigned' ? 'Unassigned' : counters.find((c) => c.id === itemCounterFilter)?.name ?? ''}`,
+                !showDeletedItems && effectiveItemCounterFilter && `Counter: ${effectiveItemCounterFilter === 'unassigned' ? 'Unassigned' : counters.find((c) => c.id === effectiveItemCounterFilter)?.name || ownCounter?.name || ''}`,
+                !showDeletedItems && plainCounter && !ownCounter && 'No counter assigned',
                 showDeletedItems && 'Deleted records',
               ].filter(Boolean).join(' · ') || undefined}
               columns={[
@@ -1213,14 +1268,15 @@ export default function SalesStockItemsPage({ mode }: { mode: 'sales' | 'stock-i
               <label>Counter session (cash received)</label>
               {effectiveSessions.length > 0 ? (
                 <div ref={(el) => { sessionRef.current = el?.querySelector('input') ?? null; }} onKeyDown={enterTo(receivedRef)}>
-                  <SearchSelect
+                  <CounterSessionField
+                    sessions={effectiveSessions}
                     ariaLabel="Counter session"
                     placeholder="No counter movement"
                     emptyText="No counter found"
                     value={fSessionId}
-                    options={effectiveSessions.map((c) => ({ id: c.open_session_id!, label: `${c.name} — open since ${c.opened_at ? fmtDate(c.opened_at) : ''}`, searchText: c.name }))}
                     onChange={(id) => setFSessionId(id)}
                     onInvalidChange={markPickerInvalid('form:session')}
+                    formatOpenedAt={fmtDate}
                   />
                 </div>
               ) : (
@@ -1653,14 +1709,15 @@ export default function SalesStockItemsPage({ mode }: { mode: 'sales' | 'stock-i
               <label>Counter session (hands the received cash back)</label>
               {returnSessions.length > 0 ? (
                 <div onKeyDown={pickerEnterNext}>
-                  <SearchSelect
+                  <CounterSessionField
+                    sessions={returnSessions}
                     ariaLabel="Counter session"
                     placeholder="No counter movement"
                     emptyText="No counter found"
                     value={returnSessionId}
-                    options={returnSessions.map((c) => ({ id: c.open_session_id!, label: `${c.name} — open since ${c.opened_at ? fmtDate(c.opened_at) : ''}`, searchText: c.name }))}
                     onChange={(id) => setReturnSessionId(id)}
                     onInvalidChange={markPickerInvalid('return:session')}
+                    formatOpenedAt={fmtDate}
                   />
                 </div>
               ) : (

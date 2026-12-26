@@ -1,7 +1,7 @@
 'use client';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
-import { NoCounterSessionText } from '@/components/no-counter-session';
+import { CounterSessionField, NoCounterSessionText } from '@/components/no-counter-session';
 import { NO_BRANCH_MESSAGE, preferredBranchId, type MeBranchInfo } from '@/lib/assigned-branch';
 import { useBranchGoldRatePrefill } from '@/lib/branch-gold-rate';
 import { RecordPagerBar, useRecordPager } from '@/components/record-pager';
@@ -699,14 +699,15 @@ export default function ExpensesPage() {
               <label>Paid from — counter session</label>
               {effectiveSessions.length > 0 ? (
                 <div ref={(el) => { sessionRef.current = el?.querySelector('input') ?? null; }} onKeyDown={enterTo(kind === 'cash' ? amountRef : goldWeightRef)}>
-                  <SearchSelect
+                  <CounterSessionField
+                    sessions={effectiveSessions}
                     ariaLabel="Counter session"
                     placeholder="No counter movement"
                     emptyText="No counter found"
                     value={fSessionId}
-                    options={effectiveSessions.map((c) => ({ id: c.open_session_id!, label: `${c.name} — open since ${c.opened_at ? fmtDate(c.opened_at) : ''}`, searchText: c.name }))}
                     onChange={(id) => setFSessionId(id)}
                     onInvalidChange={markPickerInvalid('form:session')}
+                    formatOpenedAt={fmtDate}
                   />
                 </div>
               ) : (
@@ -922,14 +923,15 @@ export default function ExpensesPage() {
               <label>Refund into — counter session</label>
               {returnSessions.length > 0 ? (
                 <div onKeyDown={pickerEnterNext}>
-                  <SearchSelect
+                  <CounterSessionField
+                    sessions={returnSessions}
                     ariaLabel="Counter session"
                     placeholder="No counter movement"
                     emptyText="No counter found"
                     value={returnSessionId}
-                    options={returnSessions.map((c) => ({ id: c.open_session_id!, label: `${c.name} — open since ${c.opened_at ? fmtDate(c.opened_at) : ''}`, searchText: c.name }))}
                     onChange={(id) => setReturnSessionId(id)}
                     onInvalidChange={markPickerInvalid('return:session')}
+                    formatOpenedAt={fmtDate}
                   />
                 </div>
               ) : (

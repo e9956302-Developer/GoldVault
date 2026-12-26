@@ -1,7 +1,7 @@
 'use client';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
-import { NoCounterSessionText } from '@/components/no-counter-session';
+import { CounterSessionField, NoCounterSessionText } from '@/components/no-counter-session';
 import { NO_BRANCH_MESSAGE, preferredBranchId, type MeBranchInfo } from '@/lib/assigned-branch';
 import { useRecordPager, RecordPagerBar } from '@/components/record-pager';
 import { ListExportButtons } from '@/components/list-export-buttons';
@@ -276,6 +276,11 @@ export default function TransfersPage() {
   const openSessionsFor = useCallback((branchId: string) =>
     counters.filter((c) => c.branch_id === branchId && c.open_session_id && c.i_may_open), [counters]);
   const ctSessions = openSessionsFor(ctBranchId);
+  // Transfer destination: every open session in the branch, not only
+  // i_may_open ones — a bound plain employee sends FROM their own
+  // counter (locked field) TO another counter they may not open.
+  const ctToSessions = counters.filter((c) =>
+    c.branch_id === ctBranchId && c.open_session_id);
 
   const lineTotals = useMemo(() => ({
     qty: lines.reduce((s, l) => s + (parseNum(l.qty) ?? 0), 0),
@@ -510,7 +515,7 @@ export default function TransfersPage() {
 
   function validateCtForm(): Record<string, unknown> | null {
     { const numErrs = numericFieldErrors(); if (numErrs.length) { fail(numErrs.join(' ')); return null; } }
-    if (pickerErrorKeys([...(ctSessions.length > 0 ? ['ct:from', 'ct:to'] : [])])) { fail('A search field has typed text that is not selected from the list. Select it from the list, or clear it, before saving.'); return null; }
+    if (pickerErrorKeys([...(ctSessions.length > 0 ? ['ct:from'] : []), ...(ctToSessions.length > 0 ? ['ct:to'] : [])])) { fail('A search field has typed text that is not selected from the list. Select it from the list, or clear it, before saving.'); return null; }
     if (!ctBranchId) { fail(NO_BRANCH_MESSAGE); return null; }
     if (!ctFromSessionId || !ctToSessionId) { fail('Choose both counters — each needs an open session.'); return null; }
     if (ctFromSessionId === ctToSessionId) { fail('Source and destination counters must differ.'); return null; }
@@ -1258,14 +1263,15 @@ export default function TransfersPage() {
               <label>From counter (open session)</label>
               {ctSessions.length > 0 ? (
                 <div ref={(el) => { ctFromRef.current = el?.querySelector('input') ?? null; }} onKeyDown={enterTo(ctToRef)}>
-                  <SearchSelect
+                  <CounterSessionField
+                    sessions={ctSessions}
                     ariaLabel="From counter"
                     placeholder="Select counter…"
                     emptyText="No counter found"
                     value={ctFromSessionId}
-                    options={ctSessions.map((c) => ({ id: c.open_session_id!, label: `${c.name} — open since ${c.opened_at ? fmtDate(c.opened_at) : ''}`, searchText: c.name }))}
                     onChange={(id) => setCtFromSessionId(id)}
                     onInvalidChange={markPickerInvalid('ct:from')}
+                    formatOpenedAt={fmtDate}
                   />
                 </div>
               ) : (
@@ -1277,16 +1283,18 @@ export default function TransfersPage() {
             </div>
             <div className="gv-field">
               <label>To counter (open session)</label>
-              {ctSessions.length > 0 ? (
+              {ctToSessions.length > 0 ? (
                 <div ref={(el) => { ctToRef.current = el?.querySelector('input') ?? null; }} onKeyDown={enterTo(ctGoldRef)}>
-                  <SearchSelect
+                  <CounterSessionField
+                    sessions={ctToSessions}
                     ariaLabel="To counter"
                     placeholder="Select counter…"
                     emptyText="No counter found"
                     value={ctToSessionId}
-                    options={ctSessions.map((c) => ({ id: c.open_session_id!, label: `${c.name} — open since ${c.opened_at ? fmtDate(c.opened_at) : ''}`, searchText: c.name }))}
                     onChange={(id) => setCtToSessionId(id)}
                     onInvalidChange={markPickerInvalid('ct:to')}
+                    formatOpenedAt={fmtDate}
+                    forceSelector
                   />
                 </div>
               ) : (

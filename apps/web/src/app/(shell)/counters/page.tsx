@@ -17,6 +17,7 @@ import {
 } from '@/components/record-actions';
 import { NumericInput } from '@/components/numeric-input';
 import { SearchSelect } from '@/components/search-select';
+import { CounterPickerField } from '@/components/no-counter-session';
 import { numericFieldErrors } from '@/lib/numeric';
 import { VaultWheel } from '@/components/vault-wheel';
 import { NO_BRANCH_MESSAGE, preferredBranchId, type MeBranchInfo } from '@/lib/assigned-branch';
@@ -703,13 +704,15 @@ export default function CountersPage() {
           </div>
           <div className="gv-field" style={{ marginBottom: 0, flex: '1 1 11rem', minWidth: 0 }}>
             <label>From counter</label>
-            <SearchSelect
+            {/* From: bound plain employee sees own counter read-only,
+                no selector; Manager keeps the selector. To stays a
+                selector for everyone. */}
+            <CounterPickerField
               value={tForm.fromCounterId}
               options={(liveCounters ?? []).map((c) => ({ id: c.id, label: c.name }))}
               onChange={(id) => setTForm((f) => ({ ...f, fromCounterId: id, toCounterId: f.toCounterId === id ? '' : f.toCounterId }))}
               placeholder="Sending counter"
               ariaLabel="From counter"
-              disabled={!!myCounter?.counterId && !myCounter.mayUseAnyCounter}
               allowClear={false}
             />
           </div>

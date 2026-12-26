@@ -78,6 +78,7 @@ export function useExistingShortcuts(opts: { active: boolean; onNew?: () => void
           e.stopPropagation();
         }
       } else if (e.key === 'Escape') {
+        if (document.querySelector('.gv-sidebar.is-open')) return; // drawer owns Esc
         if ((e.target as HTMLElement)?.closest?.('.gv-profile-wrap, .gv-notif-wrap')) return;
         // An open search dropdown owns Esc (close + restore value).
         if (document.querySelector('[role="combobox"][aria-expanded="true"]')) return;

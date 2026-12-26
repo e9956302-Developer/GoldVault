@@ -2283,3 +2283,32 @@ td .gv-num-error { white-space: normal; }
 
 /* Success messages show in the centred success pop-up only. */
 [data-gv-success] { display: none !important; }
+
+/* Subscription plans redesign (owner, 26 Dec 2026): Medium highlighted
+   Most popular — elevated card + badge; Rs X/month, Rs Y/year. */
+.gv-plans-grid { align-items: stretch; }
+.gv-plan-card { height: 100%; }
+.gv-plan-card.popular {
+  border: 2px solid var(--gv-accent);
+  box-shadow: 0 1rem 2.5rem rgba(31, 36, 48, 0.18);
+  transform: translateY(-0.5rem);
+  background: var(--gv-accent-soft);
+}
+@media (max-width: 64rem) { .gv-plan-card.popular { transform: none; } }
+.gv-plan-popular-badge {
+  align-self: flex-start; margin: 0 0 0.75rem; padding: 0.25rem 0.75rem;
+  border-radius: 999px; background: var(--gv-accent); color: var(--gv-accent-ink);
+  font-size: 0.85rem; font-weight: 700; letter-spacing: 0.02em; text-transform: uppercase;
+}
+.gv-plan-period { font-size: 1rem; font-weight: 600; color: var(--gv-muted); margin-left: 0.15rem; }
+.gv-plan-free-badge {
+  align-self: flex-start; margin: 0.5rem 0 0; padding: 0.15rem 0.6rem; border-radius: 999px;
+  border: 1px solid var(--gv-accent); color: var(--gv-accent-strong);
+  font-size: 0.85rem; font-weight: 700;
+}
+.gv-plan-feature::before { content: "✓ "; color: var(--gv-accent-strong); font-weight: 700; }
+.gv-plans-note {
+  margin: 1.25rem 0 0; padding: 0.85rem 1rem; text-align: center;
+  border: 1px dashed var(--gv-accent); border-radius: 0.75rem;
+  background: var(--gv-accent-soft); font-weight: 600;
+}
