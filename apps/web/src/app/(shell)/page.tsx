@@ -255,28 +255,24 @@ type Billing = 'monthly' | 'yearly';
 const TIERS = [
   {
     name: 'Basic — Option 1', monthly: 3000, yearly: 33000, popular: false,
-    yearlyEq: 'Rs 2,750/month billed yearly — 1 month free, save Rs 3,000',
     features: ['Gold/Cash Receive & Payment', 'Gold Cast', 'Products & tagged stock', 'Party balances & reports'],
     limits: ['Staff accounts: up to 5', 'Counters per branch: 1'],
     caption: 'For bullion & casting counters — Gold Cast and Gold/Cash, without Jewellery Orders.',
   },
   {
     name: 'Basic — Option 2', monthly: 3000, yearly: 33000, popular: false,
-    yearlyEq: 'Rs 2,750/month billed yearly — 1 month free, save Rs 3,000',
     features: ['Gold/Cash Receive & Payment', 'Wholesale & Jewellery Order', 'Products & tagged stock', 'Party balances & reports'],
     limits: ['Staff accounts: up to 5', 'Counters per branch: 1'],
     caption: 'For jewellery retail — Jewellery Orders and tagged stock, without Gold Cast.',
   },
   {
     name: 'Medium', monthly: 4500, yearly: 49500, popular: true,
-    yearlyEq: 'Rs 4,125/month billed yearly — 1 month free, save Rs 4,500',
     features: ['Everything in Basic', 'Workshop, repairs & melting', 'HR, attendance & payroll', 'Custom print templates & branding'],
     limits: ['Staff accounts: up to 20', 'Counters per branch: up to 2'],
     caption: 'For growing shops with branches and a workshop.',
   },
   {
     name: 'Enterprise', monthly: 6500, yearly: 71500, popular: false,
-    yearlyEq: 'Rs 5,958/month billed yearly — 1 month free, save Rs 6,500',
     features: ['Everything in Medium', 'Biometric attendance import', 'Cross-company design sharing', 'Up to 10 counters per branch'],
     limits: ['Staff accounts: unlimited', 'Counters per branch: up to 10'],
     caption: 'For multi-branch businesses that need everything.',
@@ -465,10 +461,6 @@ function PlansSection() {
               {fmtRs(priceOf(t))}<span className="gv-plan-period">/{periodWord}</span>
             </div>
             <p style={{ margin: '0.25rem 0 0', color: 'var(--gv-muted)' }}>per branch</p>
-            <p style={{ margin: '0.25rem 0 0', color: 'var(--gv-muted)', fontSize: '0.95rem' }}>
-              {billing === 'monthly' ? `${fmtRs(t.yearly)}/year — 1 month free` : t.yearlyEq}
-            </p>
-            {billing === 'yearly' && <p className="gv-plan-free-badge">1 month free</p>}
             <div style={{ borderTop: '1px solid var(--gv-line)', margin: '1rem 0' }} />
             <ul style={{ margin: 0, padding: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
               {t.limits.map((line) => (
@@ -955,8 +947,8 @@ function ModuleCarousel() {
 }
 
 const NAV_LINKS: [string, string][] = [
+  ['Home', '#top'],
   ['Inside GoldVault', '#screens'],
-  ['Rates', '#rates'],
   ['Plans', '#plans'],
   ['Security', '#security'],
   ['FAQ', '#faq'],
@@ -1035,6 +1027,15 @@ export default function LandingPage() {
     heroH1Ref.current?.focus({ preventScroll: true });
   }
 
+  // Home menu item: smooth-scroll to the very top, close the mobile
+  // menu and clear any section hash instead of leaving #top behind.
+  function goHome(e: React.MouseEvent) {
+    e.preventDefault();
+    setMenuOpen(false);
+    window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    backToTop();
+  }
+
   return (
     <>
     <script dangerouslySetInnerHTML={{ __html: LANDING_MODE_SCRIPT }} />
@@ -1053,7 +1054,7 @@ export default function LandingPage() {
           </a>
           <nav className="gv-lp-nav" aria-label="Landing">
             {NAV_LINKS.map(([label, hash]) => (
-              <a key={hash} href={hash}>{label}</a>
+              <a key={hash} href={hash} onClick={hash === '#top' ? goHome : undefined}>{label}</a>
             ))}
           </nav>
           <div className="gv-lp-actions">
@@ -1090,7 +1091,7 @@ export default function LandingPage() {
         >
           <a href="#trial" className="gv-lp-panel-cta" onClick={() => closeMenuAndFocus('#trial')}>Start free trial</a>
           {NAV_LINKS.map(([label, hash]) => (
-            <a key={hash} href={hash} onClick={() => closeMenuAndFocus(hash)}>{label}</a>
+            <a key={hash} href={hash} onClick={hash === '#top' ? goHome : () => closeMenuAndFocus(hash)}>{label}</a>
           ))}
         </nav>
       </header>
