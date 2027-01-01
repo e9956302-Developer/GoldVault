@@ -104,6 +104,7 @@ SELECT pm.plan_id, pairs.page_key
   JOIN (VALUES
     ('dashboard', 'dashboard'),
     ('gold_cast', 'gold_cast'),
+    ('gold_cast', 'gold_cast.cast_calculator'),
     ('gold_cast_jewellery', 'gold_cast_jewellery'),
     ('jewellery_order', 'jewellery_order'),
     ('jewellery_receive', 'jewellery_receive'),

@@ -14,6 +14,10 @@ import { AuthedUser } from './auth.types';
 export const RIGHT_MODULE: Record<string, string> = {
   gold_cash: 'gold_cash',
   gold_cast: 'gold_cast',
+  // Cast Calculator (owner plan, 1 Jan 2027): its own grantable
+  // right family inside the Gold Cast package module — no separate
+  // package or price, and no package widening.
+  cast_calculator: 'gold_cast',
   gold_cast_jewellery: 'gold_cast_jewellery',
   jewellery_order: 'jewellery_order',
   jewellery_receive: 'jewellery_receive',
@@ -332,7 +336,7 @@ export function requireRight(user: AuthedUser, right: string): void {
  *  stock status, D3), gold rates (D1) and salary setup (D2) stand with
  *  the Owner; their mutations remain operations. */
 const OPERATION_PREFIXES = [
-  'gold-cast', 'gold-cast-jewellery', 'jewellery-order', 'jewellery-receive',
+  'gold-cast', 'cast-calculator', 'gold-cast-jewellery', 'jewellery-order', 'jewellery-receive',
   'old-gold-purchase', 'gold-cash', 'sales', 'stock-items', 'expenses',
   'expense-types', 'gold-expenses', 'gold-conversions', 'stock-conversions',
   'transfers', 'counter-transfers', 'melting', 'repairs', 'workshop',
@@ -341,8 +345,14 @@ const OPERATION_PREFIXES = [
 const SHARED_PREFIXES = ['auth', 'modules', 'notifications', 'market', 'health', 'trial-requests'];
 
 export function assertPanelAccess(user: AuthedUser, method: string, rawPath: string): void {
-  if (user.isPlatform) return;
   const path = rawPath.replace(/^\/api\//, '').replace(/^\//, '').split('?')[0];
+  // Cast Calculator is an employee operation page (owner plan,
+  // 1 Jan 2027): hidden from SaaS Admin as well as from the
+  // management-only Owner account (refused as an operation below).
+  if (user.isPlatform && (path === 'cast-calculator' || path.startsWith('cast-calculator/'))) {
+    throw new ForbiddenException('Cast Calculator is an employee operation page and is not available to SaaS Admin.');
+  }
+  if (user.isPlatform) return;
   const verb = (method || 'GET').toUpperCase();
   const owner = isManagementOnlyAccount(user);
   const hasManage = hasRight(user, 'company_admin.manage');
@@ -445,7 +455,8 @@ export function assertPanelAccess(user: AuthedUser, method: string, rawPath: str
  *  Only mapped operation families; management/shared/platform routes
  *  keep their existing gates. Action derived from method + suffix. */
 const ROUTE_RIGHT_PREFIX: Record<string, string> = {
-  'gold-cast': 'gold_cast', 'gold-cast-jewellery': 'gold_cast_jewellery',
+  'gold-cast': 'gold_cast', 'cast-calculator': 'cast_calculator',
+  'gold-cast-jewellery': 'gold_cast_jewellery',
   'jewellery-order': 'jewellery_order', 'jewellery-receive': 'jewellery_receive',
   'old-gold-purchase': 'old_gold_purchase',
   // 'gold-cash' deliberately unmapped: Receive/Payment are separate
@@ -524,6 +535,9 @@ export function actionForRoute(method: string, rawPath: string): string | null {
     ? (path.split('/')[1] === 'stock' ? 'opening_stock' : 'opening_balances')
     : ROUTE_RIGHT_PREFIX[head];
   if (!prefix) return null;
+  // Cast Calculator export is a GET of the filtered set, gated by
+  // its own export right, not by view (owner plan, 1 Jan 2027).
+  if (verb === 'GET' && path === 'cast-calculator/export') return 'cast_calculator.export';
   if (verb === 'GET') return `${prefix}.view`;
   if (verb === 'DELETE') return `${prefix}.delete`;
   if (verb === 'PATCH' || verb === 'PUT') return `${prefix}.edit`;

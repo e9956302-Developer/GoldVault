@@ -31,7 +31,13 @@ export const MODULE_PAGES: Record<string, ModulePage[]> = {
   // so package availability is unchanged; only the dashboard.view
   // right decides who sees it.
   dashboard: [{ page_key: 'dashboard', display_name: 'Dashboard' }],
-  gold_cast: [{ page_key: 'gold_cast', display_name: 'Gold Cast' }],
+  // Cast Calculator (owner, 1 Jan 2027): a second page in the Gold
+  // Cast module — included wherever Gold Cast is, rights
+  // cast_calculator.<action> decide use.
+  gold_cast: [
+    { page_key: 'gold_cast', display_name: 'Gold Cast' },
+    { page_key: 'gold_cast.cast_calculator', display_name: 'Cast Calculator' },
+  ],
   gold_cast_jewellery: [{ page_key: 'gold_cast_jewellery', display_name: 'Wholesale' }],
   jewellery_order: [{ page_key: 'jewellery_order', display_name: 'Jewellery Order' }],
   jewellery_receive: [{ page_key: 'jewellery_receive', display_name: 'Jewellery Receive' }],

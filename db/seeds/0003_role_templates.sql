@@ -25,6 +25,9 @@ SELECT r.id, k FROM roles r, unnest(ARRAY[
   'gold_cash.receive.create','gold_cash.receive.post','gold_cash.receive.return',
   'gold_cash.payment.create','gold_cash.payment.post','gold_cash.payment.return',
   'gold_cast.create','gold_cast.post','gold_cast.return','gold_rate.set','gold_rate.view',
+  -- Cast Calculator (owner plan, 1 Jan 2027): own right family
+  -- inside the gold_cast package module; Manager holds all seven.
+  'cast_calculator.view','cast_calculator.add','cast_calculator.edit','cast_calculator.delete','cast_calculator.restore','cast_calculator.print','cast_calculator.export',
   'gold_cast_jewellery.create','gold_cast_jewellery.post','gold_cast_jewellery.return',
   'jewellery_order.create','jewellery_order.post','jewellery_order.return',
   'jewellery_receive.create','jewellery_receive.post','jewellery_receive.return',

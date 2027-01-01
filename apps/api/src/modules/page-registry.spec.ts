@@ -53,7 +53,11 @@ describe('page registry', () => {
     const hrAll = allPagesForModules(['hr_payroll']);
     expect(fullyIncludedModules(hrAll)).toEqual(['hr_payroll']);
     expect(fullyIncludedModules(hrAll.slice(1))).toEqual([]);
-    expect(fullyIncludedModules(['gold_cast'])).toEqual(['gold_cast']);
+    // Cast Calculator (owner, 1 Jan 2027): Gold Cast module has two
+    // pages; the Gold Cast page alone is a partial inclusion.
+    expect(fullyIncludedModules(['gold_cast'])).toEqual([]);
+    expect(fullyIncludedModules(['gold_cast', 'gold_cast.cast_calculator']))
+      .toEqual(['gold_cast']);
   });
 
   it('reproduces the two Basic options at page level (owner matrix, 5 Dec 2026)', () => {

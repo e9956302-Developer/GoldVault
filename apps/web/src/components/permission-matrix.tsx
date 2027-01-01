@@ -69,6 +69,9 @@ export const PAGE_RIGHT_PREFIX: Record<string, string> = {
   'crm_reminders.owner_summary': 'crm',
   'crm_reminders.message_log': 'crm',
   photos_attachments: 'attachments',
+  // Cast Calculator registry page sits under the gold_cast module
+  // (gold_cast.cast_calculator); its rights are cast_calculator.*.
+  'gold_cast.cast_calculator': 'cast_calculator',
 };
 // Legacy single-right pages: every applicable cell is that one right
 // (mirrored), except Payroll whose columns map to prepare/finalise/
@@ -89,6 +92,10 @@ function actionsForPage(pageKey: string): PermissionAction[] {
   // only — both cells are the one dashboard.view grant (see keyOf).
   if (pageKey === 'dashboard') return ['use', 'view'];
   if (pageKey === 'visits') return ['use', 'manage', 'view', 'add', 'edit', 'delete', 'print', 'restore', 'export'];
+  // Cast Calculator (owner, 1 Jan 2027): its own grantable family
+  // under Gold Work — view/add/edit/delete/restore/print/export, no
+  // Post/Return (a saved calculation posts nothing).
+  if (pageKey === 'cast_calculator' || pageKey === 'gold_cast.cast_calculator') return ['use', 'manage', 'view', 'add', 'edit', 'delete', 'print', 'restore', 'export'];
   // Foundation pages (audit): not package modules, but Manager holds
   // them and a custom role must be able to grant/revoke them too.
   if (pageKey === 'counters') return MASTER;
@@ -115,7 +122,7 @@ function actionsForPage(pageKey: string): PermissionAction[] {
 const BANDS: { name: string; pageKeys: string[] }[] = [
   { name: 'Overview', pageKeys: ['dashboard'] },
   { name: 'Counter & Sales', pageKeys: ['visits', 'ready_made_sales.counter', 'old_gold_purchase', 'gold_cash.receive', 'gold_cash.payment', 'counter_transfer'] },
-  { name: 'Gold Work', pageKeys: ['gold_cast', 'gold_cast_jewellery', 'jewellery_order', 'jewellery_receive', 'gold_conversion', 'melting_refining'] },
+  { name: 'Gold Work', pageKeys: ['gold_cast', 'cast_calculator', 'gold_cast_jewellery', 'jewellery_order', 'jewellery_receive', 'gold_conversion', 'melting_refining'] },
   { name: 'Workshop & Repairs', pageKeys: ['workshop.job_cards', 'workshop.karigar_balances', 'workshop.charges', 'workshop.loss_entries', 'repair_jobs'] },
   { name: 'Parties & Stock', pageKeys: ['stock_conversion', 'inter_branch_transfer', 'products.categories', 'products.products', 'ready_made_sales.stock_items', 'party_accounts', 'party_accounts.types'] },
   { name: 'People', pageKeys: ['hr_payroll.salary_setup', 'hr_payroll.attendance', 'hr_payroll.advances', 'hr_payroll.bonuses', 'hr_payroll.payroll'] },
@@ -158,7 +165,9 @@ export function grantedPages(modules: MatrixModule[]): MatrixPage[] {
       }
       if (p.page_key === 'openings') continue; // split pages present — drop legacy row
       pages.push({
-        page_key: p.page_key,
+        // Normalise the Cast Calculator registry page to its rights
+        // family key so the Gold Work band and cell keys agree.
+        page_key: p.page_key === 'gold_cast.cast_calculator' ? 'cast_calculator' : p.page_key,
         // Products and Product Categories are separate pages (owner,
         // 15 Dec 2026) — label the categories row by its page name.
         display_name: p.page_key === 'ready_made_sales.counter' ? 'Sales'
@@ -169,6 +178,7 @@ export function grantedPages(modules: MatrixModule[]): MatrixPage[] {
           : p.page_key === 'gold_cash.payment' ? 'Gold/Cash Payment'
           : p.page_key === 'opening_balances' ? 'Opening Balances (OB)'
           : p.page_key === 'opening_stock' ? 'Opening Stock (OS)'
+          : p.page_key === 'gold_cast.cast_calculator' ? 'Cast Calculator'
           : p.display_name,
         module_key: m.module_key,
       });
@@ -182,6 +192,15 @@ export function grantedPages(modules: MatrixModule[]): MatrixPage[] {
   if (modules.some((m) => m.module_key === 'party_accounts' && m.granted_to_company)
     && !pages.some((p) => p.page_key === 'parties.types' || p.page_key === 'party_accounts.types')) {
     pages.push({ page_key: 'parties.types', display_name: 'Party Types', module_key: 'party_accounts' });
+  }
+  // Cast Calculator is included wherever the Gold Cast module is
+  // included (owner, 1 Jan 2027): if the registry response carries no
+  // cast_calculator page yet, the row still appears under Gold Work
+  // so its rights can be granted/revoked — the keys it writes
+  // (cast_calculator.*) are the ones the API enforces.
+  if (modules.some((m) => m.module_key === 'gold_cast' && m.granted_to_company)
+    && !pages.some((p) => p.page_key === 'cast_calculator')) {
+    pages.push({ page_key: 'cast_calculator', display_name: 'Cast Calculator', module_key: 'gold_cast' });
   }
   // Dashboard is in every package (owner, 15 Dec 2026): if the registry
   // response carries no dashboard page yet, the row still appears so it
@@ -221,7 +240,7 @@ export function grantedPages(modules: MatrixModule[]): MatrixPage[] {
 // one — Products/Product Categories (15 Dec 2026), Party Types and
 // Gold/Cash Receive/Payment (16 Dec 2026) are granted separately, so
 // ticking one page's Use must not grant the other.
-const OWN_USE_MANAGE = new Set(['products.products', 'products.categories', 'parties.types', 'party_accounts.types', 'party_accounts', 'gold_cash.receive', 'gold_cash.payment', 'ready_made_sales.counter', 'ready_made_sales.stock_items', 'opening_balances', 'opening_stock']);
+const OWN_USE_MANAGE = new Set(['products.products', 'products.categories', 'parties.types', 'party_accounts.types', 'party_accounts', 'gold_cash.receive', 'gold_cash.payment', 'ready_made_sales.counter', 'ready_made_sales.stock_items', 'opening_balances', 'opening_stock', 'cast_calculator']);
 const MODULE_RIGHT_PREFIX: Record<string, string> = {
   party_accounts: 'parties', crm_reminders: 'crm', photos_attachments: 'attachments',
 };

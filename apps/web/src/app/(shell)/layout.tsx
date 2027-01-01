@@ -49,6 +49,7 @@ const NAV_ICON_PATHS: Record<string, ReactNode> = {
   '/gold-cash/receive': <><path d="M12 3v10M7.5 8.5 12 13l4.5-4.5" /><path d="M4 17v2.5A1.5 1.5 0 0 0 5.5 21h13a1.5 1.5 0 0 0 1.5-1.5V17" /></>,
   '/gold-cash/payment': <><path d="M12 13V3M7.5 7.5 12 3l4.5 4.5" /><path d="M4 17v2.5A1.5 1.5 0 0 0 5.5 21h13a1.5 1.5 0 0 0 1.5-1.5V17" /></>,
   '/gold-cast': <><path d="M12 3c1 3-2.5 4.6-2.5 7.5a2.5 2.5 0 0 0 5 0C14.5 8 13 6.5 13.8 4.6c2.3 1.7 3.7 4 3.7 6.9a5.5 5.5 0 0 1-11 0C6.5 7.6 10.2 6 12 3Z" /></>,
+  '/cast-calculator': <><rect x="5" y="2.8" width="14" height="18.4" rx="2" /><path d="M8.5 6.5h7" /><path d="M8.5 11h.01M12 11h.01M15.5 11h.01M8.5 14.5h.01M12 14.5h.01M15.5 14.5h.01M8.5 18h7" /></>,
   '/gold-cast-jewellery': <><path d="M6 3h12l3.5 5.5L12 21 2.5 8.5Z" /><path d="M2.5 8.5h19" /><path d="M12 21 8.5 8.5 12 3l3.5 5.5Z" /></>,
   '/jewellery-order': <><rect x="5" y="4" width="14" height="17" rx="2" /><path d="M9 4a3 3 0 0 1 6 0" /><path d="M9 11h6M9 15h4" /></>,
   '/jewellery-receive': <><path d="M3 13h5l1.5 2.5h5L16 13h5" /><path d="M5 5h14l2 8v6a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 19v-6Z" /><path d="M12 3v6M9.5 6.5 12 9l2.5-2.5" /></>,
@@ -479,6 +480,7 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
       links: [
         ['/visits', 'Customer Visits'],
         ['/gold-cast', 'Gold Cast'],
+        ['/cast-calculator', 'Cast Calculator'],
         ['/gold-cast-jewellery', 'Wholesale'],
         ['/jewellery-order', 'Jewellery Order'],
         ['/jewellery-receive', 'Jewellery Receive'],
@@ -691,9 +693,21 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
       const famKey = href === '/opening-balances' ? 'opening_balances' : 'opening_stock';
       if (!hasActionRight(myRights, famKey, 'view', me?.revokedRights ?? [])) return false;
     }
+    // Cast Calculator (owner, 1 Jan 2027): separate grantable
+    // cast_calculator.* rights, included with the Gold Cast package
+    // module (module cut below). Any cast_calculator right opens the
+    // page (view implication in hasActionRight); a view revoke hides
+    // it. Owner (management-only) and SaaS Admin never reach here.
+    if (href === '/cast-calculator') {
+      // '*' alone is management-only in the API and never opens an
+      // operation page: a real cast_calculator.* right is required.
+      const revoked = me?.revokedRights ?? [];
+      if (!(myRights ?? []).some((k) => k.startsWith('cast_calculator.') && !revoked.includes(k))) return false;
+      if (!hasActionRight(myRights, 'cast_calculator', 'view', revoked)) return false;
+    }
     const fam: Record<string, string[]> = {
       '/parties': ['parties'], '/party-types': ['parties.types'], '/counters': ['counters'], '/opening-balances': ['opening_balances'], '/opening-stock': ['opening_stock'], '/visits': ['visits'],
-      '/gold-cash/receive': ['gold_cash'], '/gold-cash/payment': ['gold_cash'], '/gold-cast': ['gold_cast'], '/gold-cast-jewellery': ['gold_cast_jewellery'],
+      '/gold-cash/receive': ['gold_cash'], '/gold-cash/payment': ['gold_cash'], '/gold-cast': ['gold_cast'], '/cast-calculator': ['cast_calculator'], '/gold-cast-jewellery': ['gold_cast_jewellery'],
       '/jewellery-order': ['jewellery_order'], '/jewellery-receive': ['jewellery_receive'],
       '/old-gold-purchase': ['old_gold_purchase'], '/sales': ['sales'], '/stock-items': ['stock_items'], '/expenses': ['expenses'],
       '/gold-conversions': ['gold_conversion'], '/stock-conversions': ['stock_conversion'],
@@ -714,7 +728,7 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
       const modMap: Record<string, string[]> = {
         '/parties': ['party_accounts'], '/party-types': ['party_accounts'], '/products': ['products'], '/products/categories': ['products'],
         '/visits': ['gold_cast', 'gold_cast_jewellery', 'gold_cash', 'jewellery_order', 'ready_made_sales'],
-        '/gold-cash/receive': ['gold_cash'], '/gold-cash/payment': ['gold_cash'], '/gold-cast': ['gold_cast'], '/gold-cast-jewellery': ['gold_cast_jewellery'],
+        '/gold-cash/receive': ['gold_cash'], '/gold-cash/payment': ['gold_cash'], '/gold-cast': ['gold_cast'], '/cast-calculator': ['gold_cast'], '/gold-cast-jewellery': ['gold_cast_jewellery'],
         '/jewellery-order': ['jewellery_order'], '/jewellery-receive': ['jewellery_receive'],
         '/old-gold-purchase': ['old_gold_purchase'], '/sales': ['ready_made_sales'], '/stock-items': ['ready_made_sales'], '/expenses': ['expenses'],
         '/gold-conversions': ['gold_conversion'], '/stock-conversions': ['stock_conversion'],

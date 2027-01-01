@@ -35,7 +35,7 @@ const ENTITY_TABLES = [
   'advance_documents', 'attachments', 'attendance_records', 'bonus_entries',
   'branch_gold_rates', 'branch_subscriptions', 'branches', 'cash_counters',
   'companies', 'company_modules', 'company_subscriptions', 'conversion_documents',
-  'counter_sessions', 'counter_stock_transfers', 'counter_transfer_documents', 'crm_templates', 'customer_visits',
+  'cast_calculations', 'counter_sessions', 'counter_stock_transfers', 'counter_transfer_documents', 'crm_templates', 'customer_visits',
   'devices', 'employee_favourites', 'employee_rights', 'employees',
   'expense_documents', 'expense_types', 'gold_cash_documents', 'gold_cast_documents',
   'gold_cast_jewellery_documents', 'gold_expense_documents', 'hr_month_locks',
