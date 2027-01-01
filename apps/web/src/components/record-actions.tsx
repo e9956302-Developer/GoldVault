@@ -351,7 +351,10 @@ export function useDialogShell(onClose: () => void, pickInitialFocus: (box: HTML
 // Confirmation pop-up (owner rule 14, 10 Dec 2026): every confirmatory
 // action — Delete, Status Active/Inactive, Restore, Reject, Reverse,
 // Post/Issue, Cancel — opens this centred pop-up window instead of an
-// inline panel.
+// inline panel. Compact measure (owner, 1 Jan 2027, rule 63): fixed
+// readable column max 30rem so a long message wraps inside the pop-up
+// instead of stretching it across the screen; Details/Print pop-ups
+// keep their wider measures.
 export function ConfirmDialog({ title, onCancel, initialFocus, children }: {
   title: string;
   onCancel: () => void;
@@ -385,7 +388,7 @@ export function ConfirmDialog({ title, onCancel, initialFocus, children }: {
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        padding: '1rem',
+        padding: 'clamp(0.75rem, 4vw, 1rem)',
       }}
     >
       <div
@@ -400,14 +403,17 @@ export function ConfirmDialog({ title, onCancel, initialFocus, children }: {
           border: '1px solid var(--gv-line)',
           borderRadius: 'calc(var(--gv-radius) * 2)',
           boxShadow: '0 1.5rem 3rem rgba(0, 0, 0, 0.35)',
-          width: 'fit-content', minWidth: 'min(26rem, 100%)', maxWidth: '100%',
+          boxSizing: 'border-box',
+          width: 'min(30rem, 100%)', maxWidth: '100%',
           maxHeight: 'calc(100dvh - 2rem)',
           overflowY: 'auto',
-          padding: '1.1rem 1.25rem 1.25rem',
+          padding: '1rem 1.1rem 1.1rem',
           whiteSpace: 'normal',
+          overflowWrap: 'anywhere',
+          lineHeight: 1.45,
         }}
       >
-        <h3 style={{ margin: '0 0 0.6rem', fontSize: '1.05rem' }}>{title}</h3>
+        <h3 style={{ margin: '0 0 0.55rem', fontSize: '1.05rem', fontWeight: 600, lineHeight: 1.3 }}>{title}</h3>
         {children}
       </div>
     </div>

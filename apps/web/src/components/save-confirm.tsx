@@ -342,7 +342,7 @@ function useSuccessPopup() {
   };
   return (
     <ConfirmDialog title="Success" onCancel={close} initialFocus="confirm">
-      <p role="status" style={{ margin: '0 0 0.9rem', maxWidth: '34rem' }}>{current.text}</p>
+      <p role="status" style={{ margin: '0 0 0.9rem', lineHeight: 1.45 }}>{current.text}</p>
       <div className="gv-dialog-actions">
         <ActionButton action="confirm" dialogPrimary onClick={close}>OK</ActionButton>
       </div>
