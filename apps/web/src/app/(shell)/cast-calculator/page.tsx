@@ -99,9 +99,9 @@ function PurityModeControl({ mode, onChange, label }: {
       role="group"
       aria-label={label}
       style={{
-        display: 'inline-flex', flexWrap: 'wrap', gap: '0.15rem',
+        display: 'inline-flex', flexDirection: 'column', gap: '0.1rem',
         background: 'var(--gv-surface-2)', border: '1px solid var(--gv-line)',
-        borderRadius: '999rem', padding: '0.15rem', maxWidth: '100%',
+        borderRadius: 'var(--gv-radius)', padding: '0.12rem', maxWidth: '100%', flexShrink: 0,
       }}
     >
       {PURITY_MODES.map(({ mode: m, label: full, short }) => (
@@ -113,9 +113,9 @@ function PurityModeControl({ mode, onChange, label }: {
           title={full}
           onClick={() => onChange(m)}
           style={{
-            border: 0, borderRadius: '999rem', cursor: 'pointer', font: 'inherit',
-            fontSize: '0.8rem', fontWeight: 600, lineHeight: 1.2,
-            padding: '0.28rem 0.6rem', whiteSpace: 'nowrap',
+            border: 0, borderRadius: 'calc(var(--gv-radius) * 0.75)', cursor: 'pointer', font: 'inherit',
+            fontSize: '0.75rem', fontWeight: 600, lineHeight: 1.15, textAlign: 'left',
+            padding: '0.14rem 0.5rem', whiteSpace: 'nowrap',
             background: mode === m ? 'var(--gv-accent)' : 'transparent',
             color: mode === m ? 'var(--gv-accent-ink)' : 'var(--gv-muted)',
           }}
@@ -138,7 +138,7 @@ function EquivalentsText({ mode, value }: { mode: PurityMode; value: string }) {
 
 function FigureRows({ rows }: { rows: [string, string][] }) {
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', gap: '0.3rem 1rem', fontVariantNumeric: 'tabular-nums' }}>
+    <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', gap: '0.18rem 0.75rem', fontSize: '0.92rem', lineHeight: 1.3, fontVariantNumeric: 'tabular-nums' }}>
       {rows.map(([label, value]) => (
         <span key={label} style={{ display: 'contents' }}>
           <span className="gv-muted">{label}</span>
@@ -803,8 +803,7 @@ export default function CastCalculatorPage() {
                   </div>
                   <div className="gv-field" style={{ flex: '2 1 min(18rem, 100%)', minWidth: 'min(16rem, 100%)' }}>
                     <label htmlFor="cc-target-purity">Target purity</label>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', alignItems: 'center' }}>
-                      <PurityModeControl mode={targetMode} onChange={switchTargetMode} label="Target purity mode" />
+                    <div style={{ display: 'flex', flexWrap: 'nowrap', gap: '0.5rem', alignItems: 'center' }}>
                       <NumericInput
                         id="cc-target-purity"
                         ref={targetPurityRef}
@@ -819,6 +818,7 @@ export default function CastCalculatorPage() {
                         onChange={(e) => { setTargetPurity(e.target.value); setTargetExactSource(null); }}
                         style={{ flex: '1 1 min(7rem, 100%)', minWidth: 'min(6rem, 100%)', width: 'auto' }}
                       />
+                      <PurityModeControl mode={targetMode} onChange={switchTargetMode} label="Target purity mode" />
                     </div>
                     <EquivalentsText mode={targetMode} value={targetPurity} />
                   </div>
@@ -831,7 +831,7 @@ export default function CastCalculatorPage() {
                   <table className="gv-table" style={{ tableLayout: 'fixed', width: '100%', minWidth: 0 }}>
                     <colgroup>
                       <col style={{ width: '6%' }} /><col style={{ width: '17%' }} />
-                      <col style={{ width: '31%' }} /><col style={{ width: '18%' }} />
+                      <col style={{ width: '34%' }} /><col style={{ width: '15%' }} />
                       <col style={{ width: '12%' }} /><col style={{ width: '16%' }} />
                     </colgroup>
                     <thead>
@@ -866,12 +866,7 @@ export default function CastCalculatorPage() {
                               />
                             </td>
                             <td>
-                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', alignItems: 'center' }}>
-                                <PurityModeControl
-                                  mode={line.purityMode}
-                                  onChange={(mode) => switchLineMode(index, mode)}
-                                  label={`Line ${index + 1} purity mode`}
-                                />
+                              <div style={{ display: 'flex', flexWrap: 'nowrap', gap: '0.4rem', alignItems: 'center' }}>
                                 <NumericInput
                                   ref={(el) => { lineRefs.current.set(`${line.key}-purity`, el); }}
                                   data-cc-field={`line-${index}-purity`}
@@ -884,7 +879,12 @@ export default function CastCalculatorPage() {
                                   decimals={line.exactSource ? 6 : 3}
                                   value={line.purity}
                                   onChange={(e) => updateLine(index, { purity: e.target.value, exactSource: null })}
-                                  style={{ ...lineInputStyle, width: 'clamp(4.5rem, 10vw, 6.5rem)', minWidth: 0 }}
+                                  style={{ ...lineInputStyle, width: 'clamp(4rem, 8vw, 5.5rem)', minWidth: 0, flexShrink: 1 }}
+                                />
+                                <PurityModeControl
+                                  mode={line.purityMode}
+                                  onChange={(mode) => switchLineMode(index, mode)}
+                                  label={`Line ${index + 1} purity mode`}
                                 />
                               </div>
                             </td>
@@ -934,8 +934,8 @@ export default function CastCalculatorPage() {
 
             {/* ---------- right: live result ---------- */}
             <div className="gv-gc-right">
-              <div className="gv-gc-settle" aria-live="polite">
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap', marginBottom: '0.6rem' }}>
+              <div className="gv-gc-settle" aria-live="polite" style={{ padding: '0.75rem 1rem' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap', marginBottom: '0.45rem' }}>
                   <h3 style={{ margin: 0, fontSize: '1rem' }}>Result</h3>
                   <span style={{ flex: 1 }} />
                   {result ? (
@@ -952,20 +952,20 @@ export default function CastCalculatorPage() {
 
                 {/* Read-only figure fields: the shell save-confirmation
                     pop-up collects these exact figures before saving. */}
-                <div className="gv-field">
-                  <label htmlFor="cc-available-weight">Available weight (g)</label>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.2rem', fontSize: '0.92rem' }}>
+                  <label htmlFor="cc-available-weight" style={{ flex: 1 }} >Available weight (g)</label>
                   <input id="cc-available-weight" readOnly tabIndex={-1} value={result ? result.availableWeight : '—'}
-                    style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', background: 'var(--gv-surface-2)' }} />
+                     style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', background: 'var(--gv-surface-2)', width: 'clamp(5.25rem, 38%, 7.5rem)', padding: '0.25rem 0.5rem', minHeight: '2rem', flexShrink: 0 }} />
                 </div>
-                <div className="gv-field">
-                  <label htmlFor="cc-pure-available">Pure gold available (g)</label>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.2rem', fontSize: '0.92rem' }}>
+                  <label htmlFor="cc-pure-available" style={{ flex: 1 }} >Pure gold available (g)</label>
                   <input id="cc-pure-available" readOnly tabIndex={-1} value={result ? result.pureAvailable : '—'}
-                    style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', background: 'var(--gv-surface-2)' }} />
+                     style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums', background: 'var(--gv-surface-2)', width: 'clamp(5.25rem, 38%, 7.5rem)', padding: '0.25rem 0.5rem', minHeight: '2rem', flexShrink: 0 }} />
                 </div>
                 <FigureRows rows={[['Remaining weight (g)', result ? result.remainingWeight : '—']]} />
 
-                <div className="gv-field" style={{ marginTop: '0.6rem' }}>
-                  <label htmlFor="cc-pure-to-add">Pure gold to add (g)</label>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', margin: '0.45rem 0 0.2rem' }}>
+                  <label htmlFor="cc-pure-to-add" style={{ flex: 1, fontWeight: 700 }}>Pure gold to add (g)</label>
                   <input
                     id="cc-pure-to-add"
                     readOnly
@@ -973,14 +973,14 @@ export default function CastCalculatorPage() {
                     value={result && !result.pureToAddNegative ? result.pureToAdd : '—'}
                     style={{
                       textAlign: 'right', fontVariantNumeric: 'tabular-nums', fontWeight: 800,
-                      fontSize: 'clamp(1.35rem, 1.1rem + 1vw, 1.8rem)',
+                      fontSize: 'clamp(1.2rem, 1rem + 0.8vw, 1.55rem)', padding: '0.2rem 0.5rem', minHeight: '2.4rem',
                       background: 'var(--gv-accent-soft)', borderColor: 'var(--gv-accent)',
-                      color: 'var(--gv-accent-strong)',
+                      color: 'var(--gv-accent-strong)', width: 'clamp(6rem, 42%, 8.5rem)', flexShrink: 0,
                     }}
                   />
                 </div>
-                <div className="gv-field">
-                  <label htmlFor="cc-impurity-to-add">Impurity to add (g)</label>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.2rem' }}>
+                  <label htmlFor="cc-impurity-to-add" style={{ flex: 1, fontWeight: 700 }}>Impurity to add (g)</label>
                   <input
                     id="cc-impurity-to-add"
                     readOnly
@@ -988,9 +988,9 @@ export default function CastCalculatorPage() {
                     value={result && !result.impurityToAddNegative ? result.impurityToAdd : '—'}
                     style={{
                       textAlign: 'right', fontVariantNumeric: 'tabular-nums', fontWeight: 800,
-                      fontSize: 'clamp(1.35rem, 1.1rem + 1vw, 1.8rem)',
+                      fontSize: 'clamp(1.2rem, 1rem + 0.8vw, 1.55rem)', padding: '0.2rem 0.5rem', minHeight: '2.4rem',
                       background: 'var(--gv-accent-soft)', borderColor: 'var(--gv-accent)',
-                      color: 'var(--gv-accent-strong)',
+                      color: 'var(--gv-accent-strong)', width: 'clamp(6rem, 42%, 8.5rem)', flexShrink: 0,
                     }}
                   />
                 </div>
