@@ -207,6 +207,26 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
     try { return localStorage.getItem('gv-sidebar-collapsed') === '1'; } catch { return false; }
   });
   const [drawerOpen, setDrawerOpen] = useState(false);
+  // Drawer breakpoint tracked in state (owner defect, 1 Jan 2027):
+  // the hamburger's behaviour and aria-expanded must follow the SAME
+  // <=64rem breakpoint the CSS uses. Reading matchMedia('(min-width:
+  // 64.01rem)') inside the click handler left a mismatch band and an
+  // aria-expanded that only ever reflected drawer state — at ~980px
+  // (and in desktop rail mode) it stayed "collapsed" whatever the
+  // nav actually showed, so clicks/Enter looked dead.
+  const [drawerMode, setDrawerMode] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 64rem)');
+    const apply = () => {
+      setDrawerMode(mq.matches);
+      // Leaving drawer width: the drawer state must not linger and
+      // reappear open when the window narrows again.
+      if (!mq.matches) setDrawerOpen(false);
+    };
+    apply();
+    mq.addEventListener('change', apply);
+    return () => mq.removeEventListener('change', apply);
+  }, []);
   const [railTip, setRailTip] = useState<{ label: string; top: number } | null>(null);
   const [reminderDue, setReminderDue] = useState(0);
   // Server-saved Light/Dark applies once per shell mount only
@@ -897,6 +917,10 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
     phone: identityPatch.phone !== undefined ? identityPatch.phone : (me.phone ?? null),
     totpEnrolled: me.totpEnrolled, totpSuspended: me.totpSuspended,
   };
+  // What the hamburger actually controls at this width: the slide-over
+  // drawer at <=64rem, the expanded/rail sidebar above it. Label and
+  // aria-expanded report that state, never a stale drawer flag.
+  const navExpanded = drawerMode ? drawerOpen : !collapsed;
   return (
     <div>
       <header className="gv-header">
@@ -904,20 +928,21 @@ export default function ShellLayout({ children }: { children: ReactNode }) {
           ref={menuBtnRef}
           type="button"
           className="gv-menu-btn"
-          aria-label={drawerOpen ? 'Close navigation menu' : 'Open navigation menu'}
-          aria-expanded={drawerOpen}
+          aria-label={navExpanded ? 'Close navigation menu' : 'Open navigation menu'}
+          aria-expanded={navExpanded}
           aria-controls="gv-primary-nav"
           onClick={() => {
-            // True toggle. At desktop width the button is hidden and
-            // the sidebar is always present; if it is invoked there
-            // anyway (keyboard/assistive tech), opening means leaving
-            // the collapsed rail, never a dead click.
-            if (window.matchMedia('(min-width: 64.01rem)').matches) {
-              setDrawerOpen(false);
-              if (collapsed) toggleCollapsed();
+            // True toggle in both modes. Drawer width: open/close the
+            // slide-over. Desktop: the button is hidden and the
+            // sidebar is always present; if it is invoked there
+            // anyway (keyboard/assistive tech), it toggles the rail
+            // both ways — never a dead click, never one-way.
+            if (drawerMode) {
+              setDrawerOpen((value) => !value);
               return;
             }
-            setDrawerOpen((value) => !value);
+            setDrawerOpen(false);
+            toggleCollapsed();
           }}
         >
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">

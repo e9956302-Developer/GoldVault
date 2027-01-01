@@ -202,9 +202,21 @@ function scheduleCancelReturn(pathname: string): void {
   window.setTimeout(attempt, 300);
 }
 
+// The shell navigation owns focus while the drawer is open or the
+// hamburger itself is focused (owner defect, 1 Jan 2027): the route
+// timers / panel watch used to steal focus to a dashboard button
+// ~1s after load, so Enter after opening/closing the drawer at
+// ~980px activated that button instead of the nav toggle.
+function navOwnsFocus(): boolean {
+  if (document.querySelector('.gv-sidebar.is-open')) return true;
+  const active = document.activeElement as HTMLElement | null;
+  return !!active?.closest?.('.gv-menu-btn');
+}
+
 function tryFocus(): boolean {
   if (pendingEdit) return true;
   if (dialogOpen()) return true;
+  if (navOwnsFocus()) return true;
   if (userInField()) return true;
   const root = document.querySelector('.gv-main') ?? document.body;
   const target = pickTarget(root);
@@ -222,6 +234,7 @@ function tryFocus(): boolean {
 function focusPanelFirstField(scope: ParentNode): void {
   if (pendingEdit) return;
   if (dialogOpen()) return;
+  if (navOwnsFocus()) return;
   if (userInField()) return;
   const target = pickTarget(scope, true);
   if (!target) return;
